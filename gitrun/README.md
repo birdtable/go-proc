@@ -42,6 +42,9 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 - `Run(ctx, dir, verb, in, vals...)`: one run, refused before it starts when anything breaks a rule.
 - `Ready(ctx, root)`: whether this git reads objects in `root` without a lazy fetch, as `NotReady`
   with a `Fix` when it does not.
+- `Entry`, `Tag`, `Message` and `Identity`: what the readers answer for a tree or the index, a
+  tag, a commit's message and the person's identity, each read only as git prints it, and
+  `ErrHidden` for a message that cannot be read whole.
 
 ## Know the limits
 

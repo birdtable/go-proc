@@ -1,0 +1,3 @@
+kind: Added
+body: 'gitrun: the readers of what git prints for a tree, the index, tags, merge bases, a range, commits'' messages, blobs and the person''s identity, with the types they answer, `Entry`, `Tag`, `Message` and `Identity`. Each takes output only as git prints it and answers all of it or an error and nothing: a path with a `..` or `.git` part, a control character or a backslash, a size with a sign or a leading zero, a path out of git''s order, a tag of no commit, or bytes left over is refused. A commit whose header names an encoding other than UTF-8, or whose message holds a NUL, is the new `ErrHidden`, since git log would answer less than it holds.'
+time: 2026-11-29T15:30:00.000000+00:00

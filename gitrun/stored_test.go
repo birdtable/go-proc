@@ -16,7 +16,7 @@ import (
 // refusal match nothing, and a caller that tells a refusal from a failure by errors.Is retries one.
 func TestANilStoredInEachErrRefusesStill(t *testing.T) {
 	// serial: stores nil in every exported error, which the package's other tests read
-	vars := []*error{&ErrProgram, &ErrBadRev, &ErrBadPath, &ErrValue, &ErrSlots, &ErrUnknownVerb, &ErrPastCap, &ErrDeadline, &ErrEscaped}
+	vars := []*error{&ErrProgram, &ErrBadRev, &ErrBadPath, &ErrValue, &ErrSlots, &ErrUnknownVerb, &ErrPastCap, &ErrDeadline, &ErrEscaped, &ErrHidden}
 	was := make([]error, len(vars))
 	for i, p := range vars {
 		was[i], *p = *p, nil
@@ -38,6 +38,7 @@ func TestANilStoredInEachErrRefusesStill(t *testing.T) {
 	_, refusals[4] = fill(revParse(), nil)
 	refusals[5] = held(Verb{})
 	refusals[6], refusals[7], refusals[8] = ended(proc.WhyCap), ended(proc.WhyDeadline), ended(proc.WhyEscaped)
+	_, refusals[9] = parseCommits([]byte(seedCommit+" commit 3\n\n\n\x00\n"), []Value{value(t, OID(), seedCommit)})
 	for i, err := range refusals {
 		if err == nil || !errors.Is(err, was[i]) {
 			t.Errorf("refusal %d with nil in its variable: %v, want %v as built", i, err, was[i])
