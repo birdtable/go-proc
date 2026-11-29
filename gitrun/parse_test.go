@@ -242,7 +242,7 @@ func TestEachReaderRefusesOutputGitDoesNotPrint(t *testing.T) {
 		{"a tag named a@{b", tags("refs/tags/a@{b\x00commit\x00" + seedCommit + "\x00\x00\n"), "no tag's ref"},
 		{"a tag named x/.hidden", tags("refs/tags/x/.hidden\x00commit\x00" + seedCommit + "\x00\x00\n"), "no tag's ref"},
 		{"a tag named a~1", tags("refs/tags/a~1\x00commit\x00" + seedCommit + "\x00\x00\n"), "no tag's ref"},
-		{"a tag whose name holds U+202E", tags("refs/tags/a‮b\x00commit\x00" + seedCommit + "\x00\x00\n"), "no tag's ref"},
+		{"a tag whose name holds U+202E", tags("refs/tags/a\u202eb\x00commit\x00" + seedCommit + "\x00\x00\n"), "no tag's ref"},
 		{"a tag object of no object name", tags("refs/tags/t\x00tag\x00HEAD\x00commit\x00" + seedCommit + "\n"), "no object name"},
 		{"a tag object of another length", tags("refs/tags/t\x00tag\x00" + seed256 + "\x00commit\x00" + seedCommit + "\n"), "two lengths"},
 		{"a tag of a tree", tags("refs/tags/t\x00tree\x00" + seedBlob + "\x00\x00\n"), "names a tree, not a commit"},
