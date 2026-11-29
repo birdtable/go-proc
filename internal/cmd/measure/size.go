@@ -12,12 +12,12 @@ import (
 // change itself raises Ceiling to its measured count, in a commit that says what the added lines
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
 // not at the tag.
-const Ceiling = 12571
+const Ceiling = 13706
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
-// gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that name comes
-// back. Ceiling holds the total alone.
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv,
+// gitenv/gittest and gitrun). testenv left the module, so its part is 0 unless a folder of that
+// name comes back. Ceiling holds the total alone.
 type Count struct {
 	Runtime int
 	Testenv int
