@@ -82,7 +82,7 @@ func (f *fakeJob) view() jobView[int] {
 // itself, waited for and listed still, each read the count again, and Left is what it says: false
 // once the job is empty, with nothing held. A host that is there is waited for, and none is waited
 // for with no handle. And the guards: a process of the job that is not the console host, or whose
-// parent is outside the job, or a count, listing, snapshot or wait that fails, or more processes
+// parent is outside the job, gone at its opening or not, or a count, listing, snapshot or wait that fails, or more processes
 // than one wait takes, or a count still above zero after the wait, each read Left true, and Held
 // names what counted: each process not named, with its image and parent, the hosts beside it not
 // named; each process past one wait's take, the leader aside, with its parent and no image; each
@@ -128,6 +128,7 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"a process listed only after the wait", fakeJob{counts: []int{1, 2}, pids: []int{host}, after: []int{fakeLeader, host, late}, parents: hostOf, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld, {Pid: late, Why: HeldNotNamed}}},
 		{"a worker of the program", fakeJob{counts: []int{2, 0}, pids: []int{host, other}, parents: map[int]int{host: fakeLeader, other: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: other, Image: worker, Parent: fakeLeader, Why: HeldNotNamed}}},
 		{"a host whose parent is outside the job", fakeJob{counts: []int{1, 0}, pids: []int{host}, parents: map[int]int{host: fakeCaller}, images: images}, true, nil, []HeldProcess{{Pid: host, Image: conhost, Parent: fakeCaller, Why: HeldNotNamed}}},
+		{"a host whose parent is outside the job, gone at its opening", fakeJob{counts: []int{1, 0}, pids: []int{gone}, parents: map[int]int{gone: fakeCaller}, images: images}, true, nil, []HeldProcess{{Pid: gone, Parent: fakeCaller, Why: HeldNotNamed}}},
 		{"a count that fails", fakeJob{countErr: errors.New("no count")}, true, nil, unread},
 		{"a listing that fails", fakeJob{counts: []int{1, 0}, listErr: errors.New("no listing")}, true, nil, unread},
 		{"a snapshot that fails", fakeJob{counts: []int{1, 0}, pids: []int{host}, snapErr: errors.New("no snapshot")}, true, nil, unread},
