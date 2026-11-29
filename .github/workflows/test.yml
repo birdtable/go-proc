@@ -109,9 +109,13 @@ jobs:
     defaults:
       run:
         shell: bash
-    # The standard library govulncheck checks is the toolchain's that runs it. local holds every go
-    # command here to the one setup-go installed from go.mod, so the check is of that toolchain, and
-    # not of one that tools/govulncheck.mod's own toolchain line would switch to.
+    # The standard library govulncheck checks is the toolchain's that runs it. With GOTOOLCHAIN
+    # local in its environment, setup-go installs the version of go.mod's go line, never of a
+    # toolchain line go.mod may hold (the test job's setup-go takes that one), and local holds
+    # every go command here to it, not to one that tools/govulncheck.mod's own toolchain line
+    # would switch to. So this job checks the go line's standard library, a caller's floor: a
+    # fix in a later toolchain clears it only once the go line moves to that version, and a
+    # toolchain line alone does not.
     env:
       GOTOOLCHAIN: local
     steps:
