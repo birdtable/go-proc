@@ -182,15 +182,15 @@ func TestStdinReachesOnlyAStdinVerb(t *testing.T) {
 // which is Input.Home; a NoAccount verb that keeps its home reads no global configuration; an Index
 // verb's index is Input.Index; GIT_ALLOW_PROTOCOL is a Transports verb's transports joined by :, and
 // - for every other verb; GIT_TERMINAL_PROMPT is 0 on every run, and a Transports verb has
-// GIT_ASKPASS and SSH_ASKPASS the null device; Input.Env comes last.
+// GIT_ASKPASS and SSH_ASKPASS the null device and GIT_PROXY_COMMAND empty; Input.Env comes last.
 //
 // What it costs when this fails: a fetch reads the account's .netrc and sends its password; a verb
 // meant to read no account configuration runs the account's settings; a write lands in the
 // repository's own index; a verb reaches a remote by a transport it does not name.
 func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 	t.Parallel()
-	names := []string{"HOME", "GIT_CONFIG_GLOBAL", "GIT_INDEX_FILE", "EXTRA", "GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "SSH_ASKPASS"}
-	const noPrompt = "|0|unset|unset"
+	names := []string{"HOME", "GIT_CONFIG_GLOBAL", "GIT_INDEX_FILE", "EXTRA", "GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND"}
+	const noPrompt = "|0|unset|unset|unset"
 	path := standIn(t, fake.PrintEnv(names...))
 	account, empty, index, hooks := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "index"), t.TempDir()
 	home := func(dir string) string {
@@ -223,7 +223,7 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 		{"an Index verb", verb(func(v *Verb) { v.Index = true }), Input{Index: value(t, Path(), index)}, home(account) + "|unset|" + index + "|unset|-" + noPrompt},
 		{"a Writes verb", verb(func(v *Verb) { v.Writes = true }), Input{Hooks: value(t, Path(), hooks)}, home(account) + "|unset|unset|unset|-" + noPrompt},
 		{"a Transports verb", verb(func(v *Verb) { v.Writes, v.Transports, v.Args = true, []string{"file", "https"}, words("fetch") }), Input{Hooks: value(t, Path(), hooks)},
-			home(account) + "|unset|unset|unset|file:https|0|" + os.DevNull + "|" + os.DevNull},
+			home(account) + "|unset|unset|unset|file:https|0|" + os.DevNull + "|" + os.DevNull + "|"},
 	} {
 		out, err := g.Run(t.Context(), t.TempDir(), c.v, c.in)
 		if err != nil {

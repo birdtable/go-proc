@@ -24,17 +24,16 @@ import (
 // otherwise.
 //
 // The run is git at the checked path, with a Transports verb's resets (argv says them), v's -c
-// pairs, then the prefix (--no-replace-objects,
-// core.commitGraph=false, --no-optional-locks, core.fsmonitor=false,
-// advice.graftFileDeprecated=false, protocol.allow=never, safe.bareRepository=explicit, and the
-// editor and signature programs the null device), --no-lazy-fetch first for an Objects verb on git
-// 2.44 or later, and core.hooksPath at Input.Hooks for a Writes verb, before the rest of v, with
-// --upload-pack=git-upload-pack after a Transports verb's fetch. Its
-// environment is gitenv.Env of the system's part alone (proc.SystemEnv), with GIT_GRAFT_FILE the
-// null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR
-// and GIT_SEQUENCE_EDITOR the null device, a Transports verb's prompt pins, the home, the index,
-// and Input.Env. It runs in a process
-// tree of its own, killed whole at its end.
+// pairs, then the prefix (--no-replace-objects, core.commitGraph=false, --no-optional-locks,
+// core.fsmonitor=false, advice.graftFileDeprecated=false, protocol.allow=never,
+// safe.bareRepository=explicit, and the editor and signature programs the null device),
+// --no-lazy-fetch first for an Objects verb on git 2.44 or later, and core.hooksPath at
+// Input.Hooks for a Writes verb, before the rest of v, with --upload-pack=git-upload-pack after a
+// Transports verb's fetch. Its environment is gitenv.Env of the system's part alone
+// (proc.SystemEnv), with GIT_GRAFT_FILE the null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports
+// or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR and GIT_SEQUENCE_EDITOR the null device, a Transports
+// verb's prompt and proxy pins, the home, the index, and Input.Env. It runs in a process tree of
+// its own, killed whole at its end.
 //
 // A run that ends at its deadline is ErrDeadline, one that prints past v.Max on stdout or past 4 KiB
 // on stderr ErrPastCap, one whose output a process outside its tree still held ErrEscaped, and one
@@ -179,7 +178,8 @@ const noTransport = "-"
 // GIT_NO_LAZY_FETCH holds a lazy fetch off on git 2.44 or later besides. GIT_EDITOR and
 // GIT_SEQUENCE_EDITOR, which git reads over core.editor and the caller's EDITOR and VISUAL, are
 // the null device. A Transports verb also has GIT_ASKPASS and SSH_ASKPASS, which git reads over
-// core.askPass, the null device, and gitenv's GIT_TERMINAL_PROMPT=0, so a prompt runs nothing.
+// core.askPass, the null device, and gitenv's GIT_TERMINAL_PROMPT=0, so a prompt runs nothing; and
+// GIT_PROXY_COMMAND empty, which git reads first and then takes no core.gitProxy (a -c would lose).
 func (g *Git) env(v Verb, in Input) ([]string, error) {
 	allow := noTransport
 	if len(v.Transports) > 0 {
@@ -190,7 +190,7 @@ func (g *Git) env(v Verb, in Input) ([]string, error) {
 		"GIT_EDITOR=" + os.DevNull, "GIT_SEQUENCE_EDITOR=" + os.DevNull,
 	}
 	if len(v.Transports) > 0 {
-		add = append(add, "GIT_ASKPASS="+os.DevNull, "SSH_ASKPASS="+os.DevNull)
+		add = append(add, "GIT_ASKPASS="+os.DevNull, "SSH_ASKPASS="+os.DevNull, "GIT_PROXY_COMMAND=")
 	}
 	if v.NoHome {
 		home, err := gitenv.NoHome(in.Home.text)

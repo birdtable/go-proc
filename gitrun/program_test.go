@@ -209,6 +209,7 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 //     fetch takes git-upload-pack and succeeds;
 //   - over https, from a server that answers 401, with core.askPass and credential.helper planted:
 //     the fetch fails at the prompt and runs neither;
+//   - over git, with core.gitProxy planted: the fetch connects without it, and fails;
 //   - a Verb whose -c sets remote.<url>.uploadpack is ErrUnknownVerb, since gitrun pins the program
 //     with fetch's --upload-pack and a caller's -c of it would not win (git takes the first given).
 //
@@ -254,6 +255,17 @@ func TestATransportsFetchRunsNoProgramTheRepositoryNamesForItsTransport(t *testi
 		noMark(t, "fetch from a server that answers 401", mark, err)
 		if err == nil {
 			t.Error("fetch from a server that answers 401: <nil>, want it to fail at the prompt")
+		}
+	})
+
+	t.Run("git, gitProxy", func(t *testing.T) {
+		t.Parallel()
+		repo, prog, mark := planted(t)
+		appendConfig(t, repo, fmt.Sprintf("[core]\n\tgitProxy = %s\n", slash(prog)))
+		_, err := g.Run(t.Context(), repo, fetch("git"), hooks(), value(t, text, "git://127.0.0.1:9/r.git"))
+		noMark(t, "fetch git://127.0.0.1:9", mark, err)
+		if err == nil {
+			t.Error("fetch git://127.0.0.1:9: <nil>, want it to fail to connect")
 		}
 	})
 }
