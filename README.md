@@ -105,6 +105,8 @@ each package but `proc` has a README with a short tour; `proc`'s is this page.
 
 go-proc's direct dependencies, as `go.mod` requires them:
 
+- [go-files](https://github.com/birdtable/go-files): `gitrun`'s reads of a repository's files
+  through no link, by its `confine` package. A program that imports no `gitrun` links none of it.
 - [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests and
   `gitenv/gittest`. A program that imports neither links none of it.
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
@@ -136,7 +138,7 @@ The package docs say exactly what each bound holds.
 
 Linux, macOS and Windows, on amd64 and arm64, are built and vetted on every change. The tests run
 on macOS (arm64), Linux (amd64) and Windows (amd64); arm64 on Linux and Windows is built and
-vetted, not tested. For v0.22.0, the full release checks ran on macOS at the tagged commit, and
+vetted, not tested. For v0.23.0, the full release checks ran on macOS at the tagged commit, and
 vet and the tests, with the race detector, ran on Linux, macOS and Windows at the tagged commit in
 CI, and so did govulncheck. No full release checks ran on Linux or Windows for this release.
 
