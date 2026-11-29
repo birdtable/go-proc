@@ -36,6 +36,8 @@ user make a user namespace.
 
 - Keep a pull request to one change, and say in its description what it changes and why.
 - Run `task pre-push` before you push. The hooks run it for you once `task hooks` is set up.
+- `task hooks` makes git run the hooks in `hooks/` as the checked-out tree has them, so check out
+  someone else's pull request only in a clone where `task hooks` hasn't run, or read it on GitHub.
 - A change a user would notice gets a changelog entry: `go tool -modfile=tools/changie.mod changie new`.
 - A new exported name needs a doc comment and a test, and a refusal needs a test that it refuses.
 - Every exported default must be safe, documented and overridable: a value only a caller can know
