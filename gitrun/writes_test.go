@@ -16,10 +16,9 @@ import (
 // every config but gitrun's own closed verbs word for word, rev-list with --output or
 // --show-signature, ls-files with --modified, cat-file with --textconv or --filters, whole, cut
 // short (--te and --t among them) or with =, ls-files with -m alone or in a cluster, and a word or
-// a slot's fixed text holding
-// %G, %(signature or %(*signature, are ErrUnknownVerb, and git is not started; each read-only subcommand, and
-// gitrun's own config verb, runs without it, and each refused verb runs with Writes and a hooks
-// folder.
+// a slot's fixed text holding %G, %(signature or %(*signature, are ErrUnknownVerb, and git is not
+// started; each read-only subcommand, and gitrun's own config verb, runs without it, and each
+// refused verb runs with Writes and a hooks folder.
 //
 // What it costs when this fails: a caller's update-ref, tag or read-tree without Writes runs with
 // no core.hooksPath, and the repository's reference-transaction or post-index-change hook runs a

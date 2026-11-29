@@ -36,7 +36,7 @@ type Entry struct {
 
 // Tag is one tag and the commit it names, a tag of a tag peeled to its commit.
 type Tag struct {
-	// Name is the tag's name, its ref without refs/tags/.
+	// Name is the tag's name, its ref without refs/tags/, a name TagName takes.
 	Name string
 	// Commit is the object name of the commit the tag names.
 	Commit string
@@ -46,7 +46,8 @@ type Tag struct {
 type Message struct {
 	// Commit is the commit's object name.
 	Commit string
-	// Text is the bytes after the header's blank line, as stored, in UTF-8.
+	// Text is the bytes after the header's blank line, as stored. Its header names UTF-8 or no
+	// encoding, but neither git nor the reader checks that the bytes are UTF-8.
 	Text string
 }
 
@@ -229,8 +230,9 @@ func parseTree(out []byte) ([]Entry, error) {
 	return files, nil
 }
 
-// parseIndex reads what ls-files -s -z prints: records of "mode object size stage", a tab and the
-// path, each ended by NUL. It answers the regular files, the links and the submodules at stage 0,
+// parseIndex reads what ls-files -z --format='%(objectmode) %(objectname) %(objectsize)
+// %(stage)%x09%(path)' prints: records of "mode object size stage", a tab and the path, each ended
+// by NUL. The output of ls-files -s, which has no size, is refused. It answers the regular files, the links and the submodules at stage 0,
 // and whether any path is at another stage, a merge in progress.
 func parseIndex(out []byte) (files []Entry, unmerged bool, err error) {
 	recs, err := records(out)
@@ -380,8 +382,10 @@ const tagsPrefix = "refs/tags/"
 // parseTags reads what for-each-ref prints for refs/tags with the format
 // %(refname)%00%(objecttype)%00%(objectname)%00%(*objecttype)%00%(*objectname): lines of the ref,
 // its object's type and name, and the peeled type and name, separated by NUL. A tag of a commit is
-// that commit; a tag of a tag is the commit git peels it to. A tag that peels to anything but a
-// commit is an error naming it.
+// that commit; a tag of a tag is the commit git peels it to, which git 2.44 and later peel to the
+// end, and git 2.38 to 2.43 one level, so a tag of a tag of a commit there reads as a tag of a tag
+// and is refused. A tag whose name TagName refuses, though git can store it (-x, @), or that peels
+// to anything but a commit, is an error naming it.
 func parseTags(out []byte) ([]Tag, error) {
 	var tags []Tag
 	width := 0
@@ -396,7 +400,7 @@ func parseTags(out []byte) ([]Tag, error) {
 			return nil, fmt.Errorf("%q is no line of the tags", clip(f[0]))
 		}
 		name, ok := strings.CutPrefix(f[0], tagsPrefix)
-		if !ok || checkTreePath(name) != nil {
+		if !ok || checkTreePath(name) != nil || checkTag(name) != nil {
 			return nil, fmt.Errorf("%q is no tag's ref", clip(f[0]))
 		}
 		commit, err := peeled(name, f[1:], &width)
@@ -414,21 +418,31 @@ func peeled(name string, f []string, width *int) (string, error) {
 	switch {
 	case typ == "commit" && f[2] == "" && f[3] == "":
 	case typ == "tag" && f[2] == "commit":
+		if err := sameWidth(oid, width); err != nil {
+			return "", err
+		}
 		oid = f[3]
 	case typ == "tag":
 		return "", fmt.Errorf("the tag %q names a %s, not a commit", name, clip(f[2]))
 	default:
 		return "", fmt.Errorf("the tag %q names a %s, not a commit", name, clip(typ))
 	}
-	v, err := oidValue(oid)
-	if err != nil {
+	if err := sameWidth(oid, width); err != nil {
 		return "", err
 	}
+	return oid, nil
+}
+
+// sameWidth checks oid is an object name of the listing's length, the first name setting it.
+func sameWidth(oid string, width *int) error {
+	if _, err := oidValue(oid); err != nil {
+		return err
+	}
 	if *width == 0 {
-		*width = len(v.text)
+		*width = len(oid)
 	}
-	if len(v.text) != *width {
-		return "", errors.New("the object names are of two lengths")
+	if len(oid) != *width {
+		return errors.New("the object names are of two lengths")
 	}
-	return v.text, nil
+	return nil
 }

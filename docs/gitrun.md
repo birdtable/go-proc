@@ -123,8 +123,8 @@ answers either all of it or an error and nothing:
 | Output | Read as | Held to |
 |---|---|---|
 | ls-tree -z --long | `[]Entry` | a file, link or submodule each, its type its mode's; one object name length; a size of digits, no sign or leading zero, none for a submodule; each path after the one before in git's order, so none twice |
-| ls-files -z --stage | `[]Entry`, and whether a path is unmerged | stage 0 to 3; each stage-0 path once; an unmerged path held as any other |
-| for-each-ref | `[]Tag` | a ref under refs/tags/ whose name TagName takes; a commit, or a tag of a commit, and nothing else |
+| ls-files -z with the format `%(objectmode) %(objectname) %(objectsize) %(stage)%x09%(path)` | `[]Entry`, and whether a path is unmerged | stage 0 to 3; each stage-0 path once; an unmerged path held as any other |
+| for-each-ref | `[]Tag` | a ref under refs/tags/ whose name TagName takes, though git stores names it refuses (`-x`, `@`); each object name of the listing's length; a commit, or a tag of a commit, and nothing else (git 2.38 to 2.43 peel a tag one level, so a tag of a tag there is refused) |
 | merge-base, rev-list, rev-parse | object names | each a line, of one length; a range's commit once |
 | cat-file --batch, for commits | `[]Message` | each headed by the commit asked for, of the size its line gives; the message as stored: an encoding other than UTF-8 in its header, or a NUL in it, is ErrHidden, as git log would answer less |
 | cat-file --batch, for blobs | `[][]byte` | each headed by the blob its listing names, of the listing's size; a missing one named |
@@ -164,6 +164,8 @@ its error.
 | A reader refuses output git does not print, answering no value: a record not ended as its listing ends one, a field of the wrong form, a mode or type of no file, a bad or mixed-length object name, a path empty, too long, not UTF-8, with a control character, a backslash or an empty, `.`, `..` or `.git` part in any case, a size with a sign or leading zero or other than its listing's, a path twice or out of git's order, a tag of no commit, an object headed as another, bytes left over | TestEachReaderRefusesOutputGitDoesNotPrint | checkTreePath matches `.git` by case | `a path .GIT/config: <nil>, want an error naming "has the part"` |
 | A commit whose header names an encoding other than UTF-8, or whose message holds a NUL, is ErrHidden, and no message is answered | TestEachReaderRefusesOutputGitDoesNotPrint | stored skips the NUL check | `a NUL in the message: [...], <nil>; want ErrHidden naming the commit, and no message` |
 | A tag of a tag answers the commit it names, not the tag object | TestEachReaderReadsWhatGitPrints | peeled keeps the tag's own object | `parseTags: [... {Name:release/v2 Commit:89ab...}], <nil>; want [... {Name:release/v2 Commit:0123...}]` |
+| A tag whose name TagName refuses (`-x`, `@`, `a b`, `a.lock`, U+202E) is refused, with no value | TestEachReaderRefusesOutputGitDoesNotPrint | parseTags checks the name with checkTreePath alone | `a tag named -x: <nil>, want an error naming "no tag's ref"` |
+| A tag object's own name is an object name of the listing's length | TestEachReaderRefusesOutputGitDoesNotPrint | peeled skips the check of the tag object | `a tag object of another length: <nil>, want an error naming "two lengths"` |
 | An identity is one line that draws as itself | TestTheIdentityReaderReadsWhatGitPrints | clean keeps a newline | `a newline in a value: {Name:Ada\n Example ...}, want {Name:AdaExample ...}` |
 | The tree cache holds at most 64 listings | TestTheCacheHoldsAtMostItsSize | put never evicts | `the tree cache holds 128 values` |
 | A Git is safe for concurrent use | TestRunAndReadyAreSafeForConcurrentUse, under -race | the band is read outside mu | `WARNING: DATA RACE` |
