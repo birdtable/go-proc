@@ -22,9 +22,9 @@ import (
 //     write-tree, commit-tree, update-ref and tag: git's own commands, which no alias and no
 //     git-<name> program on a search path can stand in for;
 //   - without Writes, the subcommand is one that writes nothing and runs no hook: version,
-//     rev-parse, rev-list, merge-base, ls-tree, ls-files, cat-file and for-each-ref, or config
-//     with an option first, exactly one of --get, --get-all, --get-regexp, --list and -l, and no
-//     option but -z, --null and --type=. Every other subcommand, and every other config, needs Writes;
+//     rev-parse, rev-list (without --output), merge-base, ls-tree, ls-files, cat-file (without
+//     --textconv or --filters) and for-each-ref. Every other subcommand needs Writes, config among
+//     them: git takes config's action anywhere, so config -z a.b c --get sets a.b;
 //   - no Word is empty or holds a NUL, and none after the subcommand is -C, --git-dir, --work-tree,
 //     --exec-path, --namespace or --config-env, alone or with =;
 //   - every Slot and Joined names a Kind.
@@ -104,62 +104,83 @@ func subcommands() []string {
 	}
 }
 
-// reads is the subcommands that run no hook and write nothing of the repository, which a Verb runs
-// without Writes. config is one only in a form readOnly takes.
+// reads is the subcommands a caller's Verb runs without Writes: each writes nothing of the
+// repository and runs no hook, whatever its arguments, but the options writers names, which held
+// refuses.
+//   - version prints git's version and build options, and reads no repository.
+//   - rev-parse prints names, object ids and paths it works out; no option of it writes.
+//   - rev-list prints commits and objects; its one option that writes a file, --output, is refused.
+//   - merge-base prints the common ancestors of commits; --fork-point reads the reflog, never
+//     writes it.
+//   - ls-tree prints a tree's entries; no option of it writes.
+//   - ls-files prints the index's entries, and under --no-optional-locks, in every run's prefix, it
+//     does not write a refreshed index back.
+//   - cat-file prints objects; --textconv and --filters, which run a program the repository's
+//     configuration names, are refused.
+//   - for-each-ref prints refs as its --format says; no option of it writes.
+//
+// config is not one. git takes its action anywhere among its arguments, so config -z a.b c --get
+// sets a.b, and no check of where its options stand can tell a read from a write; a config without
+// Writes runs only as one of gitrun's own closed verbs, word for word.
 func reads() []string {
 	return []string{"version", "rev-parse", "rev-list", "merge-base", "ls-tree", "ls-files", "cat-file", "for-each-ref"}
 }
 
-// configReads is the actions of git config that read, one of which a config Verb without Writes
-// takes, and configFlags the options it may take beside it.
-func configReads() []string { return []string{"--get", "--get-all", "--get-regexp", "--list", "-l"} }
+// writers is the options of sub, a subcommand on reads, that write a file or run a program, which
+// no Verb without Writes carries.
+func writers(sub string) []string {
+	switch sub {
+	case "rev-list":
+		return []string{"--output"}
+	case "cat-file":
+		return []string{"--textconv", "--filters"}
+	}
+	return nil
+}
 
-func configFlags() []string { return []string{"-z", "--null"} }
+// ownConfig is the Args of gitrun's own config verbs, which run without Writes.
+func ownConfig() [][]Arg { return [][]Arg{verbPromisor().Args} }
 
-// readOnly is why args, a subcommand and what follows it, can write the repository or run a hook,
-// or "" when it can do neither. Every subcommand off reads is taken to write, so one gitrun's list
-// gains, or a git adds, is held to Writes until it is shown to read. A config reads only with an
-// option first, so that no word is taken for git 2.46's config set or unset, exactly one action of
-// configReads, and no option but configFlags and --type=: git's long options may be cut short, so
-// --ad is --add, and only these exact words are taken.
-func readOnly(args []Arg) string {
-	sub := args[0].word
-	if sub != "config" {
-		if !slices.Contains(reads(), sub) {
-			return fmt.Sprintf("%q can write the repository or run a hook, so it runs only with Writes", sub)
+// readOnly is why v, whose subcommand is at i, can write the repository or run a hook, or "" when it
+// can do neither. Every subcommand off reads is taken to write, so one gitrun's list gains is held to
+// Writes until it is shown to read.
+func readOnly(v Verb, i int) string {
+	sub := v.Args[i].word
+	if sub == "config" {
+		for _, own := range ownConfig() {
+			if slices.EqualFunc(v.Args, own, func(a, b Arg) bool { return !a.slot && !b.slot && a.word == b.word }) {
+				return ""
+			}
 		}
-		return ""
+		return "config takes its action anywhere among its arguments, so it runs only with Writes"
 	}
-	const why = "config runs without Writes only as an option first, one read action of --get, --get-all, " +
-		"--get-regexp, --list and -l, and no option but -z, --null and --type="
-	if len(args) < 2 || !strings.HasPrefix(text(args[1]), "-") {
-		return why
+	if !slices.Contains(reads(), sub) {
+		return fmt.Sprintf("%q can write the repository or run a hook, so it runs only with Writes", sub)
 	}
-	actions := 0
-	for _, a := range args[1:] {
-		t := text(a)
-		switch {
-		case !strings.HasPrefix(t, "-"):
-		case a.slot && t == "--type=", !a.slot && strings.HasPrefix(t, "--type="):
-		case !a.slot && slices.Contains(configFlags(), t):
-		case !a.slot && slices.Contains(configReads(), t):
-			actions++
-		default:
-			return why
+	for _, a := range v.Args[i+1:] {
+		for _, opt := range writers(sub) {
+			if mayBe(a, opt) {
+				return fmt.Sprintf("%s %s writes a file or runs a program, so it runs only with Writes", sub, opt)
+			}
 		}
-	}
-	if actions != 1 {
-		return why
 	}
 	return ""
 }
 
-// text is a's fixed text: a Word's word, or a slot's text before its value.
-func text(a Arg) string {
+// mayBe is whether a can reach git as opt, whole or cut short, as git's options may be, alone or
+// with =: a Word whose name, its text before any =, is more than -- and starts opt, or a slot whose
+// fixed text a value could complete to one. A Slot with no fixed text cannot: its value never starts
+// with -.
+func mayBe(a Arg, opt string) bool {
+	t := a.word
 	if a.slot {
-		return a.pre
+		t = a.pre
 	}
-	return a.word
+	name, _, eq := strings.Cut(t, "=")
+	if a.slot && !eq {
+		return t != "" && strings.HasPrefix(opt, t)
+	}
+	return len(name) > 2 && strings.HasPrefix(opt, name)
 }
 
 // pinnedKeys is the configuration gitrun sets on every run, lower case, which no -c of a Verb sets.
@@ -195,7 +216,7 @@ func held(v Verb) error {
 	if sub := v.Args[i]; sub.slot || !slices.Contains(subcommands(), sub.word) {
 		return refuse(fmt.Sprintf("%q is not a subcommand gitrun runs, or not the first argument after -c", clip(sub.word)))
 	}
-	if why = readOnly(v.Args[i:]); !v.Writes && why != "" {
+	if why = readOnly(v, i); !v.Writes && why != "" {
 		return refuse(why)
 	}
 	for _, a := range v.Args[i+1:] {

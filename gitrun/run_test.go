@@ -193,7 +193,7 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 	global := valueOf(t, gitenv.NoGlobalConfig(), "GIT_CONFIG_GLOBAL")
 	g := newGit(t, path, &runs{}, WithHome(account))
 	verb := func(f func(*Verb)) Verb {
-		v := Verb{Name: "config", Args: words("config", "--list"), Max: maxStdout}
+		v := Verb{Name: "ls-files", Args: words("ls-files"), Max: maxStdout}
 		f(&v)
 		return v
 	}

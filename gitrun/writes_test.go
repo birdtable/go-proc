@@ -12,45 +12,55 @@ import (
 	"github.com/birdtable/go-proc/gitenv/gittest"
 )
 
-// TestAVerbThatCanWriteRunsOnlyWithWrites: a subcommand off gitrun's read-only list, and a config
-// that is not one read action with only -z, --null and --type= beside it, is ErrUnknownVerb
-// without Writes, and git is not started; each read-only subcommand, and each read form of config,
-// runs without it, and each refused verb runs with Writes and a hooks folder.
+// TestAVerbThatCanWriteRunsOnlyWithWrites: without Writes, a subcommand off gitrun's read-only list,
+// every config but gitrun's own closed verbs word for word, rev-list with --output and cat-file with
+// --textconv or --filters, whole, cut short or with =, are ErrUnknownVerb, and git is not started;
+// each read-only subcommand, and gitrun's own config verb, runs without it, and each refused verb
+// runs with Writes and a hooks folder.
 //
 // What it costs when this fails: a caller's update-ref, tag or read-tree without Writes runs with
 // no core.hooksPath, and the repository's reference-transaction or post-index-change hook runs a
-// program of the repository's choosing.
+// program of the repository's choosing; config -z a.b c --get sets a.b; rev-list --output empties
+// a file of the caller's.
 func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 	t.Parallel()
 	var refused []Verb
 	for _, sub := range subcommands() {
-		if sub != "config" && !slices.Contains(reads(), sub) {
+		if !slices.Contains(reads(), sub) {
 			refused = append(refused, Verb{Name: sub, Args: words(sub), Max: maxStdout})
 		}
 	}
-	config := func(args ...Arg) Verb {
-		return Verb{Name: "config", Args: append([]Arg{Word("config")}, args...), Max: maxStdout}
+	verb := func(sub string, args ...Arg) Verb {
+		return Verb{Name: sub, Args: append([]Arg{Word(sub)}, args...), Max: maxStdout}
 	}
 	refused = append(refused,
-		config(),
-		config(Word("user.name")),
-		config(Word("set"), Word("user.name"), Word("x")),
-		config(Word("unset"), Word("user.name")),
-		config(Word("--add"), Word("user.name"), Word("x")),
-		config(Word("--ad"), Word("user.name"), Word("x")),
-		config(Word("--get"), Word("--unset"), Word("user.name")),
-		config(Word("--get"), Word("--get-all"), Word("user.name")),
-		config(Word("-z")),
-		config(Word("-f"), Word("x"), Word("--get"), Word("user.name")),
-		config(Word("--get"), Joined("--file=", Path())),
-		config(Joined("--get", Rev())),
+		verb("config", Word("-z"), Word("a.b"), Word("c"), Word("--get")),
+		verb("config", Word("--type=bool"), Word("a.b"), Word("true"), Word("--get")),
+		verb("config", Word("a.b"), Word("c"), Word("--get")),
+		verb("config", Word("--list")),
+		verb("config", Word("--get"), Word("a.b")),
+		verb("config", Word("-z"), Word("--get-regexp"), Word(`^user\.`)),
+		verb("config", Word("-z"), Word("--get-regexp"), Word(`^(extensions\.partialclone|remote\..+\.promisor)$`), Word("x")),
+		verb("config", Word("-z"), Word("--get-regexp"), Slot(Rev())),
+		verb("rev-list", Word("--output=x"), Word("HEAD")),
+		verb("rev-list", Word("--output"), Word("x"), Word("HEAD")),
+		verb("rev-list", Word("--out"), Word("x"), Word("HEAD")),
+		verb("rev-list", Joined("--output=", Path()), Word("HEAD")),
+		verb("rev-list", Joined("--o", Rev()), Word("HEAD")),
+		verb("rev-list", Joined("-", Rev()), Word("HEAD")),
+		verb("cat-file", Word("--textconv"), Word("HEAD:a")),
+		verb("cat-file", Word("--text"), Word("HEAD:a")),
+		verb("cat-file", Word("--batch"), Word("--filters")),
+		verb("cat-file", Word("--filt"), Word("HEAD:a")),
+		verb("cat-file", Joined("--", Rev()), Word("HEAD:a")),
 	)
 	allowed := []Verb{
-		config(Word("--list")),
-		config(Word("-l")),
-		config(Word("-z"), Word("--get-regexp"), Word(`^user\.`)),
-		config(Word("--type=bool"), Word("--get"), Word("core.fileMode")),
-		config(Joined("--type=", NewKind("type", func(string) error { return nil }, nil)), Word("--null"), Word("--get-all"), Word("a.b")),
+		{Name: "config-promisor", Args: verbPromisor().Args, Max: maxStdout},
+		verb("rev-list", Word("--objects"), Word("--"), Slot(Rev())),
+		verb("rev-list", Joined("^", Rev())),
+		verb("cat-file", Word("--batch-check"), Word("--follow-symlinks")),
+		verb("cat-file", Joined("HEAD:", Rev())),
+		verb("for-each-ref", Joined("--format=", Rev())),
 	}
 	for _, sub := range reads() {
 		allowed = append(allowed, Verb{Name: sub, Args: words(sub), Max: maxStdout})
@@ -60,9 +70,7 @@ func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 		for _, a := range v.Args {
 			switch {
 			case !a.slot:
-			case a.kind.custom != nil:
-				out = append(out, value(t, a.kind, "bool"))
-			case a.pre == "--file=":
+			case a.kind == Path():
 				out = append(out, value(t, Path(), t.TempDir()))
 			default:
 				out = append(out, value(t, Rev(), "main"))
