@@ -16,11 +16,11 @@ import (
 //   - Max is 1 to 4 MiB and 96 bytes, the room of a batch read's header;
 //   - the Args before git's subcommand are only pairs of Word("-c") and a key=value, a Word or a
 //     Joined("key=", kind), and each key, in any case, is one of user.name, user.email,
-//     commit.gpgSign, tag.gpgSign, tag.forceSignAnnotated, gc.auto, maintenance.auto,
-//     transfer.fsckObjects and fetch.fsckObjects, or, for a Verb with Transports, core.sshCommand,
-//     ssh.variant, credential.helper, http.sslVerify, http.sslCAInfo, http.proxy,
-//     http.followRedirects, http.extraHeader, http.cookieFile, http.lowSpeedLimit and
-//     http.lowSpeedTime. No other key: not one gitrun pins, and no include.path or
+//     commit.gpgSign, tag.gpgSign, tag.forceSignAnnotated, transfer.fsckObjects and
+//     fetch.fsckObjects, or, for a Verb with Transports, core.sshCommand, ssh.variant,
+//     credential.helper, http.sslVerify, http.sslCAInfo, http.proxy, http.followRedirects,
+//     http.extraHeader, http.cookieFile, http.lowSpeedLimit and http.lowSpeedTime. No other key:
+//     not one gitrun pins (gc.auto and maintenance.auto among them), and no include.path or
 //     includeIf.<condition>.path, which would set any key from a file;
 //   - the subcommand is a Word, one of init, fetch, config, version, rev-parse, rev-list,
 //     merge-base, ls-tree, ls-files, cat-file, for-each-ref, hash-object, read-tree, update-index,
@@ -29,7 +29,7 @@ import (
 //   - without Writes, the subcommand is one that writes nothing and runs no program: version,
 //     rev-parse, rev-list (without --output or --show-signature), merge-base, ls-tree, ls-files
 //     (without -m or --modified, which runs the clean filter the repository's attributes name to
-//     compare a file with the index), cat-file (without --textconv or --filters) and for-each-ref;
+//     compare a file with the index), cat-file (without --filters) and for-each-ref;
 //     and no Word, slot's fixed text or written value holds %G, %(signature or %(*signature, which
 //     verify a signature. Every other subcommand needs Writes, config among them: git takes
 //     config's action anywhere, so config -z a.b c --get sets a.b;
@@ -38,6 +38,9 @@ import (
 //   - nothing after the subcommand can reach git as --help, -h, help, --man, --web or --info: git
 //     turns `<subcommand> --help` into `help <subcommand>`, which starts the viewer the
 //     repository's man.* or help.* configuration names;
+//   - with Writes or without, nothing after cat-file can reach git as --textconv, nor after tag as
+//     --trailer: each runs a program the repository's configuration names under a name of its own
+//     (diff.<driver>.textconv, trailer.<key>.cmd), which no pin can stand over;
 //   - every Slot and Joined names a Kind;
 //   - Transports is empty but for a Writes fetch, and each name in it is a transport's: a letter,
 //     then letters, digits, +, - and ., at most 32, lower case, and not ext, which runs the
@@ -61,8 +64,10 @@ type Verb struct {
 	Stdin, Index bool
 	// Writes is a verb that may write the repository or run a hook, which every subcommand off the
 	// read list does: it runs with core.hooksPath at Input.Hooks, an empty folder of the caller's,
-	// so no hook in the repository's .git/hooks, in a folder its own core.hooksPath names, or of
-	// the account's runs.
+	// and hook.<event>.enabled=false for every event, so no hook in the repository's .git/hooks, in
+	// a folder its own core.hooksPath names, of the account's, or named by a configuration's
+	// hook.<name>.command runs. On git 2.54, which runs that last kind and reads no
+	// hook.<event>.enabled, a Writes verb is a *NotReady, HookConfig, and starts nothing.
 	Writes bool
 	// NoAccount is a verb that reads no configuration of the account's: GIT_CONFIG_GLOBAL is the
 	// null device. NoHome is one run with Input.Home, an empty folder, as its home (gitenv.NoHome),
@@ -117,7 +122,8 @@ func words(ss ...string) []Arg {
 
 // Input is what a run is handed besides its slots: the bytes on its stdin, for a Stdin verb; its own
 // index, for an Index verb; the empty folder it takes as its hooks, for a Writes verb; the empty
-// folder it takes as its home, for a NoHome verb, which a Writes verb may also be handed; and
+// folder it takes as its home, for a NoHome verb, which a Writes verb may also be handed and then
+// runs with in place of WithHome's; and
 // variables of the caller's, each NAME=value, set after gitrun's own. Index, Hooks and Home are
 // values of Path. Run refuses with ErrSlots an Input the verb does not take, a verb not handed one
 // it needs, and an Env entry that is not NAME=value, holds a NUL, gives a name twice, or names a
@@ -156,8 +162,8 @@ func subcommands() []string {
 //   - ls-files prints the index's entries, and under --no-optional-locks, in every run's prefix, it
 //     does not write a refreshed index back; -m and --modified, which run the clean filter the
 //     repository's attributes name on a file whose time changed, are refused.
-//   - cat-file prints objects; --textconv and --filters, which run a program the repository's
-//     configuration names, are refused.
+//   - cat-file prints objects; --filters, which runs the filters the repository's attributes name,
+//     is refused, and --textconv is refused for every verb (repoPrograms).
 //   - for-each-ref prints refs as its --format says; no option of it writes.
 //
 // config is not one. git takes its action anywhere among its arguments, so config -z a.b c --get
@@ -176,7 +182,20 @@ func writers(sub string) []string {
 	case "ls-files":
 		return []string{"--modified"}
 	case "cat-file":
-		return []string{"--textconv", "--filters"}
+		return []string{"--filters"}
+	}
+	return nil
+}
+
+// repoPrograms is the long options of sub that run a program the repository's configuration names
+// under a name of its own, a textconv driver's or a trailer key's, which no Verb carries, with
+// Writes or without: no pin stands over a key whose name the repository picks.
+func repoPrograms(sub string) []string {
+	switch sub {
+	case "cat-file":
+		return []string{"--textconv"}
+	case "tag":
+		return []string{"--trailer"}
 	}
 	return nil
 }
@@ -290,13 +309,14 @@ func mayBe(a Arg, opt string) bool {
 }
 
 // callerKeys is the configuration a Verb's -c may set, lower case: who commits, whether a commit or
-// a tag is signed (its program is pinned to none), and the checks and the housekeeping a write or a
-// fetch does. None names a program, a file to read, or another key. Every other key is refused,
+// a tag is signed (its program is pinned to none), and the checks a write or a fetch does; not
+// gc.auto or maintenance.auto, which gitrun pins off, since auto maintenance runs the programs the
+// repository's gc.recentObjectsHook names. None names a program, a file to read, or another key. Every other key is refused,
 // gitrun's pins and include.path and includeIf.<condition>.path among them.
 func callerKeys() []string {
 	return []string{
-		"user.name", "user.email", "commit.gpgsign", "tag.gpgsign", "tag.forcesignannotated", "gc.auto",
-		"maintenance.auto", "transfer.fsckobjects", "fetch.fsckobjects",
+		"user.name", "user.email", "commit.gpgsign", "tag.gpgsign", "tag.forcesignannotated",
+		"transfer.fsckobjects", "fetch.fsckobjects",
 	}
 }
 
@@ -362,7 +382,7 @@ func held(v Verb) error {
 		return refuse(why)
 	}
 	for _, a := range v.Args[i+1:] {
-		if why := argHeld(a); why != "" {
+		if why := argHeld(v.Args[i].word, a); why != "" {
 			return refuse(why)
 		}
 	}
@@ -382,8 +402,8 @@ func transportsHeld(v Verb) string {
 	return ""
 }
 
-// argHeld is why a, an argument after the subcommand, breaks Verb's rules, or "" when it does not.
-func argHeld(a Arg) string {
+// argHeld is why a, an argument after sub, breaks Verb's rules, or "" when it does not.
+func argHeld(sub string, a Arg) string {
 	switch {
 	case a.slot && a.kind == (Kind{}):
 		return "a slot names no kind"
@@ -397,6 +417,11 @@ func argHeld(a Arg) string {
 	}
 	if helps(a) {
 		return fmt.Sprintf("%q could start git's help, which runs the viewer the repository's configuration names", clip(a.word+a.pre))
+	}
+	for _, opt := range repoPrograms(sub) {
+		if mayBe(a, opt) {
+			return fmt.Sprintf("%s %s runs a program the repository's configuration names, with Writes or without", sub, opt)
+		}
 	}
 	return ""
 }

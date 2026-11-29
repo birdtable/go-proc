@@ -124,10 +124,13 @@ const (
 	MergeInProgress
 	// NoIdentity is a repository whose configuration names no one to commit as.
 	NoIdentity
+	// HookConfig is git 2.54, for a Writes verb: it runs the hooks a configuration names beside
+	// the hooks folder, and only 2.55 can be told not to, event by event.
+	HookConfig
 )
 
 // NotReady is what must be set before git can do what was asked. Found is the version of git found,
-// for TooOld and PartialClone; Missing is the configuration missing, for NoIdentity.
+// for TooOld, PartialClone and HookConfig; Missing is the configuration missing, for NoIdentity.
 type NotReady struct {
 	Reason  Reason
 	Found   string
@@ -148,6 +151,8 @@ func (e *NotReady) Error() string {
 		return "the index holds a merge in progress, so it has no one file at each path"
 	case NoIdentity:
 		return fmt.Sprintf("git config sets no %s, so there is no one to commit as", e.Missing)
+	case HookConfig:
+		return fmt.Sprintf("git %q runs the hooks a configuration names, which no setting of gitrun's turns off; git 2.55 or newer turns them off", e.Found)
 	}
 	return fmt.Sprintf("not ready, for reason %d", e.Reason)
 }
@@ -159,6 +164,8 @@ func (e *NotReady) Fix() string {
 		return "install git 2.38 or later"
 	case PartialClone:
 		return "install git 2.44 or later"
+	case HookConfig:
+		return "install git 2.55 or later"
 	case Shallow:
 		return "git fetch --unshallow"
 	case BelowTop:

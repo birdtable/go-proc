@@ -75,6 +75,79 @@ func TestEachBandRunsWhatItsVersionAllows(t *testing.T) {
 	}
 }
 
+// TestABareVerbsBandCheckReadsTheBareRepository: on a git from 2.38 to 2.43, the promisor read for
+// a Bare verb runs with GIT_DIR at the verb's folder, as the verb does, and a promisor it finds is a
+// *NotReady, PartialClone; the read for a verb without Bare has no GIT_DIR.
+//
+// What it costs when this fails: the read finds no repository in a bare one's folder, reads no
+// configuration, and the verb runs on a git that fetches a missing object from the promisor.
+func TestABareVerbsBandCheckReadsTheBareRepository(t *testing.T) {
+	t.Parallel()
+	promisor := []fake.Step{fake.OutBytes([]byte("remote.origin.promisor\ntrue\x00"))}
+	for _, bare := range []bool{true, false} {
+		r := &runs{}
+		g := newGit(t, versioned(t, "git version 2.43.0\n", promisor...), r)
+		dir := t.TempDir()
+		v := catFile()
+		v.Bare = bare
+		_, err := g.Run(t.Context(), dir, v, Input{}, value(t, OID(), oid))
+		if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != PartialClone {
+			t.Errorf("Bare %t: %v, want NotReady PartialClone", bare, err)
+		}
+		for _, x := range r.list() {
+			if x.Verb == "config-promisor" && slices.Contains(x.Env, "GIT_DIR="+dir) != bare {
+				t.Errorf("Bare %t: the promisor read ran with %q", bare, x.Env)
+			}
+		}
+		if got := r.verbs(); !slices.Equal(got, []string{"version", "config-promisor"}) {
+			t.Errorf("Bare %t: the runs were %q", bare, got)
+		}
+	}
+}
+
+// TestAWritesVerbRunsOnlyWhereNoHookAConfigurationNamesCanRun: a Writes verb on git 2.54 is a
+// *NotReady, HookConfig, with the version found and a fix, and only the version read starts; on
+// any other version it runs, and a verb without Writes runs on 2.54.
+//
+// What it costs when this fails: git 2.54 runs a hook the repository's configuration names
+// (hook.<name>.command) beside the empty hooks folder, which no setting of 2.54 turns off, so a
+// write runs a program of the repository's choosing.
+func TestAWritesVerbRunsOnlyWhereNoHookAConfigurationNamesCanRun(t *testing.T) {
+	t.Parallel()
+	write := Verb{Name: "update-ref", Args: words("update-ref", "refs/heads/x", oid), Max: maxStdout, Writes: true}
+	for _, c := range []struct {
+		line string
+		off  bool
+	}{
+		{"git version 2.53.2\n", true},
+		{"git version 2.54.0\n", false},
+		{"git version 2.54.1 (Apple Git-150)\n", false},
+		{"git version 2.55.0\n", true},
+		{"git version 3.0.0.rc2\n", true},
+	} {
+		r := &runs{}
+		g := newGit(t, versioned(t, c.line), r)
+		_, err := g.Run(t.Context(), t.TempDir(), write, Input{Hooks: value(t, Path(), t.TempDir())})
+		want := []string{"version", "update-ref"}
+		if c.off {
+			if err != nil {
+				t.Errorf("%q: %v, want a run", c.line, err)
+			}
+		} else {
+			want = want[:1]
+			if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != HookConfig || nr.Found == "" || nr.Fix() == "" {
+				t.Errorf("%q: %v, want NotReady HookConfig with the version found and a fix", c.line, err)
+			}
+		}
+		if got := r.verbs(); !slices.Equal(got, want) {
+			t.Errorf("%q: the runs were %q, want %q", c.line, got, want)
+		}
+		if _, err := g.Run(t.Context(), t.TempDir(), revParse(), Input{}, value(t, Rev(), "main")); err != nil {
+			t.Errorf("%q: a verb without Writes: %v", c.line, err)
+		}
+	}
+}
+
 // TestAVersionGitDoesNotPrintIsFailed: what is not one version line as git prints it is a *Failed,
 // and no verb that reads objects runs; so is a version that could not be read at all.
 //
@@ -209,14 +282,14 @@ func failed(err error) bool {
 func TestNotReadyAndFailedSayWhatAndHow(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
-	for r := TooOld; r <= NoIdentity; r++ {
+	for r := TooOld; r <= HookConfig; r++ {
 		e := &NotReady{Reason: r, Found: "2.30.0", Missing: "user.name"}
 		if e.Error() == "" || e.Fix() == "" || seen[e.Error()] || seen[e.Fix()] {
 			t.Errorf("reason %d: %q, fix %q, one empty or another reason's", r, e.Error(), e.Fix())
 		}
 		seen[e.Error()], seen[e.Fix()] = true, true
 	}
-	if e := (&NotReady{Reason: NoIdentity + 1}); e.Fix() != "" || !strings.Contains(e.Error(), "reason 7") {
+	if e := (&NotReady{Reason: HookConfig + 1}); e.Fix() != "" || !strings.Contains(e.Error(), "reason 8") {
 		t.Errorf("an unknown reason: %q, fix %q", e.Error(), e.Fix())
 	}
 	cause := errors.New("cause")

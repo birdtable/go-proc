@@ -66,7 +66,9 @@ func parseVersion(out []byte) (version, error) {
 // Ready is nil when a verb that reads objects may run in root, an absolute, clean path of this
 // system: not on a git before 2.38 (a *NotReady, TooOld), and on one before 2.44 not in a
 // repository whose configuration or the account's names a promisor remote, since such a git would
-// fetch a missing object from it (a *NotReady, PartialClone). The version is read once for each
+// fetch a missing object from it (a *NotReady, PartialClone). Ready reads root as a verb without
+// Bare does, so a bare repository's configuration is not read there; Run's own check for a Bare
+// verb reads it with GIT_DIR at the folder, and answers PartialClone for a promisor it names. The version is read once for each
 // path the Git starts. A run that fails is a *Failed; a WithCheck error is answered as it is.
 func (g *Git) Ready(ctx context.Context, root string) error {
 	if err := checkPath(root); err != nil {
@@ -76,12 +78,28 @@ func (g *Git) Ready(ctx context.Context, root string) error {
 	if err != nil {
 		return err
 	}
-	_, err = g.ready(ctx, path, root)
+	_, err = g.ready(ctx, path, root, false)
 	return err
 }
 
-// ready is the band of the git at path, when it allows a verb that reads objects in dir.
-func (g *Git) ready(ctx context.Context, path, dir string) (band, error) {
+// hooksOff is nil when the git at path runs no hook a configuration names under a Writes verb's
+// pins: any git but 2.54, which runs them beside the hooks folder and reads no
+// hook.<event>.enabled. Before 2.54 git has no such hooks; from 2.55 hook.<event>.enabled=false
+// holds each event's off.
+func (g *Git) hooksOff(ctx context.Context, path, dir string) error {
+	v, err := g.version(ctx, path, dir)
+	if err != nil {
+		return err
+	}
+	if v.major == 2 && v.minor == 54 {
+		return &NotReady{Reason: HookConfig, Found: v.text}
+	}
+	return nil
+}
+
+// ready is the band of the git at path, when it allows a verb that reads objects in dir; bare is
+// the verb's Bare, which the promisor read takes, so it reads a bare repository's configuration.
+func (g *Git) ready(ctx context.Context, path, dir string, bare bool) (band, error) {
 	v, err := g.version(ctx, path, dir)
 	if err != nil {
 		return 0, err
@@ -90,7 +108,7 @@ func (g *Git) ready(ctx context.Context, path, dir string) (band, error) {
 	case bandOld:
 		return b, &NotReady{Reason: TooOld, Found: v.text}
 	case bandPartial:
-		return b, g.noPromisor(ctx, path, dir, v)
+		return b, g.noPromisor(ctx, path, dir, v, bare)
 	case bandNoLazy:
 		// --no-lazy-fetch holds a promisor off, so the configuration is not read.
 	}
@@ -120,12 +138,15 @@ func (g *Git) version(ctx context.Context, path, dir string) (version, error) {
 	return v, nil
 }
 
-// noPromisor is nil when the repository's configuration and the account's name no promisor remote:
+// noPromisor is nil when the repository's configuration and the account's name no promisor remote,
+// read with GIT_DIR at dir when bare:
 // neither extensions.partialclone, nor any remote.<name>.promisor or remote.<name>.partialclonefilter
 // (git takes a remote with a filter for a promisor), whatever its value. git config exits 1, saying
 // nothing, when no key matches.
-func (g *Git) noPromisor(ctx context.Context, path, dir string, v version) error {
-	out, err := g.own(ctx, path, dir, verbPromisor())
+func (g *Git) noPromisor(ctx context.Context, path, dir string, v version, bare bool) error {
+	read := verbPromisor()
+	read.Bare = bare
+	out, err := g.own(ctx, path, dir, read)
 	if ex, ok := errors.AsType[*Exited](err); ok && ex.Code == 1 && len(ex.Stderr) == 0 {
 		return nil
 	}
