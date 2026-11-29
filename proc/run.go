@@ -435,8 +435,10 @@ type HeldProcess struct {
 	// Image is the program the process runs, by its full path; empty where it was not read, or
 	// where Result.Held's cap left it nothing. It is the tree's own text, any character, U+202E and
 	// a newline among them, so it is never printed raw; String quotes it. encoding/json, and so
-	// slog's JSON handler, marshals it without String, escaping controls but not U+202E: a caller
-	// that logs Held as JSON logs String(), or Image through strconv.QuoteToASCII.
+	// slog's JSON handler, marshals it without String, and of the characters a reader cannot see
+	// it escapes only the controls below U+0020, with U+2028 and U+2029: DEL, the C1 controls and
+	// the format characters, U+202E among them, come through raw. A caller that logs Held as JSON
+	// logs String(), or Image through strconv.QuoteToASCII.
 	Image string
 	// Cut is whether Image was cut short at Result.Held's cap, 4 KiB of images in all.
 	Cut bool
@@ -448,9 +450,11 @@ type HeldProcess struct {
 }
 
 // String is p for a person to read: its pid, parent and Why, and its Image quoted as
-// strconv.QuoteToASCII quotes it, so each character outside ASCII, a homoglyph or a control, format
-// or bidi character, U+202E and a newline among them, is escaped and the tree's text cannot pass
-// for another path or another line; ", cut" follows an image the cap cut short.
+// strconv.QuoteToASCII quotes it. Each character outside ASCII, a look-alike letter or a control,
+// format or bidi character, U+202E among them, prints as an escape, and so does each ASCII control,
+// a newline and DEL among them, so the tree's text cannot pass for another line, nor pass for
+// another path by a character outside ASCII. ASCII's own look-alikes, l and I, 0 and O, print as
+// they are: no quoting escapes them. ", cut" follows an image the cap cut short.
 func (p HeldProcess) String() string {
 	s := fmt.Sprintf("pid %d, parent %d, %s, image %s", p.Pid, p.Parent, p.Why, strconv.QuoteToASCII(p.Image))
 	if p.Cut {
