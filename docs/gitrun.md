@@ -5,9 +5,9 @@ The reference for [`gitrun`](../gitrun). The package doc on
 
 ## One set of rules
 
-Every verb is held to the same rules: a caller's Verb, and gitrun's own (the version read and the
-promisor read Ready makes), go through the same checks before anything starts and run the same way
-once they pass. There is no second path to git inside the package.
+Every verb is held to the same rules: a caller's Verb, and gitrun's own (the version read, the
+promisor read Ready makes, and each verb of the read API), go through the same checks before
+anything starts and run the same way once they pass. There is no second path to git inside the package.
 
 A Verb without Writes runs only a subcommand that, with the options the table names refused,
 writes nothing and runs no hook. This is a list of what is allowed, not of what is refused: every
@@ -33,8 +33,9 @@ text a value could complete to one is refused too. ls-files's `-m` is refused al
 that checks a signature, `%G` in rev-list's or `%(signature` or `%(*signature` in for-each-ref's, is refused in a word
 or a slot's fixed text, and a value that writes one with its slot's fixed text is ErrValue. config is not on the list: git takes its action
 anywhere among its arguments, so `config -z a.b c --get` sets `a.b`, and no check of where its
-options stand tells a read from a write. A caller's config needs Writes; gitrun's own promisor read
-runs without it as the one closed config verb, matched word for word.
+options stand tells a read from a write. A caller's config needs Writes; gitrun's own
+two config reads, the promisor read and Who's identity read, run without it as closed config verbs,
+each matched word for word.
 
 On every verb, with or without Writes:
 
@@ -90,7 +91,7 @@ Each run is:
   or `-`, which names none, GIT_NO_LAZY_FETCH=1, and GIT_EDITOR and GIT_SEQUENCE_EDITOR the null
   device, and GIT_ASKPASS and SSH_ASKPASS the null device and GIT_PROXY_COMMAND empty on a Transports fetch, then the home: WithHome's folder, or Input.Home
   under gitenv.NoHome for a NoHome verb; GIT_CONFIG_GLOBAL the null device for a NoAccount verb;
-  GIT_INDEX_FILE for an Index verb; then Input.Env;
+  GIT_INDEX_FILE for an Index verb; GIT_DIR the folder for a Bare verb; then Input.Env;
 - through proc.Run, in a process tree of its own that is killed whole when the run ends, with a
   deadline (10 s, or what WithDeadline sets, and twelve times it for a Long verb), stdout capped at
   the verb's Max and stderr at 4 KiB.
@@ -133,6 +134,47 @@ answers either all of it or an error and nothing:
 A path any of them answers is relative and slash-separated, UTF-8, at most 4096 bytes, with no
 empty, `.`, `..` or `.git` part in any case, and no control character or backslash.
 
+## The read API
+
+The methods a caller such as gragas reads a repository through, each one or two of gitrun's own
+verbs, held to every rule above, with the pins above kept on each: no protocol, no help, the gpg
+programs pinned and signature atoms refused, no filter or textconv from attributes, no editor, a
+caller's `-c` only from its list, and `safe.bareRepository=explicit`. Each answers all it read or
+an error and nothing, and an empty list, never nil, for none.
+
+| Method | Runs | Answers |
+|---|---|---|
+| `Resolve(root, rev)` | rev-parse --verify -q `<rev>^{commit}` | the commit a revision names; one naming nothing, or a tree or a blob, is a `*Missing`, matching ErrNoRev |
+| `Base(root, a, b)` | merge-base --all | the one merge base; none, or more than one, is a `*NoBase` counting them, matching ErrNoBase, and none is picked |
+| `Commits(root, from, to)` | rev-list --topo-order --reverse --parents | the commits of `to` that `from` lacks, each after its parents |
+| `Messages(root, base, head)` | rev-list `^base head`, then cat-file --batch | each commit's message as stored; another encoding or a NUL is ErrHidden |
+| `Entries(root, rev)`, `Files(root, rev)` | ls-tree -r -z -l --full-tree, or ls-files -z with the format above for `""` | a commit's tree or the index, sorted by path; Files leaves out submodules; a listing of commits is kept for the last 64 commits read |
+| `Blob(root, rev, path)`, `Blobs(root, rev, paths)` | the listing, then cat-file blob, or cat-file --batch for many | each file's bytes by its listed object; a link, a submodule or a path the listing lacks matches fs.ErrNotExist |
+| `Tags(root)` | for-each-ref refs/tags/ | each tag with the commit it names, through tag objects |
+| `Who(root)` | config -z --get-regexp, word for word | user.name and user.email; one missing is NotReady, NoIdentity |
+| `Merging(root)` | rev-parse --git-path MERGE_HEAD, then a read of that file | the commits of a merge in progress, each resolved; never a rev named MERGE_HEAD |
+| `WorkObjects(root, paths)` | hash-object --no-filters --stdin-paths, no -w | each work-tree file's object name as its bytes are, `""` for a path that is no regular file reached through no link |
+
+Every method but Who, Merging's read of the file and WorkObjects reads objects, so it runs only on a
+git Ready passes, and a shallow clone, a root below its work tree's top, or an index mid-merge is a
+`*NotReady` with its Reason. A cat-file never takes `--filters` or `--textconv`, and no ls-files
+takes `-m`.
+
+Merging reads the file git names through a root at its folder, with go-files' confine.ReadCapped:
+a regular file of at most 64 KiB, reached through no link at its name. WorkObjects looks at each
+path with confine.NoLinks before it hands git any. go-files is gitrun's alone: depguard's
+files-gitrun row refuses it to every other package, proc and gitenv among them, and task layers
+holds the row red on a planted import of each.
+
+hash-object is off the read list, so WorkObjects is a Writes verb, with an empty hooks folder made
+for the run and removed after, rather than a read the list grows to take: `--no-filters` reads no
+attribute, and no `-w` writes nothing, but the list stays what holds a read to writing nothing.
+
+A Verb with `Bare` is the caller saying the folder is a bare repository: the run's GIT_DIR is the
+folder, so git never takes one from a tree's text, and gragas' `init --bare` cache works under
+`safe.bareRepository=explicit`. Without Bare, a folder holding a bare repository's files is no
+repository to git, and none of its configuration is read.
+
 ## Guards
 
 Each refusal of a run starts no process: its test runs a stand-in git that logs every start and
@@ -169,3 +211,14 @@ its error.
 | An identity is one line that draws as itself | TestTheIdentityReaderReadsWhatGitPrints | clean keeps a newline | `a newline in a value: {Name:Ada\n Example ...}, want {Name:AdaExample ...}` |
 | The tree cache holds at most 64 listings | TestTheCacheHoldsAtMostItsSize | put never evicts | `the tree cache holds 128 values` |
 | A Git is safe for concurrent use | TestRunAndReadyAreSafeForConcurrentUse, under -race | the band is read outside mu | `WARNING: DATA RACE` |
+| Resolve answers the commit a name peels to, and a name of a tree or of nothing is a `*Missing` | TestResolveNamesTheCommit | commitOf writes no `^{commit}` | `Resolve("v1"): "89f2...", <nil>, want "fcf8..."`; `Resolve("f4b3..."): <nil>, want a *Missing naming it, matching ErrNoRev` |
+| Base picks no base of two or more: a `*NoBase` | TestBaseIsTheOneMergeBase | Base takes the first of many | `Base(982b..., 0688...): <nil>, want a *NoBase of 2 bases` |
+| A shallow clone answers no history, and no merge-base, rev-list or cat-file runs | TestAShallowCloneAnswersNoHistory | notShallow answers nil | `Base: <nil>, want a *NotReady, Shallow`; `merge-base ran in a shallow clone` |
+| Files answers no submodule; an index mid-merge, and a root below its work tree's top, are NotReady | TestEntriesListTheTreeAndTheIndex | entries keeps submodules; the unmerged check, and onTop's, never refuse | `Files: [... {Path:sub ... Submodule:true}]`; `Files of an unmerged index: <nil>, want a *NotReady, MergeInProgress`; `Files("") below the top: <nil>, want a *NotReady, BelowTop` |
+| Who runs without Writes only as gitrun's own identity read, word for word | TestWhoReadsTheIdentity | ownConfig leaves out verbWho | `Who: {Name: Email:}, git config could not be read: gitrun: a verb gitrun does not run: "config-identity": ...` |
+| Merging reads the MERGE_HEAD file through no link and past no cap, and answers only commits it names by their own names | TestMergingReadsTheMergeHeadFile | readMergeHead is os.ReadFile; Merging skips the peel check | `Merging through a link: ["9cef..."], <nil>, want a *Failed`; `Merging of past the cap: <nil>, want a *Failed`; `Merging of a tag's object: <nil>, want a *Failed` |
+| WorkObjects runs no clean filter the attributes name, and hands git only a regular file reached through no link, with no leading double quote | TestWorkObjectsHashesTheWorkTreeAsItIs | verbWork drops `--no-filters`; regularFiles stats through links; regularFiles takes a leading `"` | `WorkObjects: the repository's program ran (".../prog ...")`; `WorkObjects:` with a link's target hashed; `WorkObjects: [], git hash-object failed: git exited 128: "fatal: line is badly quoted"` |
+| Without Bare a folder holding a bare repository's files reads no configuration of it; with Bare it is read as one | TestBareIsTheCallerSayingSo | env sets no GIT_DIR for Bare | `rev-parse with Bare: "", git exited 128: "fatal: cannot use bare repository '...' (safe.bareRepository is 'explicit')"` |
+| The tree cache holds the last 64 commits' listings and evicts the oldest | TestTheTreeCacheHoldsAtMostItsCap | put never evicts | `the first commit read was listed 0 times, want once, as the cache holds 64` |
+| The read API is safe for concurrent use | TestTheReadsRunFromManyGoroutines, under -race | cache.get takes no lock | `WARNING: DATA RACE` |
+| go-files is imported by gitrun alone | task layers, on the planted imports of gate/layers/testdata/proc and gitenv | the files-gitrun row is dropped | `layers: depguard on the planted packages is not their want lines`, with `gate/layers/testdata/proc/plant.go:6 files-gitrun` and gitenv's under want alone |

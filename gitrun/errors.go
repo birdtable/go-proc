@@ -39,6 +39,11 @@ var (
 	// than UTF-8, so git log would answer it re-coded, or the message holds a NUL, at which git log
 	// stops. A reader of the text would read less than the object holds, so no message is answered.
 	ErrHidden = errors.New("gitrun: a commit's message cannot be read whole")
+	// ErrNoRev is a revision the repository holds no commit for, which *Missing matches. A path a
+	// tree or the index does not hold is fs.ErrNotExist instead.
+	ErrNoRev = errors.New("gitrun: the repository holds no commit by that name")
+	// ErrNoBase is two commits that have not exactly one merge base, which *NoBase matches.
+	ErrNoBase = errors.New("gitrun: the commits have not exactly one merge base")
 )
 
 // The values the variables above were built with, which every refusal wraps.
@@ -46,8 +51,37 @@ var (
 	errProgram, errBadRev, errBadPath, errValue = ErrProgram, ErrBadRev, ErrBadPath, ErrValue
 	errSlots, errUnknownVerb                    = ErrSlots, ErrUnknownVerb
 	errPastCap, errDeadline, errEscaped         = ErrPastCap, ErrDeadline, ErrEscaped
-	errHidden                                   = ErrHidden
+	errHidden, errNoRev, errNoBase              = ErrHidden, ErrNoRev, ErrNoBase
 )
+
+// Missing is a revision the repository holds no commit for: a name git resolves to nothing, or to
+// an object that is not a commit and peels to none. It matches ErrNoRev, and never fs.ErrNotExist,
+// which a path keeps.
+type Missing struct {
+	Rev string
+}
+
+func (e *Missing) Error() string {
+	return fmt.Sprintf("the repository holds no commit named %q", clip(e.Rev))
+}
+
+func (e *Missing) Unwrap() error { return errNoRev }
+
+// NoBase is two revisions, A and B as the caller named them, that have not exactly one merge base.
+// Bases is how many they have: 0 when they share no commit.
+type NoBase struct {
+	A, B  string
+	Bases int
+}
+
+func (e *NoBase) Error() string {
+	if e.Bases == 0 {
+		return fmt.Sprintf("%q and %q share no commit", clip(e.A), clip(e.B))
+	}
+	return fmt.Sprintf("%q and %q have %d merge bases, and no one is picked", clip(e.A), clip(e.B), e.Bases)
+}
+
+func (e *NoBase) Unwrap() error { return errNoBase }
 
 // Exited is a run that ended with a code other than 0. Stderr is what git printed there, at most
 // 4 KiB, which Error quotes.

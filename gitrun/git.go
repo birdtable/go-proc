@@ -40,6 +40,10 @@ type Git struct {
 	mu       sync.Mutex
 	bandPath string
 	found    version
+
+	// trees is the listings of the commits last read, by the commit's object name, each a
+	// commit's whole tree with its submodules. It locks itself.
+	trees *cache[[]Entry]
 }
 
 // Option sets a Git up. New refuses one whose value is out of its range.
@@ -124,7 +128,7 @@ func New(path string, opts ...Option) (*Git, error) {
 			opt(&o)
 		}
 	}
-	g := &Git{path: path, check: o.check, wait: o.wait, onRun: o.onRun}
+	g := &Git{path: path, check: o.check, wait: o.wait, onRun: o.onRun, trees: newCache[[]Entry](maxTrees)}
 	if o.checkSet && o.check == nil {
 		return nil, fmt.Errorf("%w: WithCheck was given no function", errValue)
 	}

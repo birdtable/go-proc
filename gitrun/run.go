@@ -32,8 +32,8 @@ import (
 // Transports verb's fetch. Its environment is gitenv.Env of the system's part alone
 // (proc.SystemEnv), with GIT_GRAFT_FILE the null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports
 // or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR and GIT_SEQUENCE_EDITOR the null device, a Transports
-// verb's prompt and proxy pins, the home, the index, and Input.Env. It runs in a process tree of
-// its own, killed whole at its end.
+// verb's prompt and proxy pins, the home, the index, a Bare verb's GIT_DIR (dir), and Input.Env.
+// It runs in a process tree of its own, killed whole at its end.
 //
 // A run that ends at its deadline is ErrDeadline, one that prints past v.Max on stdout or past 4 KiB
 // on stderr ErrPastCap, one whose output a process outside its tree still held ErrEscaped, and one
@@ -110,7 +110,7 @@ func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, arg
 	if v.Long {
 		wait *= 12
 	}
-	env, err := g.env(v, in)
+	env, err := g.env(v, in, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,8 @@ const noTransport = "-"
 // the null device. A Transports verb also has GIT_ASKPASS and SSH_ASKPASS, which git reads over
 // core.askPass, the null device, and gitenv's GIT_TERMINAL_PROMPT=0, so a prompt runs nothing; and
 // GIT_PROXY_COMMAND empty, which git reads first and then takes no core.gitProxy (a -c would lose).
-func (g *Git) env(v Verb, in Input) ([]string, error) {
+// A Bare verb's GIT_DIR is dir, the folder the run starts in.
+func (g *Git) env(v Verb, in Input, dir string) ([]string, error) {
 	allow := noTransport
 	if len(v.Transports) > 0 {
 		allow = strings.Join(v.Transports, ":")
@@ -203,6 +204,9 @@ func (g *Git) env(v Verb, in Input) ([]string, error) {
 	}
 	if v.Index {
 		add = append(add, "GIT_INDEX_FILE="+in.Index.text)
+	}
+	if v.Bare {
+		add = append(add, "GIT_DIR="+dir)
 	}
 	env := gitenv.Env(proc.SystemEnv(), append(add, in.Env...)...)
 	if v.NoAccount && !v.NoHome {
