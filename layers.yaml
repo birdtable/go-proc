@@ -11,6 +11,9 @@ packages:
   - path: gitenv/gittest
     role: leaf
     job: the git a test runs, the environment of its child and a repository of its own, for tests only
+  - path: gitrun
+    role: library
+    job: git run at a path the caller gives, every verb of fixed words and typed slots held to the same rules, in a tree of its own through proc
   - path: sandbox
     role: library
     job: a program run with the network closed, and its files held to folders

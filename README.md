@@ -93,6 +93,8 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   that point git at one folder, and nowhere else.
 - [`gitenv/gittest`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest): the git a
   test runs, for tests only.
+- [`gitrun`](https://pkg.go.dev/github.com/birdtable/go-proc/gitrun): git run at a path you give,
+  every verb fixed words and typed slots held to the same rules, through `proc`.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero.
 
@@ -151,7 +153,7 @@ never quietly gives you less. What each system refuses, by name:
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. The package docs say exactly what each
+`load`'s `ErrNoAverage`. `gitenv` and `gitrun` refuse nothing by system. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:
