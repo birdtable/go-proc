@@ -426,12 +426,16 @@ const (
 )
 
 // HeldProcess is a process the run's tree still held when Result.Left was decided, and why it counts.
+// %v and %s print it, and each entry of Result.Held, through String where fmt can call the method;
+// %d, or a Result reached through an unexported field, prints its fields, Image raw.
 type HeldProcess struct {
 	// Pid is the process's id; 0 for HeldUnread.
 	Pid int
 	// Image is the program the process runs, by its full path; empty where it was not read, or
-	// where Result.Held's cap left it nothing. It is the tree's own text: a file name may hold any
-	// character, U+202E and a newline among them, so it is never printed raw; String quotes it.
+	// where Result.Held's cap left it nothing. It is the tree's own text, any character, U+202E and
+	// a newline among them, so it is never printed raw; String quotes it. encoding/json, and so
+	// slog's JSON handler, marshals it without String, escaping controls but not U+202E: a caller
+	// that logs Held as JSON logs String(), or Image through strconv.QuoteToASCII.
 	Image string
 	// Cut is whether Image was cut short at Result.Held's cap, 4 KiB of images in all.
 	Cut bool
@@ -442,12 +446,12 @@ type HeldProcess struct {
 	Why HeldWhy
 }
 
-// String is p for a person to read: its pid, parent and Why, and its Image quoted as strconv.Quote
-// quotes it, so each control, format and bidi character, U+202E and a newline among them, is
-// escaped and the tree's text cannot pass for another path or another line; ", cut" follows an
-// image the cap cut short. %v and %s print it, for a HeldProcess and for each entry of Result.Held.
+// String is p for a person to read: its pid, parent and Why, and its Image quoted as
+// strconv.QuoteToASCII quotes it, so each character outside ASCII, a homoglyph or a control, format
+// or bidi character, U+202E and a newline among them, is escaped and the tree's text cannot pass
+// for another path or another line; ", cut" follows an image the cap cut short.
 func (p HeldProcess) String() string {
-	s := fmt.Sprintf("pid %d, parent %d, %s, image %s", p.Pid, p.Parent, p.Why, strconv.Quote(p.Image))
+	s := fmt.Sprintf("pid %d, parent %d, %s, image %s", p.Pid, p.Parent, p.Why, strconv.QuoteToASCII(p.Image))
 	if p.Cut {
 		s += ", cut"
 	}
