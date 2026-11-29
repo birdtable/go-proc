@@ -121,8 +121,9 @@ func (g *Git) version(ctx context.Context, path, dir string) (version, error) {
 }
 
 // noPromisor is nil when the repository's configuration and the account's name no promisor remote:
-// neither extensions.partialclone nor any remote.<name>.promisor, whatever its value. git config
-// exits 1, saying nothing, when no key matches.
+// neither extensions.partialclone, nor any remote.<name>.promisor or remote.<name>.partialclonefilter
+// (git takes a remote with a filter for a promisor), whatever its value. git config exits 1, saying
+// nothing, when no key matches.
 func (g *Git) noPromisor(ctx context.Context, path, dir string, v version) error {
 	out, err := g.own(ctx, path, dir, verbPromisor())
 	if ex, ok := errors.AsType[*Exited](err); ok && ex.Code == 1 && len(ex.Stderr) == 0 {
@@ -147,7 +148,7 @@ func verbVersion() Verb {
 func verbPromisor() Verb {
 	return Verb{
 		Name: "config-promisor",
-		Args: words("config", "-z", "--get-regexp", `^(extensions\.partialclone|remote\..+\.promisor)$`),
+		Args: words("config", "-z", "--get-regexp", `^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$`),
 		Max:  maxStdout,
 	}
 }

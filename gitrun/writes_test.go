@@ -13,15 +13,18 @@ import (
 )
 
 // TestAVerbThatCanWriteRunsOnlyWithWrites: without Writes, a subcommand off gitrun's read-only list,
-// every config but gitrun's own closed verbs word for word, rev-list with --output and cat-file with
-// --textconv or --filters, whole, cut short or with =, are ErrUnknownVerb, and git is not started;
-// each read-only subcommand, and gitrun's own config verb, runs without it, and each refused verb
-// runs with Writes and a hooks folder.
+// every config but gitrun's own closed verbs word for word, rev-list with --output or
+// --show-signature, ls-files with --modified, cat-file with --textconv or --filters, whole, cut
+// short or with =, ls-files with -m alone or in a cluster, and a word or a slot's fixed text holding
+// %G or %(signature, are ErrUnknownVerb, and git is not started; each read-only subcommand, and
+// gitrun's own config verb, runs without it, and each refused verb runs with Writes and a hooks
+// folder.
 //
 // What it costs when this fails: a caller's update-ref, tag or read-tree without Writes runs with
 // no core.hooksPath, and the repository's reference-transaction or post-index-change hook runs a
 // program of the repository's choosing; config -z a.b c --get sets a.b; rev-list --output empties
-// a file of the caller's.
+// a file of the caller's; ls-files -m runs the clean filter the repository's attributes name; a
+// read checks a signature with whatever program the repository names.
 func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 	t.Parallel()
 	var refused []Verb
@@ -40,27 +43,49 @@ func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 		verb("config", Word("--list")),
 		verb("config", Word("--get"), Word("a.b")),
 		verb("config", Word("-z"), Word("--get-regexp"), Word(`^user\.`)),
-		verb("config", Word("-z"), Word("--get-regexp"), Word(`^(extensions\.partialclone|remote\..+\.promisor)$`), Word("x")),
+		verb("config", Word("-z"), Word("--get-regexp"), Word(`^(extensions\.partialclone|remote\..+\.(promisor|partialclonefilter))$`), Word("x")),
+		verb("config", Word("-z"), Word("--get-regexp"), Word(`^(extensions\.partialclone|remote\..+\.promisor)$`)),
 		verb("config", Word("-z"), Word("--get-regexp"), Slot(Rev())),
 		verb("rev-list", Word("--output=x"), Word("HEAD")),
 		verb("rev-list", Word("--output"), Word("x"), Word("HEAD")),
 		verb("rev-list", Word("--out"), Word("x"), Word("HEAD")),
 		verb("rev-list", Joined("--output=", Path()), Word("HEAD")),
 		verb("rev-list", Joined("--o", Rev()), Word("HEAD")),
-		verb("rev-list", Joined("-", Rev()), Word("HEAD")),
+		verb("rev-list", Joined("--outp", Rev()), Word("HEAD")),
+		verb("rev-list", Word("--show-signature"), Word("HEAD")),
+		verb("rev-list", Word("--show-sig"), Word("HEAD")),
+		verb("rev-list", Joined("--sh", Rev()), Word("HEAD")),
+		verb("rev-list", Word("--format=%G?"), Word("HEAD")),
+		verb("rev-list", Word("--pretty=format:%H %GG"), Word("HEAD")),
+		verb("rev-list", Joined("--format=%G", Rev()), Word("HEAD")),
+		verb("for-each-ref", Word("--format=%(signature)")),
+		verb("for-each-ref", Word("--format=%(signature:key)")),
+		verb("for-each-ref", Joined("--format=%(signature", Rev())),
+		verb("ls-files", Word("-m")),
+		verb("ls-files", Word("-dm")),
+		verb("ls-files", Word("-mz")),
+		verb("ls-files", Word("--modified")),
+		verb("ls-files", Word("--mod")),
+		verb("ls-files", Joined("-d", Rev())),
+		verb("ls-files", Joined("--modi", Rev())),
 		verb("cat-file", Word("--textconv"), Word("HEAD:a")),
 		verb("cat-file", Word("--text"), Word("HEAD:a")),
 		verb("cat-file", Word("--batch"), Word("--filters")),
 		verb("cat-file", Word("--filt"), Word("HEAD:a")),
-		verb("cat-file", Joined("--", Rev()), Word("HEAD:a")),
+		verb("cat-file", Joined("--f", Rev()), Word("HEAD:a")),
 	)
 	allowed := []Verb{
 		{Name: "config-promisor", Args: verbPromisor().Args, Max: maxStdout},
 		verb("rev-list", Word("--objects"), Word("--"), Slot(Rev())),
 		verb("rev-list", Joined("^", Rev())),
+		verb("rev-list", Word("--format=%H %P %g"), Word("HEAD")),
 		verb("cat-file", Word("--batch-check"), Word("--follow-symlinks")),
 		verb("cat-file", Joined("HEAD:", Rev())),
 		verb("for-each-ref", Joined("--format=", Rev())),
+		verb("for-each-ref", Word("--format=%(refname) %(objectname)")),
+		verb("ls-files", Word("-sz")),
+		verb("ls-files", Word("--deleted")),
+		verb("ls-files", Word("--format=%(path)")),
 	}
 	for _, sub := range reads() {
 		allowed = append(allowed, Verb{Name: sub, Args: words(sub), Max: maxStdout})
@@ -119,10 +144,12 @@ func TestUnderWritesNoHookOfTheRepositoryRuns(t *testing.T) {
 	writes := func(name string, args ...string) Verb {
 		return Verb{Name: name, Args: words(args...), Max: maxStdout, Writes: true}
 	}
+	fetch := writes("fetch", "fetch", "--quiet", ".", "+HEAD:refs/heads/fetched")
+	fetch.Transports = []string{"file"}
 	verbs := []Verb{
 		writes("update-ref", "update-ref", "refs/heads/probe", "HEAD"),
 		writes("tag", "tag", "probe", "HEAD"),
-		writes("fetch", "fetch", "--quiet", ".", "+HEAD:refs/heads/fetched"),
+		fetch,
 		writes("read-tree", "read-tree", "HEAD"),
 		writes("update-index", "update-index", "--force-write-index", "--refresh"),
 	}

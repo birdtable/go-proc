@@ -83,48 +83,83 @@ func TestNewRefusesAnOptionOutOfItsRange(t *testing.T) {
 // git is never started.
 //
 // What it costs when this fails: a caller's Verb that puts -C or --git-dir after its subcommand
-// runs on another repository; one that sets core.hooksPath or core.fsmonitor runs the repository's
-// program; one whose subcommand is an alias with ! runs a shell; one that names a git-<name> runs a
-// program found on PATH.
+// runs on another repository; one that sets core.hooksPath or core.fsmonitor, or includes a file
+// that sets them, runs the repository's program; one whose subcommand is an alias with ! runs a
+// shell; one that names a git-<name> runs a program found on PATH; one that asks for help runs the
+// viewer the repository's man.* names; one with a transport it may not have reaches a remote, or
+// runs ext's command.
 func TestEveryVerbGitrunDoesNotRunStartsNothing(t *testing.T) {
 	t.Parallel()
 	ok := revParse()
 	with := func(f func(*Verb)) Verb { v := ok; v.Args = append([]Arg(nil), ok.Args...); f(&v); return v }
 	args := func(a ...Arg) Verb { return with(func(v *Verb) { v.Args = a }) }
 	cases := map[string]Verb{
-		"no name":                     with(func(v *Verb) { v.Name = "" }),
-		"a name in capitals":          with(func(v *Verb) { v.Name = "Rev-Parse" }),
-		"a name of 65 bytes":          with(func(v *Verb) { v.Name = strings.Repeat("a", 65) }),
-		"a name with a space":         with(func(v *Verb) { v.Name = "rev parse" }),
-		"a cap of 0":                  with(func(v *Verb) { v.Max = 0 }),
-		"a cap past 4 MiB and 96":     with(func(v *Verb) { v.Max = maxListing + blobHeader + 1 }),
-		"no args":                     args(),
-		"-c last":                     args(Word("-c")),
-		"-c with no =":                args(Word("-c"), Word("core.editor"), Word("rev-parse")),
-		"-c with no dot":              args(Word("-c"), Word("editor=vi"), Word("rev-parse")),
-		"-c of a slot alone":          args(Word("-c"), Slot(Rev()), Word("rev-parse")),
-		"-c core.hooksPath":           args(Word("-c"), Word("core.hooksPath=/x"), Word("rev-parse")),
-		"-c CORE.FSMONITOR":           args(Word("-c"), Word("CORE.FSMONITOR=/x"), Word("rev-parse")),
-		"-c core.commitGraph joined":  args(Word("-c"), Joined("core.commitGraph=", Rev()), Word("rev-parse")),
-		"-c with a NUL":               args(Word("-c"), Word("a.b=\x00"), Word("rev-parse")),
-		"an option before the verb":   args(Word("--git-dir=/x"), Word("rev-parse")),
-		"-C before the verb":          args(Word("-C"), Word("/x"), Word("rev-parse")),
-		"push":                        args(Word("push")),
-		"an alias":                    args(Word("lg")),
-		"a git-<name> program":        args(Word("x-y")),
-		"a slot for the subcommand":   args(Slot(Rev())),
-		"only -c pairs":               args(Word("-c"), Word("a.b=c")),
-		"-C after the verb":           args(Word("rev-parse"), Word("-C"), Word("/x")),
-		"--git-dir= after the verb":   args(Word("rev-parse"), Word("--git-dir=/x")),
-		"--work-tree after the verb":  args(Word("rev-parse"), Word("--work-tree"), Word("/x")),
-		"--exec-path= after the verb": args(Word("rev-parse"), Word("--exec-path=/x")),
-		"--namespace after the verb":  args(Word("rev-parse"), Word("--namespace"), Word("x")),
-		"--config-env after the verb": args(Word("rev-parse"), Word("--config-env=a.b=X")),
-		"an empty word":               args(Word("rev-parse"), Word("")),
-		"a word with a NUL":           args(Word("rev-parse"), Word("a\x00b")),
-		"a slot with no kind":         args(Word("rev-parse"), Slot(Kind{})),
-		"a joined slot with no kind":  args(Word("rev-parse"), Joined("^", Kind{})),
-		"a joined prefix with a NUL":  args(Word("rev-parse"), Joined("^\x00", Rev())),
+		"no name":                      with(func(v *Verb) { v.Name = "" }),
+		"a name in capitals":           with(func(v *Verb) { v.Name = "Rev-Parse" }),
+		"a name of 65 bytes":           with(func(v *Verb) { v.Name = strings.Repeat("a", 65) }),
+		"a name with a space":          with(func(v *Verb) { v.Name = "rev parse" }),
+		"a cap of 0":                   with(func(v *Verb) { v.Max = 0 }),
+		"a cap past 4 MiB and 96":      with(func(v *Verb) { v.Max = maxListing + blobHeader + 1 }),
+		"no args":                      args(),
+		"-c last":                      args(Word("-c")),
+		"-c with no =":                 args(Word("-c"), Word("core.editor"), Word("rev-parse")),
+		"-c with no dot":               args(Word("-c"), Word("editor=vi"), Word("rev-parse")),
+		"-c of a slot alone":           args(Word("-c"), Slot(Rev()), Word("rev-parse")),
+		"-c core.hooksPath":            args(Word("-c"), Word("core.hooksPath=/x"), Word("rev-parse")),
+		"-c CORE.FSMONITOR":            args(Word("-c"), Word("CORE.FSMONITOR=/x"), Word("rev-parse")),
+		"-c core.commitGraph joined":   args(Word("-c"), Joined("core.commitGraph=", Rev()), Word("rev-parse")),
+		"-c last, after a listed pair": args(Word("-c"), Word("user.name=x"), Word("-c")),
+		"-c with a NUL":                args(Word("-c"), Word("user.name=\x00"), Word("rev-parse")),
+		"-c a key off the list":        args(Word("-c"), Word("a.b=c"), Word("rev-parse")),
+		"-c include.path":              args(Word("-c"), Word("include.path=/x"), Word("rev-parse")),
+		"-c INCLUDE.PATH joined":       args(Word("-c"), Joined("INCLUDE.PATH=", Rev()), Word("rev-parse")),
+		"-c includeIf.<cond>.path":     args(Word("-c"), Word("includeIf.gitdir:/.path=/x"), Word("rev-parse")),
+		"-c core.editor":               args(Word("-c"), Word("core.editor=vi"), Word("rev-parse")),
+		"-c gpg.program":               args(Word("-c"), Word("gpg.program=/x"), Word("rev-parse")),
+		"-c protocol.allow":            args(Word("-c"), Word("protocol.allow=always"), Word("rev-parse")),
+		"-c safe.bareRepository":       args(Word("-c"), Word("safe.bareRepository=all"), Word("rev-parse")),
+		"-c a pin after a listed key":  args(Word("-c"), Word("user.name=x"), Word("-c"), Word("core.fsmonitor=/x"), Word("rev-parse")),
+		"-c core.sshCommand, Writes but no Transports": with(func(v *Verb) {
+			v.Writes, v.Args = true, []Arg{Word("-c"), Word("core.sshCommand=ssh"), Word("fetch"), Word("origin")}
+		}),
+		"Transports without Writes":         with(func(v *Verb) { v.Transports = []string{"file"} }),
+		"Transports ext":                    with(func(v *Verb) { v.Writes, v.Transports = true, []string{"https", "ext"} }),
+		"Transports in capitals":            with(func(v *Verb) { v.Writes, v.Transports = true, []string{"HTTPS"} }),
+		"Transports with a colon":           with(func(v *Verb) { v.Writes, v.Transports = true, []string{"file:ext"} }),
+		"Transports with an empty name":     with(func(v *Verb) { v.Writes, v.Transports = true, []string{""} }),
+		"Transports starting with a digit":  with(func(v *Verb) { v.Writes, v.Transports = true, []string{"9p"} }),
+		"Transports of a name of 33 bytes":  with(func(v *Verb) { v.Writes, v.Transports = true, []string{strings.Repeat("a", 33)} }),
+		"--help after the verb":             args(Word("rev-parse"), Word("--help")),
+		"--help after version":              args(Word("version"), Word("--help")),
+		"--help under Writes":               with(func(v *Verb) { v.Writes, v.Args = true, words("update-ref", "--help") }),
+		"--hel after the verb":              args(Word("rev-parse"), Word("--hel")),
+		"--help= after the verb":            args(Word("rev-parse"), Word("--help=x")),
+		"-h after the verb":                 args(Word("rev-parse"), Word("-h")),
+		"help after the verb":               args(Word("cat-file"), Word("help")),
+		"--man after the verb":              args(Word("rev-parse"), Word("--man")),
+		"--web after the verb":              args(Word("rev-parse"), Word("--web")),
+		"--info after the verb":             args(Word("rev-parse"), Word("--info")),
+		"a joined - a value could make -h":  args(Word("rev-parse"), Joined("-", Rev())),
+		"a joined -- a value could make it": args(Word("cat-file"), Joined("--", Rev())),
+		"a joined --he":                     args(Word("rev-parse"), Joined("--he", Rev())),
+		"an option before the verb":         args(Word("--git-dir=/x"), Word("rev-parse")),
+		"-C before the verb":                args(Word("-C"), Word("/x"), Word("rev-parse")),
+		"push":                              args(Word("push")),
+		"an alias":                          args(Word("lg")),
+		"a git-<name> program":              args(Word("x-y")),
+		"a slot for the subcommand":         args(Slot(Rev())),
+		"only -c pairs":                     args(Word("-c"), Word("user.name=c")),
+		"-C after the verb":                 args(Word("rev-parse"), Word("-C"), Word("/x")),
+		"--git-dir= after the verb":         args(Word("rev-parse"), Word("--git-dir=/x")),
+		"--work-tree after the verb":        args(Word("rev-parse"), Word("--work-tree"), Word("/x")),
+		"--exec-path= after the verb":       args(Word("rev-parse"), Word("--exec-path=/x")),
+		"--namespace after the verb":        args(Word("rev-parse"), Word("--namespace"), Word("x")),
+		"--config-env after the verb":       args(Word("rev-parse"), Word("--config-env=a.b=X")),
+		"an empty word":                     args(Word("rev-parse"), Word("")),
+		"a word with a NUL":                 args(Word("rev-parse"), Word("a\x00b")),
+		"a slot with no kind":               args(Word("rev-parse"), Slot(Kind{})),
+		"a joined slot with no kind":        args(Word("rev-parse"), Joined("^", Kind{})),
+		"a joined prefix with a NUL":        args(Word("rev-parse"), Joined("^\x00", Rev())),
 	}
 	path, log := logged(t)
 	r := &runs{}
@@ -205,19 +240,24 @@ func TestAnInputTheVerbDoesNotTakeStartsNothing(t *testing.T) {
 }
 
 // TestAValueOutsideItsSlotStartsNothing: a value of another kind, the zero Value, one too many or too
-// few are ErrSlots; a written value that is empty, holds a NUL, or starts with - at a Slot is
-// ErrValue; a folder that is no path is ErrBadPath. git is never started.
+// few are ErrSlots; a written value that is empty, holds a NUL, or starts with - at a Slot, or,
+// without Writes, holds %G or %(signature with its slot's fixed text, is ErrValue; a folder that is
+// no path is ErrBadPath. git is never started.
 //
 // What it costs when this fails: a caller's text reaches git's argv as an option, --upload-pack=
-// among them, which runs a program.
+// among them, which runs a program; a caller's format has a read check a signature.
 func TestAValueOutsideItsSlotStartsNothing(t *testing.T) {
 	t.Parallel()
 	any := func(string) error { return nil }
 	dash := NewKind("dash", any, func(s string) string { return "-" + s })
 	empty := NewKind("empty", any, func(string) string { return "" })
 	nul := NewKind("nul", any, func(s string) string { return s + "\x00" })
+	text := NewKind("text", any, nil)
 	slot := func(k Kind) Verb {
 		return Verb{Name: "rev-parse", Args: []Arg{Word("rev-parse"), Slot(k)}, Max: maxStdout}
+	}
+	format := func(fixed string) Verb {
+		return Verb{Name: "rev-list", Args: []Arg{Word("rev-list"), Joined("--format="+fixed, text), Word("HEAD")}, Max: maxStdout}
 	}
 	rev := value(t, Rev(), "main")
 	cases := []struct {
@@ -236,6 +276,9 @@ func TestAValueOutsideItsSlotStartsNothing(t *testing.T) {
 		{"a value written with a -", slot(dash), []Value{value(t, dash, "x")}, ErrValue},
 		{"a value written empty", slot(empty), []Value{value(t, empty, "x")}, ErrValue},
 		{"a value written with a NUL", slot(nul), []Value{value(t, nul, "x")}, ErrValue},
+		{"a format value with %G", format(""), []Value{value(t, text, "%H %G?")}, ErrValue},
+		{"a format value with %(signature", format(""), []Value{value(t, text, "%(signature:signer)")}, ErrValue},
+		{"a format value that ends a fixed % as %G", format("%"), []Value{value(t, text, "GG")}, ErrValue},
 	}
 	path, log := logged(t)
 	r := &runs{}
@@ -258,6 +301,11 @@ func TestAValueOutsideItsSlotStartsNothing(t *testing.T) {
 	joined := Verb{Name: "rev-parse", Args: []Arg{Word("rev-parse"), Joined("--prefix=", dash)}, Max: maxStdout}
 	if _, err := g.Run(t.Context(), root, joined, Input{}, value(t, dash, "x")); err != nil {
 		t.Errorf("a value written with a - after a fixed prefix: %v", err)
+	}
+	signed := format("")
+	signed.Writes = true
+	if _, err := g.Run(t.Context(), root, signed, Input{Hooks: value(t, Path(), t.TempDir())}, value(t, text, "%G?")); err != nil {
+		t.Errorf("a format value with %%G under Writes: %v", err)
 	}
 }
 

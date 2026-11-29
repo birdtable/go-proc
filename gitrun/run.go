@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/birdtable/go-proc/gitenv"
@@ -22,12 +23,15 @@ import (
 // check gave it. An Objects verb runs only once Ready is nil in dir, and answers Ready's error
 // otherwise.
 //
-// The run is git at the checked path, with --no-replace-objects, core.commitGraph=false,
-// --no-optional-locks, core.fsmonitor=false and advice.graftFileDeprecated=false before every
-// argument of v, --no-lazy-fetch first for an Objects verb on git 2.44 or later, and
-// core.hooksPath at Input.Hooks for a Writes verb. Its environment is gitenv.Env of the system's
-// part alone (proc.SystemEnv), with GIT_GRAFT_FILE the null device, LC_ALL=C, the home, the index,
-// and Input.Env. It runs in a process tree of its own, killed whole at its end.
+// The run is git at the checked path, with v's -c pairs, then the prefix (--no-replace-objects,
+// core.commitGraph=false, --no-optional-locks, core.fsmonitor=false,
+// advice.graftFileDeprecated=false, protocol.allow=never, safe.bareRepository=explicit, and the
+// editor and signature programs the null device), --no-lazy-fetch first for an Objects verb on git
+// 2.44 or later, and core.hooksPath at Input.Hooks for a Writes verb, before the rest of v. Its
+// environment is gitenv.Env of the system's part alone (proc.SystemEnv), with GIT_GRAFT_FILE the
+// null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR
+// and GIT_SEQUENCE_EDITOR the null device, the home, the index, and Input.Env. It runs in a process
+// tree of its own, killed whole at its end.
 //
 // A run that ends at its deadline is ErrDeadline, one that prints past v.Max on stdout or past 4 KiB
 // on stderr ErrPastCap, one whose output a process outside its tree still held ErrEscaped, and one
@@ -74,14 +78,16 @@ func (g *Git) own(ctx context.Context, path, dir string, v Verb) ([]byte, error)
 	return g.start(ctx, path, dir, v, Input{}, argv(v, Input{}, rest, false))
 }
 
-// argv is every argument of a run of v after git's path: the prefix, core.hooksPath for a Writes
-// verb, then rest, v's filled arguments.
+// argv is every argument of a run of v after git's path: v's -c pairs, then the prefix, after them
+// so that no pair sets a key the prefix pins (git takes the last value a -c gives a key), then
+// core.hooksPath for a Writes verb, then the rest of rest, v's filled arguments.
 func argv(v Verb, in Input, rest []string, noLazy bool) []string {
 	var hooks []string
 	if v.Writes {
 		hooks = []string{"-c", "core.hooksPath=" + in.Hooks.text}
 	}
-	return slices.Concat(prefix(noLazy), hooks, rest)
+	i, _ := configPairs(v.Args, len(v.Transports) > 0)
+	return slices.Concat(rest[:i], prefix(noLazy), hooks, rest[i:])
 }
 
 // start is the one place git is started: through proc.Run, with args (argv's), the environment,
@@ -104,15 +110,30 @@ func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, arg
 	return result(ctx, wait, res, err)
 }
 
-// prefix is what every run puts before its verb: replace refs never swap one object for another;
-// the commit-graph file, whose parent lists git trusts over the objects', is never read; a read
-// takes no optional lock; the repository's fsmonitor program is not started; and the advice git
-// prints for the graft file, which it opens even empty, is kept off stderr. --no-lazy-fetch keeps a
-// partial clone from fetching a missing object from its promisor remote.
+// prefix is what every run puts before its verb, after the verb's own -c pairs:
+//   - replace refs never swap one object for another;
+//   - the commit-graph file, whose parent lists git trusts over the objects', is never read;
+//   - a read takes no optional lock;
+//   - the repository's fsmonitor program is not started;
+//   - the advice git prints for the graft file, which it opens even empty, is kept off stderr;
+//   - no transport is taken by the configuration's leave (protocol.allow=never under the env's
+//     GIT_ALLOW_PROTOCOL, which git reads first);
+//   - a bare repository is read only where GIT_DIR or --git-dir names it, never one git finds in
+//     the folder a run starts in (safe.bareRepository=explicit), so a tree that holds a bare
+//     repository's files, a vendored one or a test's, never has its config read;
+//   - the editor and the signature programs are the null device, which runs nothing, so no edit
+//     waits on a terminal and no signature is made or checked by a program the configuration names.
+//
+// --no-lazy-fetch, first for an Objects verb on git 2.44 or later, says again what the env's
+// GIT_NO_LAZY_FETCH says for every run.
 func prefix(noLazy bool) []string {
 	p := []string{
 		"--no-replace-objects", "-c", "core.commitGraph=false", "--no-optional-locks",
 		"-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false",
+		"-c", "protocol.allow=never", "-c", "safe.bareRepository=explicit",
+	}
+	for _, key := range nullPrograms() {
+		p = append(p, "-c", key+"="+os.DevNull)
 	}
 	if noLazy {
 		p = append([]string{"--no-lazy-fetch"}, p...)
@@ -120,13 +141,39 @@ func prefix(noLazy bool) []string {
 	return p
 }
 
+// nullPrograms is the configuration naming a program that edits, or makes or checks a signature,
+// which every run pins to the null device.
+func nullPrograms() []string {
+	return []string{
+		"core.editor", "sequence.editor", "gpg.program", "gpg.openpgp.program", "gpg.x509.program",
+		"gpg.ssh.program", "gpg.ssh.defaultKeyCommand",
+	}
+}
+
+// noTransport is a GIT_ALLOW_PROTOCOL that names no transport: no URL's scheme and no remote
+// helper's name starts with -.
+const noTransport = "-"
+
 // env is a run's whole environment: gitenv.Env over the system's part alone, so nothing of this
 // process's reaches git, a hook's GIT_DIR or a GIT_CONFIG_ override among it. GIT_GRAFT_FILE names
 // the null device, so a repository's info/grafts never gives a commit other parents. The home is
 // WithHome's, or none; a NoHome verb's is gitenv.NoHome of Input.Home, and a NoAccount verb that
 // keeps its home reads no global configuration (gitenv.NoGlobalConfig, after Env, as gitenv says).
+//
+// GIT_ALLOW_PROTOCOL is Transports, or noTransport, and git puts it over every protocol.* key, so
+// no lazy fetch, remote helper, or remote-object-info reaches a remote the verb does not name;
+// GIT_NO_LAZY_FETCH holds a lazy fetch off on git 2.44 or later besides. GIT_EDITOR and
+// GIT_SEQUENCE_EDITOR, which git reads over core.editor and the caller's EDITOR and VISUAL, are
+// the null device.
 func (g *Git) env(v Verb, in Input) ([]string, error) {
-	add := []string{"GIT_GRAFT_FILE=" + os.DevNull, "LC_ALL=C"}
+	allow := noTransport
+	if len(v.Transports) > 0 {
+		allow = strings.Join(v.Transports, ":")
+	}
+	add := []string{
+		"GIT_GRAFT_FILE=" + os.DevNull, "LC_ALL=C", "GIT_ALLOW_PROTOCOL=" + allow, "GIT_NO_LAZY_FETCH=1",
+		"GIT_EDITOR=" + os.DevNull, "GIT_SEQUENCE_EDITOR=" + os.DevNull,
+	}
 	if v.NoHome {
 		home, err := gitenv.NoHome(in.Home.text)
 		if err != nil {

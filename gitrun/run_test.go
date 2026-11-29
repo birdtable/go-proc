@@ -85,18 +85,26 @@ func TestAnExitIsExitedWithGitsWordsQuoted(t *testing.T) {
 	}
 }
 
-// TestTheArgvIsThePrefixThenTheVerb: every run is git at its path with the fixed prefix first, then
-// the verb's words with each slot filled; a Writes verb takes core.hooksPath at Input.Hooks after
-// the prefix, and an Objects verb on 2.44 or later --no-lazy-fetch before it.
+// TestTheArgvIsThePrefixThenTheVerb: every run is git at its path with the verb's -c pairs, then
+// the fixed prefix, then the rest of the verb's words with each slot filled; a Writes verb takes
+// core.hooksPath at Input.Hooks after the prefix, and an Objects verb on 2.44 or later
+// --no-lazy-fetch before it.
 //
 // What it costs when this fails: a run reads replace refs, the commit-graph or the fsmonitor's
-// program, or a verb that writes runs the repository's hooks.
+// program, takes a transport, reads a bare repository it found, runs an editor or a signature
+// program, or a verb that writes runs the repository's hooks; or a -c pair of the verb's comes
+// after a pin and sets it back.
 func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 	t.Parallel()
 	hooks := t.TempDir()
+	null := os.DevNull
 	prefix := []string{
 		"--no-replace-objects", "-c", "core.commitGraph=false", "--no-optional-locks",
 		"-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false",
+		"-c", "protocol.allow=never", "-c", "safe.bareRepository=explicit",
+		"-c", "core.editor=" + null, "-c", "sequence.editor=" + null, "-c", "gpg.program=" + null,
+		"-c", "gpg.openpgp.program=" + null, "-c", "gpg.x509.program=" + null, "-c", "gpg.ssh.program=" + null,
+		"-c", "gpg.ssh.defaultKeyCommand=" + null,
 	}
 	tag := NewKind("refspec", func(string) error { return nil }, func(s string) string { return "refs/tags/" + s + ":refs/tags/" + s })
 	cases := []struct {
@@ -110,9 +118,9 @@ func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 		{"an Objects verb", catFile(), Input{}, []Value{value(t, OID(), oid)}, slices.Concat([]string{"--no-lazy-fetch"}, prefix, []string{"cat-file", "-t", oid})},
 		{
 			"a -c pair, a Joined slot and a render",
-			Verb{Name: "fetch", Args: []Arg{Word("-c"), Joined("core.sshCommand=", Path()), Word("fetch"), Joined("^", Rev()), Slot(tag)}, Max: maxStdout, Writes: true},
+			Verb{Name: "fetch", Args: []Arg{Word("-c"), Joined("core.sshCommand=", Path()), Word("fetch"), Joined("^", Rev()), Slot(tag)}, Max: maxStdout, Writes: true, Transports: []string{"ssh"}},
 			Input{Hooks: value(t, Path(), hooks)}, []Value{value(t, Path(), hooks), value(t, Rev(), "v1"), value(t, tag, "v2")},
-			slices.Concat(prefix, []string{"-c", "core.hooksPath=" + hooks, "-c", "core.sshCommand=" + hooks, "fetch", "^v1", "refs/tags/v2:refs/tags/v2"}),
+			slices.Concat([]string{"-c", "core.sshCommand=" + hooks}, prefix, []string{"-c", "core.hooksPath=" + hooks, "fetch", "^v1", "refs/tags/v2:refs/tags/v2"}),
 		},
 		{
 			"a Writes verb",
@@ -169,16 +177,17 @@ func TestStdinReachesOnlyAStdinVerb(t *testing.T) {
 
 // TestEachVerbFlagSetsItsPartOfTheEnvironment: WithHome is every run's home but a NoHome verb's,
 // which is Input.Home; a NoAccount verb that keeps its home reads no global configuration; an Index
-// verb's index is Input.Index; Input.Env comes last.
+// verb's index is Input.Index; GIT_ALLOW_PROTOCOL is a Transports verb's transports joined by :, and
+// - for every other verb; Input.Env comes last.
 //
 // What it costs when this fails: a fetch reads the account's .netrc and sends its password; a verb
 // meant to read no account configuration runs the account's settings; a write lands in the
-// repository's own index.
+// repository's own index; a verb reaches a remote by a transport it does not name.
 func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 	t.Parallel()
-	names := []string{"HOME", "GIT_CONFIG_GLOBAL", "GIT_INDEX_FILE", "EXTRA"}
+	names := []string{"HOME", "GIT_CONFIG_GLOBAL", "GIT_INDEX_FILE", "EXTRA", "GIT_ALLOW_PROTOCOL"}
 	path := standIn(t, fake.PrintEnv(names...))
-	account, empty, index := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "index")
+	account, empty, index, hooks := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "index"), t.TempDir()
 	home := func(dir string) string {
 		kv, err := gitenv.Home(dir)
 		if err != nil {
@@ -203,10 +212,12 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 		in   Input
 		want string
 	}{
-		{"a plain verb", verb(func(*Verb) {}), Input{Env: []string{"EXTRA=1"}}, home(account) + "|unset|unset|1"},
-		{"a NoAccount verb", verb(func(v *Verb) { v.NoAccount = true }), Input{}, home(account) + "|" + global + "|unset|unset"},
-		{"a NoHome verb", verb(func(v *Verb) { v.NoHome, v.NoAccount = true, true }), Input{Home: value(t, Path(), empty)}, valueOf(t, noHome, "HOME") + "|" + valueOf(t, noHome, "GIT_CONFIG_GLOBAL") + "|unset|unset"},
-		{"an Index verb", verb(func(v *Verb) { v.Index = true }), Input{Index: value(t, Path(), index)}, home(account) + "|unset|" + index + "|unset"},
+		{"a plain verb", verb(func(*Verb) {}), Input{Env: []string{"EXTRA=1"}}, home(account) + "|unset|unset|1|-"},
+		{"a NoAccount verb", verb(func(v *Verb) { v.NoAccount = true }), Input{}, home(account) + "|" + global + "|unset|unset|-"},
+		{"a NoHome verb", verb(func(v *Verb) { v.NoHome, v.NoAccount = true, true }), Input{Home: value(t, Path(), empty)}, valueOf(t, noHome, "HOME") + "|" + valueOf(t, noHome, "GIT_CONFIG_GLOBAL") + "|unset|unset|-"},
+		{"an Index verb", verb(func(v *Verb) { v.Index = true }), Input{Index: value(t, Path(), index)}, home(account) + "|unset|" + index + "|unset|-"},
+		{"a Writes verb", verb(func(v *Verb) { v.Writes = true }), Input{Hooks: value(t, Path(), hooks)}, home(account) + "|unset|unset|unset|-"},
+		{"a Transports verb", verb(func(v *Verb) { v.Writes, v.Transports = true, []string{"file", "https"} }), Input{Hooks: value(t, Path(), hooks)}, home(account) + "|unset|unset|unset|file:https"},
 	} {
 		out, err := g.Run(t.Context(), t.TempDir(), c.v, c.in)
 		if err != nil {

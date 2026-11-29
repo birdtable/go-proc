@@ -5,8 +5,9 @@ git run at a path you give, with every verb held to the same rules.
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitrun.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitrun)
 
 A program that runs git on a repository it does not own has to stop git from reading replace refs,
-the commit-graph, hooks, a file system monitor, the person's `.netrc` and a lazy fetch from a
-promisor remote, and from waiting on a lock or printing without end. `gitrun` does that once, for
+the commit-graph, hooks, a file system monitor, the person's `.netrc`, a lazy fetch from a
+promisor remote, a man viewer, an editor or a signature program the repository names, and a bare
+repository found in a folder, and from waiting on a lock or printing without end. `gitrun` does that once, for
 every verb: a `Verb` is fixed words and typed slots, a value of yours enters the argv only as a
 `Value` of the slot's `Kind`, and each run goes through [`proc`](../proc) in a tree of its own,
 with a deadline and a cap. It builds on [`gitenv`](../gitenv) for the environment.
@@ -47,9 +48,11 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 A verb of yours runs only git's own commands from a fixed list. Without `Writes` it runs only
 those that write nothing and run no hook, a closed list of reads; every other needs `Writes`,
 which points `core.hooksPath` at an empty folder of yours, so no hook of the repository runs.
-`Run` refuses an option that moves the repository or a `-c` on a key `gitrun` sets. It does not
-stop a repository's own configuration from naming a filter, diff or remote program for the verbs
-that read those; read a repository you do not own through a clone you made.
+`Run` refuses an option that moves the repository, `--help` and its kin, and a `-c` on any key off
+a short list. No run reaches a remote but one with `Writes` that names its transports. A `Writes`
+verb still runs the clean and smudge filters the repository's attributes name where git runs them
+(ls-files -m, update-index, read-tree -u), and a verb with `Transports` the transport's program;
+read a repository you do not own through a clone you made.
 [docs/gitrun.md](../docs/gitrun.md) has the rules, the bands of git versions and every refusal
 with its test.
 

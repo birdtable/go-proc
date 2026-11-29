@@ -15,7 +15,9 @@ import (
 )
 
 // TestTheEnvironmentIsBare: git is handed gitenv.Env of the system's part (proc.SystemEnv) with
-// GIT_GRAFT_FILE the null device and LC_ALL=C, and what the system's start adds to every child,
+// GIT_GRAFT_FILE the null device, LC_ALL=C, GIT_ALLOW_PROTOCOL naming no transport,
+// GIT_NO_LAZY_FETCH=1, and GIT_EDITOR and GIT_SEQUENCE_EDITOR the null device, and what the
+// system's start adds to every child,
 // whatever this process holds: a GIT_DIR in any letter case, an index, a work tree, a configuration
 // override, a home or a variable of the process's own never reach it.
 //
@@ -38,7 +40,8 @@ func TestTheEnvironmentIsBare(t *testing.T) {
 	want := slices.DeleteFunc(addedByTheStart(t, path), func(kv string) bool {
 		return slices.ContainsFunc(system, func(s string) bool { return strings.EqualFold(envKey(s), envKey(kv)) })
 	})
-	want = append(want, gitenv.Env(system, "GIT_GRAFT_FILE="+os.DevNull, "LC_ALL=C")...)
+	want = append(want, gitenv.Env(system, "GIT_GRAFT_FILE="+os.DevNull, "LC_ALL=C", "GIT_ALLOW_PROTOCOL=-",
+		"GIT_NO_LAZY_FETCH=1", "GIT_EDITOR="+os.DevNull, "GIT_SEQUENCE_EDITOR="+os.DevNull)...)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("git's environment differs from the bare one: %s", envDiff(got, want))
