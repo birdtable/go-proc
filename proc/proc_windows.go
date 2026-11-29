@@ -38,8 +38,10 @@ type group struct {
 	peakRead bool
 	// watch reads what the job says of its limits; nil for a job held to none.
 	watch *jobWatch
-	// left is whether the job held a live process once the child's wait returned (jobLeft).
+	// left is whether the job held a live process once the child's wait returned, and held what
+	// it held then (jobLeft).
 	left bool
+	held []HeldProcess
 	// grace is how long the child's group has between the CTRL_BREAK_EVENT of a cancel and the
 	// job's kill; zero sends none. Run gives one only to a run with Terminal, from a process with a
 	// console (graceHeld).
@@ -312,7 +314,7 @@ func (g *group) wasCut() bool {
 // with them, and waited is cmd.Wait's.
 func (g *group) wait() (killed, waited error) {
 	waited = g.cmd.Wait()
-	g.left = jobLeft(g.job, g.cmd.Process.Pid)
+	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid)
 	killed = g.stop()
 	g.mu.Lock()
 	late, fired, unsent := g.late, g.fired, g.unsent
@@ -326,6 +328,9 @@ func (g *group) wait() (killed, waited error) {
 
 // leftOver is whether the job held a live process once the child's wait returned.
 func (g *group) leftOver() bool { return g.left }
+
+// heldOver is what the job held once the child's wait returned, as jobLeft named it.
+func (g *group) heldOver() []HeldProcess { return g.held }
 
 // stop reads the job's peak, then ends every process in the job, reads what the job said of its
 // limits to its end, and closes the job; a second stop does nothing. The job keeps its peak until

@@ -212,3 +212,6 @@ func reapModes(mode string, args []string) (int, bool) {
 	})
 	return wrote(fmt.Fprintf(os.Stdout, "end %q code %d err %t\n", res.End, res.Code, err != nil)), true
 }
+
+// namesHeld is whether this system's reading of Left fills Result.Held: no Unix reading does.
+const namesHeld = false

@@ -20,9 +20,9 @@ const consoleHostWithin = 5 * time.Second
 // consoleHostWithinMs is consoleHostWithin in the milliseconds WaitForMultipleObjects takes.
 const consoleHostWithinMs = uint32(consoleHostWithin / time.Millisecond)
 
-// jobLeft is whether job holds a live process once its leader, pid leader, has been waited for, as
-// jobView.left reads it, by the job's own calls.
-func jobLeft(job windows.Handle, leader int) bool {
+// jobLeft is whether job holds a live process once its leader, pid leader, has been waited for, and
+// what it held then, as jobView.left reads them, by the job's own calls.
+func jobLeft(job windows.Handle, leader int) (bool, []HeldProcess) {
 	return jobView[windows.Handle]{
 		live: func() (int, error) {
 			u, err := accounted(job)
@@ -50,7 +50,8 @@ func closeAll(hs []windows.Handle) error {
 
 // consoleHost opens process pid for its end when its image is the system's console host,
 // conhost.exe of the system directory, by full path, compared as Windows compares paths, without
-// case; any other is errNoConsoleHost, with nothing held open. A pid no process has is errGone:
+// case; any other is errNoConsoleHost, with nothing held open. The image it read is given with
+// either, and none where the query failed. A pid no process has is errGone:
 // OpenProcess answers it ERROR_INVALID_PARAMETER. So is a process that has ended while another
 // handle to it is held, as a console host is between its end and its last handle's close: its
 // image cannot be read then (QueryFullProcessImageName answers ERROR_GEN_FAILURE), and its handle,
@@ -61,34 +62,37 @@ func closeAll(hs []windows.Handle) error {
 // is opened for its end as a host is, so jobLeft waits for it and the count read again decides.
 // The query's error alone decides nothing: one from a process whose exit code says it is still
 // active leaves the process unnamed, and Left true.
-func consoleHost(pid int) (windows.Handle, error) {
+func consoleHost(pid int) (windows.Handle, string, error) {
 	sys, err := windows.GetSystemDirectory()
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
-		return 0, errors.Join(errGone, err)
+		return 0, "", errors.Join(errGone, err)
 	}
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	var buf [windows.MAX_LONG_PATH]uint16
 	n := uint32(len(buf))
 	err = windows.QueryFullProcessImageName(h, 0, &buf[0], &n)
+	var image string
 	switch {
 	case err != nil && hasEnded(h):
 		err = errors.Join(errGone, err)
 	case err != nil && exiting(h):
-		return h, nil
+		return h, "", nil
+	case err == nil:
+		image = windows.UTF16ToString(buf[:n])
 	}
-	if err == nil && !strings.EqualFold(windows.UTF16ToString(buf[:n]), sys+`\conhost.exe`) {
+	if err == nil && !strings.EqualFold(image, sys+`\conhost.exe`) {
 		err = errNoConsoleHost
 	}
 	if err != nil {
-		return 0, errors.Join(err, windows.CloseHandle(h))
+		return 0, image, errors.Join(err, windows.CloseHandle(h))
 	}
-	return h, nil
+	return h, image, nil
 }
 
 // hasEnded is whether the process h names has ended: its handle is signalled.

@@ -162,6 +162,13 @@ How a program ended, `Result.End`, by system:
 | Windows | an exit, with `Code`, or an exit code of 0xC0000000 and above, an NTSTATUS error such as an access violation, with `Status`; a program ended by `TerminateProcess` with a lower code reads as an exit with that code, as no library can tell the two apart, and so does an unhandled exception of warning severity, such as STATUS_BREAKPOINT (0x80000003) |
 | every system | `EndNone` for a run go-proc refused or ended, its error saying why |
 
+What the tree still held when `Result.Left` is true, `Result.Held`, by system:
+
+| System | `Result.Held` |
+|---|---|
+| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed |
+| Linux, macOS and other Unix | nothing: `Held` is nil |
+
 ## Stability
 
 v0: the API may change between minor versions. [`api/contract.txt`](api/contract.txt) lists what a

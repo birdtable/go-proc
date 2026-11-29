@@ -405,6 +405,39 @@ const (
 	EndAbnormal EndKind = "abnormal"
 )
 
+// HeldWhy is why a process of Result.Held counts as left.
+type HeldWhy string
+
+// The kinds of a HeldProcess.Why, a closed list. Windows alone gives them, as Result.Held says.
+const (
+	// HeldNotEnded is a console host Windows started for the tree, or a process of the tree that had
+	// begun to exit, waited for up to five seconds once such processes alone were left, and still in
+	// the job's listing after the wait.
+	HeldNotEnded HeldWhy = "not-ended"
+	// HeldNotNamed is a process that is not a console host Windows started for the tree: its image is
+	// another, its parent is outside the job, or either could not be read. So is each process of a
+	// job that held more than 64, too many for one wait, and one the job's listing held only after
+	// the wait for its hosts.
+	HeldNotNamed HeldWhy = "not-named"
+	// HeldUnread is a read that failed: the job's count of live processes, its listing, the
+	// snapshot of the system's processes that gives their parents, or the wait for its hosts. Its
+	// entry names no process: Pid and Parent are 0, and Image is empty.
+	HeldUnread HeldWhy = "unread"
+)
+
+// HeldProcess is a process the run's tree still held when Result.Left was decided, and why it counts.
+type HeldProcess struct {
+	// Pid is the process's id; 0 for HeldUnread.
+	Pid int
+	// Image is the program the process runs, by its full path; empty where it was not read.
+	Image string
+	// Parent is the id of the process's parent, as a snapshot of the system's processes gave it; 0
+	// where it was not read.
+	Parent int
+	// Why is why it counts.
+	Why HeldWhy
+}
+
 // Result is what a run's program printed and how it exited.
 type Result struct {
 	// Stdout and Stderr are at most MaxOutput bytes each, the first the program wrote.
@@ -452,6 +485,25 @@ type Result struct {
 	// that does not is not seen. On Linux a process of another user that /proc hides (hidepid) is not
 	// seen either. Left false is not proof that the program started nothing.
 	Left bool
+	// Held is what the tree still held when Left was decided, one entry for each process that
+	// counted, in the order the system listed them; nil when Left is false. Each read is its own
+	// instant, so a process named may have ended, and its pid been taken by another, by the time
+	// the caller reads it: it is for a caller to print and test on, not to act on by pid. Nothing of
+	// it reaches the program, the run's error or its output.
+	//
+	// On Windows it is read from the job's own reads that decide Left, no more entries than the
+	// job's listing gives: each process that is not a console host Windows started for the tree,
+	// HeldNotNamed, with its image and parent, and a host is then not named, as none was waited for;
+	// with more than 64 processes, each one, HeldNotNamed, with its parent and no image; else, once
+	// the hosts were waited for, each process a listing read after the wait holds, HeldNotEnded for
+	// a host waited for; or one HeldUnread entry for a count, listing, snapshot or wait that failed.
+	// Held may be empty though Left is true: a process that ended between the count and the listing
+	// is not in it, and a run whose Left is WhyEscaped's alone names nothing.
+	//
+	// On Linux, macOS and the BSDs it is nil: Linux's scan of /proc stops at the first process of the
+	// group it finds, and no Unix listing here reads a process's image by its full path, so naming
+	// what was left would take reads Left does not make.
+	Held []HeldProcess
 }
 
 // process is a program Run starts, as its tree and its start hold it.
@@ -839,7 +891,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// A run that did not ask reads none, and a peak not read names no kind.
 	res.Peak, res.PeakRead, res.PeakKind = kindOf(peakOf(cmd, g, tree, readPeak))
-	res.Left = leftAfter(g, escaped)
+	res.Left, res.Held = leftAfter(g, escaped), g.heldOver()
 	if exit, ok := errors.AsType[*exec.ExitError](waited); ok {
 		// A program's own exit is its Code; a death by a signal not the run's stays an error.
 		if exit.ExitCode() >= 0 {
