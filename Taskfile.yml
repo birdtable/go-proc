@@ -267,9 +267,12 @@ tasks:
 
   # notice-check is in the release tier beside licenses: go-licenses checks each
   # licence and reads no prose, so nothing else compares NOTICE with go.mod, which is how three tags
-  # shipped a module go.mod had dropped. tools/gate runs go list for each system and hands its lines
-  # to measure, which starts no program; a go list that fails fails the task, and one that prints
-  # nothing makes measure refuse.
+  # shipped a module go.mod had dropped. It is in the push tier too, so a change to go.mod is refused
+  # at its own push until NOTICE follows, not at the tag: v0.23.0's checks found NOTICE three
+  # modules behind, after three pull requests that changed go.mod had passed the push tier and CI.
+  # It costs the push tier about 1 s and 2 s of CPU on a warm cache. tools/gate runs go list for
+  # each system and hands its lines to measure, which starts no program; a go list that fails fails
+  # the task, and one that prints nothing makes measure refuse.
   notice-check:
     desc: fail when NOTICE does not name each module of the non-test build on linux, darwin and windows at the version go.mod resolves, or names a module go.mod does not list
     cmds:
@@ -347,7 +350,7 @@ tasks:
 
   pre-push-members:
     desc: the push tier's members, which its budget step runs under hatch; alone, no claim of done
-    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, size, test-short, { task: namespace, vars: { CACHED: "yes" } }, secrets, mod]
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, size, test-short, { task: namespace, vars: { CACHED: "yes" } }, secrets, mod, notice-check]
 
   # The release tier takes the push tier's members, with task test, the whole suite, in
   # place of test-short. It pins CACHED empty, as go-task otherwise reads it from the
