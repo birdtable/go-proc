@@ -429,13 +429,29 @@ const (
 type HeldProcess struct {
 	// Pid is the process's id; 0 for HeldUnread.
 	Pid int
-	// Image is the program the process runs, by its full path; empty where it was not read.
+	// Image is the program the process runs, by its full path; empty where it was not read, or
+	// where Result.Held's cap left it nothing. It is the tree's own text: a file name may hold any
+	// character, U+202E and a newline among them, so it is never printed raw; String quotes it.
 	Image string
+	// Cut is whether Image was cut short at Result.Held's cap, 4 KiB of images in all.
+	Cut bool
 	// Parent is the id of the process's parent, as a snapshot of the system's processes gave it; 0
 	// where it was not read.
 	Parent int
 	// Why is why it counts.
 	Why HeldWhy
+}
+
+// String is p for a person to read: its pid, parent and Why, and its Image quoted as strconv.Quote
+// quotes it, so each control, format and bidi character, U+202E and a newline among them, is
+// escaped and the tree's text cannot pass for another path or another line; ", cut" follows an
+// image the cap cut short. %v and %s print it, for a HeldProcess and for each entry of Result.Held.
+func (p HeldProcess) String() string {
+	s := fmt.Sprintf("pid %d, parent %d, %s, image %s", p.Pid, p.Parent, p.Why, strconv.Quote(p.Image))
+	if p.Cut {
+		s += ", cut"
+	}
+	return s
 }
 
 // Result is what a run's program printed and how it exited.
@@ -488,8 +504,10 @@ type Result struct {
 	// Held is what the tree still held when Left was decided, one entry for each process that
 	// counted, in the order the system listed them; nil when Left is false. Each read is its own
 	// instant, so a process named may have ended, and its pid been taken by another, by the time
-	// the caller reads it: it is for a caller to print and test on, not to act on by pid. Nothing of
-	// it reaches the program, the run's error or its output.
+	// the caller reads it: it is for a caller to print, through HeldProcess.String, and test on, not
+	// to act on by pid. Nothing of it reaches the program, the run's error or its output. Its images
+	// are the tree's own text, at most 4 KiB of them in all, in its order: an image past that is cut
+	// short at a character's start, or left empty, and marked Cut.
 	//
 	// On Windows it is read from the job's own reads that decide Left, no more entries than the
 	// job's listing gives: each process that is not a console host Windows started for the tree,

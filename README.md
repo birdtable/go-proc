@@ -166,7 +166,7 @@ What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 
 | System | `Result.Held` |
 |---|---|
-| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed |
+| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
 | Linux, macOS and other Unix | nothing: `Held` is nil |
 
 ## Stability
