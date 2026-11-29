@@ -38,6 +38,8 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 - `New(path, opts...)`: a `Git` at one path, with `WithCheck`, `WithHome`, `WithDeadline` and
   `WithOnRun`.
 - `Verb`, `Word`, `Slot` and `Joined`: what one run does, and the rules `Run` refuses a verb by.
+  A `Bare` verb is you saying the folder is a bare repository, which git then reads as one under
+  `safe.bareRepository=explicit`.
 - `Rev`, `OID`, `Path`, `TagName` and `NewKind`: the kinds of a slot, and the `Value` each makes.
 - `Run(ctx, dir, verb, in, vals...)`: one run, refused before it starts when anything breaks a rule.
 - `Ready(ctx, root)`: whether this git reads objects in `root` without a lazy fetch, as `NotReady`
@@ -45,6 +47,9 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 - `Entry`, `Tag`, `Message` and `Identity`: what the readers answer for a tree or the index, a
   tag, a commit's message and the person's identity, each read only as git prints it, and
   `ErrHidden` for a message that cannot be read whole.
+- `Resolve`, `Base`, `Commits`, `Messages`, `Entries`, `Files`, `Blob`, `Blobs`, `Tags`, `Who`,
+  `Merging` and `WorkObjects`: a repository read through gitrun's own verbs, each answering all it
+  read or an error and nothing, with `Missing`, `NoBase` and `NotReady` for what it cannot answer.
 
 ## Know the limits
 
@@ -55,7 +60,9 @@ which points `core.hooksPath` at an empty folder of yours, so no hook of the rep
 a short list. No run reaches a remote but one with `Writes` that names its transports. A `Writes`
 verb still runs the clean and smudge filters the repository's attributes name where git runs them
 (ls-files -m, update-index, read-tree -u), and a verb with `Transports` the transport's program;
-read a repository you do not own through a clone you made.
+read a repository you do not own through a clone you made. `WorkObjects` hashes a file of the
+work tree as its bytes are, with no filter, so it answers what `git add` would store only where no
+filter applies.
 [docs/gitrun.md](../docs/gitrun.md) has the rules, the bands of git versions and every refusal
 with its test.
 

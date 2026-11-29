@@ -57,6 +57,15 @@ type Identity struct {
 	Name, Email string
 }
 
+// Commit is one commit and its parents, as rev-list --parents prints them.
+type Commit struct {
+	// ID is the commit's object name.
+	ID string
+	// Parents is the object names of its parents, in the commit's order: none for a root commit,
+	// two or more for a merge.
+	Parents []string
+}
+
 // maxTreePath is the longest path of a tree a reader answers.
 const maxTreePath = 4096
 
@@ -445,4 +454,61 @@ func sameWidth(oid string, width *int) error {
 		return errors.New("the object names are of two lengths")
 	}
 	return nil
+}
+
+// parseParents reads what rev-list --parents prints: a line a commit, its object name and then its
+// parents', one space apart, every name of one length. None is an empty list.
+func parseParents(out []byte) ([]Commit, error) {
+	commits := []Commit{}
+	width := 0
+	for len(out) > 0 {
+		line, rest, ok := bytes.Cut(out, []byte{'\n'})
+		if !ok {
+			return nil, errors.New("a commit is not ended by a newline")
+		}
+		var c Commit
+		for i, f := range strings.Split(string(line), " ") {
+			if err := sameWidth(f, &width); err != nil {
+				return nil, err
+			}
+			if i == 0 {
+				c.ID = f
+				continue
+			}
+			c.Parents = append(c.Parents, f)
+		}
+		commits = append(commits, c)
+		out = rest
+	}
+	return commits, nil
+}
+
+// parseMergeHead reads the MERGE_HEAD file: one object name or more, of one length, each ended by
+// a newline.
+func parseMergeHead(data []byte) ([]string, error) {
+	ids, err := parseOIDLines(data, "a line", "the file")
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return nil, errors.New("it names no commit")
+	}
+	heads := make([]string, len(ids))
+	for i, id := range ids {
+		heads[i] = id.text
+	}
+	return heads, nil
+}
+
+// parseWork reads what hash-object --stdin-paths prints for n paths: n object names of one length,
+// each ended by a newline, and nothing else.
+func parseWork(out []byte, n int) ([]Value, error) {
+	ids, err := parseOIDLines(out, "an object name", "the work tree's names")
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) != n {
+		return nil, fmt.Errorf("%d object names for %d paths", len(ids), n)
+	}
+	return ids, nil
 }

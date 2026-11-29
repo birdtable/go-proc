@@ -70,6 +70,11 @@ type Verb struct {
 	NoAccount, NoHome bool
 	// Long is a verb whose deadline is twelve times the Git's, as a fetch's is.
 	Long bool
+	// Bare is the caller saying the folder is a bare repository: the run's GIT_DIR is its folder,
+	// so git never takes one from a tree's text. Without Bare, a folder holding a bare
+	// repository's files is no repository to git (safe.bareRepository=explicit), and no
+	// configuration of it is read.
+	Bare bool
 	// Transports is the transports a Writes verb may reach a remote by, as git names them (file,
 	// https, ssh), set as GIT_ALLOW_PROTOCOL, which git puts over every protocol.* key of any
 	// configuration; every other run's names none. A fetch alone takes it. gitrun pins what the
@@ -194,7 +199,7 @@ func verifiers() []string { return []string{"%G", "%(signature", "%(*signature"}
 func helpers() []string { return []string{"--help", "--man", "--web", "--info"} }
 
 // ownConfig is the Args of gitrun's own config verbs, which run without Writes.
-func ownConfig() [][]Arg { return [][]Arg{verbPromisor().Args} }
+func ownConfig() [][]Arg { return [][]Arg{verbPromisor().Args, verbWho().Args} }
 
 // readOnly is why v, whose subcommand is at i, can write the repository or run a hook, or "" when it
 // can do neither. Every subcommand off reads is taken to write, so one gitrun's list gains is held to

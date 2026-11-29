@@ -390,6 +390,15 @@ linters:
               desc: "a package with no row in layers.yaml imports nothing of the module"
             - pkg: github.com/birdtable/go-proc/
               desc: "a package with no row in layers.yaml imports nothing of the module"
+        # files-gitrun: go-files is gitrun's alone, which reads a file of the repository through it, so
+        # proc, gitenv and every other package keep no import of it, and a caller of them builds none. Its files are inline, never a list, so the layers task reads none of them as
+        # layers-no-row's. task layers holds it red on the planted imports of gate/layers/testdata/proc and
+        # gitenv, and the planted gitrun takes go-files with no want.
+        files-gitrun:
+          files: ["$all", "!**/gitrun/*.go"]
+          deny:
+            - pkg: github.com/birdtable/go-files
+              desc: "files-gitrun: go-files is imported by gitrun alone, so proc and gitenv keep no import of it"
 
     dupl:
       threshold: 60 # code.duplication.1
