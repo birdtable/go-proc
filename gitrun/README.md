@@ -44,11 +44,14 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 
 ## Know the limits
 
-A verb of yours runs only git's own commands from a fixed list, and `Run` refuses an option that
-moves the repository or a `-c` on a key `gitrun` sets. It does not stop a repository's own
-configuration from naming a filter, diff or remote program for the verbs that read those; read a
-repository you do not own through a clone you made. [docs/gitrun.md](../docs/gitrun.md) has the
-rules, the bands of git versions and every refusal with its test.
+A verb of yours runs only git's own commands from a fixed list. Without `Writes` it runs only
+those that write nothing and run no hook, a closed list of reads; every other needs `Writes`,
+which points `core.hooksPath` at an empty folder of yours, so no hook of the repository runs.
+`Run` refuses an option that moves the repository or a `-c` on a key `gitrun` sets. It does not
+stop a repository's own configuration from naming a filter, diff or remote program for the verbs
+that read those; read a repository you do not own through a clone you made.
+[docs/gitrun.md](../docs/gitrun.md) has the rules, the bands of git versions and every refusal
+with its test.
 
 ## Systems
 

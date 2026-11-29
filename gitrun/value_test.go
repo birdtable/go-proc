@@ -91,7 +91,7 @@ func TestAValueIsCheckedAgainAtItsSlot(t *testing.T) {
 	path, log := logged(t)
 	r := &runs{}
 	g := newGit(t, path, r)
-	verb := Verb{Name: "fetch", Args: []Arg{Word("fetch"), Slot(k)}, Max: maxStdout}
+	verb := Verb{Name: "rev-parse", Args: []Arg{Word("rev-parse"), Slot(k)}, Max: maxStdout}
 	if _, err := g.Run(t.Context(), t.TempDir(), verb, Input{}, v); !errors.Is(err, ErrSlots) {
 		t.Errorf("a value its kind no longer takes: %v, want ErrSlots", err)
 	}

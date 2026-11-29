@@ -283,7 +283,11 @@ linters:
         layers-gitrun-tests:
           files: ["**/gitrun/*_test.go"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/gitrun$, github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/proc$]
+          allow:
+            - github.com/birdtable/go-proc/gitrun$
+            - github.com/birdtable/go-proc/gitenv$
+            - github.com/birdtable/go-proc/gitenv/gittest$
+            - github.com/birdtable/go-proc/proc$
           deny: *layers-deny
         layers-sandbox:
           files: ["**/sandbox/*.go", "!$test"]

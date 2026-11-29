@@ -21,6 +21,10 @@ import (
 //     merge-base, ls-tree, ls-files, cat-file, for-each-ref, hash-object, read-tree, update-index,
 //     write-tree, commit-tree, update-ref and tag: git's own commands, which no alias and no
 //     git-<name> program on a search path can stand in for;
+//   - without Writes, the subcommand is one that writes nothing and runs no hook: version,
+//     rev-parse, rev-list, merge-base, ls-tree, ls-files, cat-file and for-each-ref, or config
+//     with an option first, exactly one of --get, --get-all, --get-regexp, --list and -l, and no
+//     option but -z, --null and --type=. Every other subcommand, and every other config, needs Writes;
 //   - no Word is empty or holds a NUL, and none after the subcommand is -C, --git-dir, --work-tree,
 //     --exec-path, --namespace or --config-env, alone or with =;
 //   - every Slot and Joined names a Kind.
@@ -37,8 +41,10 @@ type Verb struct {
 	// Stdin is a verb handed Input.Stdin; Index one that runs on Input.Index as its index
 	// (GIT_INDEX_FILE).
 	Stdin, Index bool
-	// Writes is a verb that writes the repository: it runs with core.hooksPath at Input.Hooks, an
-	// empty folder of the caller's, so no hook of the repository or the account runs.
+	// Writes is a verb that may write the repository or run a hook, which every subcommand off the
+	// read list does: it runs with core.hooksPath at Input.Hooks, an empty folder of the caller's,
+	// so no hook in the repository's .git/hooks, in a folder its own core.hooksPath names, or of
+	// the account's runs.
 	Writes bool
 	// NoAccount is a verb that reads no configuration of the account's: GIT_CONFIG_GLOBAL is the
 	// null device. NoHome is one run with Input.Home, an empty folder, as its home (gitenv.NoHome),
@@ -98,6 +104,64 @@ func subcommands() []string {
 	}
 }
 
+// reads is the subcommands that run no hook and write nothing of the repository, which a Verb runs
+// without Writes. config is one only in a form readOnly takes.
+func reads() []string {
+	return []string{"version", "rev-parse", "rev-list", "merge-base", "ls-tree", "ls-files", "cat-file", "for-each-ref"}
+}
+
+// configReads is the actions of git config that read, one of which a config Verb without Writes
+// takes, and configFlags the options it may take beside it.
+func configReads() []string { return []string{"--get", "--get-all", "--get-regexp", "--list", "-l"} }
+
+func configFlags() []string { return []string{"-z", "--null"} }
+
+// readOnly is why args, a subcommand and what follows it, can write the repository or run a hook,
+// or "" when it can do neither. Every subcommand off reads is taken to write, so one gitrun's list
+// gains, or a git adds, is held to Writes until it is shown to read. A config reads only with an
+// option first, so that no word is taken for git 2.46's config set or unset, exactly one action of
+// configReads, and no option but configFlags and --type=: git's long options may be cut short, so
+// --ad is --add, and only these exact words are taken.
+func readOnly(args []Arg) string {
+	sub := args[0].word
+	if sub != "config" {
+		if !slices.Contains(reads(), sub) {
+			return fmt.Sprintf("%q can write the repository or run a hook, so it runs only with Writes", sub)
+		}
+		return ""
+	}
+	const why = "config runs without Writes only as an option first, one read action of --get, --get-all, " +
+		"--get-regexp, --list and -l, and no option but -z, --null and --type="
+	if len(args) < 2 || !strings.HasPrefix(text(args[1]), "-") {
+		return why
+	}
+	actions := 0
+	for _, a := range args[1:] {
+		t := text(a)
+		switch {
+		case !strings.HasPrefix(t, "-"):
+		case a.slot && t == "--type=", !a.slot && strings.HasPrefix(t, "--type="):
+		case !a.slot && slices.Contains(configFlags(), t):
+		case !a.slot && slices.Contains(configReads(), t):
+			actions++
+		default:
+			return why
+		}
+	}
+	if actions != 1 {
+		return why
+	}
+	return ""
+}
+
+// text is a's fixed text: a Word's word, or a slot's text before its value.
+func text(a Arg) string {
+	if a.slot {
+		return a.pre
+	}
+	return a.word
+}
+
 // pinnedKeys is the configuration gitrun sets on every run, lower case, which no -c of a Verb sets.
 func pinnedKeys() []string { return []string{"core.hookspath", "core.fsmonitor", "core.commitgraph"} }
 
@@ -121,25 +185,18 @@ func held(v Verb) error {
 	if v.Max < 1 || v.Max > maxListing+blobHeader {
 		return refuse(fmt.Sprintf("the cap %d is outside 1 to %d", v.Max, maxListing+blobHeader))
 	}
-	i := 0
-	for i < len(v.Args) && !v.Args[i].slot && v.Args[i].word == "-c" {
-		if i+1 == len(v.Args) {
-			return refuse("-c is the last argument")
-		}
-		key, ok := configKey(v.Args[i+1])
-		if !ok {
-			return refuse("a -c is not followed by key=value")
-		}
-		if slices.Contains(pinnedKeys(), strings.ToLower(key)) {
-			return refuse(fmt.Sprintf("-c sets %q, which gitrun sets", key))
-		}
-		i += 2
+	i, why := configPairs(v.Args)
+	if why != "" {
+		return refuse(why)
 	}
 	if i == len(v.Args) {
 		return refuse("there is no subcommand")
 	}
 	if sub := v.Args[i]; sub.slot || !slices.Contains(subcommands(), sub.word) {
 		return refuse(fmt.Sprintf("%q is not a subcommand gitrun runs, or not the first argument after -c", clip(sub.word)))
+	}
+	if why = readOnly(v.Args[i:]); !v.Writes && why != "" {
+		return refuse(why)
 	}
 	for _, a := range v.Args[i+1:] {
 		switch {
@@ -155,6 +212,26 @@ func held(v Verb) error {
 		}
 	}
 	return nil
+}
+
+// configPairs is where git's subcommand is in args, after the pairs of -c and key=value before it,
+// or why those pairs break Verb's rules.
+func configPairs(args []Arg) (int, string) {
+	i := 0
+	for i < len(args) && !args[i].slot && args[i].word == "-c" {
+		if i+1 == len(args) {
+			return i, "-c is the last argument"
+		}
+		key, ok := configKey(args[i+1])
+		if !ok {
+			return i, "a -c is not followed by key=value"
+		}
+		if slices.Contains(pinnedKeys(), strings.ToLower(key)) {
+			return i, fmt.Sprintf("-c sets %q, which gitrun sets", key)
+		}
+		i += 2
+	}
+	return i, ""
 }
 
 // verbName is whether s is a name a Verb may have.

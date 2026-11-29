@@ -110,9 +110,9 @@ func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 		{"an Objects verb", catFile(), Input{}, []Value{value(t, OID(), oid)}, slices.Concat([]string{"--no-lazy-fetch"}, prefix, []string{"cat-file", "-t", oid})},
 		{
 			"a -c pair, a Joined slot and a render",
-			Verb{Name: "fetch", Args: []Arg{Word("-c"), Joined("core.sshCommand=", Path()), Word("fetch"), Joined("^", Rev()), Slot(tag)}, Max: maxStdout},
-			Input{}, []Value{value(t, Path(), hooks), value(t, Rev(), "v1"), value(t, tag, "v2")},
-			slices.Concat(prefix, []string{"-c", "core.sshCommand=" + hooks, "fetch", "^v1", "refs/tags/v2:refs/tags/v2"}),
+			Verb{Name: "fetch", Args: []Arg{Word("-c"), Joined("core.sshCommand=", Path()), Word("fetch"), Joined("^", Rev()), Slot(tag)}, Max: maxStdout, Writes: true},
+			Input{Hooks: value(t, Path(), hooks)}, []Value{value(t, Path(), hooks), value(t, Rev(), "v1"), value(t, tag, "v2")},
+			slices.Concat(prefix, []string{"-c", "core.hooksPath=" + hooks, "-c", "core.sshCommand=" + hooks, "fetch", "^v1", "refs/tags/v2:refs/tags/v2"}),
 		},
 		{
 			"a Writes verb",
@@ -148,14 +148,15 @@ func TestStdinReachesOnlyAStdinVerb(t *testing.T) {
 	t.Parallel()
 	read := filepath.Join(t.TempDir(), "stdin")
 	g := newGit(t, standIn(t, fake.ReadStdin(read)), &runs{})
-	hash := Verb{Name: "hash-object", Args: words("hash-object", "--stdin"), Max: maxStdout, Stdin: true}
+	hash := Verb{Name: "hash-object", Args: words("hash-object", "--stdin"), Max: maxStdout, Stdin: true, Writes: true}
+	hooks := value(t, Path(), t.TempDir())
 	for _, c := range []struct {
 		v    Verb
 		in   Input
 		want string
 	}{
-		{hash, Input{Stdin: []byte("a\x00b\n")}, "a\x00b\n"},
-		{Verb{Name: "write-tree", Args: words("write-tree"), Max: maxStdout}, Input{}, ""},
+		{hash, Input{Stdin: []byte("a\x00b\n"), Hooks: hooks}, "a\x00b\n"},
+		{Verb{Name: "ls-files", Args: words("ls-files"), Max: maxStdout}, Input{}, ""},
 	} {
 		if _, err := g.Run(t.Context(), t.TempDir(), c.v, c.in); err != nil {
 			t.Fatal(err)

@@ -9,13 +9,23 @@ Every verb is held to the same rules: a caller's Verb, and gitrun's own (the ver
 promisor read Ready makes), go through the same checks before anything starts and run the same way
 once they pass. There is no second path to git inside the package.
 
+A Verb without Writes runs only a subcommand that writes nothing and runs no hook: version,
+rev-parse, rev-list, merge-base, ls-tree, ls-files, cat-file and for-each-ref, and config with an
+option first, exactly one of --get, --get-all, --get-regexp, --list and -l, and no option but -z,
+--null and --type=. This is a list of what is allowed, not of what is refused: every other
+subcommand on gitrun's list (init, fetch, hash-object, read-tree, update-index, write-tree,
+commit-tree, update-ref, tag) and every other config needs Writes, so one gitrun's list gains is
+held to Writes until it is shown to read. Git's long options may be cut short (`--ad` is
+`--add`), so config's are matched as exact words, never as prefixes.
+
 Each run is:
 
 - the git at the path given to New, or the one WithCheck answers, never one found on PATH;
 - `--no-replace-objects -c core.commitGraph=false --no-optional-locks -c core.fsmonitor=false
   -c advice.graftFileDeprecated=false` first, which no verb can take back, with `--no-lazy-fetch`
   before them on a verb that reads objects, on git 2.44 or later;
-- `-c core.hooksPath=<Input.Hooks>` after the prefix on a verb that writes;
+- `-c core.hooksPath=<Input.Hooks>` after the prefix on a Writes verb, so no hook in the
+  repository's .git/hooks, in a folder its own core.hooksPath names, or of the account's runs;
 - in an environment of gitenv.Env over the system's own part (proc.SystemEnv), with
   GIT_GRAFT_FILE the null device and LC_ALL=C, then the home: WithHome's folder, or Input.Home
   under gitenv.NoHome for a NoHome verb; GIT_CONFIG_GLOBAL the null device for a NoAccount verb;
@@ -49,6 +59,7 @@ log empty, or nothing seen by WithOnRun.
 | New refuses a git path that is empty, relative, unclean, not UTF-8, or holds a control character or an = (ErrProgram) | TestNewRefusesAProgramPathItWillNotStart | checkProgram takes a relative path | `New("git"): <nil>, want ErrProgram` |
 | New refuses a deadline out of (0, 10 s], a nil check (ErrValue) and a home that is no absolute, clean path (ErrBadPath) | TestNewRefusesAnOptionOutOfItsRange | WithDeadline takes 0 | `WithDeadline(0): <nil>, want ErrValue` |
 | A Verb whose name, cap, words before the subcommand, -c key, subcommand, words after it or slots break Verb's rules is ErrUnknownVerb, started nothing | TestEveryVerbGitrunDoesNotRunStartsNothing | `-c core.hooksPath=x` is let through | `<case>: <nil>, want ErrUnknownVerb` and the log names the start |
+| A Verb without Writes whose subcommand is off the read list, or a config that is not one read action with only -z, --null and --type= beside it, is ErrUnknownVerb, started nothing; each read form runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | held skips readOnly | `"update-ref" without Writes: <nil>, want ErrUnknownVerb` and the log names the start |
 | An Input the verb's flags do not take or need and lack, and an Input.Env entry that is malformed, given twice or names GIT_*, a home, NETRC or LC_ALL, is ErrSlots | TestAnInputTheVerbDoesNotTakeStartsNothing | checkEnv lets GIT_DIR through | `<case>: <nil>, want ErrSlots` |
 | A value of another kind, the zero Value, a count of values other than the slots', is ErrSlots; a written value empty, with a NUL, or with a leading - at a Slot is ErrValue; a folder that is no absolute, clean path is ErrBadPath | TestAValueOutsideItsSlotStartsNothing | fill skips the leading - check | `<case>: <nil>, want ErrValue` |
 | A caller's check that errs, or answers a path New refuses, starts nothing | TestACheckThatFailsOrAnswersNoPathStartsNothing | program skips checkProgram on the answer | `a relative answer: <nil>, want ErrProgram` |
@@ -60,6 +71,7 @@ log empty, or nothing seen by WithOnRun.
 | Output past a cap is ErrPastCap | TestAGitThatPrintsPastItsCapFails | result returns the cut stdout | `stdout past the cap: 1024 bytes, <nil>` |
 | git's stderr is quoted in an error | TestAnExitIsExitedWithGitsWordsQuoted | Exited.Error prints %s | `the error carries git's words as "...\x1b..."` |
 | The prefix comes first, hooksPath on a write | TestTheArgvIsThePrefixThenTheVerb | prefix drops --no-replace-objects | `git was run with [...], want [...]` |
+| Under Writes, a real git runs no hook in the repository's .git/hooks or in a folder its own core.hooksPath names, for update-ref, tag, fetch, read-tree and update-index; with Input.Hooks the hooks' own folder, each does run | TestUnderWritesNoHookOfTheRepositoryRuns | argv drops core.hooksPath | `update-ref, hooks in .git/hooks, ...: a hook ran true, want false` |
 | The environment is bare whatever the caller's holds | TestTheEnvironmentIsBare | env passes os.Environ | `GIT_DIR reached git` |
 | A nil stored in an exported error changes no refusal | TestANilStoredInEachErrRefusesStill | a refusal returns ErrX, not errX | `refusal <n> with nil in its variable` |
 | The tree cache holds at most 64 listings | TestTheCacheHoldsAtMostItsSize | put never evicts | `the tree cache holds 128 values` |

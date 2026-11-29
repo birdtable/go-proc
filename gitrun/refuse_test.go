@@ -151,8 +151,8 @@ func TestAnInputTheVerbDoesNotTakeStartsNothing(t *testing.T) {
 	dir := value(t, Path(), t.TempDir())
 	plain, objects := revParse(), catFile()
 	writes := Verb{Name: "update-ref", Args: words("update-ref", "refs/heads/x", oid), Max: maxStdout, Writes: true}
-	index := Verb{Name: "write-tree", Args: words("write-tree"), Max: maxStdout, Index: true}
-	noHome := Verb{Name: "fetch", Args: words("fetch", "origin"), Max: maxStdout, NoHome: true, Long: true}
+	index := Verb{Name: "ls-files", Args: words("ls-files", "--stage"), Max: maxStdout, Index: true}
+	noHome := Verb{Name: "fetch", Args: words("fetch", "origin"), Max: maxStdout, Writes: true, NoHome: true, Long: true}
 	env := func(e ...string) Input { return Input{Env: e} }
 	cases := []struct {
 		name string
@@ -164,7 +164,7 @@ func TestAnInputTheVerbDoesNotTakeStartsNothing(t *testing.T) {
 		{"no index for an Index verb", index, Input{}},
 		{"no hooks for a Writes verb", writes, Input{}},
 		{"hooks for a verb that writes nothing", objects, Input{Hooks: dir}},
-		{"no home for a NoHome verb", noHome, Input{}},
+		{"no home for a NoHome verb", noHome, Input{Hooks: dir}},
 		{"a home for a verb that neither has NoHome nor writes", plain, Input{Home: dir}},
 		{"an index that is a Rev", index, Input{Index: value(t, Rev(), "main")}},
 		{"hooks that are a caller's kind", writes, Input{Hooks: value(t, NewKind("p", func(string) error { return nil }, nil), dir.text)}},
