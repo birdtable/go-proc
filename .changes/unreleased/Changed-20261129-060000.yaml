@@ -1,3 +1,0 @@
-kind: Changed
-body: 'go.mod''s `go` line, and `tools/gate`''s, move from 1.27.1 to 1.27.2, past GO-2026-6604 in the go1.27.1 standard library (`internal/syscall/windows`, reached through `os.Root`), which govulncheck finds on Windows. A module that requires go-proc now needs go1.27.2 or later. The `toolchain` line stays go1.27.4, and no require changes.'
-time: 2026-11-29T06:00:00.000000+00:00
