@@ -39,7 +39,7 @@ import (
 //     turns `<subcommand> --help` into `help <subcommand>`, which starts the viewer the
 //     repository's man.* or help.* configuration names;
 //   - every Slot and Joined names a Kind;
-//   - Transports is empty but for a Writes verb, and each name in it is a transport's: a letter,
+//   - Transports is empty but for a Writes fetch, and each name in it is a transport's: a letter,
 //     then letters, digits, +, - and ., at most 32, lower case, and not ext, which runs the
 //     command its address names.
 //
@@ -72,10 +72,14 @@ type Verb struct {
 	Long bool
 	// Transports is the transports a Writes verb may reach a remote by, as git names them (file,
 	// https, ssh), set as GIT_ALLOW_PROTOCOL, which git puts over every protocol.* key of any
-	// configuration; every other run's names none. It runs what the repository's configuration names
-	// for its transport, which -c cannot all pin: remote.<url>.uploadpack under file (no key a Verb
-	// sets, and git takes the first given), core.askPass under https, credential.helper (a list) and
-	// credential.<url>.helper. So it runs only in a repository its caller made and owns, as gragas' is.
+	// configuration; every other run's names none. A fetch alone takes it. gitrun pins what the
+	// repository could name for the transport: --upload-pack=git-upload-pack after fetch, over any
+	// remote.<name or url>.uploadpack; credential.helper= (a reset), core.sshCommand=ssh and
+	// core.askPass the null device before the verb's -c pairs, so a caller's own helper or ssh
+	// command comes after; GIT_ASKPASS and SSH_ASKPASS the null device, under GIT_TERMINAL_PROMPT=0.
+	// It cannot pin url.<base>.insteadOf, pushInsteadOf or credential.<url>.*: a Transports verb is
+	// for a repository whose config the caller wrote, such as gragas' own cache, never a tree from a
+	// pull request.
 	Transports []string
 }
 
@@ -113,7 +117,7 @@ func words(ss ...string) []Arg {
 // values of Path. Run refuses with ErrSlots an Input the verb does not take, a verb not handed one
 // it needs, and an Env entry that is not NAME=value, holds a NUL, gives a name twice, or names a
 // variable gitrun sets or drops: any name that starts GIT_, HOME, USERPROFILE, HOMEDRIVE, HOMEPATH,
-// XDG_CONFIG_HOME, NETRC or LC_ALL, in any case.
+// XDG_CONFIG_HOME, NETRC, LC_ALL or SSH_ASKPASS, in any case.
 //
 // Stdin is bytes no Kind checks. To cat-file --batch-command they are commands, each line one: a
 // caller that writes a line from a text it does not own hands that text's newlines to git as
@@ -321,7 +325,7 @@ func movers() []string {
 
 // pinnedEnv is the variables gitrun sets or drops, upper case, besides every GIT_ name.
 func pinnedEnv() []string {
-	return []string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "NETRC", "LC_ALL"}
+	return []string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "NETRC", "LC_ALL", "SSH_ASKPASS"}
 }
 
 // held is nil for a Verb Run may run.
@@ -345,6 +349,9 @@ func held(v Verb) error {
 	}
 	if sub := v.Args[i]; sub.slot || !slices.Contains(subcommands(), sub.word) {
 		return refuse(fmt.Sprintf("%q is not a subcommand gitrun runs, or not the first argument after -c", clip(sub.word)))
+	}
+	if len(v.Transports) > 0 && v.Args[i].word != "fetch" {
+		return refuse("Transports is for fetch alone")
 	}
 	if why = readOnly(v, i); !v.Writes && why != "" {
 		return refuse(why)

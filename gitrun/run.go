@@ -23,14 +23,17 @@ import (
 // check gave it. An Objects verb runs only once Ready is nil in dir, and answers Ready's error
 // otherwise.
 //
-// The run is git at the checked path, with v's -c pairs, then the prefix (--no-replace-objects,
+// The run is git at the checked path, with a Transports verb's resets (argv says them), v's -c
+// pairs, then the prefix (--no-replace-objects,
 // core.commitGraph=false, --no-optional-locks, core.fsmonitor=false,
 // advice.graftFileDeprecated=false, protocol.allow=never, safe.bareRepository=explicit, and the
 // editor and signature programs the null device), --no-lazy-fetch first for an Objects verb on git
-// 2.44 or later, and core.hooksPath at Input.Hooks for a Writes verb, before the rest of v. Its
+// 2.44 or later, and core.hooksPath at Input.Hooks for a Writes verb, before the rest of v, with
+// --upload-pack=git-upload-pack after a Transports verb's fetch. Its
 // environment is gitenv.Env of the system's part alone (proc.SystemEnv), with GIT_GRAFT_FILE the
 // null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR
-// and GIT_SEQUENCE_EDITOR the null device, the home, the index, and Input.Env. It runs in a process
+// and GIT_SEQUENCE_EDITOR the null device, a Transports verb's prompt pins, the home, the index,
+// and Input.Env. It runs in a process
 // tree of its own, killed whole at its end.
 //
 // A run that ends at its deadline is ErrDeadline, one that prints past v.Max on stdout or past 4 KiB
@@ -78,16 +81,27 @@ func (g *Git) own(ctx context.Context, path, dir string, v Verb) ([]byte, error)
 	return g.start(ctx, path, dir, v, Input{}, argv(v, Input{}, rest, false))
 }
 
-// argv is every argument of a run of v after git's path: v's -c pairs, then the prefix, after them
-// so that no pair sets a key the prefix pins (git takes the last value a -c gives a key), then
-// core.hooksPath for a Writes verb, then the rest of rest, v's filled arguments.
+// argv is every argument of a run of v after git's path: a Transports verb's resets, then v's -c
+// pairs, then the prefix, after them so that no pair sets a key the prefix pins (git takes the last
+// value a -c gives a key), then core.hooksPath for a Writes verb, then the subcommand,
+// --upload-pack=git-upload-pack for a Transports verb, and the rest of rest, v's filled arguments.
+//
+// The resets come first so that a caller's own credential.helper or core.sshCommand follows them:
+// credential.helper= empties git's list of helpers, core.sshCommand=ssh and core.askPass the null
+// device stand over the repository's. --upload-pack is fetch's own option because a -c of
+// remote.<name>.uploadpack would not win: git takes the first uploadpack it is given, the
+// repository's.
 func argv(v Verb, in Input, rest []string, noLazy bool) []string {
-	var hooks []string
+	var hooks, resets, pack []string
 	if v.Writes {
 		hooks = []string{"-c", "core.hooksPath=" + in.Hooks.text}
 	}
+	if len(v.Transports) > 0 {
+		resets = []string{"-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.askPass=" + os.DevNull}
+		pack = []string{"--upload-pack=git-upload-pack"}
+	}
 	i, _ := configPairs(v.Args, len(v.Transports) > 0)
-	return slices.Concat(rest[:i], prefix(noLazy), hooks, rest[i:])
+	return slices.Concat(resets, rest[:i], prefix(noLazy), hooks, rest[i:i+1], pack, rest[i+1:])
 }
 
 // start is the one place git is started: through proc.Run, with args (argv's), the environment,
@@ -164,7 +178,8 @@ const noTransport = "-"
 // no lazy fetch, remote helper, or remote-object-info reaches a remote the verb does not name;
 // GIT_NO_LAZY_FETCH holds a lazy fetch off on git 2.44 or later besides. GIT_EDITOR and
 // GIT_SEQUENCE_EDITOR, which git reads over core.editor and the caller's EDITOR and VISUAL, are
-// the null device.
+// the null device. A Transports verb also has GIT_ASKPASS and SSH_ASKPASS, which git reads over
+// core.askPass, the null device, and gitenv's GIT_TERMINAL_PROMPT=0, so a prompt runs nothing.
 func (g *Git) env(v Verb, in Input) ([]string, error) {
 	allow := noTransport
 	if len(v.Transports) > 0 {
@@ -173,6 +188,9 @@ func (g *Git) env(v Verb, in Input) ([]string, error) {
 	add := []string{
 		"GIT_GRAFT_FILE=" + os.DevNull, "LC_ALL=C", "GIT_ALLOW_PROTOCOL=" + allow, "GIT_NO_LAZY_FETCH=1",
 		"GIT_EDITOR=" + os.DevNull, "GIT_SEQUENCE_EDITOR=" + os.DevNull,
+	}
+	if len(v.Transports) > 0 {
+		add = append(add, "GIT_ASKPASS="+os.DevNull, "SSH_ASKPASS="+os.DevNull)
 	}
 	if v.NoHome {
 		home, err := gitenv.NoHome(in.Home.text)

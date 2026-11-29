@@ -46,14 +46,26 @@ On every verb, with or without Writes:
 - `--help`, `-h`, `help`, `--man`, `--web` and `--info` after the subcommand are refused, whole,
   cut short or at a slot a value could complete to one, since git turns `--help` into
   `git help`, which starts the man viewer the repository's configuration names;
-- a Verb takes a transport only when it has Writes and names it in Transports (a lower-case letter, then
-  letters, digits, `+`, `.` or `-`, at most 32, and never `ext`); no other run reaches a remote.
-  A Transports verb runs what the repository's configuration names for its transport, and `-c`
-  cannot pin all of it: `remote.<url>.uploadpack` under file, for a remote named by its URL, is no
-  key a Verb sets, and a `-c` of it would not win, since git takes the first uploadpack given;
-  `core.askPass` under https is pinned by nothing; `credential.helper` is a list a
-  `-c` adds to, beside `credential.<url>.helper`. So a Transports verb runs only in a repository
-  its caller made and owns, as gragas' cache is.
+- a Verb takes a transport only when it is a fetch with Writes and names it in Transports (a
+  lower-case letter, then letters, digits, `+`, `.` or `-`, at most 32, and never `ext`); no other
+  run reaches a remote.
+
+A Transports fetch runs none of the programs the repository's configuration could name for its
+transport that gitrun can pin:
+
+- `--upload-pack=git-upload-pack` after `fetch`, over `remote.<name>.uploadpack` and
+  `remote.<url>.uploadpack` alike: a `-c` of the key would not win, since git takes the first
+  uploadpack it is given, the repository's, so the pin is fetch's own option, and a caller's `-c`
+  of a `remote.` key is refused;
+- `-c credential.helper=`, which empties git's list of helpers, `-c core.sshCommand=ssh` and
+  `-c core.askPass=<null device>`, before the verb's own `-c` pairs, so a caller that needs a
+  helper or an ssh command names it with its own `-c`, after the reset;
+- GIT_ASKPASS and SSH_ASKPASS the null device, under gitenv's GIT_TERMINAL_PROMPT=0, so a prompt
+  for a user name or a password runs nothing and fails.
+
+It cannot pin `url.<base>.insteadOf` and `pushInsteadOf`, which rewrite the address, or
+`credential.<url>.*`. A Transports verb is for a repository whose config the caller wrote, such as
+gragas' own cache, never a tree from a pull request.
 
 The format check is not the guard against a signature's program: the pins of the gpg programs
 below are, and the check refuses the forms it can name.
@@ -61,7 +73,7 @@ below are, and the check refuses the forms it can name.
 Each run is:
 
 - the git at the path given to New, or the one WithCheck answers, never one found on PATH;
-- the verb's `-c` pairs, then `--no-replace-objects -c core.commitGraph=false --no-optional-locks
+- a Transports fetch's resets (above), then the verb's `-c` pairs, then `--no-replace-objects -c core.commitGraph=false --no-optional-locks
   -c core.fsmonitor=false -c advice.graftFileDeprecated=false -c protocol.allow=never
   -c safe.bareRepository=explicit`, then core.editor, sequence.editor, gpg.program,
   gpg.openpgp.program, gpg.x509.program, gpg.ssh.program and gpg.ssh.defaultKeyCommand the null
@@ -69,10 +81,11 @@ Each run is:
   `--no-lazy-fetch` first on a verb that reads objects, on git 2.44 or later;
 - `-c core.hooksPath=<Input.Hooks>` after the prefix on a Writes verb, so no hook in the
   repository's .git/hooks, in a folder its own core.hooksPath names, or of the account's runs;
+- `--upload-pack=git-upload-pack` after the subcommand of a Transports fetch;
 - in an environment of gitenv.Env over the system's own part (proc.SystemEnv), with
   GIT_GRAFT_FILE the null device, LC_ALL=C, GIT_ALLOW_PROTOCOL the verb's Transports joined by `:`
   or `-`, which names none, GIT_NO_LAZY_FETCH=1, and GIT_EDITOR and GIT_SEQUENCE_EDITOR the null
-  device, then the home: WithHome's folder, or Input.Home
+  device, and GIT_ASKPASS and SSH_ASKPASS the null device on a Transports fetch, then the home: WithHome's folder, or Input.Home
   under gitenv.NoHome for a NoHome verb; GIT_CONFIG_GLOBAL the null device for a NoAccount verb;
   GIT_INDEX_FILE for an Index verb; then Input.Env;
 - through proc.Run, in a process tree of its own that is killed whole when the run ends, with a
@@ -107,11 +120,11 @@ log empty, or nothing seen by WithOnRun.
 |---|---|---|---|
 | New refuses a git path that is empty, relative, unclean, not UTF-8, or holds a control character or an = (ErrProgram) | TestNewRefusesAProgramPathItWillNotStart | checkProgram takes a relative path | `New("git"): <nil>, want ErrProgram` |
 | New refuses a deadline out of (0, 10 s], a nil check (ErrValue) and a home that is no absolute, clean path (ErrBadPath) | TestNewRefusesAnOptionOutOfItsRange | WithDeadline takes 0 | `WithDeadline(0): <nil>, want ErrValue` |
-| A Verb whose name, cap, words before the subcommand, -c key (one off the caller's list, include.path and includeIf among them, or a transport's without Transports), subcommand, words after it (a help word among them), slots or Transports break Verb's rules is ErrUnknownVerb, started nothing | TestEveryVerbGitrunDoesNotRunStartsNothing | `-c include.path=x` is let through | `<case>: <nil>, want ErrUnknownVerb` and the log names the start |
+| A Verb whose name, cap, words before the subcommand, -c key (one off the caller's list, include.path and includeIf among them, or a transport's without Transports), subcommand, words after it (a help word among them), slots or Transports (on any subcommand but fetch among them) break Verb's rules is ErrUnknownVerb, started nothing | TestEveryVerbGitrunDoesNotRunStartsNothing | `-c include.path=x` is let through | `<case>: <nil>, want ErrUnknownVerb` and the log names the start |
 | A Verb without Writes whose subcommand is off the read list, a config other than gitrun's own word for word (`config -z a.b c --get` among them), rev-list with `--output` or `--show-signature`, ls-files with `--modified` or `-m`, cat-file with `--textconv` or `--filters`, whole, cut short or with `=`, or a `%G`, `%(signature` or `%(*signature` format, is ErrUnknownVerb, started nothing; each read runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | readOnly takes every config | `"config -z a.b c --get" without Writes: <nil>, want ErrUnknownVerb`, and the log names the start |
 | A real git in a repository whose configuration or attributes name a program starts none and reaches no remote: no lazy fetch without Objects, no remote-object-info, no man viewer, no gpg program (`%(*signature)` on a tag of a signed commit among the ways), no clean filter, no editor, no bare repository's configuration found in the folder | TestNoRepositoryConfigurationStartsAProgramOrReachesARemote | helps answers false | `rev-parse --help: the repository's program ran` |
-| The limit Transports' doc names: a real git's fetch over file, by a remote's URL, runs the repository's `remote.<url>.uploadpack`, and a Verb whose `-c` sets that key is ErrUnknownVerb, so a Transports verb runs only in a repository its caller made and owns | TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport | the key check takes `remote.` keys on a Transports verb | `fetch with -c remote.<url>.uploadpack: the repository's program ran`, then `... git exited 128: "error: more than one uploadpack given, using the first ...", want ErrUnknownVerb` |
-| An Input the verb's flags do not take or need and lack, and an Input.Env entry that is malformed, given twice or names GIT_*, a home, NETRC or LC_ALL, is ErrSlots | TestAnInputTheVerbDoesNotTakeStartsNothing | checkEnv lets GIT_DIR through | `<case>: <nil>, want ErrSlots` |
+| A real git's Transports fetch in a repository whose configuration names a program for the transport starts none: over file, by a remote's URL or name with `remote.<url or name>.uploadpack` planted, it takes git-upload-pack and succeeds, and a `-c` of that key is ErrUnknownVerb; over https, from a server that answers 401, with `core.askPass` and `credential.helper` planted, it fails at the prompt and runs neither | TestATransportsFetchRunsNoProgramTheRepositoryNamesForItsTransport | argv and env take no Transports pins, as at 288298e | `fetch file:///...: the repository's program ran ("... prog ..."), want it to take git-upload-pack and succeed`; `fetch from a server that answers 401: the repository's program ran ("... prog get ... prog Username for 'https://127.0.0.1:...'")` |
+| An Input the verb's flags do not take or need and lack, and an Input.Env entry that is malformed, given twice or names GIT_*, a home, NETRC, LC_ALL or SSH_ASKPASS, is ErrSlots | TestAnInputTheVerbDoesNotTakeStartsNothing | checkEnv lets GIT_DIR through | `<case>: <nil>, want ErrSlots` |
 | A value of another kind, the zero Value, a count of values other than the slots', is ErrSlots; a written value empty, with a NUL, with a leading - at a Slot, or writing `%G`, `%(signature` or `%(*signature` with its slot's fixed text without Writes, is ErrValue; a folder that is no absolute, clean path is ErrBadPath | TestAValueOutsideItsSlotStartsNothing | fill skips the leading - check | `<case>: <nil>, want ErrValue` |
 | A caller's check that errs, or answers a path New refuses, starts nothing | TestACheckThatFailsOrAnswersNoPathStartsNothing | program skips checkProgram on the answer | `a relative answer: <nil>, want ErrProgram` |
 | A value is checked again at its slot | TestAValueIsCheckedAgainAtItsSlot | fill trusts Value.ok | `<nil>, want ErrSlots` |

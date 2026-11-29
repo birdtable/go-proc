@@ -3,6 +3,8 @@ package gitrun
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,36 +203,59 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 	})
 }
 
-// TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport: the limit Transports' doc names, run.
-// A real git's fetch over file, by a remote's URL, in a repository whose configuration has
-// remote.<url>.uploadpack, runs that program, and -c cannot pin the key: a Verb setting it is
-// ErrUnknownVerb (and were it let through, git takes the first uploadpack given, the
-// repository's). So a Transports verb runs only in a repository its caller made and owns.
+// TestATransportsFetchRunsNoProgramTheRepositoryNamesForItsTransport: a real git's fetch with
+// Transports, in a repository whose configuration names a program for the transport, starts none:
+//   - over file, by a remote's URL or its name, with remote.<url or name>.uploadpack planted: the
+//     fetch takes git-upload-pack and succeeds;
+//   - over https, from a server that answers 401, with core.askPass and credential.helper planted:
+//     the fetch fails at the prompt and runs neither;
+//   - a Verb whose -c sets remote.<url>.uploadpack is ErrUnknownVerb, since gitrun pins the program
+//     with fetch's --upload-pack and a caller's -c of it would not win (git takes the first given).
 //
-// What it costs when this fails: if the program stops running, the doc claims a limit git no
-// longer has, and may be narrowed; if the -c is let through, a caller's -c sets a key that is no
-// transport's setting.
-func TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport(t *testing.T) {
+// What it costs when this fails: a fetch in a repository runs a program its configuration names
+// on the caller's account, the moment the caller fetches into it.
+func TestATransportsFetchRunsNoProgramTheRepositoryNamesForItsTransport(t *testing.T) {
 	t.Parallel()
 	g := newGit(t, gittest.GitPath(t), &runs{})
 	text := NewKind("text", func(string) error { return nil }, nil)
-	repo, prog, mark := planted(t)
-	url := "file:///" + strings.TrimPrefix(slash(remote(t)), "/")
-	appendConfig(t, repo, fmt.Sprintf("[remote %q]\n\tuploadpack = %s\n", url, slash(prog)))
-	hooks := Input{Hooks: value(t, Path(), t.TempDir())}
-	fetch := Verb{Name: "fetch", Args: []Arg{Word("fetch"), Slot(text), Word("HEAD")}, Max: maxStdout, Writes: true, Transports: []string{"file"}}
-
-	pin := fetch
-	pin.Args = append([]Arg{Word("-c"), Word("remote." + url + ".uploadpack=git-upload-pack")}, fetch.Args...)
-	_, err := g.Run(t.Context(), repo, pin, hooks, value(t, text, url))
-	refused(t, "fetch with -c remote.<url>.uploadpack", mark, err)
-
-	_, err = g.Run(t.Context(), repo, fetch, hooks, value(t, text, url))
-	if b, rerr := os.ReadFile(mark); rerr != nil {
-		t.Errorf("fetch %s: the repository's remote.<url>.uploadpack did not run (the run gave %v); Transports' doc names a limit git no longer has", url, err)
-	} else if !strings.Contains(string(b), "prog") {
-		t.Errorf("fetch %s: the mark is %q, want the program's line", url, b)
+	hooks := func() Input { return Input{Hooks: value(t, Path(), t.TempDir())} }
+	fetch := func(transport string, args ...Arg) Verb {
+		args = append(args, Word("fetch"), Slot(text), Word("HEAD"))
+		return Verb{Name: "fetch", Args: args, Max: maxStdout, Writes: true, NoAccount: true, Transports: []string{transport}}
 	}
+
+	t.Run("file, uploadpack", func(t *testing.T) {
+		t.Parallel()
+		url := "file:///" + strings.TrimPrefix(slash(remote(t)), "/")
+		for _, by := range []string{url, "origin"} {
+			repo, prog, mark := planted(t)
+			appendConfig(t, repo, fmt.Sprintf("[remote %q]\n\turl = %s\n\tuploadpack = %s\n", by, url, slash(prog)))
+			_, err := g.Run(t.Context(), repo, fetch("file"), hooks(), value(t, text, by))
+			noMark(t, "fetch "+by, mark, err)
+			if err != nil {
+				t.Errorf("fetch %s: %v, want it to take git-upload-pack and succeed", by, err)
+			}
+			pin := fetch("file", Word("-c"), Word("remote."+by+".uploadpack=git-upload-pack"))
+			_, err = g.Run(t.Context(), repo, pin, hooks(), value(t, text, by))
+			refused(t, "fetch "+by+" with -c remote.<value>.uploadpack", mark, err)
+		}
+	})
+
+	t.Run("https, askPass and credential.helper", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("WWW-Authenticate", `Basic realm="probe"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+		t.Cleanup(srv.Close)
+		repo, prog, mark := planted(t)
+		appendConfig(t, repo, fmt.Sprintf("[core]\n\taskPass = %s\n[credential]\n\thelper = %s\n", slash(prog), slash(prog)))
+		_, err := g.Run(t.Context(), repo, fetch("https", Word("-c"), Word("http.sslVerify=false")), hooks(), value(t, text, srv.URL+"/r.git"))
+		noMark(t, "fetch from a server that answers 401", mark, err)
+		if err == nil {
+			t.Error("fetch from a server that answers 401: <nil>, want it to fail at the prompt")
+		}
+	})
 }
 
 // planted is a repository of one file, a.txt, with a program beside it that adds a line to mark

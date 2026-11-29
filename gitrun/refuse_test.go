@@ -122,7 +122,10 @@ func TestEveryVerbGitrunDoesNotRunStartsNothing(t *testing.T) {
 		"-c core.sshCommand, Writes but no Transports": with(func(v *Verb) {
 			v.Writes, v.Args = true, []Arg{Word("-c"), Word("core.sshCommand=ssh"), Word("fetch"), Word("origin")}
 		}),
-		"Transports without Writes":         with(func(v *Verb) { v.Transports = []string{"file"} }),
+		"Transports without Writes": with(func(v *Verb) { v.Transports = []string{"file"} }),
+		"Transports on a Writes verb other than fetch": with(func(v *Verb) {
+			v.Writes, v.Transports, v.Args = true, []string{"file"}, words("cat-file", "--batch-command")
+		}),
 		"Transports ext":                    with(func(v *Verb) { v.Writes, v.Transports = true, []string{"https", "ext"} }),
 		"Transports in capitals":            with(func(v *Verb) { v.Writes, v.Transports = true, []string{"HTTPS"} }),
 		"Transports with a colon":           with(func(v *Verb) { v.Writes, v.Transports = true, []string{"file:ext"} }),
@@ -218,6 +221,7 @@ func TestAnInputTheVerbDoesNotTakeStartsNothing(t *testing.T) {
 		{"XDG_CONFIG_HOME", plain, env("XDG_CONFIG_HOME=/x")},
 		{"netrc", plain, env("netrc=/x")},
 		{"LC_ALL", plain, env("LC_ALL=tr_TR.UTF-8")},
+		{"SSH_ASKPASS", plain, env("ssh_askpass=/x")},
 		{"a name twice", plain, env("A=1", "a=2")},
 	}
 	path, log := logged(t)
