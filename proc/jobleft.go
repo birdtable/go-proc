@@ -3,10 +3,14 @@ package proc
 import (
 	"errors"
 	"slices"
+	"unicode/utf8"
 )
 
 // maxWaitObjects is MAXIMUM_WAIT_OBJECTS of winnt.h: the most handles WaitForMultipleObjects takes.
 const maxWaitObjects = 64
+
+// heldImagesMax is the most bytes of image Result.Held carries, its entries' images in all.
+const heldImagesMax = 4096
 
 // errNoConsoleHost is a process of the job whose image is not the system's console host.
 var errNoConsoleHost = errors.New("proc: the process is not the system's console host")
@@ -68,6 +72,7 @@ func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 // held is what the job held when left was decided, as Result.Held gives it, and nil when left is
 // false: each process not named, by hostsAlone; else each process a listing read after the wait
 // holds, by stillHeld; or one HeldUnread entry for a count, listing, snapshot or wait that failed.
+// Its images are held to heldImagesMax in all, by capImages.
 func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	n, err := j.live()
 	if err != nil {
@@ -79,7 +84,7 @@ func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	hosts, held, err := j.hostsAlone(leader)
 	switch {
 	case len(held) > 0:
-		return true, held
+		return true, capImages(held)
 	case err != nil:
 		return true, unread()
 	}
@@ -93,7 +98,26 @@ func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	case n == 0:
 		return false, nil
 	}
-	return true, j.stillHeld(leader, hosts)
+	return true, capImages(j.stillHeld(leader, hosts))
+}
+
+// capImages holds held's images to heldImagesMax bytes in all, in its order: the image that would
+// pass it is cut at the last character's start that fits, and each non-empty one after it is
+// emptied, each marked Cut. The image is the tree's text, so this is what of it reaches the caller.
+func capImages(held []HeldProcess) []HeldProcess {
+	room := heldImagesMax
+	for i, p := range held {
+		if len(p.Image) <= room {
+			room -= len(p.Image)
+			continue
+		}
+		n := room
+		for n > 0 && !utf8.RuneStart(p.Image[n]) {
+			n--
+		}
+		held[i].Image, held[i].Cut, room = p.Image[:n], true, 0
+	}
+	return held
 }
 
 // hostsAlone opens each process of the job, for its end, when every one is a console host Windows

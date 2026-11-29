@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -88,17 +89,25 @@ func (f *fakeJob) view() jobView[int] {
 // named; each process past one wait's take, the leader aside, with its parent and no image; each
 // host a listing after the wait still holds, and one that listing holds that the first did not;
 // one entry naming no process for a read that failed, the listing after the wait among them.
+// Held's images, the tree's own text, are held to the cap in all: images that fill it exactly are
+// whole, and past it the image that would pass it is cut at the last letter's start that fits and
+// each after it emptied, each marked Cut.
 //
 // What it costs when this fails: under load, where a host ends between two reads, a program run
 // without Terminal that left nothing running reads Left true, so a caller that fails closed refuses it;
 // or, for a guard, a program whose worker runs on reads Left false; or a caller handed Left true
-// cannot tell which process the job held, or why, or is told of one that did not count.
+// cannot tell which process the job held, or why, or is told of one that did not count; or a tree
+// of processes with long names hands the caller as much of its own text as it likes.
 func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 	t.Parallel()
 	const host, other, gone, late = 200, 300, 400, 500
 	const worker = `C:\work\worker.exe`
+	// full fills the cap beside worker; long leaves four bytes of it, which fall inside accent's é.
+	const full, long, accent = 600, 601, 602
+	fullImage := `C:\` + strings.Repeat("f", heldImagesMax-len(worker)-3)
+	longImage := `C:\` + strings.Repeat("l", heldImagesMax-4-3)
 	hostOf := map[int]int{host: fakeLeader}
-	images := map[int]string{host: conhost, gone: "gone", other: worker, fakeLeader: `C:\work\program.exe`}
+	images := map[int]string{host: conhost, gone: "gone", other: worker, fakeLeader: `C:\work\program.exe`, full: fullImage, long: longImage, accent: `C:\é.exe`}
 	hostHeld := HeldProcess{Pid: host, Image: conhost, Parent: fakeLeader, Why: HeldNotEnded}
 	unread := []HeldProcess{{Why: HeldUnread}}
 	// many is the leader and a chain of processes it started, one more than one wait takes.
@@ -134,6 +143,8 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"a snapshot that fails", fakeJob{counts: []int{1, 0}, pids: []int{host}, snapErr: errors.New("no snapshot")}, true, nil, unread},
 		{"a wait that fails", fakeJob{counts: []int{1, 0}, pids: []int{host}, parents: hostOf, images: images, waitErr: errors.New("no wait")}, true, [][]int{{host}}, unread},
 		{"a listing after the wait that fails", fakeJob{counts: []int{1, 1}, pids: []int{host}, afterErr: errors.New("no listing"), parents: hostOf, images: images}, true, [][]int{{host}}, unread},
+		{"images that fill Held's cap", fakeJob{counts: []int{2, 0}, pids: []int{full, other}, parents: map[int]int{full: fakeLeader, other: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: full, Image: fullImage, Parent: fakeLeader, Why: HeldNotNamed}, {Pid: other, Image: worker, Parent: fakeLeader, Why: HeldNotNamed}}},
+		{"images past Held's cap", fakeJob{counts: []int{3, 0}, pids: []int{long, accent, other}, parents: map[int]int{long: fakeLeader, accent: fakeLeader, other: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: long, Image: longImage, Parent: fakeLeader, Why: HeldNotNamed}, {Pid: accent, Image: `C:\`, Cut: true, Parent: fakeLeader, Why: HeldNotNamed}, {Pid: other, Cut: true, Parent: fakeLeader, Why: HeldNotNamed}}},
 		{"more processes than one wait takes", fakeJob{counts: []int{len(many), 0}, pids: many, parents: manyParents, images: images}, true, nil, manyHeld},
 	} {
 		t.Run(row.name, func(t *testing.T) {
