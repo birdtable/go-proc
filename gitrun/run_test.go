@@ -12,6 +12,7 @@ import (
 	"github.com/birdtable/go-testkit/fake"
 
 	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/gitenv/gittest"
 )
 
 // TestAHungGitEndsAtTheDeadline: a git that never ends is ended at the deadline, ErrDeadline, and
@@ -87,13 +88,15 @@ func TestAnExitIsExitedWithGitsWordsQuoted(t *testing.T) {
 
 // TestTheArgvIsThePrefixThenTheVerb: every run is git at its path with the verb's -c pairs, then
 // the fixed prefix, then the rest of the verb's words with each slot filled; a Writes verb takes
-// core.hooksPath at Input.Hooks after the prefix, and an Objects verb on 2.44 or later
+// core.hooksPath at Input.Hooks and hook.<event>.enabled=false for every event githooks(5) names
+// after the prefix, and an Objects verb on 2.44 or later
 // --no-lazy-fetch before it; a Transports fetch takes the credential, ssh and askPass resets before
 // its own pairs, and --upload-pack=git-upload-pack after fetch.
 //
 // What it costs when this fails: a run reads replace refs, the commit-graph or the fsmonitor's
 // program, takes a transport, reads a bare repository it found, runs an editor or a signature
-// program, or a verb that writes runs the repository's hooks; or a -c pair of the verb's comes
+// program, lists an alternate's refs through the shell, ends a write in auto maintenance, or a verb
+// that writes runs the repository's hooks or a hook its configuration names; or a -c pair of the verb's comes
 // after a pin and sets it back; or a fetch runs the repository's uploadpack, askPass or credential
 // helper, or a reset comes after the caller's own helper and drops it.
 func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
@@ -104,9 +107,21 @@ func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 		"--no-replace-objects", "-c", "core.commitGraph=false", "--no-optional-locks",
 		"-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false",
 		"-c", "protocol.allow=never", "-c", "safe.bareRepository=explicit",
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false",
 		"-c", "core.editor=" + null, "-c", "sequence.editor=" + null, "-c", "gpg.program=" + null,
 		"-c", "gpg.openpgp.program=" + null, "-c", "gpg.x509.program=" + null, "-c", "gpg.ssh.program=" + null,
-		"-c", "gpg.ssh.defaultKeyCommand=" + null,
+		"-c", "gpg.ssh.defaultKeyCommand=" + null, "-c", "core.alternateRefsCommand=" + null,
+	}
+	writes := []string{"-c", "core.hooksPath=" + hooks}
+	for _, e := range []string{
+		"applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+		"prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+		"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+		"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+		"fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+		"p4-pre-submit", "post-index-change",
+	} {
+		writes = append(writes, "-c", "hook."+e+".enabled=false")
 	}
 	tag := NewKind("refspec", func(string) error { return nil }, func(s string) string { return "refs/tags/" + s + ":refs/tags/" + s })
 	cases := []struct {
@@ -123,13 +138,13 @@ func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 			Verb{Name: "fetch", Args: []Arg{Word("-c"), Joined("core.sshCommand=", Path()), Word("fetch"), Joined("^", Rev()), Slot(tag)}, Max: maxStdout, Writes: true, Transports: []string{"ssh"}},
 			Input{Hooks: value(t, Path(), hooks)}, []Value{value(t, Path(), hooks), value(t, Rev(), "v1"), value(t, tag, "v2")},
 			slices.Concat([]string{"-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.askPass=" + null, "-c", "core.sshCommand=" + hooks}, prefix,
-				[]string{"-c", "core.hooksPath=" + hooks, "fetch", "--upload-pack=git-upload-pack", "^v1", "refs/tags/v2:refs/tags/v2"}),
+				writes, []string{"fetch", "--upload-pack=git-upload-pack", "^v1", "refs/tags/v2:refs/tags/v2"}),
 		},
 		{
 			"a Writes verb",
 			Verb{Name: "update-ref", Args: []Arg{Word("update-ref"), Word("refs/heads/x"), Slot(OID())}, Max: maxStdout, Writes: true},
 			Input{Hooks: value(t, Path(), hooks)}, []Value{value(t, OID(), oid)},
-			slices.Concat(prefix, []string{"-c", "core.hooksPath=" + hooks, "update-ref", "refs/heads/x", oid}),
+			slices.Concat(prefix, writes, []string{"update-ref", "refs/heads/x", oid}),
 		},
 	}
 	path := standIn(t, fake.When("* version", fake.Out(gitVersion)), fake.PrintArgs())
@@ -158,7 +173,7 @@ func TestTheArgvIsThePrefixThenTheVerb(t *testing.T) {
 func TestStdinReachesOnlyAStdinVerb(t *testing.T) {
 	t.Parallel()
 	read := filepath.Join(t.TempDir(), "stdin")
-	g := newGit(t, standIn(t, fake.ReadStdin(read)), &runs{})
+	g := newGit(t, standIn(t, fake.When("* version", fake.Out(gitVersion)), fake.ReadStdin(read)), &runs{})
 	hash := Verb{Name: "hash-object", Args: words("hash-object", "--stdin"), Max: maxStdout, Stdin: true, Writes: true}
 	hooks := value(t, Path(), t.TempDir())
 	for _, c := range []struct {
@@ -191,7 +206,7 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 	t.Parallel()
 	names := []string{"HOME", "GIT_CONFIG_GLOBAL", "GIT_INDEX_FILE", "EXTRA", "GIT_ALLOW_PROTOCOL", "GIT_TERMINAL_PROMPT", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_PROXY_COMMAND"}
 	const noPrompt = "|0|unset|unset|unset"
-	path := standIn(t, fake.PrintEnv(names...))
+	path := standIn(t, fake.When("* version", fake.Out(gitVersion)), fake.PrintEnv(names...))
 	account, empty, index, hooks := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "index"), t.TempDir()
 	home := func(dir string) string {
 		kv, err := gitenv.Home(dir)
@@ -222,6 +237,7 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 		{"a NoHome verb", verb(func(v *Verb) { v.NoHome, v.NoAccount = true, true }), Input{Home: value(t, Path(), empty)}, valueOf(t, noHome, "HOME") + "|" + valueOf(t, noHome, "GIT_CONFIG_GLOBAL") + "|unset|unset|-" + noPrompt},
 		{"an Index verb", verb(func(v *Verb) { v.Index = true }), Input{Index: value(t, Path(), index)}, home(account) + "|unset|" + index + "|unset|-" + noPrompt},
 		{"a Writes verb", verb(func(v *Verb) { v.Writes = true }), Input{Hooks: value(t, Path(), hooks)}, home(account) + "|unset|unset|unset|-" + noPrompt},
+		{"a Writes verb handed a home", verb(func(v *Verb) { v.Writes = true }), Input{Hooks: value(t, Path(), hooks), Home: value(t, Path(), empty)}, valueOf(t, noHome, "HOME") + "|" + valueOf(t, noHome, "GIT_CONFIG_GLOBAL") + "|unset|unset|-" + noPrompt},
 		{"a Transports verb", verb(func(v *Verb) { v.Writes, v.Transports, v.Args = true, []string{"file", "https"}, words("fetch") }), Input{Hooks: value(t, Path(), hooks)},
 			home(account) + "|unset|unset|unset|file:https|0|" + os.DevNull + "|" + os.DevNull + "|"},
 	} {
@@ -232,6 +248,29 @@ func TestEachVerbFlagSetsItsPartOfTheEnvironment(t *testing.T) {
 		if string(out) != c.want {
 			t.Errorf("%s: %s were %q, want %q", c.name, names, out, c.want)
 		}
+	}
+}
+
+// TestAWritesVerbHandedAHomeReadsNotTheAccounts: a real git's config --get, a Writes verb on a Git
+// made WithHome, reads the account's .gitconfig, and handed an empty folder as Input.Home reads
+// none: the run's home is gitenv.NoHome of Input.Home.
+//
+// What it costs when this fails: a caller who hands a write an empty home to keep the account's
+// settings out runs it with them, the account's hooks, signing and helpers among them.
+func TestAWritesVerbHandedAHomeReadsNotTheAccounts(t *testing.T) {
+	t.Parallel()
+	account := t.TempDir()
+	writeFile(t, filepath.Join(account, ".gitconfig"), "[probe]\n\tkey = account\n", 0o600)
+	g := newGit(t, gittest.GitPath(t), &runs{}, WithHome(account))
+	repo := gittest.Repo(t, map[string]string{"a.txt": "a\n"}, nil)
+	get := Verb{Name: "config", Args: words("config", "--get", "probe.key"), Max: maxStdout, Writes: true}
+	hooks := value(t, Path(), t.TempDir())
+	if out, err := g.Run(t.Context(), repo, get, Input{Hooks: hooks}); err != nil || string(out) != "account\n" {
+		t.Fatalf("config --get with WithHome's home: %q, %v, want the account's value", out, err)
+	}
+	out, err := g.Run(t.Context(), repo, get, Input{Hooks: hooks, Home: value(t, Path(), t.TempDir())})
+	if ex, ok := errors.AsType[*Exited](err); !ok || ex.Code != 1 || len(out) != 0 {
+		t.Errorf("config --get with an empty Input.Home: %q, %v, want an exit of 1 and nothing", out, err)
 	}
 }
 

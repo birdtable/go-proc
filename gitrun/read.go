@@ -57,7 +57,7 @@ func (s *session) beReady(ctx context.Context) error {
 	if s.ready {
 		return nil
 	}
-	b, err := s.g.ready(ctx, s.path, s.dir)
+	b, err := s.g.ready(ctx, s.path, s.dir, false)
 	if err != nil {
 		return err
 	}

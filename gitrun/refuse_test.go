@@ -84,10 +84,11 @@ func TestNewRefusesAnOptionOutOfItsRange(t *testing.T) {
 //
 // What it costs when this fails: a caller's Verb that puts -C or --git-dir after its subcommand
 // runs on another repository; one that sets core.hooksPath or core.fsmonitor, or includes a file
-// that sets them, runs the repository's program; one whose subcommand is an alias with ! runs a
-// shell; one that names a git-<name> runs a program found on PATH; one that asks for help runs the
-// viewer the repository's man.* names; one with a transport it may not have reaches a remote, or
-// runs ext's command.
+// that sets them, runs the repository's program; one that turns auto maintenance on runs the
+// programs the repository's gc.recentObjectsHook names; one whose subcommand is an alias with !
+// runs a shell; one that names a git-<name> runs a program found on PATH; one that asks for help
+// runs the viewer the repository's man.* names; one with a transport it may not have reaches a
+// remote, or runs ext's command.
 func TestEveryVerbGitrunDoesNotRunStartsNothing(t *testing.T) {
 	t.Parallel()
 	ok := revParse()
@@ -118,6 +119,13 @@ func TestEveryVerbGitrunDoesNotRunStartsNothing(t *testing.T) {
 		"-c gpg.program":               args(Word("-c"), Word("gpg.program=/x"), Word("rev-parse")),
 		"-c protocol.allow":            args(Word("-c"), Word("protocol.allow=always"), Word("rev-parse")),
 		"-c safe.bareRepository":       args(Word("-c"), Word("safe.bareRepository=all"), Word("rev-parse")),
+		"-c gc.auto, under Writes": with(func(v *Verb) {
+			v.Writes, v.Args = true, []Arg{Word("-c"), Word("gc.auto=1"), Word("update-ref"), Word("refs/heads/x"), Word("HEAD")}
+		}),
+		"-c maintenance.auto, under Writes": with(func(v *Verb) {
+			v.Writes, v.Args = true, []Arg{Word("-c"), Word("MAINTENANCE.AUTO=true"), Word("update-ref"), Word("refs/heads/x"), Word("HEAD")}
+		}),
+		"-c core.alternateRefsCommand": args(Word("-c"), Word("core.alternateRefsCommand=/x"), Word("rev-parse")),
 		"-c a pin after a listed key":  args(Word("-c"), Word("user.name=x"), Word("-c"), Word("core.fsmonitor=/x"), Word("rev-parse")),
 		"-c core.sshCommand, Writes but no Transports": with(func(v *Verb) {
 			v.Writes, v.Args = true, []Arg{Word("-c"), Word("core.sshCommand=ssh"), Word("fetch"), Word("origin")}

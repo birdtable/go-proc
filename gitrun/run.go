@@ -21,15 +21,17 @@ import (
 // that is no Path (ErrBadPath), an Input the verb does not take or values that do not fit its slots
 // (ErrSlots), and a value its slot does not take (ErrValue); a WithCheck error is answered as the
 // check gave it. An Objects verb runs only once Ready is nil in dir, and answers Ready's error
-// otherwise.
+// otherwise. A Writes verb on git 2.54 is a *NotReady, HookConfig, and starts nothing: that git
+// runs the hooks a configuration names beside the hooks folder, and no -c turns them all off.
 //
 // The run is git at the checked path, with a Transports verb's resets (argv says them), v's -c
 // pairs, then the prefix (--no-replace-objects, core.commitGraph=false, --no-optional-locks,
 // core.fsmonitor=false, advice.graftFileDeprecated=false, protocol.allow=never,
-// safe.bareRepository=explicit, and the editor and signature programs the null device),
-// --no-lazy-fetch first for an Objects verb on git 2.44 or later, and core.hooksPath at
-// Input.Hooks for a Writes verb, before the rest of v, with --upload-pack=git-upload-pack after a
-// Transports verb's fetch. Its environment is gitenv.Env of the system's part alone
+// safe.bareRepository=explicit, gc.auto=0, maintenance.auto=false, and the editor, signature and
+// alternate-refs programs the null device), --no-lazy-fetch first for an
+// Objects verb on git 2.44 or later, and, for a Writes verb, core.hooksPath at Input.Hooks and
+// every hook event off, before the rest of v, with --upload-pack=git-upload-pack after a Transports
+// verb's fetch. Its environment is gitenv.Env of the system's part alone
 // (proc.SystemEnv), with GIT_GRAFT_FILE the null device, LC_ALL=C, GIT_ALLOW_PROTOCOL v.Transports
 // or none, GIT_NO_LAZY_FETCH=1, GIT_EDITOR and GIT_SEQUENCE_EDITOR the null device, a Transports
 // verb's prompt and proxy pins, the home, the index, a Bare verb's GIT_DIR (dir), and Input.Env.
@@ -58,7 +60,7 @@ func (g *Git) Run(ctx context.Context, dir string, v Verb, in Input, vals ...Val
 	}
 	noLazy := false
 	if v.Objects {
-		b, err := g.ready(ctx, path, dir)
+		b, err := g.ready(ctx, path, dir, v.Bare)
 		if err != nil {
 			return nil, err
 		}
@@ -81,9 +83,14 @@ func (g *Git) own(ctx context.Context, path, dir string, v Verb) ([]byte, error)
 }
 
 // argv is every argument of a run of v after git's path: a Transports verb's resets, then v's -c
-// pairs, then the prefix, after them so that no pair sets a key the prefix pins (git takes the last
-// value a -c gives a key), then core.hooksPath for a Writes verb, then the subcommand,
-// --upload-pack=git-upload-pack for a Transports verb, and the rest of rest, v's filled arguments.
+// pairs, then the prefix, after them so that no pair sets a key the
+// prefix pins (git takes the last value a -c gives a key), then a Writes verb's hooks pins, then the
+// subcommand, --upload-pack=git-upload-pack for a Transports verb, and the rest of rest, v's filled
+// arguments.
+//
+// A Writes verb's hooks pins are core.hooksPath at Input.Hooks and hook.<event>.enabled=false
+// for each of hookEvents, which git 2.55 and later read over every hook a configuration names by
+// hook.<name>.command; an older git ignores the key it does not know.
 //
 // The resets come first so that a caller's own credential.helper or core.sshCommand follows them:
 // credential.helper= empties git's list of helpers, core.sshCommand=ssh and core.askPass the null
@@ -94,6 +101,9 @@ func argv(v Verb, in Input, rest []string, noLazy bool) []string {
 	var hooks, resets, pack []string
 	if v.Writes {
 		hooks = []string{"-c", "core.hooksPath=" + in.Hooks.text}
+		for _, e := range hookEvents() {
+			hooks = append(hooks, "-c", "hook."+e+".enabled=false")
+		}
 	}
 	if len(v.Transports) > 0 {
 		resets = []string{"-c", "credential.helper=", "-c", "core.sshCommand=ssh", "-c", "core.askPass=" + os.DevNull}
@@ -103,9 +113,27 @@ func argv(v Verb, in Input, rest []string, noLazy bool) []string {
 	return slices.Concat(resets, rest[:i], prefix(noLazy), hooks, rest[i:i+1], pack, rest[i+1:])
 }
 
+// hookEvents is every hook event githooks(5) names for git 2.56.
+func hookEvents() []string {
+	return []string{
+		"applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+		"prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+		"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+		"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+		"fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+		"p4-pre-submit", "post-index-change",
+	}
+}
+
 // start is the one place git is started: through proc.Run, with args (argv's), the environment,
-// the verb's cap and the deadline. The observer sees every run handed to proc.Run.
+// the verb's cap and the deadline, once a Writes verb's git is shown not to be 2.54. The observer
+// sees every run handed to proc.Run.
 func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, args []string) ([]byte, error) {
+	if v.Writes {
+		if err := g.hooksOff(ctx, path, dir); err != nil {
+			return nil, err
+		}
+	}
 	wait := g.wait
 	if v.Long {
 		wait *= 12
@@ -134,8 +162,13 @@ func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, arg
 //   - a bare repository is read only where GIT_DIR or --git-dir names it, never one git finds in
 //     the folder a run starts in (safe.bareRepository=explicit), so a tree that holds a bare
 //     repository's files, a vendored one or a test's, never has its config read;
+//   - no write ends in auto maintenance (gc.auto=0, maintenance.auto=false), which would run the
+//     programs the repository's gc.recentObjectsHook names: that key takes several values, so no
+//     pin stands over them, and no Verb may set either key;
 //   - the editor and the signature programs are the null device, which runs nothing, so no edit
-//     waits on a terminal and no signature is made or checked by a program the configuration names.
+//     waits on a terminal and no signature is made or checked by a program the configuration names;
+//     so is the program rev-list --alternate-refs, or the line on its --stdin, and a fetch's
+//     negotiation, run through the shell to list an alternate's refs.
 //
 // --no-lazy-fetch, first for an Objects verb on git 2.44 or later, says again what the env's
 // GIT_NO_LAZY_FETCH says for every run.
@@ -144,6 +177,7 @@ func prefix(noLazy bool) []string {
 		"--no-replace-objects", "-c", "core.commitGraph=false", "--no-optional-locks",
 		"-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false",
 		"-c", "protocol.allow=never", "-c", "safe.bareRepository=explicit",
+		"-c", "gc.auto=0", "-c", "maintenance.auto=false",
 	}
 	for _, key := range nullPrograms() {
 		p = append(p, "-c", key+"="+os.DevNull)
@@ -154,12 +188,14 @@ func prefix(noLazy bool) []string {
 	return p
 }
 
-// nullPrograms is the configuration naming a program that edits, or makes or checks a signature,
-// which every run pins to the null device.
+// nullPrograms is the configuration naming a program that edits, makes or checks a signature, or
+// lists an alternate's refs, which every run pins to the null device. Each takes one value, the
+// last given, so the pin stands over the repository's. docs/gitrun.md lists every key of git
+// 2.56.0's configuration whose value git runs, and what holds each.
 func nullPrograms() []string {
 	return []string{
 		"core.editor", "sequence.editor", "gpg.program", "gpg.openpgp.program", "gpg.x509.program",
-		"gpg.ssh.program", "gpg.ssh.defaultKeyCommand",
+		"gpg.ssh.program", "gpg.ssh.defaultKeyCommand", "core.alternateRefsCommand",
 	}
 }
 
@@ -170,8 +206,8 @@ const noTransport = "-"
 // env is a run's whole environment: gitenv.Env over the system's part alone, so nothing of this
 // process's reaches git, a hook's GIT_DIR or a GIT_CONFIG_ override among it. GIT_GRAFT_FILE names
 // the null device, so a repository's info/grafts never gives a commit other parents. The home is
-// WithHome's, or none; a NoHome verb's is gitenv.NoHome of Input.Home, and a NoAccount verb that
-// keeps its home reads no global configuration (gitenv.NoGlobalConfig, after Env, as gitenv says).
+// WithHome's, or none; a run handed Input.Home, a NoHome verb's or a Writes verb's, has
+// gitenv.NoHome of it, and a NoAccount verb that keeps its home reads no global configuration (gitenv.NoGlobalConfig, after Env, as gitenv says).
 //
 // GIT_ALLOW_PROTOCOL is Transports, or noTransport, and git puts it over every protocol.* key, so
 // no lazy fetch, remote helper, or remote-object-info reaches a remote the verb does not name;
@@ -193,7 +229,7 @@ func (g *Git) env(v Verb, in Input, dir string) ([]string, error) {
 	if len(v.Transports) > 0 {
 		add = append(add, "GIT_ASKPASS="+os.DevNull, "SSH_ASKPASS="+os.DevNull, "GIT_PROXY_COMMAND=")
 	}
-	if v.NoHome {
+	if v.NoHome || in.Home != (Value{}) {
 		home, err := gitenv.NoHome(in.Home.text)
 		if err != nil {
 			return nil, fmt.Errorf("%w: the run's home: %w", errBadPath, err)
@@ -209,7 +245,7 @@ func (g *Git) env(v Verb, in Input, dir string) ([]string, error) {
 		add = append(add, "GIT_DIR="+dir)
 	}
 	env := gitenv.Env(proc.SystemEnv(), append(add, in.Env...)...)
-	if v.NoAccount && !v.NoHome {
+	if v.NoAccount && !v.NoHome && in.Home == (Value{}) {
 		env = append(env, gitenv.NoGlobalConfig()...)
 	}
 	return env, nil

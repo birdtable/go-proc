@@ -28,10 +28,15 @@ import (
 //     repository's gpg.program for a signed commit and for tag -s;
 //   - ls-files -m with a clean filter in .git/info/attributes (refused without Writes);
 //   - under Writes, the repository's core.editor for tag -a and config --edit;
-//   - a bare repository's configuration in a folder the run starts in, which is not read.
+//   - a bare repository's configuration in a folder the run starts in, which is not read;
+//   - core.alternateRefsCommand, which git runs through the shell for rev-list --alternate-refs,
+//     with Objects or without, and for an --alternate-refs line on rev-list --stdin;
+//   - under Writes, a hook the configuration names (hook.<name>.command), which git 2.54 and later
+//     run beside the hooks folder: update-ref runs reference-transaction's; on 2.54 itself the run
+//     is a *NotReady, HookConfig, and starts nothing.
 //
 // gitrun's promisor read, on a git from 2.38 to 2.43, finds a remote with a partialclonefilter
-// alone.
+// alone, and, for a Bare verb, the promisor a bare repository's own configuration names.
 //
 // What it costs when this fails: a repository the caller does not own runs a program of its own
 // choosing on the caller's account when the caller reads it, or makes the caller's git connect to
@@ -192,11 +197,60 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 		}
 	})
 
+	t.Run("core.alternateRefsCommand", func(t *testing.T) {
+		t.Parallel()
+		repo, prog, mark := planted(t)
+		writeFile(t, filepath.Join(repo, ".git", "objects", "info", "alternates"), filepath.Join(remote(t), ".git", "objects")+"\n", 0o600)
+		appendConfig(t, repo, fmt.Sprintf("[core]\n\talternateRefsCommand = %s\n", slash(prog)))
+		list := verb("rev-list", Word("rev-list"), Word("--alternate-refs"), Word("HEAD"))
+		objects := list
+		objects.Objects = true
+		stdin := verb("rev-list", Word("rev-list"), Word("--stdin"))
+		stdin.Stdin = true
+		for _, c := range []struct {
+			v  Verb
+			in Input
+		}{
+			{list, Input{}},
+			{objects, Input{}},
+			{stdin, Input{Stdin: []byte("--alternate-refs\nHEAD\n")}},
+		} {
+			_, err := g.Run(t.Context(), repo, c.v, c.in)
+			noMark(t, fmt.Sprintf("%s, Objects %t, stdin %q", argText(c.v), c.v.Objects, c.in.Stdin), mark, err)
+		}
+	})
+
+	t.Run("a hook the configuration names, under Writes", func(t *testing.T) {
+		t.Parallel()
+		repo, prog, mark := planted(t)
+		appendConfig(t, repo, fmt.Sprintf("[hook \"probe\"]\n\tcommand = %s\n\tevent = reference-transaction\n", slash(prog)))
+		v := writes(verb("update-ref", Word("update-ref"), Word("refs/heads/probe"), Word("HEAD")))
+		_, err := g.Run(t.Context(), repo, v, hooks())
+		noMark(t, argText(v)+" under Writes", mark, err)
+		if nr, ok := errors.AsType[*NotReady](err); err != nil && (!ok || nr.Reason != HookConfig) {
+			t.Errorf("%s under Writes: %v, want nil, or a *NotReady, HookConfig, on git 2.54", argText(v), err)
+		}
+	})
+
+	t.Run("the promisor read finds a bare repository's promisor", func(t *testing.T) {
+		t.Parallel()
+		bare := filepath.Join(t.TempDir(), "x")
+		v := writes(verb("init", Word("init"), Word("-q"), Word("--bare"), Slot(Path())))
+		if _, err := g.Run(t.Context(), t.TempDir(), v, hooks(), value(t, Path(), bare)); err != nil {
+			t.Fatalf("init --bare: %v", err)
+		}
+		appendConfig(t, bare, "[remote \"origin\"]\n\tpromisor = true\n")
+		err := g.noPromisor(t.Context(), git, bare, version{major: 2, minor: 43, text: "2.43.0"}, true)
+		if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != PartialClone {
+			t.Errorf("a bare repository naming a promisor, read as Bare, on 2.43: %v, want NotReady PartialClone", err)
+		}
+	})
+
 	t.Run("the promisor read finds a partialclonefilter", func(t *testing.T) {
 		t.Parallel()
 		repo, _, _ := planted(t)
 		appendConfig(t, repo, "[remote \"origin\"]\n\tpartialclonefilter = blob:none\n")
-		err := g.noPromisor(t.Context(), git, repo, version{major: 2, minor: 43, text: "2.43.0"})
+		err := g.noPromisor(t.Context(), git, repo, version{major: 2, minor: 43, text: "2.43.0"}, false)
 		if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != PartialClone {
 			t.Errorf("a remote with a partialclonefilter alone, on 2.43: %v, want NotReady PartialClone", err)
 		}

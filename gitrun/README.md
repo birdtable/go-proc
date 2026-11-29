@@ -6,7 +6,8 @@ git run at a path you give, with every verb held to the same rules.
 
 A program that runs git on a repository it does not own has to stop git from reading replace refs,
 the commit-graph, hooks, a file system monitor, the person's `.netrc`, a lazy fetch from a
-promisor remote, a man viewer, an editor or a signature program the repository names, and a bare
+promisor remote, a man viewer, an editor, a signature program, an alternate-refs command or auto
+maintenance the repository names, and a bare
 repository found in a folder, and from waiting on a lock or printing without end. `gitrun` does that once, for
 every verb: a `Verb` is fixed words and typed slots, a value of yours enters the argv only as a
 `Value` of the slot's `Kind`, and each run goes through [`proc`](../proc) in a tree of its own,
@@ -55,9 +56,14 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 
 A verb of yours runs only git's own commands from a fixed list. Without `Writes` it runs only
 those that write nothing and run no hook, a closed list of reads; every other needs `Writes`,
-which points `core.hooksPath` at an empty folder of yours, so no hook of the repository runs.
+which points `core.hooksPath` at an empty folder of yours and turns off every hook event, so no
+hook of the repository's runs, in its hooks folder or named by its configuration; on git 2.54,
+which runs a hook the configuration names and has no setting to stop it, a `Writes` verb is
+`NotReady`, `HookConfig`.
 `Run` refuses an option that moves the repository, `--help` and its kin, and a `-c` on any key off
-a short list. No run reaches a remote but one with `Writes` that names its transports. A `Writes`
+a short list, which takes none of the keys gitrun pins, `gc.auto` and `maintenance.auto` among them.
+cat-file's `--textconv` and tag's `--trailer`, which run a program the repository names, are
+refused with `Writes` or without. No run reaches a remote but one with `Writes` that names its transports. A `Writes`
 verb still runs the clean and smudge filters the repository's attributes name where git runs them
 (ls-files -m, update-index, read-tree -u), and a verb with `Transports` the transport's program;
 read a repository you do not own through a clone you made. `WorkObjects` hashes a file of the

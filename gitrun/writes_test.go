@@ -14,11 +14,12 @@ import (
 
 // TestAVerbThatCanWriteRunsOnlyWithWrites: without Writes, a subcommand off gitrun's read-only list,
 // every config but gitrun's own closed verbs word for word, rev-list with --output or
-// --show-signature, ls-files with --modified, cat-file with --textconv or --filters, whole, cut
-// short (--te and --t among them) or with =, ls-files with -m alone or in a cluster, and a word or
+// --show-signature, ls-files with --modified, cat-file with --filters, whole, cut short or with =,
+// ls-files with -m alone or in a cluster, and a word or
 // a slot's fixed text holding %G, %(signature or %(*signature, are ErrUnknownVerb, and git is not
 // started; each read-only subcommand, and gitrun's own config verb, runs without it, and each
-// refused verb runs with Writes and a hooks folder.
+// refused verb runs with Writes and a hooks folder, after the one version read a Writes verb's
+// first run takes.
 //
 // What it costs when this fails: a caller's update-ref, tag or read-tree without Writes runs with
 // no core.hooksPath, and the repository's reference-transaction or post-index-change hook runs a
@@ -71,10 +72,6 @@ func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 		verb("ls-files", Word("--mod")),
 		verb("ls-files", Joined("-d", Rev())),
 		verb("ls-files", Joined("--modi", Rev())),
-		verb("cat-file", Word("--textconv"), Word("HEAD:a")),
-		verb("cat-file", Word("--text"), Word("HEAD:a")),
-		verb("cat-file", Word("--te"), Word("HEAD:a")),
-		verb("cat-file", Word("--t"), Word("HEAD:a")),
 		verb("cat-file", Word("--batch"), Word("--filters")),
 		verb("cat-file", Word("--filt"), Word("HEAD:a")),
 		verb("cat-file", Joined("--f", Rev()), Word("HEAD:a")),
@@ -130,9 +127,52 @@ func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 			t.Errorf("%q without Writes: %v", argText(v), err)
 		}
 	}
-	if got, want := len(r.list()), len(refused)+len(allowed); got != want {
-		t.Errorf("%d runs were seen, want %d, one for each verb that runs", got, want)
+	if got, want := len(r.list()), 1+len(refused)+len(allowed); got != want {
+		t.Errorf("%d runs were seen, want %d, the version read and one for each verb that runs", got, want)
 	}
+}
+
+// TestAProgramTheRepositoryNamesForItselfIsRefusedForEveryVerb: cat-file with --textconv and tag
+// with --trailer, whole, cut short or with =, or at a slot a value could complete to one, are
+// ErrUnknownVerb with Writes and without, and git is not started.
+//
+// What it costs when this fails: cat-file --textconv runs the program the repository's
+// diff.<driver>.textconv names for a path its attributes give that driver, and tag --trailer runs
+// the shell line its trailer.<key>.cmd names; each key's name is the repository's own, so no pin of
+// gitrun's can stand over it, and a Writes verb runs more than filters and a transport's program.
+func TestAProgramTheRepositoryNamesForItselfIsRefusedForEveryVerb(t *testing.T) {
+	t.Parallel()
+	verb := func(sub string, args ...Arg) Verb {
+		return Verb{Name: sub, Args: append([]Arg{Word(sub)}, args...), Max: maxStdout}
+	}
+	path, log := logged(t)
+	r := &runs{}
+	g := newGit(t, path, r)
+	hooks := Input{Hooks: value(t, Path(), t.TempDir())}
+	for _, c := range []struct {
+		v    Verb
+		vals []Value
+	}{
+		{verb("cat-file", Word("--textconv"), Word("HEAD:a")), nil},
+		{verb("cat-file", Word("--text"), Word("HEAD:a")), nil},
+		{verb("cat-file", Word("--te"), Word("HEAD:a")), nil},
+		{verb("cat-file", Word("--t"), Word("HEAD:a")), nil},
+		{verb("cat-file", Word("--batch"), Word("--textconv")), nil},
+		{verb("cat-file", Joined("--tex", Rev()), Word("HEAD:a")), []Value{value(t, Rev(), "tconv")}},
+		{verb("tag", Word("-a"), Word("-m"), Word("x"), Word("--trailer"), Word("a=b"), Word("v1")), nil},
+		{verb("tag", Word("-a"), Word("-m"), Word("x"), Word("--trailer=a=b"), Word("v1")), nil},
+		{verb("tag", Word("-a"), Word("-m"), Word("x"), Word("--trai"), Word("a=b"), Word("v1")), nil},
+		{verb("tag", Word("-a"), Word("-m"), Word("x"), Joined("--tr", Rev()), Word("v1")), []Value{value(t, Rev(), "ailer=a")}},
+	} {
+		if _, err := g.Run(t.Context(), t.TempDir(), c.v, Input{}, c.vals...); !errors.Is(err, ErrUnknownVerb) {
+			t.Errorf("%q without Writes: %v, want ErrUnknownVerb", argText(c.v), err)
+		}
+		c.v.Writes = true
+		if _, err := g.Run(t.Context(), t.TempDir(), c.v, hooks, c.vals...); !errors.Is(err, ErrUnknownVerb) {
+			t.Errorf("%q with Writes: %v, want ErrUnknownVerb", argText(c.v), err)
+		}
+	}
+	startedNothing(t, "a program the repository names for itself", log, r)
 }
 
 // TestUnderWritesNoHookOfTheRepositoryRuns: a real git, run through gitrun with Writes and an empty
