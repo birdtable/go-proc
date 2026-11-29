@@ -30,7 +30,7 @@ git's long options may be cut short (`--out` is `--output`, `--text` is `--textc
 refused option is refused whole, cut short to more than `--`, or with `=`, and a slot whose fixed
 text a value could complete to one is refused too. ls-files's `-m` is refused alone or in a cluster
 (`-dm`), and so is a slot whose fixed text is one leading `-` a value could add `m` to. A format
-that checks a signature, `%G` in rev-list's or `%(signature` in for-each-ref's, is refused in a word
+that checks a signature, `%G` in rev-list's or `%(signature` or `%(*signature` in for-each-ref's, is refused in a word
 or a slot's fixed text, and a value that writes one with its slot's fixed text is ErrValue. config is not on the list: git takes its action
 anywhere among its arguments, so `config -z a.b c --get` sets `a.b`, and no check of where its
 options stand tells a read from a write. A caller's config needs Writes; gitrun's own promisor read
@@ -48,6 +48,15 @@ On every verb, with or without Writes:
   `git help`, which starts the man viewer the repository's configuration names;
 - a Verb takes a transport only when it has Writes and names it in Transports (a lower-case letter, then
   letters, digits, `+`, `.` or `-`, at most 32, and never `ext`); no other run reaches a remote.
+  A Transports verb runs what the repository's configuration names for its transport, and `-c`
+  cannot pin all of it: `remote.<url>.uploadpack` under file, for a remote named by its URL, is no
+  key a Verb sets, and a `-c` of it would not win, since git takes the first uploadpack given;
+  `core.askPass` under https is pinned by nothing; `credential.helper` is a list a
+  `-c` adds to, beside `credential.<url>.helper`. So a Transports verb runs only in a repository
+  its caller made and owns, as gragas' cache is.
+
+The format check is not the guard against a signature's program: the pins of the gpg programs
+below are, and the check refuses the forms it can name.
 
 Each run is:
 
@@ -99,10 +108,11 @@ log empty, or nothing seen by WithOnRun.
 | New refuses a git path that is empty, relative, unclean, not UTF-8, or holds a control character or an = (ErrProgram) | TestNewRefusesAProgramPathItWillNotStart | checkProgram takes a relative path | `New("git"): <nil>, want ErrProgram` |
 | New refuses a deadline out of (0, 10 s], a nil check (ErrValue) and a home that is no absolute, clean path (ErrBadPath) | TestNewRefusesAnOptionOutOfItsRange | WithDeadline takes 0 | `WithDeadline(0): <nil>, want ErrValue` |
 | A Verb whose name, cap, words before the subcommand, -c key (one off the caller's list, include.path and includeIf among them, or a transport's without Transports), subcommand, words after it (a help word among them), slots or Transports break Verb's rules is ErrUnknownVerb, started nothing | TestEveryVerbGitrunDoesNotRunStartsNothing | `-c include.path=x` is let through | `<case>: <nil>, want ErrUnknownVerb` and the log names the start |
-| A Verb without Writes whose subcommand is off the read list, a config other than gitrun's own word for word (`config -z a.b c --get` among them), rev-list with `--output` or `--show-signature`, ls-files with `--modified` or `-m`, cat-file with `--textconv` or `--filters`, whole, cut short or with `=`, or a `%G` or `%(signature` format, is ErrUnknownVerb, started nothing; each read runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | readOnly takes every config | `"config -z a.b c --get" without Writes: <nil>, want ErrUnknownVerb`, and the log names the start |
-| A real git in a repository whose configuration or attributes name a program starts none and reaches no remote: no lazy fetch without Objects, no remote-object-info, no man viewer, no gpg program, no clean filter, no editor, no bare repository's configuration found in the folder | TestNoRepositoryConfigurationStartsAProgramOrReachesARemote | helps answers false | `rev-parse --help: the repository's program ran` |
+| A Verb without Writes whose subcommand is off the read list, a config other than gitrun's own word for word (`config -z a.b c --get` among them), rev-list with `--output` or `--show-signature`, ls-files with `--modified` or `-m`, cat-file with `--textconv` or `--filters`, whole, cut short or with `=`, or a `%G`, `%(signature` or `%(*signature` format, is ErrUnknownVerb, started nothing; each read runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | readOnly takes every config | `"config -z a.b c --get" without Writes: <nil>, want ErrUnknownVerb`, and the log names the start |
+| A real git in a repository whose configuration or attributes name a program starts none and reaches no remote: no lazy fetch without Objects, no remote-object-info, no man viewer, no gpg program (`%(*signature)` on a tag of a signed commit among the ways), no clean filter, no editor, no bare repository's configuration found in the folder | TestNoRepositoryConfigurationStartsAProgramOrReachesARemote | helps answers false | `rev-parse --help: the repository's program ran` |
+| The limit Transports' doc names: a real git's fetch over file, by a remote's URL, runs the repository's `remote.<url>.uploadpack`, and a Verb whose `-c` sets that key is ErrUnknownVerb, so a Transports verb runs only in a repository its caller made and owns | TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport | the key check takes `remote.` keys on a Transports verb | `fetch with -c remote.<url>.uploadpack: the repository's program ran`, then `... git exited 128: "error: more than one uploadpack given, using the first ...", want ErrUnknownVerb` |
 | An Input the verb's flags do not take or need and lack, and an Input.Env entry that is malformed, given twice or names GIT_*, a home, NETRC or LC_ALL, is ErrSlots | TestAnInputTheVerbDoesNotTakeStartsNothing | checkEnv lets GIT_DIR through | `<case>: <nil>, want ErrSlots` |
-| A value of another kind, the zero Value, a count of values other than the slots', is ErrSlots; a written value empty, with a NUL, with a leading - at a Slot, or writing `%G` or `%(signature` with its slot's fixed text without Writes, is ErrValue; a folder that is no absolute, clean path is ErrBadPath | TestAValueOutsideItsSlotStartsNothing | fill skips the leading - check | `<case>: <nil>, want ErrValue` |
+| A value of another kind, the zero Value, a count of values other than the slots', is ErrSlots; a written value empty, with a NUL, with a leading - at a Slot, or writing `%G`, `%(signature` or `%(*signature` with its slot's fixed text without Writes, is ErrValue; a folder that is no absolute, clean path is ErrBadPath | TestAValueOutsideItsSlotStartsNothing | fill skips the leading - check | `<case>: <nil>, want ErrValue` |
 | A caller's check that errs, or answers a path New refuses, starts nothing | TestACheckThatFailsOrAnswersNoPathStartsNothing | program skips checkProgram on the answer | `a relative answer: <nil>, want ErrProgram` |
 | A value is checked again at its slot | TestAValueIsCheckedAgainAtItsSlot | fill trusts Value.ok | `<nil>, want ErrSlots` |
 | Each kind takes only its own texts | TestEachKindTakesOnlyItsOwnTexts | checkRev takes `-x` | `Rev "-x": <nil>, want ErrBadRev` |

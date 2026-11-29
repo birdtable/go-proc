@@ -16,7 +16,7 @@ import (
 // every config but gitrun's own closed verbs word for word, rev-list with --output or
 // --show-signature, ls-files with --modified, cat-file with --textconv or --filters, whole, cut
 // short or with =, ls-files with -m alone or in a cluster, and a word or a slot's fixed text holding
-// %G or %(signature, are ErrUnknownVerb, and git is not started; each read-only subcommand, and
+// %G, %(signature or %(*signature, are ErrUnknownVerb, and git is not started; each read-only subcommand, and
 // gitrun's own config verb, runs without it, and each refused verb runs with Writes and a hooks
 // folder.
 //
@@ -61,6 +61,9 @@ func TestAVerbThatCanWriteRunsOnlyWithWrites(t *testing.T) {
 		verb("for-each-ref", Word("--format=%(signature)")),
 		verb("for-each-ref", Word("--format=%(signature:key)")),
 		verb("for-each-ref", Joined("--format=%(signature", Rev())),
+		verb("for-each-ref", Word("--format=%(*signature)")),
+		verb("for-each-ref", Word("--format=%(*signature:grade)")),
+		verb("for-each-ref", Joined("--format=%(*signature", Rev())),
 		verb("ls-files", Word("-m")),
 		verb("ls-files", Word("-dm")),
 		verb("ls-files", Word("-mz")),

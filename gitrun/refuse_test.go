@@ -279,6 +279,8 @@ func TestAValueOutsideItsSlotStartsNothing(t *testing.T) {
 		{"a format value with %G", format(""), []Value{value(t, text, "%H %G?")}, ErrValue},
 		{"a format value with %(signature", format(""), []Value{value(t, text, "%(signature:signer)")}, ErrValue},
 		{"a format value that ends a fixed % as %G", format("%"), []Value{value(t, text, "GG")}, ErrValue},
+		{"a format value with %(*signature", format(""), []Value{value(t, text, "%(*signature)")}, ErrValue},
+		{"a format value that ends a fixed %( as %(*signature", format("%("), []Value{value(t, text, "*signature)")}, ErrValue},
 	}
 	path, log := logged(t)
 	r := &runs{}

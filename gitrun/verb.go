@@ -30,8 +30,8 @@ import (
 //     rev-parse, rev-list (without --output or --show-signature), merge-base, ls-tree, ls-files
 //     (without -m or --modified, which runs the clean filter the repository's attributes name to
 //     compare a file with the index), cat-file (without --textconv or --filters) and for-each-ref;
-//     and no Word, slot's fixed text or written value holds %G or %(signature, the format atoms
-//     that verify a signature. Every other subcommand needs Writes, config among them: git takes
+//     and no Word, slot's fixed text or written value holds %G, %(signature or %(*signature, which
+//     verify a signature. Every other subcommand needs Writes, config among them: git takes
 //     config's action anywhere, so config -z a.b c --get sets a.b;
 //   - no Word is empty or holds a NUL, and none after the subcommand is -C, --git-dir, --work-tree,
 //     --exec-path, --namespace or --config-env, alone or with =;
@@ -72,10 +72,10 @@ type Verb struct {
 	Long bool
 	// Transports is the transports a Writes verb may reach a remote by, as git names them (file,
 	// https, ssh), set as GIT_ALLOW_PROTOCOL, which git puts over every protocol.* key of any
-	// configuration. Every other verb's run has a list that names no transport. A verb with
-	// Transports runs what the repository's configuration names for the transport it takes (its
-	// remote.<name>.uploadpack, core.sshCommand or credential.helper), so it names its own remote
-	// as a value and pins those with -c.
+	// configuration; every other run's names none. It runs what the repository's configuration names
+	// for its transport, which -c cannot all pin: remote.<url>.uploadpack under file (no key a Verb
+	// sets, and git takes the first given), core.askPass under https, credential.helper (a list) and
+	// credential.<url>.helper. So it runs only in a repository its caller made and owns, as gragas' is.
 	Transports []string
 }
 
@@ -181,9 +181,9 @@ func shortWriters(sub string) string {
 	return ""
 }
 
-// verifiers is the format text that has git check a signature: rev-list's %G atoms and
-// for-each-ref's %(signature) ones.
-func verifiers() []string { return []string{"%G", "%(signature"} }
+// verifiers is the format text that has git check a signature (rev-list's %G, for-each-ref's
+// %(signature) and %(*signature)); the guard is the gpg programs' pins, this the forms it names.
+func verifiers() []string { return []string{"%G", "%(signature", "%(*signature"} }
 
 // helpers is the long option that starts git's help after a subcommand, and git help's own, which
 // no Verb carries; helps adds -h and help.

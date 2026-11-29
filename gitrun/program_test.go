@@ -21,7 +21,8 @@ import (
 //   - a -c include.path whose file sets core.hooksPath (refused);
 //   - --help after the subcommand, or a value that writes it, with the repository's man viewer
 //     (refused);
-//   - a %G format atom or %(signature) (refused without Writes), and, under Writes, the
+//   - a %G format atom, %(signature) or %(*signature) on a tag of a signed commit (refused without
+//     Writes), and, under Writes, the
 //     repository's gpg.program for a signed commit and for tag -s;
 //   - ls-files -m with a clean filter in .git/info/attributes (refused without Writes);
 //   - under Writes, the repository's core.editor for tag -a and config --edit;
@@ -98,10 +99,15 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 		repo, prog, mark := planted(t)
 		appendConfig(t, repo, fmt.Sprintf("[gpg]\n\tprogram = %s\n", slash(prog)))
 		signed := signedCommit(t, g, repo)
+		annotated := writes(verb("tag", Word("-c"), Word("user.name=a"), Word("-c"), Word("user.email=a@b"), Word("tag"), Word("-a"), Word("-m"), Word("x"), Word("annotated"), Word(signed)))
+		if _, err := g.Run(t.Context(), repo, annotated, hooks()); err != nil {
+			t.Fatal(err)
+		}
 		for _, v := range []Verb{
 			verb("rev-list", Word("rev-list"), Word("--format=%G?"), Word("-1"), Word(signed)),
 			verb("rev-list", Word("rev-list"), Joined("--format=", text), Word("-1"), Word(signed)),
 			verb("for-each-ref", Word("for-each-ref"), Word("--format=%(signature)"), Word("refs/heads/signed")),
+			verb("for-each-ref", Word("for-each-ref"), Word("--format=%(*signature)"), Word("refs/tags/annotated")),
 			verb("rev-list", Word("rev-list"), Word("--show-signature"), Word("-1"), Word(signed)),
 		} {
 			var vals []Value
@@ -193,6 +199,38 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 			t.Errorf("a remote with a partialclonefilter alone, on 2.43: %v, want NotReady PartialClone", err)
 		}
 	})
+}
+
+// TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport: the limit Transports' doc names, run.
+// A real git's fetch over file, by a remote's URL, in a repository whose configuration has
+// remote.<url>.uploadpack, runs that program, and -c cannot pin the key: a Verb setting it is
+// ErrUnknownVerb (and were it let through, git takes the first uploadpack given, the
+// repository's). So a Transports verb runs only in a repository its caller made and owns.
+//
+// What it costs when this fails: if the program stops running, the doc claims a limit git no
+// longer has, and may be narrowed; if the -c is let through, a caller's -c sets a key that is no
+// transport's setting.
+func TestATransportsVerbRunsWhatTheRepositoryNamesForItsTransport(t *testing.T) {
+	t.Parallel()
+	g := newGit(t, gittest.GitPath(t), &runs{})
+	text := NewKind("text", func(string) error { return nil }, nil)
+	repo, prog, mark := planted(t)
+	url := "file:///" + strings.TrimPrefix(slash(remote(t)), "/")
+	appendConfig(t, repo, fmt.Sprintf("[remote %q]\n\tuploadpack = %s\n", url, slash(prog)))
+	hooks := Input{Hooks: value(t, Path(), t.TempDir())}
+	fetch := Verb{Name: "fetch", Args: []Arg{Word("fetch"), Slot(text), Word("HEAD")}, Max: maxStdout, Writes: true, Transports: []string{"file"}}
+
+	pin := fetch
+	pin.Args = append([]Arg{Word("-c"), Word("remote." + url + ".uploadpack=git-upload-pack")}, fetch.Args...)
+	_, err := g.Run(t.Context(), repo, pin, hooks, value(t, text, url))
+	refused(t, "fetch with -c remote.<url>.uploadpack", mark, err)
+
+	_, err = g.Run(t.Context(), repo, fetch, hooks, value(t, text, url))
+	if b, rerr := os.ReadFile(mark); rerr != nil {
+		t.Errorf("fetch %s: the repository's remote.<url>.uploadpack did not run (the run gave %v); Transports' doc names a limit git no longer has", url, err)
+	} else if !strings.Contains(string(b), "prog") {
+		t.Errorf("fetch %s: the mark is %q, want the program's line", url, b)
+	}
 }
 
 // planted is a repository of one file, a.txt, with a program beside it that adds a line to mark
