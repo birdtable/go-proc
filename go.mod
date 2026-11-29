@@ -1,6 +1,6 @@
 module github.com/birdtable/go-proc
 
-go 1.27.2
+go 1.27.1
 
 require (
 	github.com/birdtable/go-testkit v0.3.1
