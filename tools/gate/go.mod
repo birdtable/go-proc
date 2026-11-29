@@ -1,6 +1,6 @@
 module github.com/birdtable/go-proc/tools/gate
 
-go 1.27.1
+go 1.27.2
 
 toolchain go1.27.4
 
