@@ -1,8 +1,8 @@
-# Runs go vet and go test on GitHub's hosted runners: on Linux and Windows for every pull request,
-# and on Linux, macOS and Windows for every push to main, every tag and by hand. It holds no secret,
-# and its token reads the repository's contents alone. Every module is fetched through the public Go
-# module proxy, as a program that imports go-proc fetches them, and nothing is kept in the Actions
-# cache.
+# Runs go vet, go test and govulncheck on GitHub's hosted runners: on Linux and Windows for every
+# pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand. It
+# holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
+# kept in the Actions cache.
 name: test
 
 on:
@@ -94,3 +94,39 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+
+  # govulncheck over each module of the repo, on the systems the test job runs on. A standard library
+  # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
+  # the files of the system it runs on, so each system runs it on its own runner.
+  govulncheck:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same systems as the test job, for the same reason.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    # The standard library govulncheck checks is the toolchain's that runs it. local holds every go
+    # command here to the one setup-go installed from go.mod, so the check is of that toolchain, and
+    # not of one that tools/govulncheck.mod's own toolchain line would switch to.
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # govulncheck is the version tools/govulncheck.mod pins, as the push tier runs it. It exits
+      # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
+      # The root module, then tools/gate, the repo's one nested module.
+      - name: govulncheck
+        run: |
+          go version
+          go tool -modfile=tools/govulncheck.mod govulncheck ./...
+          go tool -modfile=tools/govulncheck.mod govulncheck -C tools/gate ./...
