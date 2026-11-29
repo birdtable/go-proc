@@ -124,8 +124,9 @@ const (
 	MergeInProgress
 	// NoIdentity is a repository whose configuration names no one to commit as.
 	NoIdentity
-	// HookConfig is git 2.54, for a Writes verb: it runs the hooks a configuration names beside
-	// the hooks folder, and only 2.55 can be told not to, event by event.
+	// HookConfig is git 2.54 or later, for a Writes verb, in a repository whose configuration or
+	// the account's names a hook of its own (hook.<name>.command or hook.<name>.event), which such
+	// a git runs beside the hooks folder and no pin turns off.
 	HookConfig
 )
 
@@ -152,7 +153,7 @@ func (e *NotReady) Error() string {
 	case NoIdentity:
 		return fmt.Sprintf("git config sets no %s, so there is no one to commit as", e.Missing)
 	case HookConfig:
-		return fmt.Sprintf("git %q runs the hooks a configuration names, which no setting of gitrun's turns off; git 2.55 or newer turns them off", e.Found)
+		return fmt.Sprintf("the configuration names a hook (hook.<name>.command or hook.<name>.event), which git %q runs and no setting of gitrun's turns off", e.Found)
 	}
 	return fmt.Sprintf("not ready, for reason %d", e.Reason)
 }
@@ -165,7 +166,7 @@ func (e *NotReady) Fix() string {
 	case PartialClone:
 		return "install git 2.44 or later"
 	case HookConfig:
-		return "install git 2.55 or later"
+		return `git config --get-regexp '^hook\.', and unset each command and event it lists`
 	case Shallow:
 		return "git fetch --unshallow"
 	case BelowTop:

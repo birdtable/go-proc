@@ -21,8 +21,9 @@ import (
 // that is no Path (ErrBadPath), an Input the verb does not take or values that do not fit its slots
 // (ErrSlots), and a value its slot does not take (ErrValue); a WithCheck error is answered as the
 // check gave it. An Objects verb runs only once Ready is nil in dir, and answers Ready's error
-// otherwise. A Writes verb on git 2.54 is a *NotReady, HookConfig, and starts nothing: that git
-// runs the hooks a configuration names beside the hooks folder, and no -c turns them all off.
+// otherwise. A Writes verb on git 2.54 or later whose configuration, read as its run reads it,
+// names any hook.<name>.command or hook.<name>.event is a *NotReady, HookConfig, and starts
+// nothing: that git runs such a hook beside the hooks folder, and no -c takes a command back.
 //
 // The run is git at the checked path, with a Transports verb's resets (argv says them), v's -c
 // pairs, then the prefix (--no-replace-objects, core.commitGraph=false, --no-optional-locks,
@@ -89,8 +90,9 @@ func (g *Git) own(ctx context.Context, path, dir string, v Verb) ([]byte, error)
 // arguments.
 //
 // A Writes verb's hooks pins are core.hooksPath at Input.Hooks and hook.<event>.enabled=false
-// for each of hookEvents, which git 2.55 and later read over every hook a configuration names by
-// hook.<name>.command; an older git ignores the key it does not know.
+// for each of hookEvents, which git 2.55 and later read as an event's switch, a second guard
+// behind hooksOff's read: an event whose name a configuration also gives a hook of its own is no
+// event's switch to git, and an older git ignores the key it does not know.
 //
 // The resets come first so that a caller's own credential.helper or core.sshCommand follows them:
 // credential.helper= empties git's list of helpers, core.sshCommand=ssh and core.askPass the null
@@ -126,11 +128,11 @@ func hookEvents() []string {
 }
 
 // start is the one place git is started: through proc.Run, with args (argv's), the environment,
-// the verb's cap and the deadline, once a Writes verb's git is shown not to be 2.54. The observer
-// sees every run handed to proc.Run.
+// the verb's cap and the deadline, once a Writes verb's git is shown to run no hook a configuration
+// names (hooksOff), but for gitrun's own noHook verb. The observer sees every run handed to proc.Run.
 func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, args []string) ([]byte, error) {
-	if v.Writes {
-		if err := g.hooksOff(ctx, path, dir); err != nil {
+	if v.Writes && !v.noHook {
+		if err := g.hooksOff(ctx, path, dir, v, in); err != nil {
 			return nil, err
 		}
 	}

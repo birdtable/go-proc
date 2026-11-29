@@ -3,6 +3,7 @@ package gitrun
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -105,45 +106,125 @@ func TestABareVerbsBandCheckReadsTheBareRepository(t *testing.T) {
 	}
 }
 
-// TestAWritesVerbRunsOnlyWhereNoHookAConfigurationNamesCanRun: a Writes verb on git 2.54 is a
-// *NotReady, HookConfig, with the version found and a fix, and only the version read starts; on
-// any other version it runs, and a verb without Writes runs on 2.54.
+// TestAWritesVerbRunsOnlyWhereNoHookAConfigurationNamesCanRun: on git 2.54 and later a Writes verb
+// first reads the configuration's hook.* keys, and one that names any hook.<name>.command or
+// hook.<name>.event, a name or none, of any case, is a *NotReady, HookConfig, with the version
+// found and a fix, and nothing but the version and the read starts; with no hook key, or only
+// other hook keys (enabled, parallel, jobs), it runs. Before 2.54 nothing is read, and a verb
+// without Writes reads nothing on any version. Planted failure: hooksOff answering nil.
 //
-// What it costs when this fails: git 2.54 runs a hook the repository's configuration names
-// (hook.<name>.command) beside the empty hooks folder, which no setting of 2.54 turns off, so a
-// write runs a program of the repository's choosing.
+// What it costs when this fails: git 2.54 and later run a hook the configuration names
+// (hook.<name>.command for an event its hook.<name>.event names) beside the empty hooks folder,
+// which no pin takes back, so a write runs a program of the repository's choosing.
 func TestAWritesVerbRunsOnlyWhereNoHookAConfigurationNamesCanRun(t *testing.T) {
 	t.Parallel()
 	write := Verb{Name: "update-ref", Args: words("update-ref", "refs/heads/x", oid), Max: maxStdout, Writes: true}
+	keys := func(s string) []fake.Step { return []fake.Step{fake.OutBytes([]byte(s))} }
+	named := keys("hook.probe.command\n/bin/probe\x00hook.probe.event\npre-commit\x00")
 	for _, c := range []struct {
-		line string
-		off  bool
+		name, line string
+		read       []fake.Step
+		refused    bool
 	}{
-		{"git version 2.53.2\n", true},
-		{"git version 2.54.0\n", false},
-		{"git version 2.54.1 (Apple Git-150)\n", false},
-		{"git version 2.55.0\n", true},
-		{"git version 3.0.0.rc2\n", true},
+		{"2.53.2, a hook named", "git version 2.53.2\n", named, false},
+		{"2.54.0, none", "git version 2.54.0\n", noKey(), false},
+		{"2.54.0, a hook named", "git version 2.54.0\n", named, true},
+		{"2.54.1 (Apple Git-150), a hook named", "git version 2.54.1 (Apple Git-150)\n", named, true},
+		{"2.55.0, none", "git version 2.55.0\n", noKey(), false},
+		{"2.56.0, a command alone", "git version 2.56.0\n", keys("hook.pre-commit.command\nx\x00"), true},
+		{"2.56.0, an event alone", "git version 2.56.0\n", keys("hook.probe.event\npre-commit\x00"), true},
+		{"2.54.0, hook.command and hook.event, no name", "git version 2.54.0\n", keys("hook.event\npre-commit\x00hook.command\nx\x00"), true},
+		{"2.56.0, a dotted name, upper case", "git version 2.56.0\n", keys("hook.a.b.COMMAND\nx\x00"), true},
+		{"2.56.0, other hook keys", "git version 2.56.0\n", keys("hook.pre-commit.enabled\nfalse\x00hook.pre-commit.parallel\ntrue\x00hook.jobs\n2\x00hook.a.command.b.enabled\nfalse\x00"), false},
+		{"3.0.0.rc2, a hook named", "git version 3.0.0.rc2\n", named, true},
+		{"3.0.0.rc2, none", "git version 3.0.0.rc2\n", noKey(), false},
 	} {
 		r := &runs{}
-		g := newGit(t, versioned(t, c.line), r)
+		g := newGit(t, versioned(t, c.line, c.read...), r)
 		_, err := g.Run(t.Context(), t.TempDir(), write, Input{Hooks: value(t, Path(), t.TempDir())})
-		want := []string{"version", "update-ref"}
-		if c.off {
-			if err != nil {
-				t.Errorf("%q: %v, want a run", c.line, err)
-			}
-		} else {
-			want = want[:1]
+		want := []string{"version", "config-hooks", "update-ref"}
+		switch {
+		case c.refused:
+			want = want[:2]
 			if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != HookConfig || nr.Found == "" || nr.Fix() == "" {
-				t.Errorf("%q: %v, want NotReady HookConfig with the version found and a fix", c.line, err)
+				t.Errorf("%s: %v, want NotReady HookConfig with the version found and a fix", c.name, err)
 			}
+		case err != nil:
+			t.Errorf("%s: %v, want a run", c.name, err)
+		}
+		if strings.HasPrefix(c.line, "git version 2.53") {
+			want = []string{"version", "update-ref"}
 		}
 		if got := r.verbs(); !slices.Equal(got, want) {
-			t.Errorf("%q: the runs were %q, want %q", c.line, got, want)
+			t.Errorf("%s: the runs were %q, want %q", c.name, got, want)
 		}
-		if _, err := g.Run(t.Context(), t.TempDir(), revParse(), Input{}, value(t, Rev(), "main")); err != nil {
-			t.Errorf("%q: a verb without Writes: %v", c.line, err)
+		if _, err := g.Run(t.Context(), t.TempDir(), revParse(), Input{}, value(t, Rev(), "main")); err != nil || len(r.verbs()) != len(want)+1 {
+			t.Errorf("%s: a verb without Writes: %v, the runs %q", c.name, err, r.verbs())
+		}
+	}
+}
+
+// TestTheHookReadRunsInTheWritesVerbsOwnEnvironment: the hook read before a Writes verb on 2.54
+// and later has the verb's environment: GIT_DIR at the folder for a Bare verb, no global
+// configuration for a NoAccount verb, the verb's Input.Home and its Env, so it reads the
+// configuration the verb's git reads. Planted failure: the read taking no Bare, NoAccount or Home.
+//
+// What it costs when this fails: the read finds no repository in a bare one's folder, or reads
+// another home's configuration, sees no hook key, and the verb's git runs the hook.
+func TestTheHookReadRunsInTheWritesVerbsOwnEnvironment(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name            string
+		bare, noAccount bool
+		home            bool
+	}{
+		{"plain", false, false, false},
+		{"Bare", true, false, false},
+		{"NoAccount", false, true, false},
+		{"Input.Home", false, false, true},
+		{"Bare, NoAccount and Input.Home", true, true, true},
+	} {
+		r := &runs{}
+		g := newGit(t, versioned(t, "git version 2.56.0\n", noKey()...), r)
+		v := Verb{Name: "update-ref", Args: words("update-ref", "refs/heads/x", oid), Max: maxStdout, Writes: true, Bare: c.bare, NoAccount: c.noAccount}
+		in := Input{Hooks: value(t, Path(), t.TempDir()), Env: []string{"PROBE=1"}}
+		if c.home {
+			in.Home = value(t, Path(), t.TempDir())
+		}
+		if _, err := g.Run(t.Context(), t.TempDir(), v, in); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if all := r.list(); len(all) != 3 || all[1].Verb != "config-hooks" {
+			t.Errorf("%s: the runs were %q, want the version, the hook read and the verb", c.name, r.verbs())
+		} else if read, verb := all[1].Env, all[2].Env; !slices.Equal(read, verb) {
+			t.Errorf("%s: the read's environment is not the verb's: %q beside %q", c.name, read[len(read)-2:], verb[len(verb)-2:])
+		}
+	}
+}
+
+// TestWorkObjectsRunsPastTheHookRead: WorkObjects' hash-object, which fires no hook event, runs
+// on 2.54 and later with no hook read, in a repository whose configuration names a hook; a caller's
+// Writes verb of the same words is refused there. Planted failure: verbWork without noHook.
+//
+// What it costs when this fails: WorkObjects answers HookConfig on a git Ready passes, which
+// docs/gitrun.md says it runs on.
+func TestWorkObjectsRunsPastTheHookRead(t *testing.T) {
+	t.Parallel()
+	named := []fake.Step{fake.OutBytes([]byte("hook.probe.command\n/bin/probe\x00hook.probe.event\npre-commit\x00"))}
+	for _, line := range []string{"git version 2.54.0\n", "git version 2.56.0\n"} {
+		r := &runs{}
+		g := newGit(t, versioned(t, line, named...), r)
+		root := t.TempDir()
+		writeFile(t, filepath.Join(root, "a.txt"), "a\n", 0o600)
+		_, err := g.WorkObjects(t.Context(), root, []string{"a.txt"})
+		if _, ok := errors.AsType[*NotReady](err); ok || !slices.Contains(r.verbs(), "work-objects") || slices.Contains(r.verbs(), "config-hooks") {
+			t.Errorf("%q: WorkObjects %v, the runs %q, want its hash-object run and no hook read", line, err, r.verbs())
+		}
+		mine := verbWork()
+		mine.noHook = false
+		_, err = g.Run(t.Context(), root, mine, Input{Hooks: value(t, Path(), t.TempDir()), Stdin: []byte("a.txt\n")})
+		if nr, ok := errors.AsType[*NotReady](err); !ok || nr.Reason != HookConfig {
+			t.Errorf("%q: a caller's hash-object under Writes: %v, want NotReady HookConfig", line, err)
 		}
 	}
 }

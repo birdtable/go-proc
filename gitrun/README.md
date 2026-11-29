@@ -57,9 +57,10 @@ out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
 A verb of yours runs only git's own commands from a fixed list. Without `Writes` it runs only
 those that write nothing and run no hook, a closed list of reads; every other needs `Writes`,
 which points `core.hooksPath` at an empty folder of yours and turns off every hook event, so no
-hook of the repository's runs, in its hooks folder or named by its configuration; on git 2.54,
-which runs a hook the configuration names and has no setting to stop it, a `Writes` verb is
-`NotReady`, `HookConfig`.
+hook in the repository's hooks folder runs. git 2.54 and later also run a hook a configuration
+names, and no setting takes one back, so there a `Writes` verb first reads the configuration as
+its run would, and one that names any `hook.<name>.command` or `hook.<name>.event` is
+`NotReady`, `HookConfig`, and starts nothing. `WorkObjects`, which fires no hook, runs without it.
 `Run` refuses an option that moves the repository, `--help` and its kin, and a `-c` on any key off
 a short list, which takes none of the keys gitrun pins, `gc.auto` and `maintenance.auto` among them.
 cat-file's `--textconv` and tag's `--trailer`, which run a program the repository names, are
