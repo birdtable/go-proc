@@ -35,6 +35,10 @@ var (
 	// ErrEscaped is a run whose output a process outside git's tree still held once the tree was
 	// ended: one that left the group, as setsid does.
 	ErrEscaped = errors.New("gitrun: git ended, and a process outside its tree still holds its output")
+	// ErrHidden is a commit whose message cannot be read whole: its header names an encoding other
+	// than UTF-8, so git log would answer it re-coded, or the message holds a NUL, at which git log
+	// stops. A reader of the text would read less than the object holds, so no message is answered.
+	ErrHidden = errors.New("gitrun: a commit's message cannot be read whole")
 )
 
 // The values the variables above were built with, which every refusal wraps.
@@ -42,6 +46,7 @@ var (
 	errProgram, errBadRev, errBadPath, errValue = ErrProgram, ErrBadRev, ErrBadPath, ErrValue
 	errSlots, errUnknownVerb                    = ErrSlots, ErrUnknownVerb
 	errPastCap, errDeadline, errEscaped         = ErrPastCap, ErrDeadline, ErrEscaped
+	errHidden                                   = ErrHidden
 )
 
 // Exited is a run that ended with a code other than 0. Stderr is what git printed there, at most

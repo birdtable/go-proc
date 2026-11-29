@@ -114,17 +114,37 @@ protocol.* key, so neither a verb without Objects that reads a missing object no
 remote-object-info line on cat-file's stdin reaches a remote; GIT_NO_LAZY_FETCH=1 says it again to
 git 2.44 or later.
 
+## The readers
+
+What git prints for a repository it does not own is as untrusted as the repository: a tree can
+name any path, and a commit any message. Each reader takes output only as git prints it, and
+answers either all of it or an error and nothing:
+
+| Output | Read as | Held to |
+|---|---|---|
+| ls-tree -z --long | `[]Entry` | a file, link or submodule each, its type its mode's; one object name length; a size of digits, no sign or leading zero, none for a submodule; each path after the one before in git's order, so none twice |
+| ls-files -z --stage | `[]Entry`, and whether a path is unmerged | stage 0 to 3; each stage-0 path once; an unmerged path held as any other |
+| for-each-ref | `[]Tag` | a ref under refs/tags/ whose name TagName takes; a commit, or a tag of a commit, and nothing else |
+| merge-base, rev-list, rev-parse | object names | each a line, of one length; a range's commit once |
+| cat-file --batch, for commits | `[]Message` | each headed by the commit asked for, of the size its line gives; the message as stored: an encoding other than UTF-8 in its header, or a NUL in it, is ErrHidden, as git log would answer less |
+| cat-file --batch, for blobs | `[][]byte` | each headed by the blob its listing names, of the listing's size; a missing one named |
+| config -z, for user.name and user.email | `Identity` | the last of a key set twice; each half one line, its control characters and escape sequences taken out; a key not asked for refused |
+
+A path any of them answers is relative and slash-separated, UTF-8, at most 4096 bytes, with no
+empty, `.`, `..` or `.git` part in any case, and no control character or backslash.
+
 ## Guards
 
-Each refusal starts no process: its test runs a stand-in git that logs every start and finds the
-log empty, or nothing seen by WithOnRun.
+Each refusal of a run starts no process: its test runs a stand-in git that logs every start and
+finds the log empty, or nothing seen by WithOnRun. Each refusal of a reader answers no value beside
+its error.
 
 | Guard | Test | The break | The red line |
 |---|---|---|---|
 | New refuses a git path that is empty, relative, unclean, not UTF-8, or holds a control character or an = (ErrProgram) | TestNewRefusesAProgramPathItWillNotStart | checkProgram takes a relative path | `New("git"): <nil>, want ErrProgram` |
 | New refuses a deadline out of (0, 10 s], a nil check (ErrValue) and a home that is no absolute, clean path (ErrBadPath) | TestNewRefusesAnOptionOutOfItsRange | WithDeadline takes 0 | `WithDeadline(0): <nil>, want ErrValue` |
 | A Verb whose name, cap, words before the subcommand, -c key (one off the caller's list, include.path and includeIf among them, or a transport's without Transports), subcommand, words after it (a help word among them), slots or Transports (on any subcommand but fetch among them) break Verb's rules is ErrUnknownVerb, started nothing | TestEveryVerbGitrunDoesNotRunStartsNothing | `-c include.path=x` is let through | `<case>: <nil>, want ErrUnknownVerb` and the log names the start |
-| A Verb without Writes whose subcommand is off the read list, a config other than gitrun's own word for word (`config -z a.b c --get` among them), rev-list with `--output` or `--show-signature`, ls-files with `--modified` or `-m`, cat-file with `--textconv` or `--filters`, whole, cut short or with `=`, or a `%G`, `%(signature` or `%(*signature` format, is ErrUnknownVerb, started nothing; each read runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | readOnly takes every config | `"config -z a.b c --get" without Writes: <nil>, want ErrUnknownVerb`, and the log names the start |
+| A Verb without Writes whose subcommand is off the read list, a config other than gitrun's own word for word (`config -z a.b c --get` among them), rev-list with `--output` or `--show-signature`, ls-files with `--modified` or `-m`, cat-file with `--textconv` or `--filters`, whole, cut short (`--te` and `--t` among them) or with `=`, or a `%G`, `%(signature` or `%(*signature` format, is ErrUnknownVerb, started nothing; each read runs without Writes, and each refused verb runs with it | TestAVerbThatCanWriteRunsOnlyWithWrites | readOnly takes every config; mayBe takes only a name past 4 bytes | `"config -z a.b c --get" without Writes: <nil>, want ErrUnknownVerb`; `"cat-file --t HEAD:a" without Writes: <nil>, want ErrUnknownVerb`; and the log names the start |
 | A real git in a repository whose configuration or attributes name a program starts none and reaches no remote: no lazy fetch without Objects, no remote-object-info, no man viewer, no gpg program (`%(*signature)` on a tag of a signed commit among the ways), no clean filter, no editor, no bare repository's configuration found in the folder | TestNoRepositoryConfigurationStartsAProgramOrReachesARemote | helps answers false | `rev-parse --help: the repository's program ran` |
 | A real git's Transports fetch in a repository whose configuration names a program for the transport starts none: over file, by a remote's URL or name with `remote.<url or name>.uploadpack` planted, it takes git-upload-pack and succeeds, and a `-c` of that key is ErrUnknownVerb; over https, from a server that answers 401, with `core.askPass` and `credential.helper` planted, it fails at the prompt and runs neither; over git, with `core.gitProxy` planted, it connects without it and fails | TestATransportsFetchRunsNoProgramTheRepositoryNamesForItsTransport | argv and env take no Transports pins, as at 288298e; env sets no GIT_PROXY_COMMAND, as at 622ed30 | `fetch file:///...: the repository's program ran ("... prog ..."), want it to take git-upload-pack and succeed`; `fetch from a server that answers 401: the repository's program ran ("... prog get ... prog Username for 'https://127.0.0.1:...'")`; `fetch git://127.0.0.1:9: the repository's program ran (".../prog 127.0.0.1 9\n")` |
 | An Input the verb's flags do not take or need and lack, and an Input.Env entry that is malformed, given twice or names GIT_*, a home, NETRC, LC_ALL or SSH_ASKPASS, is ErrSlots | TestAnInputTheVerbDoesNotTakeStartsNothing | checkEnv lets GIT_DIR through | `<case>: <nil>, want ErrSlots` |
@@ -141,5 +161,9 @@ log empty, or nothing seen by WithOnRun.
 | Under Writes, a real git runs no hook in the repository's .git/hooks or in a folder its own core.hooksPath names, for update-ref, tag, fetch, read-tree and update-index; with Input.Hooks the hooks' own folder, each does run | TestUnderWritesNoHookOfTheRepositoryRuns | argv drops core.hooksPath | `update-ref, hooks in .git/hooks, ...: a hook ran true, want false` |
 | The environment is bare whatever the caller's holds | TestTheEnvironmentIsBare | env passes os.Environ | `GIT_DIR reached git` |
 | A nil stored in an exported error changes no refusal | TestANilStoredInEachErrRefusesStill | a refusal returns ErrX, not errX | `refusal <n> with nil in its variable` |
+| A reader refuses output git does not print, answering no value: a record not ended as its listing ends one, a field of the wrong form, a mode or type of no file, a bad or mixed-length object name, a path empty, too long, not UTF-8, with a control character, a backslash or an empty, `.`, `..` or `.git` part in any case, a size with a sign or leading zero or other than its listing's, a path twice or out of git's order, a tag of no commit, an object headed as another, bytes left over | TestEachReaderRefusesOutputGitDoesNotPrint | checkTreePath matches `.git` by case | `a path .GIT/config: <nil>, want an error naming "has the part"` |
+| A commit whose header names an encoding other than UTF-8, or whose message holds a NUL, is ErrHidden, and no message is answered | TestEachReaderRefusesOutputGitDoesNotPrint | stored skips the NUL check | `a NUL in the message: [...], <nil>; want ErrHidden naming the commit, and no message` |
+| A tag of a tag answers the commit it names, not the tag object | TestEachReaderReadsWhatGitPrints | peeled keeps the tag's own object | `parseTags: [... {Name:release/v2 Commit:89ab...}], <nil>; want [... {Name:release/v2 Commit:0123...}]` |
+| An identity is one line that draws as itself | TestTheIdentityReaderReadsWhatGitPrints | clean keeps a newline | `a newline in a value: {Name:Ada\n Example ...}, want {Name:AdaExample ...}` |
 | The tree cache holds at most 64 listings | TestTheCacheHoldsAtMostItsSize | put never evicts | `the tree cache holds 128 values` |
 | A Git is safe for concurrent use | TestRunAndReadyAreSafeForConcurrentUse, under -race | the band is read outside mu | `WARNING: DATA RACE` |
