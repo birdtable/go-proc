@@ -275,6 +275,16 @@ linters:
           list-mode: lax
           allow: [github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/gitenv/gittest$]
           deny: *layers-deny
+        layers-gitrun:
+          files: ["**/gitrun/*.go", "!$test"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
+        layers-gitrun-tests:
+          files: ["**/gitrun/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/gitrun$, github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
         layers-sandbox:
           files: ["**/sandbox/*.go", "!$test"]
           list-mode: lax
@@ -362,6 +372,7 @@ linters:
             - "$all"
             - "!**/gitenv/*.go"
             - "!**/gitenv/gittest/*.go"
+            - "!**/gitrun/*.go"
             - "!**/sandbox/*.go"
             - "!**/sandbox/cmd/netblock/*.go"
             - "!**/proc/*.go"
@@ -643,7 +654,12 @@ linters:
         text: "missing the call to method parallel"
       # Each stores nil in its package's exported error vars and restores them, which every test of the
       # package reads.
-      - path: (^|/)(load|proc|sandbox|service)/stored_test\.go$
+      - path: (^|/)(gitrun|load|proc|sandbox|service)/stored_test\.go$
+        linters: [paralleltest]
+        text: "missing the call to method parallel"
+      # gitrun/env_test.go plants GIT_DIR, HOME and the rest with t.Setenv, which the process under
+      # test reads, to see none of them reach git.
+      - path: (^|/)gitrun/env_test\.go$
         linters: [paralleltest]
         text: "missing the call to method parallel"
       # cli.errors.3: the proc tests run their own binary as the child program, a helper; a helper writes

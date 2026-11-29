@@ -1,0 +1,172 @@
+package gitrun
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/proc"
+)
+
+// Run runs v in dir, an absolute, clean path of this system, with each slot of v filled, in order,
+// by vals, and in handed to it, and answers what git printed on stdout.
+//
+// Before anything starts it refuses a Verb that breaks a rule Verb names (ErrUnknownVerb), a dir
+// that is no Path (ErrBadPath), an Input the verb does not take or values that do not fit its slots
+// (ErrSlots), and a value its slot does not take (ErrValue); a WithCheck error is answered as the
+// check gave it. An Objects verb runs only once Ready is nil in dir, and answers Ready's error
+// otherwise.
+//
+// The run is git at the checked path, with --no-replace-objects, core.commitGraph=false,
+// --no-optional-locks, core.fsmonitor=false and advice.graftFileDeprecated=false before every
+// argument of v, --no-lazy-fetch first for an Objects verb on git 2.44 or later, and
+// core.hooksPath at Input.Hooks for a Writes verb. Its environment is gitenv.Env of the system's
+// part alone (proc.SystemEnv), with GIT_GRAFT_FILE the null device, LC_ALL=C, the home, the index,
+// and Input.Env. It runs in a process tree of its own, killed whole at its end.
+//
+// A run that ends at its deadline is ErrDeadline, one that prints past v.Max on stdout or past 4 KiB
+// on stderr ErrPastCap, one whose output a process outside its tree still held ErrEscaped, and one
+// that exits with a code other than 0 an *Exited. A cancelled ctx is ctx's error.
+func (g *Git) Run(ctx context.Context, dir string, v Verb, in Input, vals ...Value) ([]byte, error) {
+	if err := held(v); err != nil {
+		return nil, err
+	}
+	if err := checkPath(dir); err != nil {
+		return nil, fmt.Errorf("the folder: %w", err)
+	}
+	if err := fits(v, in); err != nil {
+		return nil, err
+	}
+	rest, err := fill(v, vals)
+	if err != nil {
+		return nil, err
+	}
+	path, err := g.program(ctx)
+	if err != nil {
+		return nil, err
+	}
+	noLazy := false
+	if v.Objects {
+		b, err := g.ready(ctx, path, dir)
+		if err != nil {
+			return nil, err
+		}
+		noLazy = b == bandNoLazy
+	}
+	return g.start(ctx, path, dir, v, in, argv(v, in, rest, noLazy))
+}
+
+// own runs one of gitrun's own verbs, which take no value, no input and read no object, at path,
+// held to Verb's rules as a caller's verb is.
+func (g *Git) own(ctx context.Context, path, dir string, v Verb) ([]byte, error) {
+	if err := held(v); err != nil {
+		return nil, err
+	}
+	rest, err := fill(v, nil)
+	if err != nil {
+		return nil, err
+	}
+	return g.start(ctx, path, dir, v, Input{}, argv(v, Input{}, rest, false))
+}
+
+// argv is every argument of a run of v after git's path: the prefix, core.hooksPath for a Writes
+// verb, then rest, v's filled arguments.
+func argv(v Verb, in Input, rest []string, noLazy bool) []string {
+	var hooks []string
+	if v.Writes {
+		hooks = []string{"-c", "core.hooksPath=" + in.Hooks.text}
+	}
+	return slices.Concat(prefix(noLazy), hooks, rest)
+}
+
+// start is the one place git is started: through proc.Run, with args (argv's), the environment,
+// the verb's cap and the deadline. The observer sees every run handed to proc.Run.
+func (g *Git) start(ctx context.Context, path, dir string, v Verb, in Input, args []string) ([]byte, error) {
+	wait := g.wait
+	if v.Long {
+		wait *= 12
+	}
+	env, err := g.env(v, in)
+	if err != nil {
+		return nil, err
+	}
+	c := proc.Cmd{Path: path, Args: args, Dir: dir, Env: env, Timeout: wait, MaxOutput: v.Max, Drain: drain}
+	if v.Stdin {
+		c.Stdin = bytes.NewReader(in.Stdin)
+	}
+	res, err := proc.Run(ctx, c)
+	g.observe(Ran{Verb: v.Name, Argv: append([]string{path}, args...), Env: env, Dir: dir, Code: res.Code})
+	return result(ctx, wait, res, err)
+}
+
+// prefix is what every run puts before its verb: replace refs never swap one object for another;
+// the commit-graph file, whose parent lists git trusts over the objects', is never read; a read
+// takes no optional lock; the repository's fsmonitor program is not started; and the advice git
+// prints for the graft file, which it opens even empty, is kept off stderr. --no-lazy-fetch keeps a
+// partial clone from fetching a missing object from its promisor remote.
+func prefix(noLazy bool) []string {
+	p := []string{
+		"--no-replace-objects", "-c", "core.commitGraph=false", "--no-optional-locks",
+		"-c", "core.fsmonitor=false", "-c", "advice.graftFileDeprecated=false",
+	}
+	if noLazy {
+		p = append([]string{"--no-lazy-fetch"}, p...)
+	}
+	return p
+}
+
+// env is a run's whole environment: gitenv.Env over the system's part alone, so nothing of this
+// process's reaches git, a hook's GIT_DIR or a GIT_CONFIG_ override among it. GIT_GRAFT_FILE names
+// the null device, so a repository's info/grafts never gives a commit other parents. The home is
+// WithHome's, or none; a NoHome verb's is gitenv.NoHome of Input.Home, and a NoAccount verb that
+// keeps its home reads no global configuration (gitenv.NoGlobalConfig, after Env, as gitenv says).
+func (g *Git) env(v Verb, in Input) ([]string, error) {
+	add := []string{"GIT_GRAFT_FILE=" + os.DevNull, "LC_ALL=C"}
+	if v.NoHome {
+		home, err := gitenv.NoHome(in.Home.text)
+		if err != nil {
+			return nil, fmt.Errorf("%w: the run's home: %w", errBadPath, err)
+		}
+		add = append(add, home...)
+	} else {
+		add = append(add, g.home...)
+	}
+	if v.Index {
+		add = append(add, "GIT_INDEX_FILE="+in.Index.text)
+	}
+	env := gitenv.Env(proc.SystemEnv(), append(add, in.Env...)...)
+	if v.NoAccount && !v.NoHome {
+		env = append(env, gitenv.NoGlobalConfig()...)
+	}
+	return env, nil
+}
+
+// result is what a run that ended with err answers: an ended context, the deadline, output past a
+// cap, a process outside the tree that held the output, git's own exit, or its output.
+func result(ctx context.Context, wait time.Duration, res proc.Result, err error) ([]byte, error) {
+	ended := func(why string) bool { return errors.Is(err, proc.Ended{Why: why}) }
+	switch {
+	case ended(proc.WhyCancelled) && ctx.Err() != nil:
+		return nil, ctx.Err()
+	case ended(proc.WhyDeadline):
+		return nil, fmt.Errorf("%w (%s)", errDeadline, wait)
+	case ended(proc.WhyCap) || len(res.Stderr) > maxStderr:
+		return nil, errPastCap
+	case ended(proc.WhyEscaped):
+		return nil, fmt.Errorf("%w: %w", errEscaped, err)
+	}
+	// proc gives a program's own exit as Code and no error; a death by a signal not the run's stays
+	// an error, answered as it is.
+	if err != nil {
+		return nil, err
+	}
+	if res.Code != 0 {
+		return nil, &Exited{Code: res.Code, Stderr: res.Stderr}
+	}
+	return res.Stdout, nil
+}

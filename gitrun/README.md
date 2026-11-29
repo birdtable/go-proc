@@ -1,0 +1,60 @@
+# gitrun
+
+git run at a path you give, with every verb held to the same rules.
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitrun.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitrun)
+
+A program that runs git on a repository it does not own has to stop git from reading replace refs,
+the commit-graph, hooks, a file system monitor, the person's `.netrc` and a lazy fetch from a
+promisor remote, and from waiting on a lock or printing without end. `gitrun` does that once, for
+every verb: a `Verb` is fixed words and typed slots, a value of yours enters the argv only as a
+`Value` of the slot's `Kind`, and each run goes through [`proc`](../proc) in a tree of its own,
+with a deadline and a cap. It builds on [`gitenv`](../gitenv) for the environment.
+
+```
+go get github.com/birdtable/go-proc/gitrun
+```
+
+```go
+g, err := gitrun.New("/usr/bin/git")
+if err != nil {
+	return err
+}
+rev, err := gitrun.Rev().Value("main")
+if err != nil {
+	return err
+}
+verb := gitrun.Verb{
+	Name: "rev-parse",
+	Args: []gitrun.Arg{gitrun.Word("rev-parse"), gitrun.Word("--verify"), gitrun.Slot(gitrun.Rev())},
+	Max:  4096,
+}
+out, err := g.Run(ctx, repo, verb, gitrun.Input{}, rev)
+```
+
+## What's inside
+
+- `New(path, opts...)`: a `Git` at one path, with `WithCheck`, `WithHome`, `WithDeadline` and
+  `WithOnRun`.
+- `Verb`, `Word`, `Slot` and `Joined`: what one run does, and the rules `Run` refuses a verb by.
+- `Rev`, `OID`, `Path`, `TagName` and `NewKind`: the kinds of a slot, and the `Value` each makes.
+- `Run(ctx, dir, verb, in, vals...)`: one run, refused before it starts when anything breaks a rule.
+- `Ready(ctx, root)`: whether this git reads objects in `root` without a lazy fetch, as `NotReady`
+  with a `Fix` when it does not.
+
+## Know the limits
+
+A verb of yours runs only git's own commands from a fixed list, and `Run` refuses an option that
+moves the repository or a `-c` on a key `gitrun` sets. It does not stop a repository's own
+configuration from naming a filter, diff or remote program for the verbs that read those; read a
+repository you do not own through a clone you made. [docs/gitrun.md](../docs/gitrun.md) has the
+rules, the bands of git versions and every refusal with its test.
+
+## Systems
+
+Linux, macOS and Windows, wherever `proc` runs a program.
+
+## Reference
+
+Every exported name is documented at
+[pkg.go.dev/github.com/birdtable/go-proc/gitrun](https://pkg.go.dev/github.com/birdtable/go-proc/gitrun).
