@@ -597,9 +597,9 @@ func TestOnWindowsARelativePathIsCheckedOnTheFileItResolvesToUnderDir(t *testing
 
 // TestAConsoleHostThatHasEndedWhileHeldIsGone: consoleHost takes a process that has ended, while
 // another handle to it is held, for errGone, as it takes a pid no process has: its image cannot be
-// read then, and jobLeft waits for no process gone and reads the count again. The control: a
-// process that runs and is not the console host is errNoConsoleHost still, never errGone, and
-// hasEnded says it has not ended until it has. exiting, which lets a process whose image cannot be
+// read then, so it gives none, and jobLeft waits for no process gone and reads the count again.
+// The control: a process that runs and is not the console host is errNoConsoleHost still, never
+// errGone, its program read as its image, and hasEnded says it has not ended until it has. exiting, which lets a process whose image cannot be
 // read be waited for, says the same of the running helper's exit code: not set while it runs, set
 // once it has ended.
 //
@@ -618,11 +618,13 @@ func TestAConsoleHostThatHasEndedWhileHeldIsGone(t *testing.T) {
 		}
 		return p
 	}
+	var image string
 	hosted := func(pid int) error {
-		h, err := consoleHost(pid)
+		h, read, err := consoleHost(pid)
 		if err == nil {
 			err = windows.CloseHandle(h)
 		}
+		image = read
 		return err
 	}
 	running := start("hold")
@@ -645,6 +647,9 @@ func TestAConsoleHostThatHasEndedWhileHeldIsGone(t *testing.T) {
 	if !errors.Is(err, errNoConsoleHost) || errors.Is(err, errGone) {
 		t.Errorf("consoleHost of a running helper: %v, want errNoConsoleHost alone", err)
 	}
+	if !strings.EqualFold(image, running.Path) {
+		t.Errorf("consoleHost of a running helper read the image %q, want its program %q", image, running.Path)
+	}
 	if endedWhileRunning || !endedOnceReaped {
 		t.Errorf("hasEnded of a helper: %v while it ran, %v once reaped, want false then true", endedWhileRunning, endedOnceReaped)
 	}
@@ -665,7 +670,7 @@ func TestAConsoleHostThatHasEndedWhileHeldIsGone(t *testing.T) {
 	if err := p.Wait(); err != nil {
 		t.Fatal(err)
 	}
-	if err := hosted(p.Process.Pid); !errors.Is(err, errGone) {
-		t.Errorf("consoleHost of a helper that has ended, a handle to it held: %v, want errGone", err)
+	if err := hosted(p.Process.Pid); !errors.Is(err, errGone) || image != "" {
+		t.Errorf("consoleHost of a helper that has ended, a handle to it held: %v, image %q, want errGone and none", err, image)
 	}
 }

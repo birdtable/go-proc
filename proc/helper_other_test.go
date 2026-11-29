@@ -29,3 +29,6 @@ func quiet(*process) {}
 
 // inherited is what a program is told of f, the first of its run's ExtraFiles: its descriptor, 3.
 func inherited(_ testing.TB, _ *os.File) string { return "3" }
+
+// namesHeld is whether this system's reading of Left fills Result.Held: none here does.
+const namesHeld = false

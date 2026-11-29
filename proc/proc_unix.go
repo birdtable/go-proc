@@ -312,6 +312,9 @@ func (g *group) freeze() error {
 
 func (g *group) leftOver() bool { return g.left }
 
+// heldOver is nil: no Unix reading of Left names the processes it found (Result.Held).
+func (*group) heldOver() []HeldProcess { return nil }
+
 // reapLater reaps the leader of a group end gave up on, once done says it
 // exited: the group is stopped first, while the pid is still the leader's.
 // Run has returned by then, and nothing reads how it went.

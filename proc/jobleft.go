@@ -2,6 +2,7 @@ package proc
 
 import (
 	"errors"
+	"slices"
 )
 
 // maxWaitObjects is MAXIMUM_WAIT_OBJECTS of winnt.h: the most handles WaitForMultipleObjects takes.
@@ -27,12 +28,33 @@ type jobView[H any] struct {
 	// host opens process pid for its end when its image is the system's console host, by full path;
 	// errNoConsoleHost when it is another, errGone when no process has the pid or it has ended. A
 	// process that has begun to exit, whose image cannot be read then, is opened for its end too.
-	host func(pid int) (H, error)
+	// The string is the image it read, by full path, with or without an error, and empty where it
+	// read none.
+	host func(pid int) (H, string, error)
 	// wait waits for each of hs to end, up to consoleHostWithin; a wait that runs out is no error.
 	wait func(hs []H) error
 	// release closes each of hs.
 	release func(hs []H) error
 }
+
+// waited is a process of the job host opened for its end, and what was read of it, as Result.Held
+// names it should it not end.
+type waited[H any] struct {
+	h    H
+	held HeldProcess
+}
+
+// handles is the handle of each of ps.
+func handles[H any](ps []waited[H]) []H {
+	hs := make([]H, len(ps))
+	for i, o := range ps {
+		hs[i] = o.h
+	}
+	return hs
+}
+
+// unread is Result.Held for a read that failed: one entry, which names no process.
+func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 
 // left is whether the job holds a live process once its leader, pid leader, has been waited for:
 // its count of active processes is above zero. A console host Windows started for the tree, its
@@ -42,67 +64,116 @@ type jobView[H any] struct {
 // count is read again; anything in the job then, a host included, is left. A count that cannot be
 // read is a live process, as is a job one of whose processes is another or cannot be named, unless
 // it has begun to exit, when it is waited for as a host is.
-func (j jobView[H]) left(leader int) bool {
+//
+// held is what the job held when left was decided, as Result.Held gives it, and nil when left is
+// false: each process not named, by hostsAlone; else each process a listing read after the wait
+// holds, by stillHeld; or one HeldUnread entry for a count, listing, snapshot or wait that failed.
+func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	n, err := j.live()
 	if err != nil {
-		return true
+		return true, unread()
 	}
 	if n == 0 {
-		return false
+		return false, nil
 	}
-	hosts, err := j.hostsAlone(leader)
-	if err != nil {
-		return true
+	hosts, held, err := j.hostsAlone(leader)
+	switch {
+	case len(held) > 0:
+		return true, held
+	case err != nil:
+		return true, unread()
 	}
 	if len(hosts) > 0 {
-		err = errors.Join(j.wait(hosts), j.release(hosts))
+		err = errors.Join(j.wait(handles(hosts)), j.release(handles(hosts)))
 	}
 	n, errAgain := j.live()
-	return errors.Join(err, errAgain) != nil || n > 0
+	switch {
+	case errors.Join(err, errAgain) != nil:
+		return true, unread()
+	case n == 0:
+		return false, nil
+	}
+	return true, j.stillHeld(leader, hosts)
 }
 
 // hostsAlone opens each process of the job, for its end, when every one is a console host Windows
 // started for the tree: none more than WaitForMultipleObjects takes, its parent the leader or a
 // process of the job, and its image conhost.exe of the system directory by full path. A name alone
-// is not enough, as a program may give its worker that name. One that is not, or cannot be read, is
-// an error, and nothing is held open. The leader, which has been waited for, and a process gone
-// since the listing, are not waited for: the count read again sees either if it is still live.
-func (j jobView[H]) hostsAlone(leader int) ([]H, error) {
+// is not enough, as a program may give its worker that name. The leader, which has been waited for,
+// and a process gone since the listing, are not waited for: the count read again sees either if it
+// is still live. A listing or a snapshot that fails is an error.
+//
+// When one is not a host, or cannot be read, held names each such process, HeldNotNamed, with the
+// parent the snapshot gave and the image host read, and nothing is held open, a close that fails
+// the error: a host is named only once it has been waited for. With more processes than one wait takes, held is every one but
+// the leader, none opened, so no image is read; no more entries than the listing holds.
+func (j jobView[H]) hostsAlone(leader int) (hosts []waited[H], held []HeldProcess, err error) {
 	pids, err := j.listed()
-	if err != nil {
-		return nil, err
-	}
-	if len(pids) > maxWaitObjects {
-		return nil, errNoConsoleHost
-	}
-	if len(pids) == 0 {
-		return nil, nil
+	if err != nil || len(pids) == 0 {
+		return nil, nil, err
 	}
 	parents, err := j.parents()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	if len(pids) > maxWaitObjects {
+		for _, pid := range pids {
+			if pid != leader {
+				held = append(held, HeldProcess{Pid: pid, Parent: parents[pid], Why: HeldNotNamed})
+			}
+		}
+		return nil, held, nil
 	}
 	inJob := map[int]bool{leader: true}
 	for _, pid := range pids {
 		inJob[pid] = true
 	}
-	var hosts []H
+	var spare []H
 	for _, pid := range pids {
 		ppid, ok := parents[pid]
 		if pid == leader || !ok {
 			continue
 		}
-		if ppid == pid || !inJob[ppid] {
-			return nil, errors.Join(errNoConsoleHost, j.release(hosts))
+		outside := ppid == pid || !inJob[ppid]
+		h, image, err := j.host(pid)
+		p := HeldProcess{Pid: pid, Image: image, Parent: ppid, Why: HeldNotNamed}
+		switch {
+		case err == nil && outside:
+			spare = append(spare, h)
+			held = append(held, p)
+		case err == nil:
+			p.Why = HeldNotEnded
+			hosts = append(hosts, waited[H]{h, p})
+		case outside, !errors.Is(err, errGone):
+			held = append(held, p)
 		}
-		h, err := j.host(pid)
-		if errors.Is(err, errGone) {
+	}
+	if len(held) > 0 {
+		return nil, held, j.release(append(spare, handles(hosts)...))
+	}
+	return hosts, nil, nil
+}
+
+// stillHeld is each process a listing read after the wait for hosts holds, the leader aside, in
+// its order: a host waited for, HeldNotEnded, with its image and parent as read before the wait,
+// and any other, one the first listing did not hold, HeldNotNamed with its pid alone, as nothing
+// more of it was read. A listing that fails is one HeldUnread entry. No more entries than the
+// listing holds.
+func (j jobView[H]) stillHeld(leader int, hosts []waited[H]) []HeldProcess {
+	pids, err := j.listed()
+	if err != nil {
+		return unread()
+	}
+	var held []HeldProcess
+	for _, pid := range pids {
+		if pid == leader {
 			continue
 		}
-		if err != nil {
-			return nil, errors.Join(err, j.release(hosts))
+		p := HeldProcess{Pid: pid, Why: HeldNotNamed}
+		if i := slices.IndexFunc(hosts, func(o waited[H]) bool { return o.held.Pid == pid }); i >= 0 {
+			p = hosts[i].held
 		}
-		hosts = append(hosts, h)
+		held = append(held, p)
 	}
-	return hosts, nil
+	return held
 }

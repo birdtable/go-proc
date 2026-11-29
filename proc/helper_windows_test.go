@@ -805,3 +805,6 @@ func race(kind, binary string) int {
 	}
 	return wrote(0, fmt.Errorf("race of %q, want start or run", kind))
 }
+
+// namesHeld is whether this system's reading of Left fills Result.Held: Windows' does.
+const namesHeld = true

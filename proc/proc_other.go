@@ -22,6 +22,7 @@ func (*group) wasCut() bool                 { return false }
 func (*group) limited() bool                { return false }
 func (*group) inCgroup(*runCgroup) error    { return nil }
 func (*group) leftOver() bool               { return true }
+func (*group) heldOver() []HeldProcess      { return nil }
 
 // bareNames are the names Bare gives a child here: PATH, LANG and HOME.
 func bareNames() []string { return []string{"PATH", "LANG", "HOME"} }
