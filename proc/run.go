@@ -427,7 +427,8 @@ const (
 
 // HeldProcess is a process the run's tree still held when Result.Left was decided, and why it counts.
 // %v and %s print it, and each entry of Result.Held, through String where fmt can call the method;
-// %d, or a Result reached through an unexported field, prints its fields, Image raw.
+// %d, or a Result reached through an unexported field, prints its fields, Image raw, and %#v quotes
+// Image as strconv.Quote does, so a look-alike letter prints raw.
 type HeldProcess struct {
 	// Pid is the process's id; 0 for HeldUnread.
 	Pid int
