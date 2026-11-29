@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode"
@@ -97,10 +98,16 @@ func TestEachReaderReadsWhatGitPrints(t *testing.T) {
 	if one, err := parseOIDLine([]byte(seed256 + "\n")); err != nil || one != value(t, OID(), seed256) {
 		t.Errorf("parseOIDLine: %+v, %v", one, err)
 	}
+	readsCatFile(t)
+}
 
+// readsCatFile fails t unless the readers of cat-file --batch answer commits' messages as stored
+// and blobs' bytes, an empty one as an empty, non-nil slice.
+func readsCatFile(t *testing.T) {
+	t.Helper()
 	commit := func(msg string) string {
 		obj := "tree " + seedBlob + "\nauthor A <a@example.com> 1 +0000\nencoding UTF-8\n\n" + msg
-		return seedCommit[:0] + itoa(len(obj)) + "\n" + obj + "\n"
+		return strconv.Itoa(len(obj)) + "\n" + obj + "\n"
 	}
 	msgs, err := parseCommits([]byte(seedCommit+" commit "+commit("first\n\nbody\n")+
 		seedBlob+" commit "+commit("é\x1b[31m\n")), oids(t, seedCommit, seedBlob))
@@ -114,14 +121,6 @@ func TestEachReaderReadsWhatGitPrints(t *testing.T) {
 	if err != nil || len(blobs) != 2 || string(blobs[0]) != "hi" || blobs[1] == nil || len(blobs[1]) != 0 {
 		t.Errorf("parseBlobs: %q, %v; want hi and an empty, non-nil file", blobs, err)
 	}
-}
-
-// itoa is n in decimal.
-func itoa(n int) string {
-	if n < 10 {
-		return string(rune('0' + n))
-	}
-	return itoa(n/10) + string(rune('0'+n%10))
 }
 
 // TestEachReaderRefusesOutputGitDoesNotPrint: each reader refuses, naming why, output git does not
@@ -293,7 +292,7 @@ func TestEachReaderRefusesOutputGitDoesNotPrint(t *testing.T) {
 		{"a NUL in the message", "tree " + seedBlob + "\n\nfirst\x00hidden\n"},
 	}
 	for _, h := range hidden {
-		out := seedCommit + " commit " + itoa(len(h.obj)) + "\n" + h.obj + "\n"
+		out := seedCommit + " commit " + strconv.Itoa(len(h.obj)) + "\n" + h.obj + "\n"
 		msgs, err := parseCommits([]byte(out), oids(t, seedCommit))
 		if !errors.Is(err, ErrHidden) || !strings.Contains(err.Error(), seedCommit) || msgs != nil {
 			t.Errorf("%s: %+v, %v; want ErrHidden naming the commit, and no message", h.name, msgs, err)
@@ -301,7 +300,7 @@ func TestEachReaderRefusesOutputGitDoesNotPrint(t *testing.T) {
 	}
 	for _, enc := range []string{"UTF-8", "utf8", "Utf-8"} {
 		obj := "tree " + seedBlob + "\nencoding " + enc + "\n\nm\n"
-		out := seedCommit + " commit " + itoa(len(obj)) + "\n" + obj + "\n"
+		out := seedCommit + " commit " + strconv.Itoa(len(obj)) + "\n" + obj + "\n"
 		if msgs, err := parseCommits([]byte(out), oids(t, seedCommit)); err != nil || len(msgs) != 1 || msgs[0].Text != "m\n" {
 			t.Errorf("the encoding %s: %+v, %v; want the message read", enc, msgs, err)
 		}
