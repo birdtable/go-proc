@@ -84,3 +84,24 @@ func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 		}
 	}
 }
+
+// TestForegroundStartsNothingOnAnEndedContext: a context already ended at the call starts nothing,
+// as Run starts nothing: Started is never called, the program writes no file, and the error is the
+// context's, with End EndNone and Code -1.
+func TestForegroundStartsNothingOnAnEndedContext(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "ran")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	started := false
+	res, err := Foreground(ctx, Fore{Path: exe, Args: []string{helperMode + "touch", file}, Forward: []os.Signal{},
+		Started: func(TreeID) error { started = true; return nil }})
+	_, statErr := os.Stat(file)
+	if !errors.Is(err, context.Canceled) || started || !os.IsNotExist(statErr) || res.End != EndNone || res.Code != -1 {
+		t.Errorf("%+v, %v; Started called %v; the file: %v; want context.Canceled, nothing started and no file", res, err, started, statErr)
+	}
+}

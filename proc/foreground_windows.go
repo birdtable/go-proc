@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec" //nolint:depguard // proc is the runner: a Foreground leader's exit is an exec.ExitError, no failure
 	"syscall"
 	"time"
@@ -30,7 +31,7 @@ func foreHeld(f Fore) error {
 // it to its end: the context's end ends the tree, and once the leader has exited what the tree
 // holds is ended as EndTreeID ends it. This process holds the job open until then, so its name, the
 // tree's id, outlives the leader.
-func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS) (res ForeResult, err error) {
+func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	name := jobName()
 	job, err := createJob(name)
@@ -59,7 +60,14 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS) (res ForeResu
 	case <-ctx.Done():
 		cut = context.Cause(ctx)
 		_, ended = endTreeID(id, 0)
-		reaped = <-done
+		_, wait := f.left()
+		select {
+		case reaped = <-done:
+		case <-time.After(wait):
+			// The job could not be ended: the program is left to the wait's goroutine, which reaps it.
+			res.Left, res.Held = true, []HeldProcess{{Pid: cmd.Process.Pid, Parent: os.Getpid()}}
+			return res, errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), told, ended, errForeUnended)
+		}
 	}
 	if exit := (*exec.ExitError)(nil); errors.As(reaped, &exit) {
 		reaped = nil
@@ -87,3 +95,6 @@ func foreDrain(ctx context.Context, job windows.Handle, wait time.Duration) (hel
 		}
 	}
 }
+
+// foreKill is nil: Windows sends a tree no signal.
+func foreKill() func(int, syscall.Signal) error { return nil }

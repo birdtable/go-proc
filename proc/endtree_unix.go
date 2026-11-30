@@ -75,6 +75,11 @@ func endFrom(r procRoot, root int, born uint64, group bool, grace time.Duration)
 // one that answers EPERM runs as another user and is out of reach: neither is an error, and the
 // second is in Alive after the kill.
 func unixSteps(r procRoot, root int, born uint64, group bool) endedSteps {
+	return unixStepsBy(r, root, born, group, syscall.Kill)
+}
+
+// unixStepsBy is unixSteps with each signal sent by kill, syscall.Kill but in a test of the package.
+func unixStepsBy(r procRoot, root int, born uint64, group bool, kill func(int, syscall.Signal) error) endedSteps {
 	sig := func(term bool) syscall.Signal {
 		if term {
 			return syscall.SIGTERM
@@ -98,14 +103,14 @@ func unixSteps(r procRoot, root int, born uint64, group bool) endedSteps {
 		if !s.alive(pid, b) {
 			return false, nil
 		}
-		return sent(signalPid(syscall.Kill, pid, sig(term)))
+		return sent(signalPid(kill, pid, sig(term)))
 	}
 	if group {
 		s.group = func(term bool) error {
 			if pgid, now, err := leader(r, root); err != nil || now != born || pgid != root {
 				return nil
 			}
-			_, err := sent(signalPid(syscall.Kill, -root, sig(term)))
+			_, err := sent(signalPid(kill, -root, sig(term)))
 			return err
 		}
 	}

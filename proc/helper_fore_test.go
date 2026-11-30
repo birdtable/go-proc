@@ -36,6 +36,8 @@ import (
 //     holding while process <binary> lives;
 //   - term-exit <file> <binary>: catches SIGTERM, writes "ready", and at the first SIGTERM writes
 //     <file> and exits 0; it ends with process <binary>;
+//   - int-exit <fifo> <binary>: catches SIGTERM and SIGINT, writes "ready", at the first SIGTERM writes
+//     "term" to the FIFO <fifo> and holds on, and at a SIGINT exits 0; it ends with process <binary>;
 //   - term-fifo <fifo> <binary>: catches SIGTERM, writes "ready", and at the first SIGTERM writes
 //     "term" to the FIFO <fifo>, holding while process <binary> lives;
 //   - leader-of <mode> <args...>: starts the helper <mode> <args...> in its own process group, reads
@@ -55,6 +57,8 @@ func foreModes(mode string, args []string) (int, bool) {
 		return termFifo(args[0], args[1]), true
 	case mode == "term-exit" && len(args) == 2:
 		return termExit(args[0], args[1]), true
+	case mode == "int-exit" && len(args) == 2:
+		return intExit(args[0], args[1]), true
 	case mode == "leader-of" && len(args) >= 1:
 		return leaderOf(args), true
 	}
@@ -215,6 +219,13 @@ type foreLine struct {
 // gives its control lines; the helper is waited for at the test's end.
 func foreRun(t *testing.T, stdin io.Reader, out *os.File, args ...string) *bufio.Scanner {
 	t.Helper()
+	_, lines := foreStart(t, stdin, out, args...)
+	return lines
+}
+
+// foreStart is foreRun, and gives the helper too.
+func foreStart(t *testing.T, stdin io.Reader, out *os.File, args ...string) (*process, *bufio.Scanner) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -232,7 +243,7 @@ func foreRun(t *testing.T, stdin io.Reader, out *os.File, args ...string) *bufio
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Wait() })
-	return bufio.NewScanner(r)
+	return c, bufio.NewScanner(r)
 }
 
 // foreID reads the line "id <id>" from lines.
@@ -303,5 +314,40 @@ func termExit(file, binary string) int {
 		return wrote(0, os.WriteFile(file, []byte("term"), 0o600))
 	case <-end:
 		return 0
+	}
+}
+
+// intExit is the int-exit helper.
+func intExit(fifo, binary string) int {
+	terms, ints := make(chan os.Signal, 8), make(chan os.Signal, 8)
+	signal.Notify(terms, syscall.SIGTERM)
+	signal.Notify(ints, os.Interrupt)
+	if code := wrote(fmt.Fprintln(os.Stdout, "ready")); code != 0 {
+		return code
+	}
+	pid, err := strconv.Atoi(binary)
+	if err != nil {
+		return 2
+	}
+	end, err := processEnd(pid)
+	if err != nil {
+		return wrote(0, err)
+	}
+	marked := false
+	for {
+		select {
+		case <-terms:
+			if !marked {
+				marked = true
+				if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+					_, _ = fmt.Fprintln(f, "term")
+					_ = f.Close()
+				}
+			}
+		case <-ints:
+			return 0
+		case <-end:
+			return 0
+		}
 	}
 }

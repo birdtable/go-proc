@@ -29,10 +29,14 @@ proc	TestForegroundEndsAProcessThatLeftTheGroupWhileItsParentLived	linux,darwin	
 proc	TestForegroundForwardsASignalItIsSent	linux,darwin	With Forward SIGINT, one SIGINT sent to the caller reaches the program once, which exits 0 by itself with nothing left.
 proc	TestForegroundGivesTheTreeGraceOnItsContextsEnd	linux,darwin	The context's end sends the tree SIGTERM and ends it Grace later: Foreground returns 1 s to 3 s after the cancel with Grace 1 s, End EndNone and the context's cause.
 proc	TestForegroundHandsOnThisProcesssOwnStdout	all	A program Foreground runs has its caller's own stdout as its own, the same file by os.SameFile with no pipe between, and all 3 MiB it writes there are in the file, uncapped.
+proc	TestForegroundPassesOnASignalDuringTheLeftWait	linux,darwin	A Forward signal sent during the Left wait reaches the processes the tree still holds.
 proc	TestForegroundRefusesWhatItCannotHold	all	A negative Grace, a NUL, a bare name and a Forward of SIGKILL are refused before anything starts, and on Windows a Forward or a Grace is refused as unsupported; a negative Left is no refusal.
 proc	TestForegroundReturnsOnceALeftoverExitsOnTerm	linux,darwin	A member left that exits on SIGTERM ends the run well within a Left of 60 s, and Left is true.
+proc	TestForegroundReturnsWhenItsEndIsRefused	linux,darwin	A program whose end is refused is waited for no longer than Grace and Left after the context's end, then left running, in Held.
+proc	TestForegroundStartsNothingOnAnEndedContext	all	A context already ended at the call starts nothing: Started is not called and the program does not run, as Run starts nothing.
 proc	TestForegroundsDefaultLeftAsksALeftoverToStop	linux,darwin	With Left zero, DefaultLeft, a member left that exits on SIGTERM is sent it and the run ends within 5 s, with Left true.
 proc	TestForegroundsEmptyForwardPassesOnNone	linux,darwin	With Forward empty and not nil, a SIGINT sent to the caller does not reach the program.
+proc	TestForegroundsLeftWaitEndsAtOnceOnAnEndedContext	linux,darwin	The Left wait ends at once, with the kill, when the context ended before the wait or ends during it.
 proc	TestForegroundsNegativeLeftEndsALeftoverAtOnce	linux,darwin	With Left below zero, a member left is sent no SIGTERM and is ended at once, with Left true.
 proc	TestForegroundsNilForwardLeavesASignalThisProcessIgnores	linux,darwin	With Forward nil and SIGINT ignored by the caller, a SIGINT sent to the caller is not passed on, and the ignore holds.
 proc	TestForegroundsNilForwardPassesOnSIGINT	linux,darwin	With Forward nil, the default set, one SIGINT sent to the caller reaches the program once.

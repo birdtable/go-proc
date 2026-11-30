@@ -4,6 +4,8 @@ package proc
 
 import (
 	"bufio"
+	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -302,5 +304,122 @@ func TestForegroundsNegativeLeftEndsALeftoverAtOnce(t *testing.T) {
 	_, err := os.Stat(mark)
 	if !os.IsNotExist(err) || !res.left || res.err != "<nil>" || !ended(t, member) {
 		t.Errorf("the TERM mark: %v, want none; result %+v, want Left true; or the member %d runs on", err, res, member)
+	}
+}
+
+// foreTarget starts the helper term-ignore in a session of its own, which ignores SIGTERM, and gives
+// its pid and start time, read below the proc mount it gives too.
+func foreTarget(t *testing.T) (procRoot, int, uint64) {
+	t.Helper()
+	r, err := procOwn(procFS{dir: procMount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.close() })
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	c := &process{Path: exe, Args: []string{exe, helperMode + "term-ignore", foreBinary()}, Stdout: w}
+	ownGroup(c)
+	err = startTestProcess(c)
+	_ = w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Wait() })
+	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" || err != nil {
+		t.Fatalf("the helper's first line %q, %v", line, err)
+	}
+	_, born, err := leader(r, c.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, c.Process.Pid, born
+}
+
+// TestForegroundsLeftWaitEndsAtOnceOnAnEndedContext: the Left wait, given 8 s, of a tree that ignores
+// SIGTERM ends well before then, with the kill at once, when the context had already ended as it
+// began, and when it ends 300 ms into it.
+func TestForegroundsLeftWaitEndsAtOnceOnAnEndedContext(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		after time.Duration
+	}{{"ended before the wait", 0}, {"ended during the wait", 300 * time.Millisecond}} {
+		r, pid, born := foreTarget(t)
+		began := time.Now()
+		cut := func() bool { return time.Since(began) >= c.after }
+		end, err := foreRef{r: r, pid: pid, born: born, kill: syscall.Kill}.end(true, 8*time.Second, endSettle, cut)
+		if took := time.Since(began); took > 4*time.Second || err != nil || len(end.Alive) != 0 {
+			t.Errorf("%s: the end took %v, %v, %+v, want it under 4 s with nothing alive", c.name, took, err, end)
+		}
+	}
+}
+
+// TestForegroundPassesOnASignalDuringTheLeftWait: a SIGINT sent to the process that called
+// Foreground during the Left wait of 30 s reaches a leftover that ignores SIGTERM and exits on
+// SIGINT, so the run ends well before the 30 s.
+func TestForegroundPassesOnASignalDuringTheLeftWait(t *testing.T) {
+	t.Parallel()
+	fifo := filepath.Join(t.TempDir(), "term")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w, out := foreOut(t)
+	c, lines := foreStart(t, nil, w, "30s", "0s", "-", "-", "leader-of", "int-exit", fifo, foreBinary())
+	foreID(t, lines)
+	_, member, _ := foreLeader(t, out)
+	if term, err := os.ReadFile(fifo); string(term) != "term\n" || err != nil {
+		t.Fatalf("the member's TERM line %q, %v", term, err)
+	}
+	if err := signalPid(syscall.Kill, c.Process.Pid, syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	res := foreResult(t, lines)
+	if res.took > 15*time.Second || !res.left || res.err != "<nil>" || !ended(t, member) {
+		t.Errorf("result %+v, want it well before the 30 s with Left true; or the member %d runs on", res, member)
+	}
+}
+
+// TestForegroundReturnsWhenItsEndIsRefused: a program whose every signal is refused (a stand-in kill
+// that answers EPERM), its context ended once it runs, with Grace 0 and Left 1 s, is left running:
+// Foreground returns within a few seconds, Left true, the program in Held, and an error that names
+// it. The program is then killed by this test, and reaped by Foreground's goroutine.
+func TestForegroundReturnsWhenItsEndIsRefused(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refused := func(int, syscall.Signal) error { return syscall.EPERM }
+	type ran struct {
+		res ForeResult
+		err error
+	}
+	done, began := make(chan ran, 1), time.Now()
+	go func() {
+		res, err := foreground(ctx, Fore{Path: exe, Args: []string{helperMode + "hold-while", foreBinary()}, Forward: []os.Signal{}, Left: time.Second,
+			Started: func(TreeID) error { cancel(); return nil }}, procFS{dir: procMount}, refused)
+		done <- ran{res, err}
+	}()
+	select {
+	case got := <-done:
+		held := len(got.res.Held) == 1 && got.res.Held[0].Pid > 1
+		if held {
+			t.Cleanup(func() { _ = signalPid(syscall.Kill, got.res.Held[0].Pid, syscall.SIGKILL) })
+		}
+		if time.Since(began) > 5*time.Second || !got.res.Left || !held || !errors.Is(got.err, errForeUnended) {
+			t.Errorf("Foreground = %+v, %v after %v, want Left true, the program in Held and errForeUnended within 5 s", got.res, got.err, time.Since(began))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("Foreground has not returned 20 s after its context ended, its end refused")
 	}
 }

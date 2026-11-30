@@ -25,11 +25,13 @@ func foreHeld(f Fore) error {
 }
 
 // foreTree starts cmd as the leader of a process group of its own in this session, names its tree as
-// Start does, below the checked proc mount, and runs it to its end: until the leader has exited,
-// each Forward signal is passed on to the group and the context's end ends the tree; then what the
-// tree holds is ended as Left says, and only then is the leader reaped. A leader that cannot be
-// named is killed with its group and reaped, as Start's is.
-func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS) (res ForeResult, err error) {
+// Start does, below the checked proc mount, and runs it to its end: until Foreground returns, each
+// Forward signal is passed on, to the group while the leader runs and to each process of the tree
+// during the Left wait, and the context's end ends the tree; once the leader has exited, what the
+// tree holds is ended as Left says, and only then is the leader reaped. A leader that cannot be named
+// is killed with its group and reaped, as Start's is. One the context's end does not end within
+// Grace and Left is left to a goroutine that reaps it, and is in Held. kill sends each signal.
+func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS, kill func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	root, err := procOwn(proc)
 	if err != nil {
@@ -59,64 +61,126 @@ func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS) (res ForeR
 	if f.Started != nil {
 		told = f.Started(id)
 	}
-	cut, waited := foreWait(ctx, f, root, pid, born, sigs)
 	ask, wait := f.left()
-	end, endErr := foreEnd(root, pid, born, ask, wait, func() bool { return ctx.Err() != nil })
+	t := foreRef{r: root, pid: pid, born: born, kill: kill}
+	cut, waited, ended := foreWait(ctx, f.Grace, wait, t, sigs)
+	if !ended {
+		go func() { _ = cmd.Wait() }() //nolint:errcheck // the program this process may not end is reaped when it exits; Foreground has returned
+		res.Left, res.Held = true, []HeldProcess{{Pid: pid, Parent: os.Getpid()}}
+		return res, errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), told, waited, errForeUnended)
+	}
+	relayed := foreRelay(sigs, t)
+	end, endErr := t.end(ask, wait, endSettle, func() bool { return ctx.Err() != nil })
+	relayErr := relayed()
 	signal.Stop(sigs)
 	reaped := cmd.Wait()
 	if exit := (*exec.ExitError)(nil); errors.As(reaped, &exit) {
 		reaped = nil
 	}
-	return foreEnded(cmd, len(end.Signalled)+len(end.Alive) > 0, cut, errors.Join(told, waited, endErr, reaped))
+	return foreEnded(cmd, len(end.Signalled)+len(end.Alive) > 0, cut, errors.Join(told, waited, endErr, relayErr, reaped))
+}
+
+// foreRef names a Foreground tree: the proc mount its processes are read below, its leader's pid and
+// start time, and what sends each signal.
+type foreRef struct {
+	r    procRoot
+	pid  int
+	born uint64
+	kill func(int, syscall.Signal) error
 }
 
 // foreWait waits until the leader pid, born at born, has exited, and leaves it unreaped. Each signal
-// sigs carries is passed on to its group, which then holds the leader at least, so its pid is the
-// group's; a group gone, or out of reach (EPERM), is no error. Once ctx ends the tree is ended as
-// Grace says (foreEnd), and cut is ctx's cause.
-func foreWait(ctx context.Context, f Fore, r procRoot, pid int, born uint64, sigs <-chan os.Signal) (cut, err error) {
+// sigs carries is passed on to its group by kill, which then holds the leader at least, so its pid is
+// the group's; a group gone, or out of reach (EPERM), is no error. Once ctx ends the tree is ended as
+// grace says (foreRef.end), cut is ctx's cause, and the leader is waited for no longer than grace and
+// wait more: ended is false for one still running then, which this process may not end.
+func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
-	go func() { done <- exited(pid) }()
+	go func() { done <- exited(t.pid) }()
 	ending := ctx.Done()
+	var bound <-chan time.Time
 	for {
 		select {
 		case s := <-sigs:
 			sig, _ := s.(syscall.Signal) //nolint:errcheck // foreHeld let through syscall.Signal alone
-			if e := signalPid(syscall.Kill, -pid, sig); e != nil && !errors.Is(e, syscall.ESRCH) && !errors.Is(e, syscall.EPERM) {
+			if e := signalPid(t.kill, -t.pid, sig); e != nil && !errors.Is(e, syscall.ESRCH) && !errors.Is(e, syscall.EPERM) {
 				err = errors.Join(err, e)
 			}
 		case e := <-done:
-			return cut, errors.Join(err, e)
+			return cut, errors.Join(err, e), true
 		case <-ending:
 			ending, cut = nil, context.Cause(ctx)
-			_, e := foreEnd(r, pid, born, f.Grace > 0, f.Grace, nil)
-			err = errors.Join(err, e)
+			timer := time.NewTimer(grace + wait)
+			defer timer.Stop()
+			bound = timer.C
+			// No settle here: the select waits for the leader's exit, bounded, and a process just killed
+			// that has not yet exited is no error; the Left end after it kills and settles again.
+			if _, e := t.end(grace > 0, grace, 0, nil); !errors.Is(e, errTreeLives) {
+				err = errors.Join(err, e)
+			}
+		case <-bound:
+			return cut, err, false
 		}
 	}
 }
 
-// foreEnd ends the tree under pid, born at born, with its group, as EndTreeID's end does: one
-// SIGTERM where term is set, a wait of up to grace for the tree to exit, then SIGKILL and a wait of
-// up to endSettle. A leader that has exited, unreaped, is in the tree, so its descendants and its
-// group's are, and is sent nothing. cut, where not nil, ends the wait after the SIGTERM once it says
-// so, and the kill comes at once.
-func foreEnd(r procRoot, pid int, born uint64, term bool, grace time.Duration, cut func() bool) (TreeEnd, error) {
-	s := unixSteps(r, pid, born, true)
+// foreRelay passes on, until the returned func is called, each signal sigs carries to every process
+// of the tree under pid that is still there, each by kill while its start time reads as the read gave
+// it, and the func gives how that went: the Left wait's signals, which reach no leader.
+func foreRelay(sigs <-chan os.Signal, t foreRef) func() error {
+	stop, done := make(chan struct{}), make(chan error, 1)
+	go func() {
+		var errs []error
+		for {
+			select {
+			case s := <-sigs:
+				sig, _ := s.(syscall.Signal) //nolint:errcheck // foreHeld let through syscall.Signal alone
+				errs = append(errs, t.send(sig))
+			case <-stop:
+				done <- errors.Join(errs...)
+				return
+			}
+		}
+	}()
+	return func() error { close(stop); return <-done }
+}
+
+// send sends sig to each process of the tree t names that is still there (foreRelay).
+func (t foreRef) send(sig syscall.Signal) error {
+	s := unixStepsBy(t.r, t.pid, t.born, true, t.kill)
+	tab, err := s.table()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for p, b := range treeOf(tab, t.pid, t.born, true, false) {
+		if s.alive(p, b) {
+			if e := signalPid(t.kill, p, sig); e != nil && !errors.Is(e, syscall.ESRCH) && !errors.Is(e, syscall.EPERM) {
+				errs = append(errs, e)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// end ends the tree t names, under its leader, with its group, as EndTreeID's end does, each signal
+// by kill: one SIGTERM where term is set, a wait of up to grace for the tree to exit, then SIGKILL and
+// a wait of up to settle. A leader that has exited, unreaped, is in the tree, so its descendants
+// and its group's are, and is sent nothing. cut, where not nil, ends the wait after the SIGTERM
+// whenever it says so, before the wait or during it, and the kill comes at once: the wait reads no
+// process as alive once cut holds.
+func (t foreRef) end(term bool, grace, settle time.Duration, cut func() bool) (TreeEnd, error) {
+	s := unixStepsBy(t.r, t.pid, t.born, true, t.kill)
 	if cut != nil {
-		killing, end, now := false, s.end, s.now
+		killing, end, alive := false, s.end, s.alive
 		s.end = func(p int, b uint64, term bool) (bool, error) {
 			killing = killing || !term
 			return end(p, b, term)
 		}
-		s.now = func() time.Time {
-			if !killing && cut() {
-				return now().Add(1 << 62)
-			}
-			return now()
-		}
+		s.alive = func(p int, b uint64) bool { return (killing || !cut()) && alive(p, b) }
 	}
-	return endAll(s, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, pid, born, true, false) },
-		endPlan{what: fmt.Sprintf("the tree under %d", pid), term: term, self: os.Getpid(), grace: grace, settle: endSettle})
+	return endAll(s, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, t.pid, t.born, true, false) },
+		endPlan{what: fmt.Sprintf("the tree under %d", t.pid), term: term, self: os.Getpid(), grace: grace, settle: settle})
 }
 
 // forwardOf is the signals a Forward of forward passes on: where it is nil, the default set, SIGINT,
@@ -135,3 +199,6 @@ func forwardOf(forward []os.Signal) []os.Signal {
 	}
 	return out
 }
+
+// foreKill is what sends a Foreground tree's signals here: syscall.Kill.
+func foreKill() func(int, syscall.Signal) error { return syscall.Kill }
