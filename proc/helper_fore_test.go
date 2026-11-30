@@ -20,11 +20,11 @@ import (
 
 // foreModes runs the helper modes of Foreground's rows, and says whether mode and args are one:
 //
-//   - fore <left> <grace> <forward> <cancel> <mode> <args...>: runs Foreground of the helper <mode>
+//   - fore <control> <left> <grace> <forward> <cancel> <mode> <args...>: runs Foreground of the helper <mode>
 //     <args...> with Left and Grace the durations given, Forward SIGINT where forward is "int", and
 //     its context cancelled once a line comes on its stdin where cancel is "stdin"; writes "id <id>"
-//     once Started is called and a result line once Foreground returns (foreLine), each to
-//     descriptor 3, which the program it runs is not handed;
+//     once Started is called and a result line once Foreground returns (foreLine), each to the
+//     descriptor or handle numbered <control> (foreControl), which the program it runs is not handed;
 //   - same-out <file>: writes "same" to <file>.same where its stdout is the file <file>, and "other"
 //     where not, then 3 MiB to its stdout;
 //   - int-count <file> <binary>: catches SIGINT, writes "ready", and at the first SIGINT counts the
@@ -39,8 +39,8 @@ import (
 //     and exits 0, leaving the child.
 func foreModes(mode string, args []string) (int, bool) {
 	switch {
-	case mode == "fore" && len(args) >= 5:
-		return foreHelper(args[0], args[1], args[2], args[3], args[4:]), true
+	case mode == "fore" && len(args) >= 6:
+		return foreHelper(args[0], args[1:5], args[5:]), true
 	case mode == "same-out" && len(args) == 1:
 		return sameOut(args[0]), true
 	case mode == "int-count" && len(args) == 2:
@@ -55,9 +55,15 @@ func foreModes(mode string, args []string) (int, bool) {
 	return 0, false
 }
 
-// foreHelper is the fore helper.
-func foreHelper(left, grace, forward, cancel string, child []string) int {
-	ctl := os.NewFile(3, "control")
+// foreHelper is the fore helper: control, then its left, grace, forward and cancel, then the child's
+// mode and arguments.
+func foreHelper(control string, opts, child []string) int {
+	n, err := strconv.ParseUint(control, 10, 64)
+	if err != nil {
+		return 2
+	}
+	ctl := os.NewFile(uintptr(n), "control")
+	left, grace, forward, cancel := opts[0], opts[1], opts[2], opts[3]
 	l, errL := time.ParseDuration(left)
 	g, errG := time.ParseDuration(grace)
 	exe, err := os.Executable()
@@ -204,7 +210,8 @@ func foreRun(t *testing.T, stdin io.Reader, out *os.File, args ...string) *bufio
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
-	c := &process{Path: exe, Args: append([]string{exe, helperMode + "fore"}, args...), Stdin: stdin, Stdout: out, Stderr: out, ExtraFiles: []*os.File{w}}
+	c := &process{Path: exe, Stdin: stdin, Stdout: out, Stderr: out}
+	c.Args = append([]string{exe, helperMode + "fore", foreControl(t, c, w)}, args...)
 	err = startTestProcess(c)
 	_ = w.Close()
 	if err != nil {
