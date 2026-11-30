@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/gitenv"
-	"github.com/birdtable/go-proc/gitenv/gittest"
 	"github.com/birdtable/go-proc/proc"
+	"github.com/birdtable/go-testkit"
 )
 
 // The gate of the contract index, one test for each thing it holds, so a red names which:
@@ -276,7 +276,8 @@ func isShort(e ast.Expr) bool {
 }
 
 // git runs the host's git in the module's folder, reading it as gitenv.ReadArgs has a folder read,
-// with no hook or monitor run, under gittest's environment, with no configuration of the person's.
+// with no hook or monitor run, under gitenv.Env of the test process's environment and NoHome of an
+// empty folder of the test's, so no configuration of the person's is read.
 // It gives what git printed to stdout, and whether it exited 0.
 func git(t *testing.T, args ...string) (string, bool) {
 	t.Helper()
@@ -284,11 +285,15 @@ func git(t *testing.T, args ...string) (string, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	noHome, err := gitenv.NoHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	r, err := proc.Run(t.Context(), proc.Cmd{
-		Path:      gittest.GitPath(t),
+		Path:      testkit.GitPath(t),
 		Args:      gitenv.ReadArgs(dir, args...),
 		Dir:       dir,
-		Env:       gittest.Git(t.TempDir()),
+		Env:       gitenv.Env(testkit.Clean(os.Environ()), noHome...),
 		Timeout:   time.Minute,
 		MaxOutput: 16 << 20,
 	})

@@ -23,6 +23,9 @@
 // git init probes the disk a repository is made on and writes what it finds into that repository's
 // configuration (core.filemode, core.symlinks, core.ignorecase, and on macOS core.precomposeunicode).
 // Each states a fact of the disk, not a choice, so gitenv pins none; docs/gitenv.md lists each system's.
+//
+// This package moves to github.com/birdtable/go-gitrun/gitenv; go-proc will mark it Deprecated
+// once that module is public, and remove it one release later.
 package gitenv
 
 import (

@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/birdtable/go-proc/gitenv"
-	"github.com/birdtable/go-proc/gitenv/gittest"
 	"github.com/birdtable/go-proc/load"
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/go-proc/sandbox"
@@ -384,44 +383,27 @@ func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 	}
 }
 
-// A repository gittest makes is on git's own default branch, the one a plain git init gives under
-// the same environment, so the consumer asks git for its name and never assumes one.
-//
-// What it costs when this fails: gittest picks a branch name, main, that a consumer's code then
-// assumes and a consumer's own git would not have given.
-func TestARepoIsOnGitsOwnDefaultBranch(t *testing.T) {
-	t.Parallel()
-	git := func(args ...string) string {
-		t.Helper()
-		res, err := proc.Run(t.Context(), proc.Cmd{Path: gittest.GitPath(t), Args: args, Env: gittest.Git(t.TempDir()), Timeout: runTimeout, MaxOutput: runCap, Grace: grace(), Drain: runDrain})
-		if err != nil || res.Code != 0 {
-			t.Fatalf("git %q: %v, Code %d, %s", args, err, res.Code, res.Stderr)
-		}
-		return strings.TrimSpace(string(res.Stdout))
-	}
-	plain := t.TempDir()
-	git("init", "-q", plain)
-	want := git("-C", plain, "symbolic-ref", "--short", "HEAD")
-	repo := gittest.Repo(t, map[string]string{"sweep.toml": "region = \"" + regionValue + "\"\n"}, nil)
-	if got := git("-C", repo, "symbolic-ref", "--short", "HEAD"); got != want {
-		t.Errorf("Repo's branch is %q, want git's own default, %q, as a plain git init gives it", got, want)
-	}
-}
-
-// A commit a git child makes is under the consumer's identity, appended after gittest's, and a git
+// A commit a git child makes is under the consumer's identity, the add it gives gitenv.Env, and a git
 // that only reads, by gitenv, runs in the consumer's repository with the consumer's home.
 //
-// What it costs when this fails: a consumer's commits carry gittest's name, or a read takes a
-// configuration of ours.
+// What it costs when this fails: a consumer's commits carry another identity than its own, or a read
+// takes a configuration of ours.
 func TestAGitChildCommitsUnderTheConsumersIdentity(t *testing.T) {
 	t.Parallel()
-	repo := gittest.Repo(t, map[string]string{"sweep.toml": "region = \"" + regionValue + "\"\n"}, nil)
-	git := gittest.GitPath(t)
+	repo, git := t.TempDir(), testkit.GitPath(t)
+	noHome, err := gitenv.NoHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	id := []string{"GIT_AUTHOR_NAME=" + authorName, "GIT_AUTHOR_EMAIL=" + authorEmail, "GIT_COMMITTER_NAME=" + authorName, "GIT_COMMITTER_EMAIL=" + authorEmail}
 	commit := proc.Cmd{
-		Path: git, Args: []string{"-C", repo, "commit", "--allow-empty", "--no-verify", "-m", "sweep"}, Env: append(gittest.Git(t.TempDir()), id...),
+		Path: git, Args: []string{"init", "-q", repo}, Env: gitenv.Env(testkit.Clean(environ()), append(id, noHome...)...),
 		Timeout: runTimeout, MaxOutput: runCap, Grace: grace(), Drain: runDrain,
 	}
+	if res, err := proc.Run(t.Context(), commit); err != nil || res.Code != 0 {
+		t.Fatalf("the init: %v, Code %d, %s", err, res.Code, res.Stderr)
+	}
+	commit.Args = []string{"-C", repo, "commit", "--allow-empty", "--no-verify", "-m", "sweep"}
 	if res, err := proc.Run(t.Context(), commit); err != nil || res.Code != 0 {
 		t.Fatalf("the commit: %v, Code %d, %s", err, res.Code, res.Stderr)
 	}
