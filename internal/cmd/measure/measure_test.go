@@ -63,7 +63,7 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 	if code := run([]string{"size"}, dir, nil, &out); code != 1 {
 		t.Errorf("size exited %d at 11,956 lines, and want 1: %s", code, &out)
 	}
-	if want := fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1);!strings.Contains(out.String(), want) {
+	if want := fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1); !strings.Contains(out.String(), want) {
 		t.Errorf("size did not say %q:\n%s", want, &out)
 	}
 }

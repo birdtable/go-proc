@@ -168,8 +168,6 @@ func helper(mode string, args []string) int {
 		return wrote(os.Stdout.WriteString(strings.Join(os.Environ(), "\x00") + "\x00"))
 	case mode == "folders":
 		return folders()
-	case mode == "tempdir":
-		return wrote(os.Stdout.WriteString(os.TempDir()))
 	case mode == "stdin":
 		_, err := io.Copy(os.Stdout, os.Stdin)
 		return wrote(0, err)
@@ -226,7 +224,7 @@ func helper(mode string, args []string) int {
 	}
 	// Each further mode is a function that says whether mode and args are its own, so a mode added
 	// to this list costs helper no branch.
-	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, systemHelper} {
+	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, tempDirMode, systemHelper} {
 		if code, ok := run(mode, args); ok {
 			return code
 		}
@@ -358,6 +356,14 @@ func folders() int {
 		}
 	}
 	return wrote(os.Stdout.WriteString(strings.Join([]string{home, config, cache, os.TempDir()}, "\x00") + "\x00"))
+}
+
+// tempDirMode runs the tempdir mode, and says whether mode and args are it.
+func tempDirMode(mode string, args []string) (int, bool) {
+	if mode != "tempdir" || len(args) != 0 {
+		return 0, false
+	}
+	return wrote(os.Stdout.WriteString(os.TempDir())), true
 }
 
 // systemEnvMode runs the system-env mode, and says whether mode and args are it: it prints
