@@ -3,7 +3,10 @@
 // It adds a deadline, an output cap and a bare environment, a tree killed whole when the run ends,
 // and the refusal of a bound the system cannot hold, never weakened. The app sets every bound in its
 // Cmd: Timeout and MaxOutput, both required, and Grace, Drain, Limits, Env and Terminal. It is a
-// guard against accidents, not a jail: on Unix a child that leaves its group is not reached. On
+// guard against accidents, not a jail: on Unix a run's kill reaches each process descended from its
+// program, read when the kill fires, across groups and sessions, but not one that left the tree before
+// that read (a double fork whose parent had already exited), which on Linux the run's cgroup, where
+// there is one, still reaches. On
 // Windows a process a system service starts on a child's behalf (WMI, Task Scheduler) is not in the
 // tree. A process of the tree may duplicate the job's handle from the caller; held open, it keeps
 // the job and itself alive past the caller, and by it the process may allow breakaway, clear
@@ -505,8 +508,10 @@ type Result struct {
 	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
 	// then counts. A count that cannot be read is true.
 	//
-	// A process that left the tree is not listed: by setsid or setpgid on Unix, or by breaking away
-	// from the job on Windows; one that holds the run's output reads Left true by WhyEscaped, one
+	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
+	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
+	// counts too. A process that left the tree is not listed otherwise: by setsid or setpgid on Unix,
+	// or by breaking away from the job on Windows; one that holds the run's output reads Left true by WhyEscaped, one
 	// that does not is not seen. On Linux a process of another user that /proc hides (hidepid) is not
 	// seen either. Left false is not proof that the program started nothing.
 	Left bool

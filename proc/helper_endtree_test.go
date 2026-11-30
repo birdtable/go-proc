@@ -4,6 +4,7 @@ package proc
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"os/signal"
@@ -21,6 +22,12 @@ import (
 //     (on Unix a session of its own), writes "child <pid>", then holds while process binary lives;
 //   - term-ignore <binary>: ignores SIGTERM, writes "ready", then holds while process binary lives;
 //   - end-id <id>: calls EndTreeID on id with a grace of one second and writes what it answered.
+//   - run-nested <file> <how> <binary>: runs, by Run with no Grace, the helper spawn-pid <file> <how>
+//     <binary>, and waits for it: a run nested in the tree of the run that runs this one;
+//   - spawn-pid <file> <how> <binary>: starts the helper pid-file <file> <how> <binary>, in a session of
+//     its own where how is "setsid", then holds while process binary lives;
+//   - pid-file <file> <how> <binary>: ignores SIGTERM where how is "ignore-term", writes its pid to
+//     <file>, then holds while process binary lives.
 func endTreeModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "parent-of" && len(args) == 2:
@@ -46,6 +53,21 @@ func endTreeModes(mode string, args []string) (int, bool) {
 	case mode == "end-id" && len(args) == 1:
 		end, err := EndTreeID(TreeID(args[0]), time.Second)
 		return wrote(fmt.Fprintf(os.Stdout, "signalled %d alive %d err %v\n", len(end.Signalled), len(end.Alive), err)), true
+	case mode == "run-nested" && len(args) == 3:
+		return runNested(args), true
+	case mode == "spawn-pid" && len(args) == 3:
+		return spawnPid(args), true
+	case mode == "pid-file" && len(args) == 3:
+		if args[1] == "ignore-term" {
+			signal.Ignore(syscall.SIGTERM)
+		}
+		if err := os.WriteFile(args[0]+".tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			return wrote(0, err), true
+		}
+		if err := os.Rename(args[0]+".tmp", args[0]); err != nil {
+			return wrote(0, err), true
+		}
+		return holdWhile(args[2]), true
 	}
 	return 0, false
 }
@@ -133,4 +155,33 @@ func stillRuns(t *testing.T, pid int, born uint64) bool {
 	case <-time.After(endSettle):
 		return runsNow(t, pid, born)
 	}
+}
+
+// runNested is the run-nested helper: Run of spawn-pid, which waits until that run is killed or the
+// test binary ends.
+func runNested(args []string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	_, err = Run(context.Background(), Cmd{
+		Path: exe, Args: append([]string{helperMode + "spawn-pid"}, args...), Timeout: holdFor, MaxOutput: 1 << 10,
+	})
+	return wrote(0, err)
+}
+
+// spawnPid is the spawn-pid helper.
+func spawnPid(args []string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	child := &process{Path: exe, Args: append([]string{exe, helperMode + "pid-file"}, args...), Stdout: os.Stdout, Stderr: os.Stderr}
+	if args[1] == "setsid" {
+		ownGroup(child)
+	}
+	if err := startTestProcess(child); err != nil {
+		return wrote(0, err)
+	}
+	return holdWhile(args[2])
 }

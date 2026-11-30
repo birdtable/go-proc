@@ -5,6 +5,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -102,6 +103,11 @@ type group struct {
 	left bool
 	// seen is every process a listing before one of the group's signals held, the leader aside.
 	seen []int
+	// nested is every process descended from the leader, its group's aside, by pid and start time, read
+	// at the run's kill before its first signal (snapNested), and nestedErr how reading and signalling
+	// them went. nil is a run not killed.
+	nested    map[int]uint64
+	nestedErr error
 }
 
 // leaderPid is the pid of the group's leader, and whether there is one: the process run started,
@@ -142,10 +148,14 @@ func (g *group) cancel() error {
 		return os.ErrProcessDone
 	}
 	g.cut = true
+	g.snapNested()
 	if g.grace == 0 || g.late != nil {
-		return g.reached(g.signalled(syscall.SIGKILL))
+		err := g.reached(g.signalled(syscall.SIGKILL))
+		g.endNested(false)
+		return err
 	}
 	err := g.reached(g.signalled(syscall.SIGTERM))
+	g.endNested(true)
 	if err != nil {
 		return err
 	}
@@ -184,7 +194,10 @@ func (g *group) kill() error {
 	if g.ended {
 		return os.ErrProcessDone
 	}
-	return g.reached(g.signalled(syscall.SIGKILL))
+	g.snapNested()
+	err := g.reached(g.signalled(syscall.SIGKILL))
+	g.endNested(false)
+	return err
 }
 
 // stop kills every process of the group and ends it, so no kill after it
@@ -214,6 +227,9 @@ func (g *group) wait() (killed, waited error) {
 		<-fired
 		killed = errors.Join(killed, gone(g.lateErr))
 	}
+	g.mu.Lock()
+	killed = errors.Join(killed, g.nestedErr)
+	g.mu.Unlock()
 	return killed, g.cmd.Wait()
 }
 
@@ -262,10 +278,27 @@ func (g *group) end() error {
 func (g *group) exitedThen(err error) error {
 	if err != nil {
 		g.left = true
-		return errors.Join(err, gone(g.stop()))
+		err = errors.Join(err, gone(g.stop()))
+		g.stopNested()
+		return err
 	}
 	g.left = g.frozenLeft()
-	return g.stop()
+	err = g.stop()
+	if g.stopNested() {
+		g.left = true
+	}
+	return err
+}
+
+// stopNested kills, once the group is stopped, each nested process a kill read that is still there
+// (endNested), as the group's stop kills its own, and notes whether one is still alive once endSettle
+// has passed, which Left counts. A run whose kill never fired has none.
+func (g *group) stopNested() bool {
+	g.mu.Lock()
+	g.endNested(false)
+	tree := maps.Clone(g.nested)
+	g.mu.Unlock()
+	return nestedLeft(tree)
 }
 
 // frozenLeft stops every process of the group by SIGSTOP, then lists the group, the leader aside
