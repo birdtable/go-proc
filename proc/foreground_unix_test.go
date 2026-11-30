@@ -388,8 +388,8 @@ func TestForegroundPassesOnASignalDuringTheLeftWait(t *testing.T) {
 }
 
 // TestForegroundReturnsWhenItsEndIsRefused: a program whose every signal is refused (a stand-in kill
-// that answers EPERM), its context ended once it runs, with Grace 0 and Left 1 s, is left running:
-// Foreground returns within a few seconds, Left true, the program in Held, and an error that names
+// that answers EPERM), its context ended once it runs, with Grace 0 and Left 1 s, is left running
+// once the floor of five seconds has passed: Foreground returns within 8 s, Left true, the program in Held, and an error that names
 // it. The program is then killed by this test, and reaped by Foreground's goroutine.
 func TestForegroundReturnsWhenItsEndIsRefused(t *testing.T) {
 	t.Parallel()
@@ -416,10 +416,30 @@ func TestForegroundReturnsWhenItsEndIsRefused(t *testing.T) {
 		if held {
 			t.Cleanup(func() { _ = signalPid(syscall.Kill, got.res.Held[0].Pid, syscall.SIGKILL) })
 		}
-		if time.Since(began) > 5*time.Second || !got.res.Left || !held || !errors.Is(got.err, errForeUnended) {
-			t.Errorf("Foreground = %+v, %v after %v, want Left true, the program in Held and errForeUnended within 5 s", got.res, got.err, time.Since(began))
+		if time.Since(began) > 8*time.Second || !got.res.Left || !held || !errors.Is(got.err, errForeUnended) {
+			t.Errorf("Foreground = %+v, %v after %v, want Left true, the program in Held and errForeUnended within 8 s", got.res, got.err, time.Since(began))
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatalf("Foreground has not returned 20 s after its context ended, its end refused")
+	}
+}
+
+// TestForegroundEndsAProgramItKilledWithNoGraceAndANegativeLeft: with Grace 0 and Left below zero, a
+// program the context's end kills is ended, not reported unended: the wait for its exit has a floor
+// of five seconds, so the kill has time to land. Five runs, as the old zero bound raced the exit.
+func TestForegroundEndsAProgramItKilledWithNoGraceAndANegativeLeft(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for run := range 5 {
+		ctx, cancel := context.WithCancel(t.Context())
+		res, err := Foreground(ctx, Fore{Path: exe, Args: []string{helperMode + "hold-while", foreBinary()}, Forward: []os.Signal{}, Left: -time.Second,
+			Started: func(TreeID) error { cancel(); return nil }})
+		cancel()
+		if len(res.Held) != 0 || errors.Is(err, errForeUnended) || !errors.Is(err, context.Canceled) || res.End != EndNone {
+			t.Errorf("run %d: %+v, %v; want the program ended, not held, with the context's cause", run, res, err)
+		}
 	}
 }

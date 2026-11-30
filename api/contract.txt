@@ -26,6 +26,7 @@ proc	TestEndTreeIDOfAnIDWithAnotherStartTimeIsStale	linux,darwin	EndTreeID of an
 proc	TestEndTreeKillsAChildThatIgnoresTerm	linux,darwin	With a member that ignores SIGTERM and a grace of 1 s, EndTree lists that member in TreeEnd.Signalled, kills it once the grace has passed, and lists no process in TreeEnd.Alive.
 proc	TestForegroundEndsALeftoverThatIgnoresTermOnceLeftHasPassed	linux,darwin	A group member left that ignores SIGTERM is ended once Left has passed, no earlier, and Left is true.
 proc	TestForegroundEndsAProcessThatLeftTheGroupWhileItsParentLived	linux,darwin	A process that called setsid while its parent in the tree lived is ended with the leftovers, though no signal to the group reaches it.
+proc	TestForegroundEndsAProgramItKilledWithNoGraceAndANegativeLeft	linux,darwin	With Grace 0 and a negative Left, a program the context's end kills is ended, not reported unended in Held.
 proc	TestForegroundForwardsASignalItIsSent	linux,darwin	With Forward SIGINT, one SIGINT sent to the caller reaches the program once, which exits 0 by itself with nothing left.
 proc	TestForegroundGivesTheTreeGraceOnItsContextsEnd	linux,darwin	The context's end sends the tree SIGTERM and ends it Grace later: Foreground returns 1 s to 3 s after the cancel with Grace 1 s, End EndNone and the context's cause.
 proc	TestForegroundHandsOnThisProcesssOwnStdout	all	A program Foreground runs has its caller's own stdout as its own, the same file by os.SameFile with no pipe between, and all 3 MiB it writes there are in the file, uncapped.

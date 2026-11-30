@@ -53,7 +53,8 @@ type Fore struct {
 // ForeResult is how a Foreground run ended: End, Code, Signal and Status as Result's say; Left,
 // whether the tree held a process other than the program once it had exited, which was then ended,
 // or held the program itself past the context's end; and Held, the program where the context's end
-// could not end it within Grace and Left, as this process may not signal it.
+// could not end it within Grace and the larger of Left and five seconds, as this process may not
+// signal it.
 type ForeResult struct {
 	Code   int
 	End    EndKind
@@ -67,10 +68,11 @@ type ForeResult struct {
 // that started them, are given to end before they are killed.
 const DefaultLeft = time.Minute
 
-// errForeUnended is a program the context's end did not end within Grace and Left: this process
+// errForeUnended is a program the context's end did not end within Grace and the larger of Left and
+// five seconds: this process
 // may not end it, as a signal is refused a setuid program (EPERM on Unix), or its job cannot be ended
 // (Windows).
-var errForeUnended = errors.New("proc: the program still ran past Grace and Left after the context's end, as this process may not end it, and was left running; it is in Held")
+var errForeUnended = errors.New("proc: the program still ran past Grace and the larger of Left and five seconds after the context's end, as this process may not end it, and was left running; it is in Held")
 
 var (
 	errForeNegative = fmt.Errorf("%w: Grace is negative", ErrRefused)
@@ -83,7 +85,7 @@ var (
 // the program is left unreaped, so the id Started gave stays live for a Stop or an EndTreeID from
 // another process until then. The context's end ends the tree as Grace says, the result's End then
 // EndNone and its error the context's cause; a program the end cannot reach (EPERM, as a setuid one)
-// is waited for no longer than Grace and Left, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
+// is waited for no longer than Grace and the larger of Left and five seconds, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
 // not the terminal's foreground group: a program of it that reads the terminal is stopped by
 // SIGTTIN, and the terminal's signals reach it only by Forward. A tree stopped at the terminal, by
 // SIGTTIN or SIGTTOU, is not continued, so a signal passed on to it stays pending, and only the

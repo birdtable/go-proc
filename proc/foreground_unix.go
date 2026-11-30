@@ -30,7 +30,8 @@ func foreHeld(f Fore) error {
 // during the Left wait, and the context's end ends the tree; once the leader has exited, what the
 // tree holds is ended as Left says, and only then is the leader reaped. A leader that cannot be named
 // is killed with its group and reaped, as Start's is. One the context's end does not end within
-// Grace and Left is left to a goroutine that reaps it, and is in Held. kill sends each signal.
+// Grace and the larger of Left and five seconds is left to a goroutine that reaps it, and is in Held.
+// kill sends each signal.
 func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS, kill func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	root, err := procOwn(proc)
@@ -93,7 +94,7 @@ type foreRef struct {
 // sigs carries is passed on to its group by kill, which then holds the leader at least, so its pid is
 // the group's; a group gone, or out of reach (EPERM), is no error. Once ctx ends the tree is ended as
 // grace says (foreRef.end), cut is ctx's cause, and the leader is waited for no longer than grace and
-// wait more: ended is false for one still running then, which this process may not end.
+// the larger of wait and endSettle more: ended is false for one still running then, which this process may not end.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
 	go func() { done <- exited(t.pid) }()
@@ -110,7 +111,9 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 			return cut, errors.Join(err, e), true
 		case <-ending:
 			ending, cut = nil, context.Cause(ctx)
-			timer := time.NewTimer(grace + wait)
+			// A floor of endSettle: with Grace 0 and a negative Left the program just killed still has
+			// the kill's time to exit before it is taken for one this process may not end.
+			timer := time.NewTimer(grace + max(wait, endSettle))
 			defer timer.Stop()
 			bound = timer.C
 			// No settle here: the select waits for the leader's exit, bounded, and a process just killed

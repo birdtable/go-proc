@@ -63,7 +63,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 		_, wait := f.left()
 		select {
 		case reaped = <-done:
-		case <-time.After(wait):
+		case <-time.After(max(wait, endSettle)):
 			// The job could not be ended: the program is left to the wait's goroutine, which reaps it.
 			res.Left, res.Held = true, []HeldProcess{{Pid: cmd.Process.Pid, Parent: os.Getpid()}}
 			return res, errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), told, ended, errForeUnended)
