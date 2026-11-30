@@ -1,0 +1,53 @@
+# memory
+
+Read the machine's memory, swap, memory pressure and boot time, and never a zero in place of a
+figure the system did not give.
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/memory.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/memory)
+
+`memory` gives you the machine's total memory, what is available without swapping, the swap in
+use, the kernel's own memory pressure and when the machine booted. It sets no threshold and maps
+no figure to a word. You decide what is too little. It starts no program.
+
+```
+go get github.com/birdtable/go-proc/memory
+```
+
+```go
+r, err := memory.Read()
+if errors.Is(err, errors.ErrUnsupported) {
+	return // this system is not read: wait as usual
+}
+if err != nil {
+	return err
+}
+if r.Available != nil && *r.Available < 2<<30 {
+	time.Sleep(time.Second) // short of memory: give it a moment
+}
+```
+
+## What's inside
+
+- `Read()`: a `Reading` with `Total`, `Available`, `SwapUsed`, `Pressure`, `Boot` and `Unread`,
+  every size in bytes.
+- `Pressure`: `Known`, then macOS's `Level` or Linux's `Some10` and `Full10`, as the kernel gives
+  them.
+
+A figure the system did not give is a nil `Available` or `SwapUsed`, a `Pressure` that is not
+`Known`, or a zero `Boot`, with a line in `Unread` that says why. A `Total` that cannot be read is
+an error.
+
+## Systems
+
+- **Linux:** reads `/proc/meminfo`, `/proc/pressure/memory` and `/proc/stat` through
+  prometheus/procfs, always under `/proc`. `Pressure` is the pressure stall figures over ten
+  seconds, where the kernel keeps them.
+- **macOS:** reads `hw.memsize`, the free, speculative, purgeable and file-backed page counts,
+  `vm.swapusage`, `kern.memorystatus_vm_pressure_level` and `kern.boottime` by sysctl. `Pressure`
+  is the kernel's level: 1, 2 or 4.
+- **Windows and everything else:** returns an error that matches `errors.ErrUnsupported`.
+
+## Reference
+
+Every exported name is documented at
+[pkg.go.dev/github.com/birdtable/go-proc/memory](https://pkg.go.dev/github.com/birdtable/go-proc/memory).

@@ -10,14 +10,25 @@ The library uses these modules, each under its own licence:
 
 - golang.org/x/sys v0.50.0, which the library imports itself: the proc package on every system,
   the sandbox package for its Linux folder opens, the load package for macOS's load average and
-  the service package for its Windows folder handles. golang.org/x/term and go-landlock require
-  it too: BSD-3-Clause.
+  CPUs online, the memory package for macOS's memory and the service package for its Windows
+  folder handles. golang.org/x/term, go-landlock and procfs require it too: BSD-3-Clause.
 - golang.org/x/term v0.47.0, by which the proc package tells a terminal from a pipe or a file:
   BSD-3-Clause.
 - github.com/shirou/gopsutil/v4 v4.26.10, by whose load.Avg the load package reads Linux's load
   average, its load, common and internal/common packages and no other in the build: BSD-3-Clause.
   The modules go.mod lists beside it for its other systems (ebitengine/purego, go-ole/go-ole,
   yusufpapurcu/wmi, power-devops/perfstat) are in no build of this library.
+- github.com/prometheus/procfs v0.23.0, through which the memory package reads Linux's
+  /proc/meminfo, /proc/pressure/memory and /proc/stat, in its Linux build alone, procfs and its
+  internal/fs and internal/parsers packages and no other: Apache-2.0. Its NOTICE reads:
+
+    procfs provides functions to retrieve system, kernel and process
+    metrics from the pseudo-filesystem proc.
+
+    Copyright 2014-2015 The Prometheus Authors
+
+    This product includes software developed at
+    SoundCloud Ltd. (http://soundcloud.com/).
 - github.com/landlock-lsm/go-landlock v0.11.2, through which the sandbox package sets its Linux
   folder rules: MIT.
 - kernel.org/pub/linux/libs/security/libcap/psx v1.2.78, which go-landlock requires on Linux:

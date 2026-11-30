@@ -22,11 +22,12 @@ import (
 // is that 14260 and the 706 lines of proc's memory sampling of a run's process set and
 // Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
 // creation time through EndTree's createdAt. 14994 is that 14966 and the 28 lines of TempEnv,
-// the temp variables naming one folder, and ErrTempEnv.
-const Ceiling = 14994
+// the temp variables naming one folder, and ErrTempEnv. 15409 is that 14994 and the 415 lines of
+// the memory package (332) and load.Online (83).
+const Ceiling = 15409
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
 // gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
 // name comes back. Ceiling holds the total alone.
 type Count struct {

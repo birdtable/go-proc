@@ -1,0 +1,100 @@
+package memory
+
+import (
+	"context"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/go-proc/proc"
+)
+
+// run is what the program at path prints given args, run by the test through proc: the package
+// itself runs no program.
+func run(t *testing.T, path string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	res, err := proc.Run(ctx, proc.Cmd{Path: path, Args: args, Timeout: 30 * time.Second, MaxOutput: 1 << 16, Drain: 10 * time.Second})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("%s %q: code %d, %v\n%s", path, args, res.Code, err, res.Stderr)
+	}
+	return string(res.Stdout)
+}
+
+// vmStatPageSize is vm_stat's first line, "Mach Virtual Memory Statistics: (page size of 16384
+// bytes)".
+var vmStatPageSize = regexp.MustCompile(`\(page size of (\d+) bytes\)`)
+
+// vmStatAvailable is vm_stat's free, speculative, purgeable and file-backed pages times its page
+// size, the figure macOS's own tools call available.
+func vmStatAvailable(t *testing.T) uint64 {
+	t.Helper()
+	out := run(t, "/usr/bin/vm_stat")
+	m := vmStatPageSize.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("vm_stat printed no page size:\n%s", out)
+	}
+	size, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"Pages free": true, "Pages speculative": true, "Pages purgeable": true, "File-backed pages": true}
+	var pages uint64
+	for line := range strings.Lines(out) {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok || !want[key] {
+			continue
+		}
+		n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(val), "."), 10, 64)
+		if err != nil {
+			t.Fatalf("vm_stat: %q: %v", line, err)
+		}
+		pages += n
+		delete(want, key)
+	}
+	if len(want) > 0 {
+		t.Fatalf("vm_stat printed no line for %v:\n%s", want, out)
+	}
+	return pages * size
+}
+
+// TestReadGivesTheSystemsOwnFigures: Read's Total is what `sysctl -n hw.memsize` prints; its
+// Available lies within 5% of vm_stat's free, speculative, purgeable and file-backed pages times
+// its page size, read just after; its Pressure is known, with a Level of 1, 2 or 4; and every
+// figure is read, with no Unread line. Memory moves between the two reads, so a run that misses
+// tries again, three times in all.
+//
+// What it costs when this fails: Read's figures are not the kernel's, and a caller that holds its
+// work until memory is free holds it at the wrong figure, or never.
+func TestReadGivesTheSystemsOwnFigures(t *testing.T) {
+	t.Parallel()
+	total, err := strconv.ParseUint(strings.TrimSpace(run(t, "/usr/sbin/sysctl", "-n", "hw.memsize")), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var miss string
+	for range 3 {
+		r, err := Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		avail := vmStatAvailable(t)
+		if r.Total != total {
+			t.Fatalf("Total = %d; sysctl -n hw.memsize prints %d", r.Total, total)
+		}
+		if len(r.Unread) != 0 || r.Available == nil || r.SwapUsed == nil || r.Boot.IsZero() || !r.Pressure.Known {
+			t.Fatalf("Read = %+v; want every figure read", r)
+		}
+		if l := r.Pressure.Level; l != 1 && l != 2 && l != 4 {
+			t.Fatalf("Pressure.Level = %d; want 1, 2 or 4", l)
+		}
+		if diff := max(*r.Available, avail) - min(*r.Available, avail); float64(diff) <= 0.05*float64(avail) {
+			return
+		}
+		miss = "Available = " + strconv.FormatUint(*r.Available, 10) + "; vm_stat just after gives " + strconv.FormatUint(avail, 10)
+	}
+	t.Fatal(miss)
+}
