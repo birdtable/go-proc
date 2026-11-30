@@ -13,8 +13,9 @@ import (
 
 // A hook the folder's configuration names, hook.<name>.command for the event hook.<name>.event
 // names, does not run under ReadArgs: not for post-index-change, which diff and describe --dirty
-// fire when they write back a stat-dirty index, and not for reference-transaction. The control is
-// the same run with ReadArgs' hook pins taken out, where git 2.54 and later run the program; on an
+// fire when they write back a stat-dirty index and write-tree when it writes back the index's tree
+// of a staged file, and not for reference-transaction, which update-ref fires. The control is the
+// same run with ReadArgs' hook pins taken out, where git 2.54 and later run the program; on an
 // older git, which runs no such hook, the test skips.
 //
 // What it costs when this fails: a read of a folder that is not the caller's runs a program that
@@ -31,6 +32,7 @@ func TestAHookTheConfigurationNamesDoesNotRunUnderReadArgs(t *testing.T) {
 	}{
 		{"diff", "post-index-change", []string{"diff"}},
 		{"describe --dirty", "post-index-change", []string{"describe", "--dirty"}},
+		{"write-tree", "post-index-change", []string{"write-tree"}},
 		{"update-ref", "reference-transaction", []string{"update-ref", "refs/heads/probe", "HEAD"}},
 	} {
 		for _, control := range []bool{true, false} {
@@ -49,19 +51,23 @@ func TestAHookTheConfigurationNamesDoesNotRunUnderReadArgs(t *testing.T) {
 			}
 		}
 	}
-	if ran != 6 {
-		t.Fatalf("ran %d of 6 runs", ran)
+	if ran != 8 {
+		t.Fatalf("ran %d of 8 runs", ran)
 	}
 }
 
-// configuredHook is a repository of its own with one commit, an annotated tag and a tracked file
-// whose times no longer match the index, whose configuration names a hook for event: a program
-// that leaves the marker whose path it gives when git runs it.
+// configuredHook is a repository of its own with one commit, an annotated tag, a staged new file
+// and a tracked file whose times no longer match the index, whose configuration names a hook for
+// event: a program that leaves the marker whose path it gives when git runs it.
 func configuredHook(t *testing.T, event string) (dir, marker string) {
 	t.Helper()
 	prog, marker := program(t)
 	dir = repo(t, "a.txt")
 	setup(t, "-C", dir, "tag", "-a", "-m", "v1", "v1")
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("b.txt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setup(t, "-C", dir, "add", "b.txt")
 	setup(t, "-C", dir, "config", "hook.probe.command", "'"+filepath.ToSlash(prog)+"'")
 	setup(t, "-C", dir, "config", "hook.probe.event", event)
 	past := time.Now().Add(-time.Hour)
