@@ -22,7 +22,6 @@ import (
 //
 //	budget pre-commit start $$
 //	budget pre-commit end $$
-//	budget pre-push cpu
 //
 // pre-commit and release start and end with it. start reads the 1-minute load with hatch, then
 // writes the tier's start in seconds and that load to .task/budget/<tier>.<run>. The run is go-task's
@@ -33,13 +32,8 @@ import (
 // applies on this kind of host, and that a pre-commit whose load at its start was above 15 passes
 // past its budget, saying so. A release past its budget fails at any load.
 //
-// pre-push is one step, cpu: `hatch budget --cpu` runs the tier's members, `task <tier>-members`, in
-// a tree of its own, and holds their CPU time, user plus system, to the tier's <tier>-cpu_limit row.
-// CPU time is the same on a quiet machine and a loaded one, so no load excuses anything: an overrun
-// fails at any load, and one under its CPU row passes over its wall row. The wall row, <tier>-budget,
-// is the hang guard only: hatch kills a tree still running at ten times it, and fails it as hung.
-// hatch prints the CPU time, the wall time and the load. On a kind of host with no row the members
-// run alone and the time is printed. No tier skips, and none is tried again.
+// pre-push has no budget: it is hatch leak, which runs no test, and the CPU rows it was held to went
+// with its tests, which CI runs on the pull request. No tier skips, and none is tried again.
 //
 // Nothing here is taken from a Task var or the caller's environment: a start or load kept in a var
 // would be whatever the caller's environment said, as `LOAD=16 git push`. The tier, the step and the
@@ -48,44 +42,32 @@ import (
 // release session's budget is not applied there.
 
 // budgetTiers are the tiers the step times.
-func budgetTiers() []string { return []string{"pre-commit", "pre-push", "release"} }
+func budgetTiers() []string { return []string{"pre-commit", "release"} }
 
 // sessionHosts are the kinds of host a release session runs on, where a release off a hosted runner
 // is held to release-budget-session.
 func sessionHosts() []string { return []string{"linux-amd64", "windows-amd64"} }
 
-// coldNote follows a red of the CPU step. hatch adds no --advice under --cpu, so the note is the
-// step's own. Every red of hatch exits 1, a member's failure as much as an overrun, so the note says
-// which red it is about. The row is measured warm: a cold build cache, after a module or toolchain
-// bump or a cleared cache, builds what a warm push reuses (budgets.yaml has both figures). Its push
-// fails all the same, and the next push is judged in full: nothing is waived and no hook is skipped.
-const coldNote = "budget: if %[1]s is over its CPU budget above, a cold build cache can explain it: the first push after a module or toolchain bump, or a cleared cache, builds what a warm push reuses, and %[1]s measured 434 s of CPU on an empty build cache against 50 s warm. Push again: the second push reads the cache warm and is judged in full. Past the row warm, it is a speed bug to find; budgets.yaml has the row\n"
-
-// The rows hatch reads in budgets.yaml: a key, a colon, a space and whole seconds. A wall row's id is
-// its key; a CPU row's id is the tier, before -cpu_limit. The CPU step's wall rows are <tier>-budget,
-// whose id is the tier.
+// The row hatch reads in budgets.yaml: a key, a colon, a space and whole seconds, whose id is its key.
 const (
-	wallRow    = `^(?P<id>[a-z-]+): (?P<limit>[0-9]+)$`
-	cpuWallRow = `^(?P<id>[a-z-]+)-budget: (?P<limit>[0-9]+)$`
-	cpuRow     = `^(?P<id>[a-z-]+)-cpu_limit: (?P<limit>[0-9]+)$`
-	advice     = "a tier over its budget is a speed bug to find; budgets.yaml has the budgets"
+	wallRow = `^(?P<id>[a-z-]+): (?P<limit>[0-9]+)$`
+	advice  = "a tier over its budget is a speed bug to find; budgets.yaml has the budgets"
 )
 
-// budgeter is one budget step's world: where it reads and writes, the kind of host it runs on, and
-// the command that runs a tier's members. budgetStep fills it from the machine; a test, from its own.
+// budgeter is one budget step's world: where it reads and writes, and the kind of host it runs on.
+// budgetStep fills it from the machine; a test, from its own.
 type budgeter struct {
-	top     string                     // the repository's top: hatch and the members run there
-	budgets string                     // budgets.yaml, under top or absolute
-	starts  string                     // the folder of the start files, under top or absolute
-	host    string                     // the kind of host, <os>-<arch> as Go names them
-	hosted  bool                       // GITHUB_ACTIONS is set: a hosted runner
-	members func(tier string) []string // the command that runs the tier's members
+	top     string // the repository's top: hatch runs there
+	budgets string // budgets.yaml, under top or absolute
+	starts  string // the folder of the start files, under top or absolute
+	host    string // the kind of host, <os>-<arch> as Go names them
+	hosted  bool   // GITHUB_ACTIONS is set: a hosted runner
 	now     func() time.Time
 	stdout  io.Writer
 	stderr  io.Writer
 }
 
-// budgetStep is the budget step: budget <tier> start|end <run>, or budget <tier> cpu.
+// budgetStep is the budget step: budget <tier> start|end <run>.
 func budgetStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	b := &budgeter{
 		top:     ".",
@@ -93,12 +75,9 @@ func budgetStep(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		starts:  filepath.Join(".task", "budget"),
 		host:    runtime.GOOS + "-" + runtime.GOARCH,
 		hosted:  os.Getenv("GITHUB_ACTIONS") != "",
-		members: func(tier string) []string {
-			return []string{"go", "tool", "-modfile=tools/task.mod", "task", tier + "-members"}
-		},
-		now:    time.Now,
-		stdout: stdout,
-		stderr: stderr,
+		now:     time.Now,
+		stdout:  stdout,
+		stderr:  stderr,
 	}
 	return b.run(ctx, args)
 }
@@ -115,7 +94,7 @@ func (b *budgeter) run(ctx context.Context, args []string) error {
 		}
 	}
 	if tier == "" {
-		fmt.Fprintf(b.stderr, "gate: budget takes a tier, pre-commit, pre-push or release, then start or end with the run, or cpu, and was given %q\n", args)
+		fmt.Fprintf(b.stderr, "gate: budget takes a tier, pre-commit or release, then start or end with the run, and was given %q\n", args)
 		return errUsage
 	}
 	which := args[1]
@@ -138,14 +117,8 @@ func (b *budgeter) run(ctx context.Context, args []string) error {
 			return b.start(ctx, f)
 		}
 		return b.end(ctx, tier, f)
-	case "cpu":
-		if len(args) != 2 {
-			fmt.Fprintf(b.stderr, "gate: budget %s cpu takes nothing more, and was given %q\n", tier, args[2:])
-			return errUsage
-		}
-		return b.cpu(ctx, tier)
 	}
-	fmt.Fprintf(b.stderr, "gate: budget's step is %q, and wants start, end or cpu\n", which)
+	fmt.Fprintf(b.stderr, "gate: budget's step is %q, and wants start or end\n", which)
 	return errUsage
 }
 
@@ -321,38 +294,4 @@ func (b *budgeter) named() (string, error) {
 		return "", err
 	}
 	return fileHost(b.budgets, data)
-}
-
-// cpuArgs are hatch budget's arguments for the CPU step of tier, before the "--" and the members.
-func cpuArgs(budgets, tier string, start int64) []string {
-	return []string{"--cpu", "--cpu-row", cpuRow, "--budgets", budgets, "--row", cpuWallRow, "--tier", tier, "--since", strconv.FormatInt(start, 10), "--window", "1", "--noun", tier}
-}
-
-// cpu runs the tier's members under hatch budget --cpu, and on a red names a cold build cache. The row
-// is the tier's own on the kind of host budgets.yaml names; elsewhere there is none, the members run
-// alone, and the time is printed. hatch is built before the start, so its first build is not timed. A
-// tier with no CPU row is refused by hatch, by name.
-func (b *budgeter) cpu(ctx context.Context, tier string) error {
-	b.load(ctx)
-	start := b.now().Unix()
-	named, err := b.named()
-	if err != nil {
-		return err
-	}
-	members := b.members(tier)
-	if b.host != named {
-		c := command(ctx, nil, members[0], members[1:]...)
-		c.Dir = b.top
-		c.Stdout, c.Stderr = child(b.stdout), child(b.stderr)
-		if err := exited(c.Run()); err != nil {
-			return err
-		}
-		fmt.Fprintf(b.stdout, "%s took %ds; no budget for this kind of host (%s), so none applies\n", tier, b.now().Unix()-start, b.host)
-		return nil
-	}
-	err = b.hatch(ctx, b.stdout, append(append(cpuArgs(b.budgets, tier, start), "--"), members...)...)
-	if errors.Is(err, errRed) {
-		fmt.Fprintf(b.stderr, coldNote, tier)
-	}
-	return err
 }

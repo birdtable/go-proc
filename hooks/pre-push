@@ -1,5 +1,11 @@
 #!/bin/sh
-# The pre-push tier of the Taskfile: the only claim of done.
+# The pre-push tier: what a push would publish, and no test. hatch, pinned in tools/hatch.mod, reads
+# git's pushed refs and runs task pre-push, which is hatch leak, once for each pushed tree, giving it
+# those refs in HATCH_HOOK_REFS. Each pushed commit must carry this hook, the Taskfile and the pins
+# of hatch and task as the work tree holds them. The tests run in CI on the pull request.
 set -eu
 cd "$(git rev-parse --show-toplevel)"
-exec go tool -modfile=tools/task.mod task pre-push
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
+  --sources hooks/pre-push,Taskfile.yml,tools/hatch.mod,tools/hatch.sum,tools/task.mod,tools/task.sum \
+  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
+  -- go tool -modfile=tools/task.mod task pre-push

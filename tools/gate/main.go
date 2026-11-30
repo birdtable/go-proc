@@ -4,12 +4,12 @@
 //
 //	go -C tools/gate run . -top <the repository's top> <step> [arguments]
 //
-// and its steps are lint, layers, test-short, namespace, psx and notice-check, each the member of
+// and its steps are lint, layers, namespace, psx and notice-check, each the member of
 // that name, or for psx the first command of licenses; lint-gate and build, the gate-lint member and
 // the build member's build of the gate itself; and budget, each tier's budget step (budget.go says
 // how). A step's exit is 0 when it holds, 1 when it does not or could not finish, or when a line it
 // wrote was not written, and 2 for arguments it does not take. It is a module of its own, as the
-// tools are, so that go-proc's go.mod, its layer rows and task size leave it out; the push tier's
+// tools are, so that go-proc's go.mod, its layer rows and task size leave it out; task ci's
 // gate-vet, build and gate-lint members read it for each system as vet, build and lint read the
 // module, by the top's .golangci.yml. Its own test is task taskfile's: Taskfile.yml calls Go, by
 // go-testkit's taskfile check.
@@ -28,7 +28,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,7 +52,6 @@ func steps() map[string]step {
 		"lint":         lintStep,
 		"lint-gate":    lintGateStep,
 		"layers":       layersStep,
-		"test-short":   testShortStep,
 		"namespace":    namespaceStep,
 		"psx":          psxStep,
 		"notice-check": noticeStep,
@@ -138,7 +136,7 @@ func runStep(ctx context.Context, all map[string]step, args []string, stdout, st
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, test-short, namespace, psx, notice-check, lint-gate, build or budget")
+		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, namespace, psx, notice-check, lint-gate, build or budget")
 		return 2
 	}
 	s, ok := all[args[0]]
@@ -342,33 +340,12 @@ func events(r io.Reader) ([]event, error) {
 	return evs, sc.Err()
 }
 
-// releaseTier is the line a test prints, through t.Skip, to say it runs in the release tier: its
-// file and line as testing writes them, then "release tier: ".
-var releaseTier = regexp.MustCompile(`^    [^"]*_test\.go:[0-9]+: release tier: `)
-
-// skipped is each test that skipped, by package and name, sorted. With marked, only the ones whose
-// own output holds no line that says it runs in the release tier.
-func skipped(evs []event, marked bool) []key {
-	skip := map[key]bool{}
-	said := map[key]bool{}
-	for _, e := range evs {
-		if e.Test == "" {
-			continue
-		}
-		k := key{e.Package, e.Test}
-		switch e.Action {
-		case "skip":
-			skip[k] = true
-		case "output":
-			if releaseTier.MatchString(e.Output) {
-				said[k] = true
-			}
-		}
-	}
+// skipped is each test that skipped, by package and name, sorted.
+func skipped(evs []event) []key {
 	var out []key
-	for k := range skip {
-		if !marked || !said[k] {
-			out = append(out, k)
+	for _, e := range evs {
+		if e.Test != "" && e.Action == "skip" {
+			out = append(out, key{e.Package, e.Test})
 		}
 	}
 	slices.SortFunc(out, func(a, b key) int { return strings.Compare(a.String(), b.String()) })
@@ -404,34 +381,12 @@ func gotestsum(ctx context.Context, stdout, stderr io.Writer, prefix []string, a
 	return events(bytes.NewReader(j))
 }
 
-// testShortStep is the push tier's suite, -race and -short, from the test cache where nothing
-// changed. A skip passes only where the test's own output says it runs in the release tier.
-func testShortStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if err := noArgs("test-short", args, stderr); err != nil {
-		return err
-	}
-	evs, err := gotestsum(ctx, stdout, stderr, nil, "-race", "-short", "./...")
-	if err != nil {
-		return err
-	}
-	if bad := skipped(evs, true); len(bad) != 0 {
-		fmt.Fprintln(stdout, "a test skipped that does not say it runs in the release tier; a skip is a failure here:")
-		for _, k := range bad {
-			fmt.Fprintln(stdout, k)
-		}
-		return errRed
-	}
-	return nil
-}
-
 // namespaceStep runs packages' tests in a user and pid namespace of their own, under tini, an init
-// that reaps. On any system but Linux it says it has nothing to run and holds. -cached takes their
-// result from the test cache, as the push tier alone asks; without it they run with -count=1 and
-// -shuffle=on. Any skip fails.
+// that reaps, with -count=1 and -shuffle=on, never from the test cache. On any system but Linux it
+// says it has nothing to run and holds. Any skip fails.
 func namespaceStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	set := flag.NewFlagSet("namespace", flag.ContinueOnError)
 	set.SetOutput(stderr)
-	cached := set.Bool("cached", false, "take the tests' result from the test cache where nothing changed")
 	if err := set.Parse(args); err != nil {
 		return errUsage
 	}
@@ -457,17 +412,12 @@ func namespaceStep(ctx context.Context, args []string, stdout, stderr io.Writer)
 			prefix = append(prefix, p, "-s", "--")
 		}
 	}
-	var test []string
-	if !*cached {
-		test = append(test, "-count=1", "-shuffle=on")
-	}
-	test = append(test, "-race")
-	test = append(test, pkgs...)
+	test := append([]string{"-count=1", "-shuffle=on", "-race"}, pkgs...)
 	evs, err := gotestsum(ctx, stdout, stderr, prefix, test...)
 	if err != nil {
 		return err
 	}
-	if bad := skipped(evs, false); len(bad) != 0 {
+	if bad := skipped(evs); len(bad) != 0 {
 		fmt.Fprintln(stdout, "a test skipped; a skip is a failure here:")
 		for _, k := range bad {
 			fmt.Fprintln(stdout, k)

@@ -18,7 +18,7 @@ import (
 // take, passes and checks nothing.
 func TestRunRefusesAStepOrArgumentsItDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil, {"nope"}, {"lint", "x"}, {"layers", "x"}, {"test-short", "x"}, {"notice-check", "x"}, {"build", "x"}, {"lint-gate", "x"}, {"psx"}, {"psx", "a", "b"}, {"namespace"}, {"namespace", "-nope", "./proc/"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"lint", "x"}, {"layers", "x"}, {"test-short"}, {"notice-check", "x"}, {"build", "x"}, {"lint-gate", "x"}, {"psx"}, {"psx", "a", "b"}, {"namespace"}, {"namespace", "-nope", "./proc/"}, {"namespace", "-cached", "./proc/"}} {
 		var out, errs bytes.Buffer
 		if code := run(context.Background(), args, &out, &errs); code != 2 {
 			t.Errorf("run(%q) exited %d, and want 2: %s%s", args, code, &out, &errs)
@@ -86,9 +86,8 @@ func buf(b *bytes.Buffer) io.Writer { return b }
 
 func fail(*bytes.Buffer) io.Writer { return failing{} }
 
-// What it costs when this fails: a test that skips without saying it runs in the release tier
-// passes the push tier, or one that says so fails it.
-func TestSkippedHoldsASkipToItsOwnReleaseTierLine(t *testing.T) {
+// What it costs when this fails: a test that skips passes task namespace, whatever its output says.
+func TestSkippedNamesEveryTestThatSkipped(t *testing.T) {
 	t.Parallel()
 	json := strings.Join([]string{
 		`{"Action":"output","Package":"p","Test":"TestSaid","Output":"    a_test.go:9: release tier: needs a namespace\n"}`,
@@ -106,10 +105,7 @@ func TestSkippedHoldsASkipToItsOwnReleaseTierLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := keys(skipped(evs, true)), []string{"p TestQuiet", "q TestSaid"}; !slices.Equal(got, want) {
-		t.Errorf("unmarked skips are %q, and want %q", got, want)
-	}
-	if got, want := keys(skipped(evs, false)), []string{"p TestQuiet", "p TestSaid", "q TestSaid"}; !slices.Equal(got, want) {
+	if got, want := keys(skipped(evs)), []string{"p TestQuiet", "p TestSaid", "q TestSaid"}; !slices.Equal(got, want) {
 		t.Errorf("all skips are %q, and want %q", got, want)
 	}
 	if _, err := events(strings.NewReader("{\"Action\":\"pass\"}\nnot json\n")); err == nil {

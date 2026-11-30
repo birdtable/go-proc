@@ -1,6 +1,8 @@
-# Runs go vet, go test and govulncheck on GitHub's hosted runners: on Linux and Windows for every
-# pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand, and
-# notice-check on Linux. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners, on Linux,
+# macOS and Windows for every pull request, every push to main, every tag and by hand. A push runs
+# no test before it leaves (hooks/pre-push is hatch leak alone), so this is where a change is
+# tested, and a pull request lands on these jobs green at its head and a review. It holds no
+# secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -28,10 +30,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The organisation's hosted macOS runners are a small pool shared by all its repositories, and
-        # a macOS job has waited out its whole timeout for one. So a pull request runs Linux and
-        # Windows only, and macOS runs where it is the proof: on main, on a tag and by hand.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # Every event runs all three systems, a pull request included: with no test before a push,
+        # a pull request's own head is the proof on each system, macOS too.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
@@ -94,13 +95,47 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
-      # notice-check, as the push and release tiers run it (Taskfile.yml), so a pull request that
-      # adds a module to the build without naming it in NOTICE is red here, not first at the tag. It
-      # reads the build list for linux, darwin and windows alike, so the Linux runner alone runs it.
-      # It runs whatever the steps before it did, so a red test leaves it still read.
-      - name: notice-check
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: CGO_ENABLED=0 go -C tools/gate run . -top "$GITHUB_WORKSPACE" notice-check
+
+  # task ci: every check the push tier ran before it became hatch leak, and the release tier's, but
+  # the tests and govulncheck, which the jobs beside it run. Its members run together, each on the
+  # system of its runner: the build, vet and lint for every system, the layer rows, the API gate,
+  # size, notice-check, the secret scan over the history, the module, licence and changelog checks
+  # (the changelog task parses every .changes/unreleased fragment), the Taskfile's and the
+  # workflows' own checks, the second consumer, and on Linux proc's tests in a namespace under
+  # tini. go-task prints each member's command as it starts it, so the log names every step, and the
+  # first member that fails fails the job.
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The whole history and its tags: the API gate compares the tree with its last tag and refuses
+      # a shallow clone, and the secret scan reads every commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # task namespace runs proc's tests under unshare and tini in a user namespace of their own: the
+      # runner has unshare, and tini is Ubuntu's package. As in the test job, the AppArmor rule that
+      # keeps an unprivileged account from mapping itself is lifted on the runner alone.
+      - name: tini, and unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tini
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: task ci
+        run: go tool -modfile=tools/task.mod task ci
 
   # proc's Contained and shim rows on Linux in a cgroup systemd delegated, which the test job's
   # runner shell is not in, so there those rows prove only the refusal. A transient service of the
@@ -157,7 +192,7 @@ jobs:
       fail-fast: false
       matrix:
         # The same systems as the test job, for the same reason.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     defaults:
@@ -180,7 +215,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # govulncheck is the version tools/govulncheck.mod pins, as the push tier runs it. It exits
+      # govulncheck is the version tools/govulncheck.mod pins, as task vuln runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
       # The root module, then tools/gate, the repo's one nested module.
       - name: govulncheck
