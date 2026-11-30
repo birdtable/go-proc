@@ -76,3 +76,19 @@ func TestTableLeavesOutAProcessWhoseStatItIsRefused(t *testing.T) {
 		t.Errorf("Table with pid 5's stat failing otherwise: %v, %v; want that failure and no table", procs, err)
 	}
 }
+
+// pid1Owner is the uid that owns PID 1, by /proc/1, as this process's pid and user namespaces see
+// it: in a pid namespace of the run's own, as task namespace makes, PID 1 is the run's own init,
+// and its owner is this user.
+func pid1Owner(t *testing.T) int {
+	t.Helper()
+	fi, err := os.Stat("/proc/1")
+	if err != nil {
+		t.Fatalf("PID 1's owner, by /proc/1: %v", err)
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		t.Fatalf("PID 1's owner: /proc/1 gives %T, not a syscall.Stat_t", fi.Sys())
+	}
+	return int(st.Uid)
+}
