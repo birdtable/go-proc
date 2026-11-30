@@ -19,11 +19,6 @@
 name: release-tier
 
 on:
-  # TEMPORARY, removed by the next commit: GitHub's dispatch API finds no workflow that is not on
-  # the default branch until an event has run it, so this pull request's own run registers it. Its
-  # job is skipped on any event but a dispatch.
-  pull_request:
-    paths: [.github/workflows/release-tier.yml]
   workflow_dispatch:
     inputs:
       sha:
@@ -42,7 +37,6 @@ permissions:
 
 jobs:
   tier:
-    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
