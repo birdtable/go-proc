@@ -11,11 +11,12 @@ import (
 // headroom. A change that takes the total past it lands only once a cut has paid for it, or once the
 // change itself raises Ceiling to its measured count, in a commit that says what the added lines
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
-// not at the tag.
-const Ceiling = 12586
+// not at the tag. 13001 is 12586 and the 415 lines of the memory package (332) and load.Online
+// (83).
+const Ceiling = 13001
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
 // gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
 // name comes back. Ceiling holds the total alone.
 type Count struct {

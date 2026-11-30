@@ -96,7 +96,9 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   test runs, for tests only. It moves to github.com/birdtable/go-gitrun/gitenv/gittest, as `gitenv`
   does, on the same terms.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
-  `ErrNoAverage` where it keeps none, never a zero.
+  `ErrNoAverage` where it keeps none, never a zero, and the machine's CPUs online.
+- [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory): the machine's memory, swap,
+  memory pressure and boot time, with a figure the system did not give left unset, never a zero.
 
 Each package's doc says what it is built on, what it adds and what your program configures, and
 each package but `proc` has a README with a short tour; `proc`'s is this page.
@@ -109,8 +111,9 @@ go-proc's direct dependencies, as `go.mod` requires them:
   `gitenv/gittest`. A program that imports neither links none of it.
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
 - [gopsutil](https://github.com/shirou/gopsutil): `load`'s averages on Linux.
+- [procfs](https://github.com/prometheus/procfs): `memory`'s figures on Linux.
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys): the system calls of `proc`, `sandbox`,
-  `service` and `load`.
+  `service`, `load` and `memory`.
 - [golang.org/x/term](https://pkg.go.dev/golang.org/x/term): `proc`'s check of whether `Stdin` is a
   terminal.
 
@@ -143,12 +146,12 @@ CI, and so did govulncheck. No full release checks ran on Linux or Windows for t
 Where a system can't hold what you ask, go-proc refuses with an error, before anything starts, and
 never quietly gives you less. What each system refuses, by name:
 
-| System | `proc` | `sandbox` | `service` | `load` |
-|---|---|---|---|---|
-| Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
-| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
-| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
-| FreeBSD and other Unix | as macOS, and `Start`, `Stop` and `Interrupt` | every run | every call | every read |
+| System | `proc` | `sandbox` | `service` | `load` | `memory` |
+|---|---|---|---|---|---|
+| Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` |
+| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` |
+| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read | every read |
+| FreeBSD and other Unix | as macOS, and `Start`, `Stop` and `Interrupt` | every run | every call | every read | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
