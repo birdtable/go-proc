@@ -1,0 +1,99 @@
+package proc
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"os"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a process is read and ended by its handle, which the calls of x/sys alone open
+)
+
+// ownGroup starts c in a process group of its own.
+func ownGroup(c *process) {
+	c.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}
+}
+
+// runsNow is whether process pid runs with the creation time born at once.
+func runsNow(_ *testing.T, pid int, born uint64) bool {
+	b, live, err := createdAt(pid)
+	return err == nil && b == born && live
+}
+
+// TestEndingEndsNoPidWhoseCreationTimeChanged: a process the tree's read lists with a creation time it
+// does not have, as a process that took a pid since would, is not ended, while the rest of the tree is.
+func TestEndingEndsNoPidWhoseCreationTimeChanged(t *testing.T) {
+	t.Parallel()
+	parent, child, _ := parentOf(t, "hold-while")
+	root, _, err := createdAt(parent.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, _, err := createdAt(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = endTree(child, 0) })
+	s := windowsSteps(0)
+	stale := map[int]tabEntry{parent.Process.Pid: {born: root}, child: {ppid: parent.Process.Pid, born: theirs + 1}}
+	s.table = func() (map[int]tabEntry, error) { return stale, nil }
+	end, err := endAll(s, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, parent.Process.Pid, root, false, true) },
+		endPlan{what: "the tree", self: os.Getpid(), settle: time.Second})
+	if err != nil {
+		t.Fatalf("endAll = %v", err)
+	}
+	if _, sent := signalledHas(end, child); sent || !runsNow(t, child, theirs) {
+		t.Errorf("the child read with another creation time was ended (%v), or does not run on", end.Signalled)
+	}
+}
+
+// TestEndTreeIDFromAnotherProcessEndsItsJobWithTheLeaderAndItsChild: EndTreeID, called from a second process
+// on the id Start gave, ends the tree's job, with the leader and the child it started in it.
+func TestEndTreeIDFromAnotherProcessEndsItsJobWithTheLeaderAndItsChild(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = r.Close() }()
+	tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "parent-of", "hold-while", strconv.Itoa(os.Getpid())}, Output: w})
+	_ = w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Stop(tree.ID); _, _ = tree.Leader.Wait() })
+	child := childOf(t, bufio.NewScanner(r))
+	theirs, _, err := createdAt(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	ender := &process{Path: exe, Args: []string{exe, helperMode + "end-id", string(tree.ID)}, Stdout: &out}
+	if err := startTestProcess(ender); err != nil {
+		t.Fatal(err)
+	}
+	if err := ender.Wait(); err != nil || !strings.HasSuffix(strings.TrimSpace(out.String()), "alive 0 err <nil>") {
+		t.Fatalf("end-id said %q, %v", out.String(), err)
+	}
+	if stillRuns(t, child, theirs) {
+		t.Errorf("the child %d runs on", child)
+	}
+}
+
+// TestEndTreeIDOfAJobNoneHasIsStale: an id of the form Start gives whose job no process holds is
+// ErrStale, and ends nothing.
+func TestEndTreeIDOfAJobNoneHasIsStale(t *testing.T) {
+	t.Parallel()
+	if _, err := EndTreeID(TreeID(jobPrefix+strings.Repeat("0", 32)), time.Second); !errors.Is(err, ErrStale) {
+		t.Fatalf("EndTreeID of a job no process holds = %v, want ErrStale", err)
+	}
+}

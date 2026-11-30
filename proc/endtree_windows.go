@@ -1,0 +1,131 @@
+package proc
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"time"
+	"unsafe"
+
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a process is read and ended by its handle, which the calls of x/sys alone open
+)
+
+// endAccess is what the ending opens a process with: its creation time and exit code, and the right
+// to end it.
+const endAccess = windows.PROCESS_QUERY_LIMITED_INFORMATION | windows.PROCESS_TERMINATE
+
+// endTree is EndTree here: pid's creation time is read, and each process of its tree is ended by
+// TerminateProcess. There is no group, and grace is not waited: no signal a program with no console
+// can catch reaches it.
+func endTree(pid int, grace time.Duration) (TreeEnd, error) {
+	if pid < 2 || pid == os.Getpid() || grace < 0 {
+		return TreeEnd{}, errEndRoot
+	}
+	born, _, err := createdAt(pid)
+	if err != nil {
+		return TreeEnd{}, errStale
+	}
+	return endAll(windowsSteps(0), func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, pid, born, false, true) },
+		endPlan{what: fmt.Sprintf("the tree under %d", pid), self: os.Getpid(), settle: endSettle})
+}
+
+// endTreeID is EndTreeID here: the tree's job, opened as Stop opens it, its processes read and
+// ended with it, and each process descended from one of them ended by TerminateProcess.
+func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
+	if grace < 0 {
+		return TreeEnd{}, errEndRoot
+	}
+	return inJob(id, jobQuery|jobTerminate, "ending", func(job windows.Handle) (TreeEnd, error) {
+		pids, err := listed(job)
+		if err != nil {
+			return TreeEnd{}, err
+		}
+		start := func(tab map[int]tabEntry) map[int]uint64 {
+			tree := map[int]uint64{}
+			for _, pid := range pids {
+				if e, ok := tab[pid]; ok {
+					tree[pid] = e.born
+				}
+			}
+			return grown(tab, tree, true)
+		}
+		return endAll(windowsSteps(job), start, endPlan{what: fmt.Sprintf("tree %s", id), self: os.Getpid(), settle: endSettle})
+	})
+}
+
+// windowsSteps is how the ending's steps are done here: each process ended by its own handle, opened
+// by its pid, once its creation time reads as the tree's read gave it, and job, where there is one,
+// ended whole. A process this process may not open, as one of another user or a protected one, is
+// out of reach: it is no error, and is in Alive after the kill.
+func windowsSteps(job windows.Handle) endedSteps {
+	s := endedSteps{
+		table: processTable,
+		alive: func(pid int, born uint64) bool {
+			b, live, err := createdAt(pid)
+			return err == nil && b == born && live
+		},
+		end: func(pid int, born uint64, _ bool) (ended bool, err error) {
+			h, err := windows.OpenProcess(endAccess, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
+			if err != nil {
+				return false, nil
+			}
+			defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
+			if b, err := creation(h); err != nil || b != born || exiting(h) {
+				return false, nil
+			}
+			if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				return false, err
+			}
+			return true, nil
+		},
+		pause: func() { time.Sleep(time.Millisecond) },
+		now:   time.Now,
+		later: true,
+	}
+	if job != 0 {
+		s.group = func(bool) error { return windows.TerminateJobObject(job, 1) }
+	}
+	return s
+}
+
+// createdAt is process pid's creation time and whether it has not begun to exit.
+func createdAt(pid int) (born uint64, live bool, err error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
+	born, err = creation(h)
+	return born, !exiting(h), err
+}
+
+// creation is the creation time of the process h names, in 100 ns intervals from 1601.
+func creation(h windows.Handle) (uint64, error) {
+	var c, e, k, u windows.Filetime
+	if err := windows.GetProcessTimes(h, &c, &e, &k, &u); err != nil {
+		return 0, err
+	}
+	return uint64(c.HighDateTime)<<32 | uint64(c.LowDateTime), nil
+}
+
+// processTable reads every process a snapshot of the system lists, each with its parent and its
+// creation time. One this process may not open has no creation time to read, and is left out.
+func processTable() (map[int]tabEntry, error) {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil, err
+	}
+	tab := map[int]tabEntry{}
+	var pe windows.ProcessEntry32
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+		pid := int(pe.ProcessID)
+		if born, live, err := createdAt(pid); err == nil {
+			tab[pid] = tabEntry{ppid: int(pe.ParentProcessID), born: born, dead: !live}
+		}
+	}
+	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		err = nil
+	}
+	return tab, errors.Join(err, windows.CloseHandle(snap))
+}
