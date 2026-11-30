@@ -41,8 +41,8 @@ func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS) (res ForeR
 		return res, err
 	}
 	sigs := make(chan os.Signal, 16)
-	if len(f.Forward) > 0 {
-		signal.Notify(sigs, f.Forward...)
+	if forward := forwardOf(f.Forward); len(forward) > 0 {
+		signal.Notify(sigs, forward...)
 		defer signal.Stop(sigs)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -117,4 +117,13 @@ func foreEnd(r procRoot, pid int, born uint64, term bool, grace time.Duration, c
 	}
 	return endAll(s, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, pid, born, true, false) },
 		endPlan{what: fmt.Sprintf("the tree under %d", pid), term: term, self: os.Getpid(), grace: grace, settle: endSettle})
+}
+
+// forwardOf is the signals a Forward of forward passes on: the default set, SIGINT, SIGQUIT, SIGHUP
+// and SIGTERM, where it is nil, and else forward itself, none where it is empty.
+func forwardOf(forward []os.Signal) []os.Signal {
+	if forward == nil {
+		return []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP, syscall.SIGTERM}
+	}
+	return forward
 }

@@ -27,13 +27,14 @@ type Fore struct {
 	// on. Until it returns no Forward signal is passed on and the context's end waits, so it is kept short.
 	Started func(TreeID) error
 	// Forward is the signals this process passes on to the tree's process group while the tree runs,
-	// and does not act on itself until Foreground returns (Unix). nil is none. The tree's group is not
-	// the terminal's foreground group, so the terminal's Ctrl+C (SIGINT), Ctrl+\ (SIGQUIT) and hangup
-	// (SIGHUP) reach this process alone: a caller that wants the tree ended however this process is
-	// asked to stop names SIGINT, SIGQUIT, SIGHUP and SIGTERM here, as with nil a signal that ends this
-	// process leaves the tree running, unended, with no one holding its id. SIGKILL and SIGSTOP,
-	// which no process catches, are refused, and on Windows any is: a tree there shares the console,
-	// which sends it Ctrl+C itself.
+	// and does not act on itself until Foreground returns (Unix). nil is SIGINT, SIGQUIT, SIGHUP and
+	// SIGTERM; an empty, non-nil one is none, as exec.Cmd.Env tells nil from empty. The tree's group is
+	// not the terminal's foreground group, so the terminal's Ctrl+C (SIGINT), Ctrl+\ (SIGQUIT) and
+	// hangup (SIGHUP) reach this process alone, and reach the tree by Forward: a Forward without them
+	// leaves the tree running, unended, with no one holding its id, when one of them ends this process.
+	// SIGKILL and SIGSTOP, which no process catches, are refused. On Windows a nil or empty Forward
+	// sends nothing, as the console sends Ctrl+C to every process attached to it, and any other is
+	// refused.
 	Forward []os.Signal
 	// Left is how long a tree that still holds processes once the program has exited is given to end
 	// them: they are sent one SIGTERM, waited for up to Left, and what is left is ended (EndTreeID's

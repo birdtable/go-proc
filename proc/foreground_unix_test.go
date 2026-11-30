@@ -74,6 +74,37 @@ func ended(t *testing.T, pid int) bool {
 // 1, and the run ends by that exit, code 0, with nothing left.
 func TestForegroundForwardsASignalItIsSent(t *testing.T) {
 	t.Parallel()
+	res, n, err := foreForward(t, "int")
+	if string(n) != "1" || err != nil || res.code != 0 || res.end != string(EndExited) || res.left || res.err != "<nil>" {
+		t.Errorf("the count %q (%v); result %+v, want 1 and an exit 0 with nothing left", n, err, res)
+	}
+}
+
+// TestForegroundsNilForwardPassesOnSIGINT: with Forward nil, the default set, one SIGINT sent to the
+// process that called Foreground reaches the program, which counts 1 and exits 0.
+func TestForegroundsNilForwardPassesOnSIGINT(t *testing.T) {
+	t.Parallel()
+	res, n, err := foreForward(t, "-")
+	if string(n) != "1" || err != nil || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
+		t.Errorf("the count %q (%v); result %+v, want 1 and an exit 0", n, err, res)
+	}
+}
+
+// TestForegroundsEmptyForwardPassesOnNone: with Forward empty and not nil, a SIGINT sent to the process
+// that called Foreground does not reach the program, which counts none in 10 s and exits 0.
+func TestForegroundsEmptyForwardPassesOnNone(t *testing.T) {
+	t.Parallel()
+	res, n, err := foreForward(t, "none")
+	if string(n) != "0" || err != nil || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
+		t.Errorf("the count %q (%v); result %+v, want 0 and an exit 0", n, err, res)
+	}
+}
+
+// foreForward runs the fore helper with forward and the int-count program, sends the helper one
+// SIGINT once the program is ready, and gives the result, the program's count, and how reading it
+// went.
+func foreForward(t *testing.T, forward string) (foreLine, []byte, error) {
+	t.Helper()
 	count := filepath.Join(t.TempDir(), "count")
 	w, out := foreOut(t)
 	exe, err := os.Executable()
@@ -86,7 +117,7 @@ func TestForegroundForwardsASignalItIsSent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	c := &process{Path: exe, Stdout: w, Stderr: w}
-	c.Args = []string{exe, helperMode + "fore", foreControl(t, c, cw), "0s", "0s", "int", "-", "int-count", count, foreBinary()}
+	c.Args = []string{exe, helperMode + "fore", foreControl(t, c, cw), "0s", "0s", forward, "-", "int-count", count, foreBinary()}
 	err = startTestProcess(c)
 	_ = cw.Close()
 	if err != nil {
@@ -103,9 +134,7 @@ func TestForegroundForwardsASignalItIsSent(t *testing.T) {
 	}
 	res := foreResult(t, lines)
 	n, err := os.ReadFile(count)
-	if string(n) != "1" || err != nil || res.code != 0 || res.end != string(EndExited) || res.left || res.err != "<nil>" {
-		t.Errorf("the count %q (%v); result %+v, want 1 and an exit 0 with nothing left", n, err, res)
-	}
+	return res, n, err
 }
 
 // TestForegroundGivesTheTreeGraceOnItsContextsEnd: a program that catches SIGTERM and holds, its

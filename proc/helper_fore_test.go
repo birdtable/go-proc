@@ -21,7 +21,8 @@ import (
 // foreModes runs the helper modes of Foreground's rows, and says whether mode and args are one:
 //
 //   - fore <control> <left> <grace> <forward> <cancel> <mode> <args...>: runs Foreground of the helper <mode>
-//     <args...> with Left and Grace the durations given, Forward SIGINT where forward is "int", and
+//     <args...> with Left and Grace the durations given, Forward SIGINT where forward is "int", an
+//     empty Forward where it is "none" (SIGINT then ignored here), and a nil one where it is "-", and
 //     its context cancelled once a line comes on its stdin where cancel is "stdin"; writes "id <id>"
 //     once Started is called and a result line once Foreground returns (foreLine), each to the
 //     descriptor or handle numbered <control> (foreControl), which the program it runs is not handed;
@@ -90,8 +91,13 @@ func foreHelper(control string, opts, child []string) int {
 			_, err := fmt.Fprintf(ctl, "id %s\n", id)
 			return err
 		}}
-	if forward == "int" {
+	switch forward {
+	case "int":
 		f.Forward = []os.Signal{os.Interrupt}
+	case "none":
+		// No signal is passed on, and a SIGINT the test sends here must not end this helper.
+		f.Forward = []os.Signal{}
+		signal.Ignore(os.Interrupt)
 	}
 	began := time.Now()
 	res, err := Foreground(ctx, f)
