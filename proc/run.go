@@ -375,7 +375,9 @@ type Cmd struct {
 	// as its argv[0], and the shim, before main, becomes the program by posix_spawn with
 	// POSIX_SPAWN_SETEXEC and responsibility_spawnattrs_setdisclaim, keeping its pid and its
 	// group; only the standard streams and ExtraFiles reach the program. A program the shim
-	// cannot start ends the run with code 127 and why on its stderr, as a shell's does.
+	// cannot start ends the run with code 127 and why on its stderr, as a shell's does. In a
+	// set-user-id or set-group-id binary the shim starts nothing, and the run ends so too: whoever
+	// execs a binary chooses its argv[0], so the mark proves nothing about who started it.
 	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
 	// macOS update can take away: where it is missing, and on every other system, a run with
 	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.
