@@ -3,6 +3,7 @@ package gitenv_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -110,4 +111,119 @@ func gitVersion(t *testing.T) (major, minor int) {
 		t.Fatalf("git --version gave %q", out)
 	}
 	return major, minor
+}
+
+// NoHook refuses a read that names hook.<name>.command or hook.<name>.event, a name or none, of
+// any case, and a read that holds none of ReadArgs' pins, an empty one among them; it passes a read
+// with ReadArgs' pins and other hook keys alone. Planted failure: a NoHook that reads only
+// hook.<name>.command, or passes an empty read.
+//
+// What it costs when this fails: a caller takes a folder whose configuration names a hook as one
+// that names none, and a read under ReadArgs runs the program, or takes a failed read as no hook.
+func TestNoHookRefusesAKeyThatNamesAHookAndAReadThatIsNone(t *testing.T) {
+	t.Parallel()
+	var pins string
+	for _, e := range gitenv.HookEvents() {
+		pins += "hook." + e + ".enabled\nfalse\x00"
+	}
+	checked := 0
+	for _, tc := range []struct {
+		name, out string
+		refused   bool
+	}{
+		{"the pins alone", pins, false},
+		{"the pins and other hook keys", pins + "hook.probe.enabled\nfalse\x00hook.probe.parallel\ntrue\x00hook.jobs\n2\x00hook.a.command.b.enabled\nfalse\x00", false},
+		{"a named hook", pins + "hook.probe.command\n/bin/probe\x00hook.probe.event\npost-index-change\x00", true},
+		{"a command alone", pins + "hook.post-index-change.command\nx\x00", true},
+		{"an event alone", "hook.probe.event\npre-commit\x00" + pins, true},
+		{"no name", pins + "hook.command\nx\x00", true},
+		{"a dotted name, upper case", pins + "hook.a.b.COMMAND\nx\x00", true},
+		{"an empty read", "", true},
+		{"a read with no pins", "hook.jobs\n2\x00", true},
+	} {
+		checked++
+		if err := gitenv.NoHook([]byte(tc.out)); (err != nil) != tc.refused {
+			t.Errorf("%s: NoHook = %v, want refused %v", tc.name, err, tc.refused)
+		}
+	}
+	if checked != 9 {
+		t.Fatalf("checked %d of 9 reads", checked)
+	}
+}
+
+// The section that takes an event's pin away: beside a hook the configuration names for
+// post-index-change, a [hook "post-index-change"] section with a command makes the event's name a
+// hook's own, git reads ReadArgs' hook.post-index-change.enabled=false as that hook's switch, and
+// the named hook runs under ReadArgs' diff on git 2.54 and later; a run of HookKeysArgs there is
+// refused by NoHook. In a folder with no hook key, NoHook passes the read. The read is git
+// config's, on every system and every git.
+//
+// What it costs when this fails: the read a caller makes before a read of a folder it does not own
+// misses the hook keys git reads, and the folder's hook runs under ReadArgs.
+func TestNoHookRefusesTheSectionThatTakesAnEventsPinAway(t *testing.T) {
+	t.Parallel()
+	named, marker := configuredHook(t, "post-index-change")
+	setup(t, "-C", named, "config", "hook.post-index-change.command", "true")
+	plain := repo(t, "a.txt")
+	for _, tc := range []struct {
+		name, dir string
+		refused   bool
+	}{
+		{"a named hook and the event's own section", named, true},
+		{"no hook key", plain, false},
+	} {
+		out, err := gitIn(t, gitenv.Env(os.Environ(), who()...), gitenv.HookKeysArgs(tc.dir)...)
+		if err != nil {
+			t.Fatalf("%s: git %q: %v\n%s", tc.name, gitenv.HookKeysArgs(tc.dir), err, out)
+		}
+		if err := gitenv.NoHook([]byte(out)); (err != nil) != tc.refused {
+			t.Errorf("%s: NoHook = %v, want refused %v", tc.name, err, tc.refused)
+		}
+	}
+	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
+		return
+	}
+	out, err := gitIn(t, gitenv.Env(os.Environ(), who()...), gitenv.ReadArgs(named, "diff")...)
+	if _, statErr := os.Stat(marker); statErr != nil {
+		t.Errorf("the named hook did not run under ReadArgs beside the event's own section (%v), so the section takes no pin away and the docs say more than holds\n%s", err, out)
+	}
+}
+
+// Every hook event git v2.56.0 defines is in ReadArgs' pins: its hook_name_list, which
+// tools/generate-hooklist.sh builds from the headings of Documentation/githooks.adoc (blob
+// ed045940d18ba56a3a68004311d71800f987cf09), the table hook.c's is_known_hook reads. On git 2.54 and
+// later each pinned name is also one the running git knows as an event: it refuses a hook given that
+// name with an event, as is_known_hook makes it, and a name that is no event (the plant) it lists.
+//
+// What it costs when this fails: an event git defines has no pin, and a hook the configuration
+// names for it runs under ReadArgs.
+func TestReadArgsPinsEveryHookEventGitDefines(t *testing.T) {
+	t.Parallel()
+	table := []string{
+		"applypatch-msg", "commit-msg", "fsmonitor-watchman", "p4-changelist", "p4-post-changelist",
+		"p4-pre-submit", "p4-prepare-changelist", "post-applypatch", "post-checkout", "post-commit",
+		"post-index-change", "post-merge", "post-receive", "post-rewrite", "post-update",
+		"pre-applypatch", "pre-auto-gc", "pre-commit", "pre-merge-commit", "pre-push", "pre-rebase",
+		"pre-receive", "prepare-commit-msg", "proc-receive", "push-to-checkout",
+		"reference-transaction", "sendemail-validate", "update",
+	}
+	args := gitenv.ReadArgs("/work")
+	for _, e := range table {
+		if !slices.Contains(args, "hook."+e+".enabled=false") {
+			t.Errorf("git v2.56.0 defines the hook event %s, and ReadArgs does not pin it off", e)
+		}
+	}
+	if got := gitenv.HookEvents(); len(got) != len(table) {
+		t.Errorf("ReadArgs pins %d events, and git v2.56.0's table holds %d", len(got), len(table))
+	}
+	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
+		return
+	}
+	dir := repo(t, "a.txt")
+	for _, name := range append(gitenv.HookEvents(), "probe") {
+		out, err := gitIn(t, gitenv.Env(os.Environ(), who()...), "-C", dir, "-c", "hook."+name+".command=true", "-c", "hook."+name+".event=pre-commit", "hook", "list", "pre-commit")
+		if known := strings.Contains(out, "collides with a known event name"); known != (name != "probe") {
+			t.Errorf("hook.%s.event: git knows %s as an event %v, want %v (%v)\n%s", name, name, known, name != "probe", err, out)
+		}
+	}
 }

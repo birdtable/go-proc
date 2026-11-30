@@ -17,3 +17,6 @@ var (
 	ErrNotRegular = errNotRegular
 	ErrHeadMode   = errHeadMode
 )
+
+// HookEvents is hookEvents, for the tests that hold ReadArgs' pins and githooks(5) to it.
+func HookEvents() []string { return append([]string(nil), hookEvents[:]...) }

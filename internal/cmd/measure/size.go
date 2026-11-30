@@ -11,8 +11,9 @@ import (
 // headroom. A change that takes the total past it lands only once a cut has paid for it, or once the
 // change itself raises Ceiling to its measured count, in a commit that says what the added lines
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
-// not at the tag.
-const Ceiling = 12586
+// not at the tag. 12646 is 12586 and the 60 lines of gitenv's hook event pins, HookKeysArgs and
+// NoHook.
+const Ceiling = 12646
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
