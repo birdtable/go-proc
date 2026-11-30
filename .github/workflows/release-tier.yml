@@ -44,10 +44,9 @@ jobs:
         # small pool shared by all its repositories.
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # The tier step has 20 minutes (budgets.yaml: a hosted runner's tier is held by its job's
-    # timeout), and the job 10 more for the checkout, setup-go and tini. The Windows tier of the
-    # release workflow this repo had before took 16 of its 20.
-    timeout-minutes: 30
+    # The job's timeout is the one cap on a hosted runner's tier, which has no budget row (budgets.yaml).
+    # 35 minutes: three times the slowest system's tier, Windows' 11 min, in run 46523195127.
+    timeout-minutes: 35
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, as in test.yml.
     defaults:
       run:
@@ -112,5 +111,4 @@ jobs:
             esac
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: task release
-        timeout-minutes: 20
         run: go tool -modfile=tools/task.mod task release
