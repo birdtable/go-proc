@@ -41,22 +41,30 @@ func leader(r procRoot, pid int) (pgid int, born uint64, err error) {
 // and ends at the last ')': state, ppid, pgrp (the third), ..., starttime (the twentieth), at least
 // twenty of them. A pid no process has is errNoProcess.
 func stat(r procRoot, pid int) ([]string, error) {
+	_, fields, err := statNamed(r, pid)
+	return fields, err
+}
+
+// statNamed is stat, and the name before its fields: the comm between the first '(' and the last
+// ')'.
+func statNamed(r procRoot, pid int) (string, []string, error) {
 	b, err := r.read(r.fd, strconv.Itoa(pid)+"/stat")
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
-		return nil, errNoProcess
+		return "", nil, errNoProcess
 	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	_, after, ok := strings.CutLast(string(b), ")")
-	if !ok {
-		return nil, fmt.Errorf("the stat of process %d has no name", pid)
+	head, after, ok := strings.CutLast(string(b), ")")
+	_, name, named := strings.Cut(head, "(")
+	if !ok || !named {
+		return "", nil, fmt.Errorf("the stat of process %d has no name", pid)
 	}
 	fields := strings.Fields(after)
 	if len(fields) < 20 {
-		return nil, fmt.Errorf("the stat of process %d has %d fields after its name", pid, len(fields))
+		return "", nil, fmt.Errorf("the stat of process %d has %d fields after its name", pid, len(fields))
 	}
-	return fields, nil
+	return name, fields, nil
 }
 
 // groupLeft is whether group pgid holds a process other than except, by a scan of /proc: any whose

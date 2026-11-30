@@ -23,8 +23,10 @@ import (
 // Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
 // creation time through EndTree's createdAt. 14994 is that 14966 and the 28 lines of TempEnv,
 // the temp variables naming one folder, and ErrTempEnv. 15409 is that 14994 and the 415 lines of
-// the memory package (332) and load.Online (83).
-const Ceiling = 15409
+// the memory package (332) and load.Online (83). 15931 is that 15409 and the 522 lines of proc's
+// process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
+// leaving out a process whose stat it is refused, as under hidepid=noaccess.
+const Ceiling = 15931
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
