@@ -16,15 +16,6 @@ const (
 	disclaimHere = false
 )
 
-// symbol is no private function: Linux has none to look up.
-func symbol(string) uintptr { return 0 }
-
-// responsibleOther is 0: Linux has no responsible process.
-func responsibleOther(int) int { return 0 }
-
-// responsibleFor gives none: Linux has no responsible process.
-func responsibleFor(int) (int, bool) { return 0, false }
-
 // memoryOf is pid's figure, the Pss of its smaps_rollup, which the kernel gives in kB. A process
 // that has exited, a zombie's empty file among them, is gone; one whose file cannot be read, as
 // another user's, is unread.

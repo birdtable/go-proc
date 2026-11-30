@@ -14,15 +14,6 @@ const (
 	disclaimHere = false
 )
 
-// symbol is no private function: Windows has none to look up.
-func symbol(string) uintptr { return 0 }
-
-// responsibleOther is 0: Windows has no responsible process.
-func responsibleOther(int) int { return 0 }
-
-// responsibleFor gives none: Windows has no responsible process.
-func responsibleFor(int) (int, bool) { return 0, false }
-
 // memoryCounters is psapi.h's PROCESS_MEMORY_COUNTERS_EX2, whose PrivateWorkingSetSize is the
 // figure (Windows 10 1809 and later).
 type memoryCounters struct {

@@ -29,7 +29,8 @@ import (
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
 // flight that it does not see. 15902 is that 15938 less the 36 lines the memory sampling's own list
 // of the system's processes held on each system: it reads the ending's (processTable) instead.
-const Ceiling = 15902
+// 15887 is that 15902 less the 15 lines of the stubs every system but macOS held, now held once.
+const Ceiling = 15887
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
