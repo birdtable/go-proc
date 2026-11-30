@@ -102,6 +102,53 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: CGO_ENABLED=0 go -C tools/gate run . -top "$GITHUB_WORKSPACE" notice-check
 
+  # proc's Contained and shim rows on Linux in a cgroup systemd delegated, which the test job's
+  # runner shell is not in, so there those rows prove only the refusal. A transient service of the
+  # system's manager, as the runner's own account (Contained refuses uid 0), with Delegate=yes and
+  # DelegateSubgroup=app, runs the race-built test binary: the run's cgroups go beside the service's
+  # app leaf, as limits.go says a caller runs. The job is red on any failure or skip, and on any row
+  # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
+  contained:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # As in the test job: the shim starts the program in a user namespace of its own.
+      - name: allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: build the test binary
+        run: go test -c -race -o "$RUNNER_TEMP/proc.test" ./proc/
+      - name: Contained and shim rows in a delegated cgroup
+        run: |
+          out="$RUNNER_TEMP/contained.log"
+          status=0
+          sudo systemd-run --quiet --wait --pipe --collect \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            -p Delegate=yes -p DelegateSubgroup=app \
+            -p WorkingDirectory="$PWD/proc" \
+            --setenv=HOME="$HOME" --setenv=PATH="$PATH" --setenv=TMPDIR="$RUNNER_TEMP" \
+            "$RUNNER_TEMP/proc.test" -test.v -test.count=1 -test.run 'Contained|Shim' > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          refused=$(grep -c 'no cgroup is delegated here' "$out" || true)
+          line="contained: $passed passed, $failed failed, $skipped skipped, $refused proved only the refusal"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$refused" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
   # govulncheck over each module of the repo, on the systems the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
   # the files of the system it runs on, so each system runs it on its own runner.
