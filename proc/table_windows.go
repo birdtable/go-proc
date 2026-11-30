@@ -44,12 +44,12 @@ func table() (map[int]Proc, error) {
 		if e.ProcessID == 0 {
 			continue
 		}
-		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:]), Resident: -1, CPU: -1}
+		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:])}
 		switch o, state := readHandle(e.ProcessID); state {
 		case figureGone:
 			continue
 		case figureRead:
-			p.Born, p.Resident, p.CPU = o.born, o.resident, o.cpu
+			p.Born, p.Resident, p.ResidentRead, p.CPU, p.CPURead = o.born, o.resident, o.residentRead, o.cpu, true
 		case figureUnread:
 		}
 		procs[p.PID] = p
@@ -60,12 +60,13 @@ func table() (map[int]Proc, error) {
 	return procs, nil
 }
 
-// handleRead is what one handle to a process gives: its creation time, its working set, -1 where that
-// is not read, and its user and kernel time.
+// handleRead is what one handle to a process gives: its creation time, its working set and whether
+// that was read, and its user and kernel time.
 type handleRead struct {
-	born     Born
-	resident int64
-	cpu      time.Duration
+	born         Born
+	resident     int64
+	residentRead bool
+	cpu          time.Duration
 }
 
 // readHandle opens pid and reads it, and says whether it was read, has exited, or would not open, as a
@@ -88,12 +89,11 @@ func readHandle(pid uint32) (handleRead, figureState) {
 		return handleRead{}, figureUnread
 	}
 	o := handleRead{
-		born:     Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
-		resident: -1,
-		cpu:      time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
+		born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
+		cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
 	}
 	if m, ok := countersOf(h); ok {
-		o.resident = int64(m.workingSet) //nolint:gosec // G115: a working set is far below 2^63 bytes
+		o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
 	}
 	return o, figureRead
 }

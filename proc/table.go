@@ -83,11 +83,13 @@ type Proc struct {
 	// where macOS will not give a path; on Linux its stat's comm, at most 15 bytes, which the
 	// program may set; on Windows its Toolhelp entry's exe name.
 	Name string
-	// Resident is its resident set in bytes, and CPU its user and system time: each -1 where the
-	// system will not say, as for another user's process to a caller not root on macOS, or a
-	// protected one on Windows.
-	Resident int64
-	CPU      time.Duration
+	// Resident is its resident set in bytes, where ResidentRead, and CPU its user and system time,
+	// where CPURead. A figure the system will not give, as for another user's process to a caller
+	// not root on macOS, or a protected one on Windows, is 0 with its Read false: read that first.
+	Resident     int64
+	ResidentRead bool
+	CPU          time.Duration
+	CPURead      bool
 }
 
 // Table is every process of the system that this one is shown, by pid, from one sample: a process

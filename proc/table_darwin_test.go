@@ -30,3 +30,28 @@ func TestStartOfIsWhatPsGivesToTheSecond(t *testing.T) {
 		}
 	}
 }
+
+// TestTableGivesAnotherUsersFiguresAsNotReadNotANumber: to a caller not root, launchd, pid 1, is
+// in Table with its parent and start, and its resident set and CPU time not read: each 0, its
+// Read false, as #512's PeakRead says no reading. As root, both are read.
+//
+// What it costs when this fails: a caller that sums or sorts Table's figures counts a figure
+// macOS refused as a size or a time the process held.
+func TestTableGivesAnotherUsersFiguresAsNotReadNotANumber(t *testing.T) {
+	t.Parallel()
+	procs, err := Table()
+	if err != nil {
+		t.Fatalf("Table: %v", err)
+	}
+	p, ok := procs[1]
+	switch {
+	case !ok || p.Born == (Born{}):
+		t.Fatalf("Table holds launchd as %+v, %v; want it with its start", p, ok)
+	case os.Geteuid() == 0:
+		if !p.ResidentRead || p.Resident <= 0 || !p.CPURead {
+			t.Errorf("launchd in Table, as root: %+v; want both figures read", p)
+		}
+	case p.ResidentRead || p.Resident != 0 || p.CPURead || p.CPU != 0:
+		t.Errorf("launchd in Table, to a caller not root: %+v; want Resident and CPU 0, neither read", p)
+	}
+}

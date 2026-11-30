@@ -41,8 +41,8 @@ func TestTableHoldsThisProcessWithItsParentAndStart(t *testing.T) {
 	if at := me.Born.Time(); at.After(time.Now().Add(2*time.Second)) || at.Before(time.Now().Add(-time.Hour)) {
 		t.Errorf("this process's start by Table is %v, want one in the past hour", at)
 	}
-	if me.Resident <= 0 || me.CPU < 0 || me.Name == "" {
-		t.Errorf("this process in Table: Resident %d, CPU %v, Name %q; want a resident set, a CPU time and a name read", me.Resident, me.CPU, me.Name)
+	if !me.ResidentRead || me.Resident <= 0 || !me.CPURead || me.CPU < 0 || me.Name == "" {
+		t.Errorf("this process in Table: Resident %d (%v), CPU %v (%v), Name %q; want a resident set, a CPU time and a name read", me.Resident, me.ResidentRead, me.CPU, me.CPURead, me.Name)
 	}
 }
 

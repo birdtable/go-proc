@@ -42,7 +42,7 @@ func table() (map[int]Proc, error) {
 		p := Proc{
 			PID: pid, PPID: int(k.Eproc.Ppid), Group: int(k.Eproc.Pgid),
 			Born: Born{count: startedAt(k), unit: time.Microsecond},
-			Name: unix.ByteSliceToString(k.Proc.P_comm[:]), Resident: -1, CPU: -1,
+			Name: unix.ByteSliceToString(k.Proc.P_comm[:]),
 		}
 		if path, ok := pidPath(pid); ok {
 			p.Name = filepath.Base(path)
@@ -51,8 +51,8 @@ func table() (map[int]Proc, error) {
 		case figureGone:
 			continue
 		case figureRead:
-			p.Resident = int64(info[residentOffset/8]) //nolint:gosec // G115: a resident size is far below 2^63 bytes
-			p.CPU = machTime(info[userOffset/8] + info[systemOffset/8])
+			p.Resident, p.ResidentRead = int64(info[residentOffset/8]), true //nolint:gosec // G115: a resident size is far below 2^63 bytes
+			p.CPU, p.CPURead = machTime(info[userOffset/8] + info[systemOffset/8])
 		case figureUnread:
 		}
 		procs[pid] = p
@@ -60,14 +60,14 @@ func table() (map[int]Proc, error) {
 	return procs, nil
 }
 
-// machTime is n mach absolute time units, the unit of rusage_info's CPU times, as a Duration: -1
-// where hw.tbfrequency, the units in a second, is not read.
-func machTime(n uint64) time.Duration {
+// machTime is n mach absolute time units, the unit of rusage_info's CPU times, as a Duration, and
+// whether hw.tbfrequency, the units in a second, was read: 0 and false where it was not.
+func machTime(n uint64) (time.Duration, bool) {
 	f := tbFrequency()
 	if f == 0 {
-		return -1
+		return 0, false
 	}
-	return time.Duration(n/f*uint64(time.Second) + n%f*uint64(time.Second)/f) //nolint:gosec // G115: a CPU time is far below 2^63 ns
+	return time.Duration(n/f*uint64(time.Second) + n%f*uint64(time.Second)/f), true //nolint:gosec // G115: a CPU time is far below 2^63 ns
 }
 
 // tbFrequency is hw.tbfrequency, read once: 24 MHz on Apple silicon, 1 GHz on Intel, 0 where the

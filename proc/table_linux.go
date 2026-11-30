@@ -119,6 +119,6 @@ func procOf(r procRoot, pid int, zero Born) (Proc, error) {
 	zero.count = uint64(n[4]) //nolint:gosec // G115: a start in ticks is not negative
 	return Proc{
 		PID: pid, PPID: int(n[0]), Group: int(n[1]), Born: zero, Name: name,
-		Resident: n[5] * int64(os.Getpagesize()), CPU: time.Duration(n[2]+n[3]) * clockTick,
+		Resident: n[5] * int64(os.Getpagesize()), ResidentRead: true, CPU: time.Duration(n[2]+n[3]) * clockTick, CPURead: true,
 	}, nil
 }
