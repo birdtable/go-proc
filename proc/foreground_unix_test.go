@@ -21,6 +21,12 @@ const (
 	foreUnsupported = false
 )
 
+// foreControl hands w to c as its descriptor 3, and gives the number the fore helper opens it by.
+func foreControl(_ *testing.T, c *process, w *os.File) string {
+	c.ExtraFiles = []*os.File{w}
+	return "3"
+}
+
 // foreOut gives a pipe for the fore helper's stdout, which the program it runs writes to, and its
 // lines.
 func foreOut(t *testing.T) (*os.File, *bufio.Scanner) {
@@ -79,7 +85,8 @@ func TestForegroundForwardsASignalItIsSent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
-	c := &process{Path: exe, Args: []string{exe, helperMode + "fore", "0s", "0s", "int", "-", "int-count", count, foreBinary()}, Stdout: w, Stderr: w, ExtraFiles: []*os.File{cw}}
+	c := &process{Path: exe, Stdout: w, Stderr: w}
+	c.Args = []string{exe, helperMode + "fore", foreControl(t, c, cw), "0s", "0s", "int", "-", "int-count", count, foreBinary()}
 	err = startTestProcess(c)
 	_ = cw.Close()
 	if err != nil {
