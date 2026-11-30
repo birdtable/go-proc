@@ -22,3 +22,14 @@ func TestReadRefusesWithErrNoAverage(t *testing.T) {
 		t.Fatalf("Read() = %+v with its error; want the zero Reading", r)
 	}
 }
+
+// TestOnlineRefusesWithErrUnsupported: on Windows and every system but macOS and Linux, Online
+// returns 0 and an error that matches errors.ErrUnsupported.
+//
+// What it costs when this fails: a caller on Windows divides by a count of CPUs made up.
+func TestOnlineRefusesWithErrUnsupported(t *testing.T) {
+	t.Parallel()
+	if n, err := Online(); !errors.Is(err, errors.ErrUnsupported) || n != 0 {
+		t.Fatalf("Online() = %d, %v; want 0 and an error that matches errors.ErrUnsupported", n, err)
+	}
+}

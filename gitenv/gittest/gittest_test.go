@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gittest is tested over gitenv until both are removed
 )
 
 // TestGitGivesAChildItsOwnConfigurationAndAnIdentityAndNoOtherGitName: Git of a folder is Clean of
@@ -112,6 +112,32 @@ func TestARepoHoldsItsFilesAndItsLinksCommitted(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the link is on disk: %v", err)
+	}
+}
+
+// Repo's branch is the one a plain git init gives under Git's environment, which reads no
+// init.defaultBranch: the branch the host's git was built with, asked of git and never a literal.
+//
+// What it costs when this fails: Repo names a branch of its own, and a consumer's test that holds
+// for git's own default holds only for the name Repo chose.
+func TestARepoIsOnGitsOwnDefaultBranch(t *testing.T) {
+	t.Parallel()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), GitPath(t), args...) //nolint:gosec // the host's git, with the test's literal arguments and its own paths
+		cmd.Env = Git(t.TempDir())
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("git %q: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	plain := t.TempDir()
+	git("init", "-q", plain)
+	want := git("-C", plain, "symbolic-ref", "--short", "HEAD")
+	repo := Repo(t, map[string]string{"a.md": "a\n"}, nil)
+	if got := git("-C", repo, "symbolic-ref", "--short", "HEAD"); got != want {
+		t.Errorf("Repo's branch is %q, want git's own default, %q, as a plain git init gives it", got, want)
 	}
 }
 

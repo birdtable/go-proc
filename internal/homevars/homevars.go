@@ -1,12 +1,13 @@
 // Package homevars is the one list of the variables each system reads for the person's home,
 // configuration, cache, state and temp folders: proc.HomeEnv points a child's at a folder of the
-// caller's, from this list alone. testkit keeps its own list for the isolate its Main
+// caller's, and proc.TempEnv its temp folder at one, from this list alone. testkit keeps its own list for the isolate its Main
 // makes, and a proc test fails when the two differ. It imports the standard library
 // only.
 package homevars
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +29,13 @@ func Folders(goos string) []string {
 // a cache alone: LOCALAPPDATA, os.UserCacheDir on Windows, holds programs' local data and settings
 // too, and macOS's cache folder, $HOME/Library/Caches, has no variable.
 const Cache = "XDG_CACHE_HOME"
+
+// Temp is each name of Folders(goos) that names the temp folder and nothing else, in Folders'
+// order: TMPDIR, which os.TempDir reads on Unix, and TMP and TEMP, which Windows' GetTempPath2
+// reads, and a portable runtime such as Python's reads on every system.
+func Temp(goos string) []string {
+	return slices.DeleteFunc(Folders(goos), func(k string) bool { return k != "TMPDIR" && k != "TMP" && k != "TEMP" })
+}
 
 // Halves is each variable a program on goos reads that names USERPROFILE's folder in two parts,
 // none on any system but windows: HOMEDRIVE, its volume, and HOMEPATH, the rest.

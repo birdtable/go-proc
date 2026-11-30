@@ -31,12 +31,12 @@ func listProcesses(bool) map[int]procEntry {
 		return nil
 	}
 	defer windows.CloseHandle(snap) //nolint:errcheck // a snapshot read in full
-	procs, born := map[int]procEntry{}, map[int]int64{}
+	procs, born := map[int]procEntry{}, map[int]uint64{}
 	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	for err := windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		pid := int(e.ProcessID)
 		procs[pid] = procEntry{parent: int(e.ParentProcessID), responsible: pid}
-		if t, ok := createdAt(e.ProcessID); ok {
+		if t, _, err := createdAt(pid); err == nil {
 			born[pid] = t
 		}
 	}
@@ -48,20 +48,6 @@ func listProcesses(bool) map[int]procEntry {
 		}
 	}
 	return procs
-}
-
-// createdAt is pid's creation time, as a FILETIME's 100 ns count.
-func createdAt(pid uint32) (int64, bool) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return 0, false
-	}
-	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	var created, exited, kernel, user windows.Filetime
-	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return 0, false
-	}
-	return created.Nanoseconds() / 100, true
 }
 
 // memoryCounters is psapi.h's PROCESS_MEMORY_COUNTERS_EX2, whose PrivateWorkingSetSize is the

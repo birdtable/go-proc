@@ -11,11 +11,25 @@ import (
 // headroom. A change that takes the total past it lands only once a cut has paid for it, or once the
 // change itself raises Ceiling to its measured count, in a commit that says what the added lines
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
-// not at the tag.
-const Ceiling = 13830
+// not at the tag. 12654 is 12586, the 60 lines of gitenv's hook event pins, HookKeysArgs and
+// NoHook, and 8 lines of their docs: the pins hold from git 2.55, not on 2.54.x, NoHook reads no
+// submodule's configuration, and its error quotes the key. 13975 is main's 13788, with EndTree,
+// EndTreeID and Foreground, and the 187 lines of proc's ready check placing each thread's cwd, root
+// and folders by mount id, and refusing a folder below the caller's cgroup mount and a thread that
+// holds or maps an io_uring. 14037 is that 13975 and the 62 lines of the ready check refusing a
+// socket with descriptors queued in it, a handed one included, and the limit's statement of it.
+// 14260 is main's, with a run's kill reaching every process descended from its program. 14966
+// is that 14260 and the 706 lines of proc's memory sampling of a run's process set and
+// Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
+// creation time through EndTree's createdAt. 14994 is that 14966 and the 28 lines of TempEnv,
+// the temp variables naming one folder, and ErrTempEnv. 15409 is that 14994 and the 415 lines of
+// the memory package (332) and load.Online (83). 15931 is that 15409 and the 522 lines of proc's
+// process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
+// leaving out a process whose stat it is refused, as under hidepid=noaccess.
+const Ceiling = 15931
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
 // gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
 // name comes back. Ceiling holds the total alone.
 type Count struct {

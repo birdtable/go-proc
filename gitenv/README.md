@@ -2,7 +2,7 @@
 
 An environment and arguments that point git at one folder, and nowhere else.
 
-This package moves to github.com/birdtable/go-gitrun/gitenv; go-proc will mark it Deprecated once that module is public, and remove it one release later.
+Deprecated: use github.com/birdtable/go-gitrun/gitenv, which has the same API.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitenv.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv)
 
@@ -25,7 +25,8 @@ out, err := cmd.Output()
 ## What's inside
 
 - `Env(environ, add...)`: your environment without every `GIT_` name, the home variables and `NETRC`.
-- `ReadArgs(dir, args...)`: `-C dir`, no optional lock, no file system monitor, no hook, then your arguments.
+- `ReadArgs(dir, args...)`: `-C dir`, no optional lock, no file system monitor, no hooks folder and every hook event off (from git 2.55), then your arguments.
+- `HookKeysArgs(dir)` and `NoHook(out)`: the read of the folder's `hook.*` keys, and its check, for a folder nobody else writes before your read.
 - `Repo(environ, add...)`: your environment without the variables that name a repository, for a child that writes.
 - `Home(dir)` and `NoHome(empty)`: the `add` of a child whose home is `dir`, or that has no home of the person's.
 - `NoGlobalConfig()`: the `add` of a child that keeps its home but reads no global configuration.
@@ -34,9 +35,19 @@ out, err := cmd.Output()
 
 ## Know the limits
 
-`ReadArgs` turns off hooks and the file system monitor, and no other key. A folder you do not own
-can still name a program through a filter, a diff or textconv driver, `gpg.program` or a remote's
-`uploadpack`. Read such a folder through a clone you made yourself.
+`ReadArgs` turns off the hooks folder, every hook event and the file system monitor, and no other
+key. On git 2.54 and later a folder's configuration can name a hook (`hook.<name>.command` and
+`.event`). The event pins turn it off from git 2.55; on git 2.54.0 and 2.54.1 they turn off no such
+hook, and only `NoHook` before the read, or your own clone, holds there. A `[hook "<event>"]`
+section with a command takes that event's switch away on any git. `HookKeysArgs`, run with the
+read's environment, and `NoHook` over what it printed find every such key in the folder's own
+configuration, not a submodule's (a read that enters one takes `--ignore-submodules`), in a folder
+nobody else writes before your read, such as a clone you made. They do not guard a
+folder someone else can write: the check and the read are two runs of git, and a hook named between
+them runs under the read. No optional lock is not no write: `git diff` and `git describe --dirty`
+still write back a stat-dirty index. A folder someone else can write can also name a program through
+a filter, a diff or textconv driver, `gpg.program` or a remote's `uploadpack`. Read such a folder
+through a clone you made yourself.
 [docs/gitenv.md](../docs/gitenv.md) says what each read still runs.
 
 `Env` keeps your `PAGER`, `EDITOR`, `VISUAL` and `SSH_ASKPASS`. A child with no `HOME` still finds

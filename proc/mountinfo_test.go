@@ -2,6 +2,7 @@ package proc
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"syscall"
 	"testing"
@@ -142,5 +143,42 @@ func TestCoverRootIsTheRunsCgroupAsTheCallerReadsIt(t *testing.T) {
 		if got, err := coverRoot(c.info, c.run); !errors.Is(err, syscall.EINVAL) {
 			t.Errorf("%s: %q, %v, want EINVAL", name, got, err)
 		}
+	}
+}
+
+// TestReadMountsListsEachMountAndTheShimsCovers: readMounts, given mountinfo and the root of the run's
+// cgroup, gives the type of each mount it lists, by mount id, and the id of each cgroup v2 that is the
+// shim's cover alone: not the caller's cgroup mount under it, not the cover's tmpfs, not a bind of
+// the caller's own mount back over a tmpfs, and not a cgroup mount left open. Its open mount points
+// are uncoveredCgroups'. It runs on every system.
+//
+// What it costs when this fails: a working folder, a root or a descriptor of a folder on the
+// caller's cgroup mount passes for one on the cover, or one on a mount the thread lists passes for
+// one on a detached clone, and a healthy run is refused.
+func TestReadMountsListsEachMountAndTheShimsCovers(t *testing.T) {
+	t.Parallel()
+	row := func(id, parent, root, point, kind string) string {
+		return id + " " + parent + " 0:30 " + root + " " + point + " rw - " + kind + " " + kind + " rw\n"
+	}
+	info := row("24", "1", "/", "/sys", "sysfs") + row("35", "24", "/", "/sys/fs/cgroup", "cgroup2") +
+		row("90", "35", "/", "/sys/fs/cgroup", "tmpfs") + row("91", "90", "/run", "/sys/fs/cgroup", "cgroup2") +
+		row("40", "24", "/", "/srv/u", "cgroup2") + row("50", "24", "/", "/srv/b", "cgroup2") +
+		row("51", "50", "/", "/srv/b", "tmpfs") + row("52", "51", "/", "/srv/b", "cgroup2")
+	open, held, err := readMounts(info, "/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantListed := map[string]string{"24": "sysfs", "35": "cgroup2", "90": "tmpfs", "91": "cgroup2", "40": "cgroup2", "50": "cgroup2", "51": "tmpfs", "52": "cgroup2"}
+	if !maps.Equal(held.listed, wantListed) {
+		t.Errorf("listed %v, want %v", held.listed, wantListed)
+	}
+	if want := map[string]bool{"91": true}; !maps.Equal(held.covers, want) {
+		t.Errorf("covers %v, want %v: the cover alone, not a bind back of the caller's root", held.covers, want)
+	}
+	if want := []string{"/srv/u", "/srv/b"}; !slices.Equal(open, want) {
+		t.Errorf("open %q, want %q", open, want)
+	}
+	if _, _, err := readMounts("a line\n", "/run"); !errors.Is(err, syscall.EINVAL) {
+		t.Errorf("a line that is no mountinfo line: %v, want EINVAL", err)
 	}
 }

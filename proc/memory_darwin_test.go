@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a row names each sampled process by the path it execs, from kern.procargs2, which syscall does not give
 )
@@ -33,11 +35,45 @@ func webHost(t *testing.T) string {
 	return out
 }
 
+// hostBound is a web host's Timeout. Its page allocates in one synchronous loop, so it holds what
+// it allocates within a second or two of launch, the screen locked or not; a run that reaches the
+// bound never got there, and hostEnd says why.
+const hostBound = time.Minute
+
+// hostEvery is the time between a web host's samples, so the two reads that make a steady one are
+// hostEvery apart.
+const hostEvery = 250 * time.Millisecond
+
+// steadyTicks bounds the ticks a test waits, once the page holds what it allocates, for two reads
+// in a row to agree within half a percent: WebContent's figure still moves after the page says it
+// holds its arrays, by 88 MB in one tick on 30 Nov.
+const steadyTicks = 40
+
 // hostCmd runs the web host, which writes mark once its page holds what it allocates, sampled
-// every SampleFloor.
+// every hostEvery.
 func hostCmd(t *testing.T, host, mark string, disclaim bool) Cmd {
 	t.Helper()
-	return Cmd{Path: host, Args: []string{mark}, Dir: t.TempDir(), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, Disclaim: disclaim, Memory: Sampling{Every: SampleFloor}}
+	return Cmd{Path: host, Args: []string{mark}, Dir: t.TempDir(), Timeout: hostBound, MaxOutput: 1 << 20, Drain: drainWait, Disclaim: disclaim, Memory: Sampling{Every: hostEvery}}
+}
+
+// lockedLine is the line the web host writes to stderr at launch: whether the session's screen is
+// locked, as CGSessionCopyCurrentDictionary gives CGSSessionScreenIsLocked.
+var lockedLine = regexp.MustCompile(`CGSSessionScreenIsLocked=(true|false)`)
+
+// hostEnd says how a web host's run ended, with the screen's lock as the host found it at launch.
+// It decides nothing: it names the likely cause of a run that reached hostBound, since a locked
+// screen hides the host's window, and WebKit throttles a hidden page's timers and then suspends it.
+func hostEnd(err error, res Result) string {
+	lock := "unsaid"
+	if m := lockedLine.FindSubmatch(res.Stderr); m != nil {
+		lock = string(m[1])
+	}
+	return fmt.Sprintf("%v, Code %d, CGSSessionScreenIsLocked %s at the host's launch (a locked screen hides the page, which WebKit then throttles and suspends), stderr %q", err, res.Code, lock, res.Stderr)
+}
+
+// steady is whether b is within half a percent of a.
+func steady(a, b int64) bool {
+	return 200*b >= 199*a && 200*b <= 201*a
 }
 
 // execName is the base name of the file pid execs, by kern.procargs2: empty where macOS will not say.
@@ -97,6 +133,74 @@ func footprintOf(t *testing.T, pids []int) map[int]int64 {
 	return got
 }
 
+// readsAgree is whether b, read hostEvery after a, agrees with it within half a percent, in the set's
+// Total, which footprint(1) is held to, and in WebContent's figure, most of that Total.
+func readsAgree(a, b MemorySample) bool {
+	wa, wb := webKitOf(a)[webKitHelpers[0]], webKitOf(b)[webKitHelpers[0]]
+	return wa != 0 && wa == wb && steady(a.Bytes[wa], b.Bytes[wb]) && steady(a.Total, b.Total)
+}
+
+// totalsAgree is whether b, read hostEvery after a, agrees with it within half a percent in the
+// set's Total: the reads of an app that is not its own responsible process, whose set holds no
+// WebContent.
+func totalsAgree(a, b MemorySample) bool {
+	return steady(a.Total, b.Total)
+}
+
+// A step is what one tick was to a settle.
+type step int
+
+const (
+	waiting    step = iota // the page does not yet hold what it allocates, or the reads do not yet agree
+	heldNow                // the page holds what it allocates from this tick
+	steadyNow              // this read agrees with the one before, after the page held
+	pastSteady             // a tick after the steady one
+	gaveUpNow              // steadyTicks passed with no two reads agreeing, which the settle reported
+	stopped                // a tick after it gave up
+)
+
+// settle is a test's wait, once its page holds what it allocates, for two reads in a row that
+// agree, bounded by steadyTicks.
+type settle struct {
+	ticks, held, at int // the tick count, the tick the page held at and the steady one, each -1 before
+	last            MemorySample
+	gaveUp          bool
+}
+
+// newSettle is a settle before its first tick.
+func newSettle() *settle {
+	return &settle{held: -1, at: -1}
+}
+
+// next takes tick s, where up says whether the page holds what it allocates and agree whether two
+// reads in a row agree, and says what the tick was. Where steadyTicks pass with no two reads
+// agreeing, it reports it to t.
+func (w *settle) next(t *testing.T, s MemorySample, up bool, agree func(a, b MemorySample) bool) step {
+	t.Helper()
+	defer func() { w.ticks++ }()
+	switch {
+	case w.gaveUp:
+		return stopped
+	case w.held < 0 && !up:
+		return waiting
+	case w.held < 0:
+		w.held, w.last = w.ticks, s
+		return heldNow
+	case w.at >= 0:
+		return pastSteady
+	case agree(w.last, s):
+		w.at = w.ticks
+		return steadyNow
+	case w.ticks-w.held >= steadyTicks:
+		t.Errorf("the page held what it allocates at tick %d, and no two reads in a row of the %d after agreed within half a percent: the last two totals %d and %d", w.held, steadyTicks, w.last.Total, s.Total)
+		w.gaveUp = true
+		return gaveUpNow
+	default:
+		w.last = s
+		return waiting
+	}
+}
+
 // within1 is whether a is within 1% of b.
 func within1(a, b int64) bool {
 	return 100*a >= 99*b && 100*a <= 101*b
@@ -106,8 +210,9 @@ func within1(a, b int64) bool {
 // Disclaim, whose page allocates, is sampled with its WebContent, Networking and GPU helpers, which
 // launchd starts and no process of the app's is the parent of, and Responsible is zero; a second app
 // started the same way at the same time is sampled with its own, and neither's set holds a process
-// of the other's; and once the page holds what it allocates, footprint(1) on the sample's pids gives
-// a total within 1% of the sample's, or of the next one's.
+// of the other's; and once the page holds what it allocates and two samples in a row agree,
+// footprint(1) on the second's pids gives a total within 1% of its, or of the next one's. It passes
+// with the screen locked, as an unattended Mac's is.
 //
 // What it costs when this fails: a caller that sizes a machine by an app's memory sees its own
 // process and none of the WebKit helpers that hold most of it; or a sampler that takes in every
@@ -145,33 +250,34 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	var otherSet []int
 	var oracle map[int]int64
 	var helpers map[string]int
-	at, ticks := -1, 0
+	w := newSettle()
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
-		defer func() { ticks++ }()
-		switch {
-		case at < 0 && helpersUp(s, mark):
+		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
+		case heldNow:
 			select {
 			case otherSet = <-otherUp:
 			case <-otherOver:
 				t.Error("the second app's run ended before its WebKit helpers were up")
 				cancel()
-				return
 			}
-			oracle, helpers, at = footprintOf(t, slices.Sorted(maps.Keys(s.Bytes))), webKitOf(s), ticks
-		case at >= 0:
+		case steadyNow:
+			oracle, helpers = footprintOf(t, slices.Sorted(maps.Keys(s.Bytes))), webKitOf(s)
+		case pastSteady, gaveUpNow:
 			cancel()
+		case waiting, stopped:
 		}
 	}}
 	res, err := Run(ctx, c)
 	otherCancel()
 	<-otherOver
 	if !endedWith(err, WhyCancelled) || !endedWith(otherErr, WhyCancelled) {
-		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates: %v (stderr %q) and %v (stderr %q), want both cancelled", err, res.Stderr, otherErr, otherRes.Stderr)
+		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled", hostEnd(err, res), hostEnd(otherErr, otherRes))
 	}
+	at := w.at
 	mem := res.Memory
 	if at < 0 || len(mem.Samples) < at+2 {
-		t.Fatalf("the helpers were up at tick %d, of %d samples; want them up, and a tick after", at, len(mem.Samples))
+		t.Fatalf("the reads were steady at tick %d, of %d samples; want them steady, and a tick after", at, len(mem.Samples))
 	}
 	if mem.Responsible != 0 || otherRes.Memory.Responsible != 0 {
 		t.Errorf("Responsible %d and %d, want 0 for an app started with Disclaim", mem.Responsible, otherRes.Memory.Responsible)
@@ -211,7 +317,8 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 
 // TestSamplingWithoutDisclaimNamesTheInheritedResponsibleProcess: a WKWebView app started without
 // Disclaim has this test's responsible process as its own, so its sample's Responsible names that
-// process, and no sample holds a WebKit helper, though its page loads and allocates.
+// process, and no sample holds a WebKit helper, though its page loads and allocates and the app's
+// figure then holds steady for two samples in a row. It passes with the screen locked.
 //
 // What it costs when this fails: an app started from a terminal is sampled as itself alone with
 // nothing to say so, and the caller takes that for the app's memory; or a sampler that follows the
@@ -229,15 +336,17 @@ func TestSamplingWithoutDisclaimNamesTheInheritedResponsibleProcess(t *testing.T
 	mark := filepath.Join(t.TempDir(), "held")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	w := newSettle()
 	c := hostCmd(t, host, mark, false)
-	c.seam = &seams{ticked: func(MemorySample) {
-		if _, err := os.Stat(mark); err == nil {
+	c.seam = &seams{ticked: func(s MemorySample) {
+		_, errMark := os.Stat(mark)
+		if got := w.next(t, s, errMark == nil, totalsAgree); got == steadyNow || got == gaveUpNow {
 			cancel()
 		}
 	}}
 	res, err := Run(ctx, c)
 	if !endedWith(err, WhyCancelled) {
-		t.Fatalf("an app the test ends once its page holds what it allocates: %v, Code %d, stderr %q, want it cancelled", err, res.Code, res.Stderr)
+		t.Fatalf("an app the test ends once its page holds what it allocates and two reads agree: %s, want it cancelled", hostEnd(err, res))
 	}
 	if len(res.Memory.Samples) == 0 || res.Memory.Responsible != want {
 		t.Errorf("%d samples, Responsible %d, want some and %d, this test's responsible process", len(res.Memory.Samples), res.Memory.Responsible, want)

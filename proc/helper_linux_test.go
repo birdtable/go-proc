@@ -487,6 +487,7 @@ func runsOn(end <-chan error) bool {
 //   - forge-ready: as forgeReady's doc says.
 //   - forge-dropped: as forgeDropped's doc says.
 //   - forge-leader-exit: as forgeLeaderExit's doc says.
+//   - leader-thread-exit <binary>: as leaderThreadExit's doc says.
 //   - stage <set> <argv...>: as stage's doc says.
 func cgroupModes(mode string, args []string) (int, bool) {
 	switch {
@@ -547,6 +548,8 @@ func limitModes(mode string, args []string) (int, bool) {
 		return forgeDropped(), true
 	case mode == "forge-leader-exit" && len(args) == 0:
 		return forgeLeaderExit(), true
+	case mode == "leader-thread-exit" && len(args) == 1:
+		return leaderThreadExit(args[0]), true
 	case mode == "stage" && len(args) > 1:
 		return stage(args[0], args[1:]), true
 	}
@@ -1245,4 +1248,23 @@ func fchdirFolder(dir string) int {
 	}
 	_, err = unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 	return wrote(fmt.Fprintf(os.Stdout, "wd %s\nclosed %t\n", wd, errors.Is(err, unix.EBADF)))
+}
+
+// leaderThreadExit is the leader-thread-exit helper: a process whose thread-group leader, its main
+// thread, writes "ready" and exits by the thread-only exit while another thread runs on, as a
+// program's main that calls pthread_exit leaves it: its stat reads Z while the process runs. The
+// other thread holds while process binary lives, then exits the whole group.
+func leaderThreadExit(binary string) int {
+	if unix.Gettid() != os.Getpid() {
+		return wrote(0, errors.New("the main goroutine is not on the thread-group leader"))
+	}
+	if code := wrote(fmt.Fprintln(os.Stdout, "ready")); code != 0 {
+		return code
+	}
+	go func() {
+		holdWhile(binary)
+		_, _, _ = syscall.RawSyscall(unix.SYS_EXIT_GROUP, 0, 0, 0) // the leader is gone, so no return reaches an exit
+	}()
+	_, _, _ = syscall.RawSyscall(unix.SYS_EXIT, 0, 0, 0)
+	return 0
 }

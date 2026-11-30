@@ -3,6 +3,7 @@ package load
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the load average is read by the vm.loadavg sysctl, which x/sys gives with no program run
 )
@@ -36,4 +37,17 @@ func decode(b []byte) ([3]float64, error) {
 		avg[i] = float64(binary.NativeEndian.Uint32(b[4*i:])) / float64(scale)
 	}
 	return avg, nil
+}
+
+// online reads the hw.logicalcpu sysctl, the CPUs online now; hw.logicalcpu_max counts those
+// that are not too. SysctlUint32 refuses a value that is not four bytes.
+func online() (int, error) {
+	n, err := unix.SysctlUint32("hw.logicalcpu")
+	if err != nil {
+		return 0, fmt.Errorf("sysctl hw.logicalcpu: %w", err)
+	}
+	if n > math.MaxInt32 {
+		return 0, fmt.Errorf("sysctl hw.logicalcpu gives %#x", n)
+	}
+	return int(n), nil
 }

@@ -3,7 +3,10 @@
 // It adds a deadline, an output cap and a bare environment, a tree killed whole when the run ends,
 // and the refusal of a bound the system cannot hold, never weakened. The app sets every bound in its
 // Cmd: Timeout and MaxOutput, both required, and Grace, Drain, Limits, Env and Terminal. It is a
-// guard against accidents, not a jail: on Unix a child that leaves its group is not reached. On
+// guard against accidents, not a jail: on Unix a run's kill reaches each process descended from its
+// program, read when the kill fires, across groups and sessions, but not one that left the tree before
+// that read (a double fork whose parent had already exited), which on Linux the run's cgroup, where
+// there is one, still reaches. On
 // Windows a process a system service starts on a child's behalf (WMI, Task Scheduler) is not in the
 // tree. A process of the tree may duplicate the job's handle from the caller; held open, it keeps
 // the job and itself alive past the caller, and by it the process may allow breakaway, clear
@@ -528,8 +531,10 @@ type Result struct {
 	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
 	// then counts. A count that cannot be read is true.
 	//
-	// A process that left the tree is not listed: by setsid or setpgid on Unix, or by breaking away
-	// from the job on Windows; one that holds the run's output reads Left true by WhyEscaped, one
+	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
+	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
+	// counts too. A process that left the tree is not listed otherwise: by setsid or setpgid on Unix,
+	// or by breaking away from the job on Windows; one that holds the run's output reads Left true by WhyEscaped, one
 	// that does not is not seen. On Linux a process of another user that /proc hides (hidepid) is not
 	// seen either. Left false is not proof that the program started nothing.
 	Left bool
@@ -904,6 +909,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, tree.end(false))
 	}
+	g.useProcs(c.seams().procs)
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
@@ -924,7 +930,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 		_, read := out.drain(c.drain())
 		stopped, treeErr := in.stop(), tree.end(false)
 		started[2], waited = endedOr(ctx, out, g, started[2], waited)
-		return Result{Code: -1}, errors.Join(append(started, gone(killed), waited, read, stopped, treeErr)...)
+		return Result{Code: -1}, errors.Join(append(started, gone(killed), g.nestedFault(), waited, read, stopped, treeErr)...)
 	}
 	// The writers are given output only now, as a run refused after its start gives none.
 	out.give()
@@ -966,7 +972,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// The tree is ended and every pipe read: Run waits on the writers last, so a slow one holds no
 	// kill, no drain and no cgroup's removal, and returns with no Write in flight.
-	return res, errors.Join(slices.Concat(why, []error{gone(killed), waited, read, treeErr, out.given()})...)
+	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.nestedFault(), waited, read, treeErr, out.given()})...)
 }
 
 // endedOr is the shim's refusal and the tree's wait, or, where endings names why the run ended, that
@@ -1320,6 +1326,34 @@ func SystemEnv() []string {
 // an absolute root, as a relative one gives relative values that the child reads against its own Dir.
 // testkit.Isolate sets the same list, which a proc test holds equal to this one.
 func HomeEnv(root string) []string { return homevars.Under(root) }
+
+// ErrTempEnv is wrapped by each refusal of TempEnv, so a caller tells a folder it gave wrong from
+// any other error without matching text. The refusal names the folder it refuses.
+var ErrTempEnv = errors.New("proc: TempEnv refuses the folder it is given")
+
+var errTempEnvDir = fmt.Errorf("%w: dir is empty or relative, and a child reads a relative folder against its own Dir", ErrTempEnv)
+
+// TempEnv is NAME=dir for each variable a program on this system reads for its temp folder alone,
+// TMPDIR, TMP and TEMP on every system, in that order, all naming the one folder dir as given.
+// Appended to an Env, Bare's among them, each replaces the variable of the same name, so a child
+// that finds its temp folder by these variables, os.TempDir among them, finds dir, while its home,
+// configuration and cache folders stay as the rest of the Env names them. HomeEnv points the same
+// three names at three folders beneath its root; TempEnv is for a caller that keeps the child's
+// home and moves its temp files alone, to a folder it counts and prunes.
+//
+// It refuses an empty or relative dir, judged by filepath.IsAbs on this system, with an error that
+// wraps ErrTempEnv, names dir and gives no list. It makes no folder, and does not judge dir's
+// owner, mode or links, or whether it is there: the caller makes it before the run.
+func TempEnv(dir string) ([]string, error) {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%w: %q", errTempEnvDir, dir)
+	}
+	var env []string
+	for _, k := range homevars.Temp(homevars.Here) {
+		env = append(env, k+"="+dir)
+	}
+	return env, nil
+}
 
 // ErrHomeCache is wrapped by each refusal of HomeEnvCache, so a caller tells a folder it gave wrong
 // from any other error without matching text. Each refusal names the folder it refuses.
