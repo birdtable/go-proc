@@ -138,21 +138,21 @@ func movesGit(name string) bool {
 // a caller that reads a folder it does not own reads a clone it made itself.
 func ReadArgs(dir string, args ...string) []string {
 	out := []string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
-	for _, e := range hookEvents {
+	// Each hook event git v2.56.0 defines, turned off: hook.c's hook_name_list, which
+	// tools/generate-hooklist.sh builds from the headings of Documentation/githooks.adoc. The list
+	// lives here, not in a package variable, so nothing can change it; the tests hold it to git's
+	// table and to the running git.
+	for _, e := range []string{
+		"applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+		"prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+		"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+		"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+		"fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+		"p4-pre-submit", "post-index-change",
+	} {
 		out = append(out, "-c", "hook."+e+".enabled=false")
 	}
 	return append(out, args...)
-}
-
-// hookEvents is every hook event git v2.56.0 defines: hook.c's hook_name_list, which
-// tools/generate-hooklist.sh builds from the headings of Documentation/githooks.adoc.
-var hookEvents = [...]string{
-	"applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
-	"prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
-	"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
-	"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
-	"fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
-	"p4-pre-submit", "post-index-change",
 }
 
 // HookKeysArgs is the arguments of a git that reads the hook.* keys of the folder dir's

@@ -16,15 +16,16 @@ import (
 // names, does not run under ReadArgs: not for post-index-change, which diff and describe --dirty
 // fire when they write back a stat-dirty index and write-tree when it writes back the index's tree
 // of a staged file, and not for reference-transaction, which update-ref fires. The control is the
-// same run with ReadArgs' hook pins taken out, where git 2.54 and later run the program; on an
-// older git, which runs no such hook, the test skips.
+// same run with ReadArgs' hook pins taken out, where git 2.54 and later run the program. An older
+// git runs no such hook and so proves nothing here: the test fails on it, as a skip would fail the
+// run anyway (tests.admission.5), and says which git it found.
 //
 // What it costs when this fails: a read of a folder that is not the caller's runs a program that
 // folder's configuration names, with the caller's own rights, on git 2.54 and later.
 func TestAHookTheConfigurationNamesDoesNotRunUnderReadArgs(t *testing.T) {
 	t.Parallel()
 	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
-		t.Skipf("git %d.%d runs no hook its configuration names", major, minor)
+		t.Fatalf("git %d.%d runs no hook its configuration names, so this test proves nothing on it: run it with git 2.54 or later first on PATH", major, minor)
 	}
 	ran := 0
 	for _, tc := range []struct {
