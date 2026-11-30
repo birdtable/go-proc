@@ -55,3 +55,17 @@ func TestTableGivesAnotherUsersFiguresAsNotReadNotANumber(t *testing.T) {
 		t.Errorf("launchd in Table, to a caller not root: %+v; want Resident and CPU 0, neither read", p)
 	}
 }
+
+// pid1Owner is the uid that owns PID 1, launchd, as `ps -o uid= -p 1` prints it.
+func pid1Owner(t *testing.T) int {
+	t.Helper()
+	res, err := Run(t.Context(), Cmd{Path: "/bin/ps", Args: []string{"-o", "uid=", "-p", "1"}, Dir: t.TempDir(), Timeout: longEnough, MaxOutput: 1 << 10, Drain: drainWait})
+	if err != nil || res.Code != 0 {
+		t.Fatalf("PID 1's owner, by ps: %v, Code %d, stderr %q", err, res.Code, res.Stderr)
+	}
+	uid, err := strconv.Atoi(strings.TrimSpace(string(res.Stdout)))
+	if err != nil {
+		t.Fatalf("PID 1's owner: ps printed %q, not a uid", res.Stdout)
+	}
+	return uid
+}
