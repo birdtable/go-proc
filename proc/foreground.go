@@ -32,12 +32,12 @@ type Fore struct {
 	// which sends it Ctrl+C itself.
 	Forward []os.Signal
 	// Left is how long a tree that still holds processes once the program has exited is given to end
-	// them: zero ends them at once; above zero sends them one SIGTERM, waits up to Left for them to
-	// exit, then ends what is left (EndTreeID's end). Windows, where nothing a program can catch is
-	// sent, refuses a Left above zero.
+	// them: they are sent one SIGTERM, waited for up to Left, and what is left is ended (EndTreeID's
+	// end). Zero is DefaultLeft; below zero ends them at once, with no SIGTERM, as Run does. Windows,
+	// where nothing a program can catch is sent, waits so with no SIGTERM.
 	Left time.Duration
 	// Grace is what the context's end gives the tree: one SIGTERM, then the tree ended Grace later or
-	// once it has exited; zero ends it at once. Windows refuses a Grace above zero, as Left.
+	// once it has exited; zero ends it at once. Windows refuses a Grace above zero.
 	Grace time.Duration
 }
 
@@ -51,8 +51,12 @@ type ForeResult struct {
 	Left   bool
 }
 
+// DefaultLeft is Fore.Left when it is zero: a minute, which a test run's processes, that outlive the make
+// that started them, are given to end before they are killed.
+const DefaultLeft = time.Minute
+
 var (
-	errForeNegative = fmt.Errorf("%w: Left or Grace is negative", ErrRefused)
+	errForeNegative = fmt.Errorf("%w: Grace is negative", ErrRefused)
 	errForeSignal   = fmt.Errorf("%w: Forward names a signal no process can catch, or none of this system's", ErrRefused)
 )
 
@@ -99,7 +103,7 @@ func foreRefused(f Fore) error {
 	switch {
 	case nul(f.Path) || slices.ContainsFunc(f.Args, nul) || slices.ContainsFunc(f.Env, nul) || nul(f.Dir):
 		return errNUL
-	case f.Left < 0 || f.Grace < 0:
+	case f.Grace < 0:
 		return errForeNegative
 	}
 	if err := pathRefused(f.Path); err != nil {
@@ -126,4 +130,16 @@ func foreEnded(cmd *process, left bool, cut, err error) (ForeResult, error) {
 		err = errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), err)
 	}
 	return res, err
+}
+
+// left is what f's Left asks of a tree's leftovers: whether they are asked to stop before the end,
+// and how long they are waited for. Zero is DefaultLeft, and below zero is neither.
+func (f Fore) left() (ask bool, wait time.Duration) {
+	switch {
+	case f.Left < 0:
+		return false, 0
+	case f.Left == 0:
+		return true, DefaultLeft
+	}
+	return true, f.Left
 }

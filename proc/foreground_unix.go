@@ -60,7 +60,8 @@ func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS) (res ForeR
 		told = f.Started(id)
 	}
 	cut, waited := foreWait(ctx, f, root, pid, born, sigs)
-	end, endErr := foreEnd(root, pid, born, f.Left > 0, f.Left, func() bool { return ctx.Err() != nil })
+	ask, wait := f.left()
+	end, endErr := foreEnd(root, pid, born, ask, wait, func() bool { return ctx.Err() != nil })
 	signal.Stop(sigs)
 	reaped := cmd.Wait()
 	if exit := (*exec.ExitError)(nil); errors.As(reaped, &exit) {

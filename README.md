@@ -125,7 +125,8 @@ go-proc's direct dependencies, as `go.mod` requires them:
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
 - **Running in the foreground.** `proc.Foreground` runs a program with your own stdin, stdout and
   stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
-  signals you name, and once it exits ends what it left behind, after a wait you bound.
+  signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
+  (`DefaultLeft`), or the wait you set, or at once.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
