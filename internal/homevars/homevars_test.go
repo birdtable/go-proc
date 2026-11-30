@@ -32,6 +32,26 @@ func TestEachSystemListsTheNamesItReads(t *testing.T) {
 	}
 }
 
+// Temp is TMPDIR, TMP and TEMP on every system, in that order, and each is a name of Folders.
+//
+// What it costs when this fails: proc.TempEnv points a temp name that is not in the one list, or
+// leaves one out, so a child reads its temp folder from a variable the caller's environment set.
+func TestTempIsTheTempNamesOfFolders(t *testing.T) {
+	t.Parallel()
+	want := []string{"TMPDIR", "TMP", "TEMP"}
+	for _, goos := range []string{"linux", "darwin", "freebsd", "windows"} {
+		got := Temp(goos)
+		if !slices.Equal(got, want) {
+			t.Errorf("Temp(%s) is %v, want %v", goos, got, want)
+		}
+		for _, k := range got {
+			if !slices.Contains(Folders(goos), k) {
+				t.Errorf("Temp(%s) gives %s, which Folders(%s) does not", goos, k, goos)
+			}
+		}
+	}
+}
+
 // Under gives each of this system's folders a folder of its own beneath root, named for it in lower
 // case, then the halves, which on Windows name USERPROFILE's folder joined.
 //

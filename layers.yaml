@@ -26,6 +26,9 @@ packages:
   - path: load
     role: leaf
     job: the system's load average, read with no program started
+  - path: memory
+    role: leaf
+    job: the machine's memory, swap, memory pressure and boot time, read with no program started
   - path: service
     role: leaf
     job: one login service or timer taken, dropped or reported by the system's own tool

@@ -90,7 +90,7 @@ linters:
               desc: "cli.look.1: terminal styling belongs to the shared UI module"
         # arch.ports.23: operating-system packages only in the host layer.
         os-host:
-          files: ["$all", "!**/sandbox/*.go", "!**/load/*_linux.go", "!**/load/*_linux_test.go"]
+          files: ["$all", "!**/sandbox/*.go", "!**/load/*_linux.go", "!**/load/*_linux_test.go", "!**/memory/*.go"]
           # per-project: "!**/<host layer>/**"
           deny:
             - pkg: golang.org/x/sys
@@ -98,6 +98,8 @@ linters:
             - pkg: github.com/gofrs/flock
               desc: "arch.ports.23: an operating-system package belongs to the host layer"
             - pkg: github.com/shirou/gopsutil
+              desc: "arch.ports.23: an operating-system package belongs to the host layer"
+            - pkg: github.com/prometheus/procfs
               desc: "arch.ports.23: an operating-system package belongs to the host layer"
         # The sandbox package calls Linux through golang.org/x/sys/unix, as is common
         # practice, so its own files are out of os-host. Fail closed: in lax mode an allow wins only where
@@ -114,6 +116,8 @@ linters:
             - pkg: github.com/gofrs/flock
               desc: "arch.ports.23: an operating-system package belongs to the host layer"
             - pkg: github.com/shirou/gopsutil
+              desc: "arch.ports.23: an operating-system package belongs to the host layer"
+            - pkg: github.com/prometheus/procfs
               desc: "arch.ports.23: an operating-system package belongs to the host layer"
         # The load package reads Linux's average by gopsutil's load.Avg, with the folder it reads
         # pinned by gopsutil's common.EnvKey, so load's Linux files are out of os-host. Fail closed, as
@@ -133,6 +137,28 @@ linters:
               desc: "arch.ports.23: an operating-system package belongs to the host layer"
             - pkg: github.com/shirou/gopsutil
               desc: "arch.ports.23: load's Linux files may import gopsutil/v4/load and gopsutil/v4/common alone"
+            - pkg: github.com/prometheus/procfs
+              desc: "arch.ports.23: an operating-system package belongs to the host layer"
+        # The memory package reads Linux's memory through procfs and macOS's by sysctls through
+        # golang.org/x/sys/unix, so its files are out of os-host. Fail closed, as os-host-load-linux: in
+        # lax mode an allow wins only where it is longer than the deny, so procfs's other packages
+        # (sysfs, blockdevice, bcache and the rest), every x/sys package but unix and every other
+        # prometheus module stay denied, as do os-host's other rows. Its tests take the same two.
+        os-host-memory:
+          files: ["**/memory/*.go"]
+          list-mode: lax
+          allow:
+            - github.com/prometheus/procfs$
+            - golang.org/x/sys/unix
+          deny:
+            - pkg: golang.org/x/sys
+              desc: "arch.ports.23: memory may import golang.org/x/sys/unix alone of x/sys"
+            - pkg: github.com/gofrs/flock
+              desc: "arch.ports.23: an operating-system package belongs to the host layer"
+            - pkg: github.com/shirou/gopsutil
+              desc: "arch.ports.23: an operating-system package belongs to the host layer"
+            - pkg: github.com/prometheus
+              desc: "arch.ports.23: memory may import github.com/prometheus/procfs alone, not its subpackages"
         # arch.ports.11: wire by hand in the entry point.
         no-di:
           files: ["$all"]
@@ -323,6 +349,15 @@ linters:
           list-mode: lax
           allow: [github.com/birdtable/go-proc/load$, github.com/birdtable/go-proc/proc$]
           deny: *layers-deny
+        layers-memory:
+          files: ["**/memory/*.go", "!$test"]
+          list-mode: lax
+          deny: *layers-deny
+        layers-memory-tests:
+          files: ["**/memory/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/memory$, github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
         layers-service:
           files: ["**/service/*.go", "!$test"]
           list-mode: lax
@@ -366,6 +401,7 @@ linters:
             - "!**/proc/*.go"
             - "!**/internal/homevars/*.go"
             - "!**/load/*.go"
+            - "!**/memory/*.go"
             - "!**/service/*.go"
             - "!**/internal/example/secondconsumer/*.go"
             - "!**/internal/contract/*.go"
@@ -609,6 +645,11 @@ linters:
       - path: (^|/)proc/proc_unix_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"release tier: waits out a 3 s Timeout\"\\)"
+      # tests.admission.5: the same, for the two macOS rows that build a Swift app with swiftc and
+      # start WebKit's helpers in it, which take seconds each. Stays while the rows build an app.
+      - path: (^|/)proc/memory_darwin_test\.go$
+        linters: [forbidigo]
+        source: "t\\.Skip\\(\"release tier: builds a Swift app and starts WebKit\"\\)"
       # tests.admission.5: the same, for the row whose writer blocks past a 3 s
       # Timeout while the tree is killed. Stays while the row waits.
       - path: (^|/)proc/sink_test\.go$

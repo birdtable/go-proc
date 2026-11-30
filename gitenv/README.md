@@ -2,7 +2,7 @@
 
 An environment and arguments that point git at one folder, and nowhere else.
 
-This package moves to github.com/birdtable/go-gitrun/gitenv; go-proc will mark it Deprecated once that module is public, and remove it one release later.
+Deprecated: use github.com/birdtable/go-gitrun/gitenv, which has the same API.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitenv.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv)
 
