@@ -65,10 +65,13 @@ type Verb struct {
 	// Writes is a verb that may write the repository or run a hook, which every subcommand off the
 	// read list does: it runs with core.hooksPath at Input.Hooks, an empty folder of the caller's,
 	// and hook.<event>.enabled=false for every event, so no hook in the repository's .git/hooks, in
-	// a folder its own core.hooksPath names, of the account's, or named by a configuration's
-	// hook.<name>.command runs. On git 2.54, which runs that last kind and reads no
-	// hook.<event>.enabled, a Writes verb is a *NotReady, HookConfig, and starts nothing.
+	// a folder its own core.hooksPath names, or of the account's runs. On git 2.54 and later, whose
+	// configuration may name a hook of its own (hook.<name>.command and hook.<name>.event), which
+	// no pin turns off, a Writes verb whose configuration names either key is a *NotReady,
+	// HookConfig, and starts nothing.
 	Writes bool
+	// noHook is gitrun's own Writes verb that fires no hook event, run without the hook read.
+	noHook bool
 	// NoAccount is a verb that reads no configuration of the account's: GIT_CONFIG_GLOBAL is the
 	// null device. NoHome is one run with Input.Home, an empty folder, as its home (gitenv.NoHome),
 	// so curl reads no .netrc either.

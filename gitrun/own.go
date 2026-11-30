@@ -131,7 +131,8 @@ func verbCommits() Verb {
 // program the repository names runs, and with no -w nothing is written. hash-object is off the
 // read list, as every subcommand is until it is shown to read, so it runs with Writes, and
 // WorkObjects hands it an empty hooks folder of its own: it is held to the rules of a writing verb,
-// and no list grows for it.
+// and no list grows for it. hash-object without -w fires no hook event, so it is noHook: it runs
+// without the hook read, on every git Ready passes.
 func verbWork() Verb {
-	return Verb{Name: "work-objects", Args: words("hash-object", "--no-filters", "--stdin-paths"), Max: maxListing, Stdin: true, Writes: true}
+	return Verb{Name: "work-objects", Args: words("hash-object", "--no-filters", "--stdin-paths"), Max: maxListing, Stdin: true, Writes: true, noHook: true}
 }

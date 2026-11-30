@@ -1,6 +1,7 @@
 package gitrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -82,19 +83,49 @@ func (g *Git) Ready(ctx context.Context, root string) error {
 	return err
 }
 
-// hooksOff is nil when the git at path runs no hook a configuration names under a Writes verb's
-// pins: any git but 2.54, which runs them beside the hooks folder and reads no
-// hook.<event>.enabled. Before 2.54 git has no such hooks; from 2.55 hook.<event>.enabled=false
-// holds each event's off.
-func (g *Git) hooksOff(ctx context.Context, path, dir string) error {
-	v, err := g.version(ctx, path, dir)
+// hooksOff is nil when the git at path runs no hook a configuration names for v, a Writes verb
+// run in dir with in: a git before 2.54, or one whose configuration, read as v's run reads it (its
+// Bare, home and account), names no hook.<name>.command or hook.<name>.event, a name or none, of
+// any value, the keys without which git runs no such hook. Nothing read reaches argv. The read is
+// off ownConfig, so it is started as it is and no caller's verb of its words runs without Writes.
+func (g *Git) hooksOff(ctx context.Context, path, dir string, v Verb, in Input) error {
+	found, err := g.version(ctx, path, dir)
+	if err != nil || found.major < 2 || found.major == 2 && found.minor < 54 {
+		return err
+	}
+	read := verbHooks()
+	read.Bare, read.NoAccount, read.NoHome = v.Bare, v.NoAccount, v.NoHome
+	rest, err := fill(read, nil)
 	if err != nil {
 		return err
 	}
-	if v.major == 2 && v.minor == 54 {
-		return &NotReady{Reason: HookConfig, Found: v.text}
+	keys, err := configKeys(g.start(ctx, path, dir, read, Input{Home: in.Home, Env: in.Env}, argv(read, Input{}, rest, false)))
+	for _, key := range keys {
+		if k := string(bytes.ToLower(key[bytes.LastIndexByte(key, '.')+1:])); k == "command" || k == "event" {
+			return &NotReady{Reason: HookConfig, Found: found.text}
+		}
 	}
-	return nil
+	return err
+}
+
+// configKeys is the key of each entry a git config -z --get-regexp read printed, out, and ended
+// with err: none when git exits 1 saying nothing, as it does when no key matches.
+func configKeys(out []byte, err error) ([][]byte, error) {
+	if ex, ok := errors.AsType[*Exited](err); ok && ex.Code == 1 && len(ex.Stderr) == 0 {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, &Failed{What: "git config could not be read", Err: err}
+	}
+	entries, ok := bytes.CutSuffix(out, []byte{0})
+	if !ok {
+		return nil, &Failed{What: "git config printed what it does not print", Err: errors.New("no NUL ends it")}
+	}
+	var keys [][]byte
+	for e := range bytes.SplitSeq(entries, []byte{0}) {
+		keys = append(keys, bytes.SplitN(e, []byte{'\n'}, 2)[0])
+	}
+	return keys, nil
 }
 
 // ready is the band of the git at path, when it allows a verb that reads objects in dir; bare is
@@ -141,27 +172,25 @@ func (g *Git) version(ctx context.Context, path, dir string) (version, error) {
 // noPromisor is nil when the repository's configuration and the account's name no promisor remote,
 // read with GIT_DIR at dir when bare:
 // neither extensions.partialclone, nor any remote.<name>.promisor or remote.<name>.partialclonefilter
-// (git takes a remote with a filter for a promisor), whatever its value. git config exits 1, saying
-// nothing, when no key matches.
+// (git takes a remote with a filter for a promisor), whatever its value.
 func (g *Git) noPromisor(ctx context.Context, path, dir string, v version, bare bool) error {
 	read := verbPromisor()
 	read.Bare = bare
-	out, err := g.own(ctx, path, dir, read)
-	if ex, ok := errors.AsType[*Exited](err); ok && ex.Code == 1 && len(ex.Stderr) == 0 {
-		return nil
+	keys, err := configKeys(g.own(ctx, path, dir, read))
+	if err == nil && len(keys) > 0 {
+		return &NotReady{Reason: PartialClone, Found: v.text}
 	}
-	if err != nil {
-		return &Failed{What: "git config could not be read", Err: err}
-	}
-	if len(out) == 0 {
-		return &Failed{What: "git config matched and printed nothing", Err: errors.New("an empty answer with exit 0")}
-	}
-	return &NotReady{Reason: PartialClone, Found: v.text}
+	return err
 }
 
 // verbVersion reads git's version.
 func verbVersion() Verb {
 	return Verb{Name: "version", Args: words("version"), Max: maxStdout}
+}
+
+// verbHooks reads every hook.* key of the configuration, NUL-separated as verbPromisor's are.
+func verbHooks() Verb {
+	return Verb{Name: "config-hooks", Args: words("config", "-z", "--get-regexp", `^hook\.`), Max: maxStdout}
 }
 
 // verbPromisor reads whether the repository fetches a missing object from a promisor remote,

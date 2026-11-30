@@ -31,9 +31,11 @@ import (
 //   - a bare repository's configuration in a folder the run starts in, which is not read;
 //   - core.alternateRefsCommand, which git runs through the shell for rev-list --alternate-refs,
 //     with Objects or without, and for an --alternate-refs line on rev-list --stdin;
-//   - under Writes, a hook the configuration names (hook.<name>.command), which git 2.54 and later
-//     run beside the hooks folder: update-ref runs reference-transaction's; on 2.54 itself the run
-//     is a *NotReady, HookConfig, and starts nothing.
+//   - under Writes, a hook the configuration names (hook.<name>.command and .event), which git
+//     2.54 and later run beside the hooks folder for update-ref's reference-transaction, alone or
+//     beside a command or parallel = true under the event's name, which make the event's name a
+//     hook's to git so hook.<event>.enabled=false is no event's switch: on 2.54 and later the run
+//     is a *NotReady, HookConfig, and starts nothing; with no hook key it runs.
 //
 // gitrun's promisor read, on a git from 2.38 to 2.43, finds a remote with a partialclonefilter
 // alone, and, for a Bare verb, the promisor a bare repository's own configuration names.
@@ -222,13 +224,14 @@ func TestNoRepositoryConfigurationStartsAProgramOrReachesARemote(t *testing.T) {
 
 	t.Run("a hook the configuration names, under Writes", func(t *testing.T) {
 		t.Parallel()
-		repo, prog, mark := planted(t)
-		appendConfig(t, repo, fmt.Sprintf("[hook \"probe\"]\n\tcommand = %s\n\tevent = reference-transaction\n", slash(prog)))
-		v := writes(verb("update-ref", Word("update-ref"), Word("refs/heads/probe"), Word("HEAD")))
-		_, err := g.Run(t.Context(), repo, v, hooks())
-		noMark(t, argText(v)+" under Writes", mark, err)
-		if nr, ok := errors.AsType[*NotReady](err); err != nil && (!ok || nr.Reason != HookConfig) {
-			t.Errorf("%s under Writes: %v, want nil, or a *NotReady, HookConfig, on git 2.54", argText(v), err)
+		named := "[hook \"probe\"]\n\tcommand = %[1]s\n\tevent = reference-transaction\n"
+		for _, c := range []struct{ name, config string }{
+			{"a named hook", named},
+			{"a command under the event's name, and a named hook", "[hook \"reference-transaction\"]\n\tcommand = %[1]s\n" + named},
+			{"parallel under the event's name, and a named hook", "[hook \"reference-transaction\"]\n\tparallel = true\n" + named},
+			{"no hook key", ""},
+		} {
+			configuredHook(t, g, git, c.name, c.config)
 		}
 	})
 
@@ -412,6 +415,31 @@ func writeFile(t *testing.T, path, body string, mode os.FileMode) {
 	}
 	if err := os.WriteFile(path, []byte(body), mode); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// configuredHook runs update-ref under Writes through g, the git at git, in a planted repository
+// whose configuration has config with the program's path for %[1]s, none for "": the program never
+// runs, and on 2.54 and later a configuration naming a hook is a *NotReady, HookConfig.
+func configuredHook(t *testing.T, g *Git, git, name, config string) {
+	t.Helper()
+	repo, prog, mark := planted(t)
+	if config != "" {
+		appendConfig(t, repo, fmt.Sprintf(config, slash(prog)))
+	}
+	v := Verb{Name: "update-ref", Args: []Arg{Word("update-ref"), Word("refs/heads/probe"), Word("HEAD")}, Max: maxStdout, Writes: true}
+	_, err := g.Run(t.Context(), repo, v, Input{Hooks: value(t, Path(), t.TempDir())})
+	noMark(t, name+": "+argText(v)+" under Writes", mark, err)
+	found, verr := g.version(t.Context(), git, repo)
+	if verr != nil {
+		t.Fatal(verr)
+	}
+	nr, ok := errors.AsType[*NotReady](err)
+	switch hooked := config != "" && found.atLeast(2, 54); {
+	case hooked && (!ok || nr.Reason != HookConfig):
+		t.Errorf("%s on git %s: %v, want a *NotReady, HookConfig", name, found.text, err)
+	case !hooked && err != nil:
+		t.Errorf("%s on git %s: %v, want the run", name, found.text, err)
 	}
 }
 
