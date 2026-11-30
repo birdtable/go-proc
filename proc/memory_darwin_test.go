@@ -117,17 +117,18 @@ type sightings struct {
 	ticks, marked int
 	helpers       map[string]int
 	names         []string
+	stop          func() // ends the host's run once its helper is not coming
 }
 
-// newSightings is a sightings before the host's first tick.
-func newSightings() *sightings {
-	return &sightings{marked: -1}
+// newSightings is a sightings before the host's first tick, which calls stop once a helper is not
+// coming.
+func newSightings(stop func()) *sightings {
+	return &sightings{marked: -1, stop: stop}
 }
 
-// see takes tick s of the host that writes mark, and says whether steadyTicks have passed since the
-// mark with the set still short of a WebKit helper: then the helper is not coming, and the run can
-// end.
-func (g *sightings) see(s MemorySample, mark string) bool {
+// see takes tick s of the host that writes mark, and calls stop where steadyTicks have passed since
+// the mark with the set still short of a WebKit helper: then the helper is not coming.
+func (g *sightings) see(s MemorySample, mark string) {
 	defer func() { g.ticks++ }()
 	g.helpers, g.names = webKitOf(s), nil
 	for _, pid := range slices.Sorted(maps.Keys(s.Bytes)) {
@@ -136,7 +137,9 @@ func (g *sightings) see(s MemorySample, mark string) bool {
 	if _, err := os.Stat(mark); err == nil && g.marked < 0 {
 		g.marked = g.ticks
 	}
-	return g.marked >= 0 && g.ticks-g.marked >= steadyTicks && len(g.helpers) < len(webKitHelpers)
+	if g.short() && g.ticks-g.marked >= steadyTicks {
+		g.stop()
+	}
 }
 
 // short is whether the host wrote its mark and its set was still short of a WebKit helper at the
@@ -283,11 +286,9 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	otherMark := filepath.Join(t.TempDir(), "held")
 	otherCtx, otherCancel := context.WithCancel(t.Context())
 	otherUp, otherOver := make(chan []int, 1), make(chan struct{})
-	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings()
+	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings(otherCancel)
 	other.seam = &seams{ticked: func(s MemorySample) {
-		if otherSeen.see(s, otherMark) {
-			otherCancel()
-		}
+		otherSeen.see(s, otherMark)
 		if !sent && helpersUp(s, otherMark) {
 			sent = true
 			otherUp <- slices.Sorted(maps.Keys(s.Bytes))
@@ -310,12 +311,10 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	var otherSet []int
 	var oracle map[int]int64
 	var helpers map[string]int
-	w, seen := newSettle(), newSightings()
+	w, seen := newSettle(), newSightings(cancel)
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
-		if seen.see(s, mark) {
-			cancel()
-		}
+		seen.see(s, mark)
 		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
 		case heldNow:
 			select {
