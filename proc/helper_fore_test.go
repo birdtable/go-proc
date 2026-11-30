@@ -32,6 +32,8 @@ import (
 //     writes 0 and exits 0; it ends with process <binary>;
 //   - term-mark <file> <binary>: catches SIGTERM, writes "ready", and at each SIGTERM writes <file>,
 //     holding while process <binary> lives;
+//   - term-exit <file> <binary>: catches SIGTERM, writes "ready", and at the first SIGTERM writes
+//     <file> and exits 0; it ends with process <binary>;
 //   - term-fifo <fifo> <binary>: catches SIGTERM, writes "ready", and at the first SIGTERM writes
 //     "term" to the FIFO <fifo>, holding while process <binary> lives;
 //   - leader-of <mode> <args...>: starts the helper <mode> <args...> in its own process group, reads
@@ -49,6 +51,8 @@ func foreModes(mode string, args []string) (int, bool) {
 		return termMark(args[0], args[1]), true
 	case mode == "term-fifo" && len(args) == 2:
 		return termFifo(args[0], args[1]), true
+	case mode == "term-exit" && len(args) == 2:
+		return termExit(args[0], args[1]), true
 	case mode == "leader-of" && len(args) >= 1:
 		return leaderOf(args), true
 	}
@@ -267,4 +271,27 @@ func termFifo(fifo, binary string) int {
 		}
 	}()
 	return holdWhile(binary)
+}
+
+// termExit is the term-exit helper.
+func termExit(file, binary string) int {
+	sigs := make(chan os.Signal, 8)
+	signal.Notify(sigs, syscall.SIGTERM)
+	if code := wrote(fmt.Fprintln(os.Stdout, "ready")); code != 0 {
+		return code
+	}
+	pid, err := strconv.Atoi(binary)
+	if err != nil {
+		return 2
+	}
+	end, err := processEnd(pid)
+	if err != nil {
+		return wrote(0, err)
+	}
+	select {
+	case <-sigs:
+		return wrote(0, os.WriteFile(file, []byte("term"), 0o600))
+	case <-end:
+		return 0
+	}
 }

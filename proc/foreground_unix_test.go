@@ -232,3 +232,35 @@ func TestEndTreeIDFromAnotherProcessEndsAForegroundGrandchildThatCalledSetsid(t 
 		t.Errorf("result %+v", res)
 	}
 }
+
+// TestForegroundsDefaultLeftAsksALeftoverToStop: with Left zero, DefaultLeft, a member left that
+// exits on SIGTERM is sent it, which it marks, and the run ends within 5 s, with Left true.
+func TestForegroundsDefaultLeftAsksALeftoverToStop(t *testing.T) {
+	t.Parallel()
+	mark := filepath.Join(t.TempDir(), "term")
+	w, out := foreOut(t)
+	lines := foreRun(t, nil, w, "0s", "0s", "-", "-", "leader-of", "term-exit", mark, foreBinary())
+	foreID(t, lines)
+	_, member, _ := foreLeader(t, out)
+	res := foreResult(t, lines)
+	_, err := os.Stat(mark)
+	if err != nil || res.took > 5*time.Second || !res.left || res.err != "<nil>" || !ended(t, member) {
+		t.Errorf("the TERM mark: %v; result %+v, want it within 5 s with Left true; or the member %d runs on", err, res, member)
+	}
+}
+
+// TestForegroundsNegativeLeftEndsALeftoverAtOnce: with Left below zero, a member left that marks a
+// SIGTERM is sent none, and has ended once Foreground returns, with Left true.
+func TestForegroundsNegativeLeftEndsALeftoverAtOnce(t *testing.T) {
+	t.Parallel()
+	mark := filepath.Join(t.TempDir(), "term")
+	w, out := foreOut(t)
+	lines := foreRun(t, nil, w, "-1s", "0s", "-", "-", "leader-of", "term-mark", mark, foreBinary())
+	foreID(t, lines)
+	_, member, _ := foreLeader(t, out)
+	res := foreResult(t, lines)
+	_, err := os.Stat(mark)
+	if !os.IsNotExist(err) || !res.left || res.err != "<nil>" || !ended(t, member) {
+		t.Errorf("the TERM mark: %v, want none; result %+v, want Left true; or the member %d runs on", err, res, member)
+	}
+}

@@ -50,9 +50,9 @@ func TestForegroundsStartedIDStopsTheProgramFromAnotherProcess(t *testing.T) {
 	}
 }
 
-// TestForegroundRefusesWhatItCannotHold: a negative Left or Grace, a NUL in Path, and a bare name
-// are refused before anything starts, and on Unix so is a Forward signal no process catches; on
-// Windows a Forward, a Left or a Grace is refused as unsupported.
+// TestForegroundRefusesWhatItCannotHold: a negative Grace, a NUL in Path, and a bare name are refused
+// before anything starts, and on Unix so is a Forward signal no process catches; on Windows a Forward
+// or a Grace is refused as unsupported. A negative Left is no refusal: it ends leftovers at once.
 func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
@@ -65,18 +65,17 @@ func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 		f    Fore
 		want error
 	}{
-		{"a negative Left", Fore{Path: exe, Left: -time.Second}, errForeNegative},
 		{"a negative Grace", Fore{Path: exe, Grace: -time.Second}, errForeNegative},
 		{"a NUL in Path", Fore{Path: exe + "\x00"}, errNUL},
 		{"a bare name", Fore{Path: "go"}, ErrRefused},
-		{"a Left", Fore{Path: exe, Left: time.Second}, nil},
+		{"a Grace", Fore{Path: exe, Grace: time.Second}, nil},
 		{"a Forward of SIGKILL", Fore{Path: exe, Forward: []os.Signal{os.Kill}}, errForeSignal},
 	} {
 		if c.want == nil && !unsupported {
 			continue
 		}
 		want := c.want
-		if unsupported && (c.f.Left > 0 || len(c.f.Forward) > 0) {
+		if unsupported && (c.f.Grace > 0 || len(c.f.Forward) > 0) {
 			want = errors.ErrUnsupported
 		}
 		res, err := Foreground(context.Background(), c.f)

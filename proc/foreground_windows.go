@@ -8,17 +8,18 @@ import (
 	"fmt"
 	"os/exec" //nolint:depguard // proc is the runner: a Foreground leader's exit is an exec.ExitError, no failure
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the tree's Job Object is made and closed by x/sys alone
 )
 
-// errForeHere is a Fore with a Forward, a Left or a Grace here: Windows sends a tree nothing it can
-// catch, so each would be no time given.
-var errForeHere = notHeld{fmt.Errorf("%w: Forward, Left or Grace is set, and this system sends a tree nothing it can catch: %w", ErrRefused, errors.ErrUnsupported)}
+// errForeHere is a Fore with a Forward or a Grace here: Windows sends a tree nothing it can catch, so
+// either would be no time given.
+var errForeHere = notHeld{fmt.Errorf("%w: Forward or Grace is set, and this system sends a tree nothing it can catch: %w", ErrRefused, errors.ErrUnsupported)}
 
-// foreHeld is errForeHere for a Fore with a Forward, a Left or a Grace, or nil.
+// foreHeld is errForeHere for a Fore with a Forward or a Grace, or nil.
 func foreHeld(f Fore) error {
-	if len(f.Forward) > 0 || f.Left > 0 || f.Grace > 0 {
+	if len(f.Forward) > 0 || f.Grace > 0 {
 		return errForeHere
 	}
 	return nil
@@ -63,9 +64,26 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS) (res ForeResu
 	if exit := (*exec.ExitError)(nil); errors.As(reaped, &exit) {
 		reaped = nil
 	}
+	_, wait := f.left()
+	held := foreDrain(ctx, job, wait)
 	end, endErr := endTreeID(id, 0)
 	if errors.Is(endErr, errStale) {
 		endErr = nil
 	}
-	return foreEnded(cmd, len(end.Signalled)+len(end.Alive) > 0, cut, errors.Join(told, ended, reaped, endErr))
+	return foreEnded(cmd, held || len(end.Signalled)+len(end.Alive) > 0, cut, errors.Join(told, ended, reaped, endErr))
+}
+
+// foreDrain says whether job holds a process once the leader has exited, and waits up to wait, or
+// until ctx ends, for it to hold none, asking nothing of them: a program here can be sent nothing it
+// can catch, so the wait is Left's alone.
+func foreDrain(ctx context.Context, job windows.Handle, wait time.Duration) (held bool) {
+	for deadline := time.Now().Add(wait); ; time.Sleep(10 * time.Millisecond) {
+		if pids, err := listed(job); err != nil || len(pids) == 0 {
+			return held
+		}
+		held = true
+		if !time.Now().Before(deadline) || ctx.Err() != nil {
+			return held
+		}
+	}
 }
