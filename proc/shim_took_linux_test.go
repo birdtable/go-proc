@@ -198,7 +198,7 @@ func TestShimTookReadsBackTheCoversOfEachProcess(t *testing.T) {
 	if err := run.shimTook(); !errors.Is(err, errShimForged) {
 		t.Errorf("a mountinfo that cannot be read: %v, want errShimForged", err)
 	}
-	if got := run.coversOf("11", tookCover); got != "" {
+	if _, got := run.coversOf("11", tookCover); got != "" {
 		t.Errorf("a process that is gone: coversOf says %q, want \"\"", got)
 	}
 }
@@ -244,7 +244,7 @@ func TestCoversOfTakesATaskThatIsEndingForGoneAndALiveOneThatAnswersEINVALForFor
 			reads++
 			return nil, c.mounts(reads)
 		}}
-		got := run.coversOf("7", tookCover)
+		_, got := run.coversOf("7", tookCover)
 		if refused := got != ""; refused != c.refused || (c.refused && !strings.HasPrefix(got, "mounts could not be read")) || reads != c.reads {
 			t.Errorf("%s: coversOf says %q after %d reads, want refused %v after %d", c.name, got, reads, c.refused, c.reads)
 		}
@@ -631,6 +631,8 @@ func TestShimTookRefusesADescriptorOnACgroupFileSystemOrAMountNamespace(t *testi
 				t.Fatal(err)
 			}
 		}
+		// Each path is a file on the sysfs mount heldMounts lists: these rows judge file systems alone.
+		run.mount = func(string) (string, bool, error) { return "24", false, nil }
 		run.magic = func(path string) (int64, error) {
 			link, err := os.Readlink(path)
 			if err != nil {

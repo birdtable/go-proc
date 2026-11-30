@@ -490,3 +490,9 @@ func ptyPipe(h windows.Handle) (bool, error) {
 func brokenPipe(err error) bool {
 	return errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_NO_DATA)
 }
+
+// nestedFault is nil: this system's kill reads no tree of nested processes.
+func (*group) nestedFault() error { return nil }
+
+// useProcs does nothing: this system reads no proc mount at a kill.
+func (*group) useProcs(func(func(procRoot) error) error) {}

@@ -7,9 +7,9 @@ import (
 	"os/exec" //nolint:depguard // proc is the runner: Start starts the program its caller names, by a path never looked up, with arguments no shell reads
 )
 
-// TreeID names a tree Start started, for Stop to end it or Interrupt to ask it to stop, from this
+// TreeID names a tree Start or Foreground started, for Stop to end it or Interrupt to ask it to stop, from this
 // process or another, as text that passes between them. It names the tree only while the tree's
-// leader, the program Start started, is not reaped: on Unix the leader's process group, with the
+// leader, the program Start or Foreground started, is not reaped: on Unix the leader's process group, with the
 // leader's start time, so a process that later takes the leader's pid is not taken for it; on
 // Windows a Job Object named at random, which the leader holds open. On Linux an id is good only on
 // the boot, in the pid namespace and in the time namespace that gave it, which it carries: a pid and
@@ -168,7 +168,7 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 }
 
 // Stop kills every process of the tree id names, at once: on Unix by SIGKILL to its process group,
-// only while its leader is the process Start started and not yet reaped, the guard Run's kill keeps;
+// only while its leader is the process Start or Foreground started and not yet reaped, the guard Run's kill keeps;
 // on Windows by ending its Job Object. An id whose leader is gone is ErrStale, and one Start does not
 // give here is refused; neither signals anything. On Linux so is a /proc that is a link, is not the
 // root of a proc file system, or is not this pid namespace's own, before any file below it is read as
@@ -206,7 +206,7 @@ func stop(id TreeID, proc procFS, k killer) error { return onTree(id, proc, k, s
 // ignored, runs on: the wait, how long it lasts and the Stop after it are the caller's. On Windows
 // nothing is sent and the tree runs on, with an error wrapping errors.ErrUnsupported: Start gives a
 // tree no console (DETACHED_PROCESS), and Windows delivers CTRL_BREAK_EVENT only to processes that
-// share the sender's console. The id is checked and its job opened first, so an id Start does not
+// share the sender's console. Foreground's tree, which shares its caller's console, is refused so too. The id is checked and its job opened first, so an id Start does not
 // give and a stale one read there as they do to Stop. On a system with no tree to name the error
 // is Stop's. As with Stop, an id is a name, not a capability, and the signal's own permission
 // check is what holds.
