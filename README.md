@@ -145,15 +145,15 @@ never quietly gives you less. What each system refuses, by name:
 
 | System | `proc` | `sandbox` | `service` | `load` |
 |---|---|---|---|---|
-| Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
-| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
-| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
-| FreeBSD and other Unix | as macOS, and `Start`, `Stop` and `Interrupt` | every run | every call | every read |
+| Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
+| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
+| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Stop` and `Interrupt` | every run | every call | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. The package docs say exactly what each
+`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:

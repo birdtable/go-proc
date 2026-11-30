@@ -200,6 +200,10 @@ type seams struct {
 	// procDir stands in for /proc, below which a File run's child execs its file, and which Run
 	// checks is a proc mount.
 	procDir string
+	// symbol stands in for the lookup of a private function by name, on macOS: 0 is none.
+	symbol func(name string) uintptr
+	// ticked is handed each sample of a run's Memory as it is read.
+	ticked func(MemorySample)
 }
 
 // seams is c's, or none.

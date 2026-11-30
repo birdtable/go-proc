@@ -1,0 +1,192 @@
+//go:build darwin
+
+package proc
+
+import (
+	"errors"
+	"os"
+	"runtime"
+	"strconv"
+	"sync"
+	"syscall"
+	"unsafe"
+)
+
+// proc calls libSystem on macOS as the sandbox block does (sandbox/spawn_darwin.go), with no cgo:
+// each function is imported from libSystem here, a trampoline in libc_darwin_$GOARCH.s jumps to
+// it, and syscall's syscall6, rawSyscall6, runtime_BeforeExec and runtime_AfterExec are linked by
+// name, for the reasons that file gives. The functions:
+//   - dlsym, which looks up the two private functions below by name as a call needs them, so a
+//     macOS that no longer exports one refuses what needs it, and never fails to start;
+//   - proc_pid_rusage, a process's phys_footprint (footprint);
+//   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
+//     exec (disclaimExec).
+//
+// The private functions, which libSystem re-exports from libquarantine and no public header
+// declares: responsibility_get_pid_responsible_for_pid, a process's responsible process, and
+// responsibility_spawnattrs_setdisclaim, which makes a spawn its own responsible process, as
+// Terminal and LaunchServices do.
+
+//go:linkname syscall6 syscall.syscall6
+func syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno) //nolint:revive // argument-limit: syscall's own signature, which the link must match
+
+//go:linkname rawSyscall6 syscall.rawSyscall6
+func rawSyscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno) //nolint:revive // argument-limit: syscall's own signature, which the link must match
+
+//go:linkname beforeExec syscall.runtime_BeforeExec
+func beforeExec()
+
+//go:linkname afterExec syscall.runtime_AfterExec
+func afterExec()
+
+//go:cgo_import_dynamic libc_dlsym dlsym "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_pid_rusage proc_pid_rusage "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawn posix_spawn "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawnattr_init posix_spawnattr_init "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawnattr_setflags posix_spawnattr_setflags "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawnattr_destroy posix_spawnattr_destroy "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawn_file_actions_init posix_spawn_file_actions_init "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawn_file_actions_addinherit_np posix_spawn_file_actions_addinherit_np "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
+
+// The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
+var (
+	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+)
+
+const (
+	// <dlfcn.h>'s RTLD_DEFAULT, (void *)-2: dlsym searches every image loaded.
+	rtldDefault = ^uintptr(1)
+	// <spawn.h>'s flags.
+	spawnSetExec        = 0x0040
+	spawnCloexecDefault = 0x4000
+	// <sys/resource.h>'s RUSAGE_INFO_V4, the size of its struct rusage_info_v4 and the offset of
+	// its ri_phys_footprint, as clang gives them on macOS 27.
+	rusageInfoV4    = 4
+	rusageV4Size    = 296
+	footprintOffset = 72
+	// responsibleSymbol is the private function a process's responsible process is asked by.
+	responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
+)
+
+// symbol is the address of the C function name in any image loaded, as dlsym gives it: 0 is none.
+func symbol(name string) uintptr {
+	p, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return 0
+	}
+	// dlsym takes the name by address, which syscall has no wrapper for (G103), and gives no errno.
+	r, _, _ := syscall6(dlsymAddr, rtldDefault, uintptr(unsafe.Pointer(p)), 0, 0, 0, 0) //nolint:errcheck,gosec // see above
+	runtime.KeepAlive(p)
+	return r
+}
+
+// footprint is pid's phys_footprint in bytes, by proc_pid_rusage, and whether it was read, the
+// process gone, or the figure refused, as for another user's process.
+func footprint(pid int) (int64, figureState) {
+	var info [rusageV4Size / 8]uint64
+	// proc_pid_rusage fills the struct by its address (G103); it gives -1 as a C int, which
+	// syscall6 does not read as an error, so its errno is not read either: a failure is told by
+	// whether the process is still there.
+	r, _, _ := syscall6(rusageAddr, uintptr(pid), rusageInfoV4, uintptr(unsafe.Pointer(&info)), 0, 0, 0) //nolint:errcheck,gosec // see above
+	switch {
+	case int32(r) == 0: //nolint:gosec // G115: the C int proc_pid_rusage gives
+		return int64(info[footprintOffset/8]), figureRead //nolint:gosec // G115: a footprint is far below 2^63 bytes
+	case errors.Is(signalPid(syscall.Kill, pid, 0), syscall.ESRCH):
+		return 0, figureGone
+	}
+	return 0, figureUnread
+}
+
+// responsibleFor is pid's responsible process, by the private function, and whether macOS gave
+// one: none where the function is missing or refuses pid.
+func responsibleFor(pid int) (int, bool) {
+	fn := responsible()
+	if fn == 0 {
+		return 0, false
+	}
+	r, _, _ := syscall6(fn, uintptr(pid), 0, 0, 0, 0, 0) //nolint:errcheck // it gives -1, never an errno, for a pid it has no answer for
+	who := int(int32(r))                                 //nolint:gosec // G115: the pid_t it gives
+	return who, who > 0
+}
+
+// responsible is the private function's address, looked up once: 0 where macOS has none.
+var responsible = sync.OnceValue(func() uintptr { return symbol(responsibleSymbol) }) //nolint:gochecknoglobals // a lookup made once per process
+
+// init is the Disclaim shim, in a process started with disclaimMark as its argv[0]; it returns at
+// once in every other. Go gives a start no hook between its fork and its exec, so the shim is the
+// caller's own binary, started with no environment, and becomes the program before main.
+func init() { //nolint:gochecknoinits // the shim runs before main, in the caller's own binary
+	if len(os.Args) > 3 && os.Args[0] == disclaimMark {
+		err := disclaimShim(syscall.Exec, os.Args[1:])                                                            //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
+		_, _ = syscall.Write(2, []byte("go-proc: the disclaimed start of the program failed: "+err.Error()+"\n")) //nolint:errcheck // the shim exits 127 whether or not its reason was written
+		os.Exit(127)                                                                                              //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
+	}
+}
+
+// disclaimShim reads the shim's argv, as disclaimed wrote it, and execs the program by
+// disclaimExec. It returns only when the exec did not happen.
+func disclaimShim(exec func(argv0 string, argv, envv []string) error, args []string) error {
+	files, err := strconv.Atoi(args[0])
+	if err != nil {
+		return err
+	}
+	n, err := strconv.Atoi(args[1])
+	if err != nil || n < 1 || n > len(args)-2 {
+		return errors.New("the shim's argv is not one Run wrote")
+	}
+	return disclaimExec(exec, files, args[2:2+n], args[2+n:])
+}
+
+// disclaimExec execs argv[0] with argv and env by posix_spawn, POSIX_SPAWN_SETEXEC and the
+// disclaim, as spawnExec does in the sandbox block, but that the first files descriptors, from 0,
+// reach the program, and the program is its own responsible process. Like spawnExec, it first puts back the
+// open-file limit by an exec of no path. It returns only when the exec did not happen.
+func disclaimExec(exec func(argv0 string, argv, envv []string) error, files int, argv, env []string) error {
+	if err := exec("", nil, nil); !errors.Is(err, syscall.ENOENT) {
+		return errors.New("the open-file limit this process started with could not be put back")
+	}
+	disclaim := symbol(disclaimSymbol)
+	if disclaim == 0 {
+		return errDisclaimGone
+	}
+	path, err := syscall.BytePtrFromString(argv[0])
+	if err != nil {
+		return err
+	}
+	argvp, err := syscall.SlicePtrFromStrings(argv)
+	if err != nil {
+		return err
+	}
+	envp, err := syscall.SlicePtrFromStrings(env)
+	if err != nil {
+		return err
+	}
+	// As in spawnExec: each call takes its argument by address (G103) and gives its error as its
+	// result, never by errno; attr and actions are pointers libc fills.
+	var attr, actions uintptr
+	if r, _, _ := syscall6(attrInitAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+		return syscall.Errno(r)
+	}
+	defer syscall6(attrDestroyAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0)                      //nolint:errcheck,gosec // see above
+	if r, _, _ := syscall6(actionsInitAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+		return syscall.Errno(r)
+	}
+	defer syscall6(actionsDestroyAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0)                                          //nolint:errcheck,gosec // see above
+	if r, _, _ := syscall6(attrFlagsAddr, uintptr(unsafe.Pointer(&attr)), spawnSetExec|spawnCloexecDefault, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+		return syscall.Errno(r)
+	}
+	if r, _, _ := syscall6(disclaim, uintptr(unsafe.Pointer(&attr)), 1, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+		return syscall.Errno(r)
+	}
+	for fd := range uintptr(files) {
+		if r, _, _ := syscall6(actionsInheritAddr, uintptr(unsafe.Pointer(&actions)), fd, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+			return syscall.Errno(r)
+		}
+	}
+	beforeExec()
+	r, _, _ := rawSyscall6(spawnAddr, 0, uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&actions)), uintptr(unsafe.Pointer(&attr)), uintptr(unsafe.Pointer(&argvp[0])), uintptr(unsafe.Pointer(&envp[0]))) //nolint:errcheck,gosec // see above
+	afterExec()
+	return syscall.Errno(r)
+}

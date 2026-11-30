@@ -120,8 +120,9 @@ var (
 	// Linux, and on every system but Linux and Windows; a Limits.Processes on every system but
 	// Windows; a Limits.Contained where Linux cannot contain the tree, and on every system but
 	// Linux; a Grace above zero where this run's tree is sent no signal it can catch;
-	// a File run on every system but Linux, and on Linux where /proc is no proc mount; and on Linux
-	// a TreeMemory or a ReadPeak from within a run's cgroup. Each still wraps ErrRefused and
+	// a File run on every system but Linux, and on Linux where /proc is no proc mount; on Linux
+	// a TreeMemory or a ReadPeak from within a run's cgroup; a Disclaim on every system but macOS,
+	// and where macOS lacks the private function it calls; and a Memory where no figure is read. Each still wraps ErrRefused and
 	// errors.ErrUnsupported, its text unchanged. No refusal of the caller's own Cmd matches it, and
 	// a refusal that carries a system's errno need not: with ENOSYS, ENOTSUP or EOPNOTSUPP it may
 	// match errors.ErrUnsupported and not ErrNotHeld, and reads as the run's own. Holds gives it
@@ -362,6 +363,26 @@ type Cmd struct {
 	// and a write to the file itself is not guarded against. The caller keeps File open until Run
 	// returns, and closes it.
 	File *os.File
+	// Disclaim, on macOS, starts the program as its own responsible process, as LaunchServices
+	// starts an app, where a program started from a terminal or another app has that one as its
+	// responsible process. It is what lets Memory count an app's XPC helpers (Sampling). It also
+	// changes whom macOS asks about the program: its privacy prompts (camera, microphone, files,
+	// automation) and the grants already given name the program, not the terminal or app that
+	// started the run, so a program the terminal's grants reached reaches nothing it has not been
+	// granted itself.
+	//
+	// The program starts through the caller's own binary: Run starts that with go-proc's shim mark
+	// as its argv[0], and the shim, before main, becomes the program by posix_spawn with
+	// POSIX_SPAWN_SETEXEC and responsibility_spawnattrs_setdisclaim, keeping its pid and its
+	// group; only the standard streams and ExtraFiles reach the program. A program the shim
+	// cannot start ends the run with code 127 and why on its stderr, as a shell's does.
+	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
+	// macOS update can take away: where it is missing, and on every other system, a run with
+	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.
+	Disclaim bool
+	// Memory samples the memory of the run's process set while it runs, as Sampling says, into
+	// Result.Memory. A zero Memory samples nothing.
+	Memory Sampling
 	// seam is a test's of the package, set only by a _test.go file of it.
 	seam *seams
 }
@@ -531,6 +552,8 @@ type Result struct {
 	// group it finds, and no Unix listing here reads a process's image by its full path, so naming
 	// what was left would take reads Left does not make.
 	Held []HeldProcess
+	// Memory is what Cmd.Memory sampled: nothing where it asked for none.
+	Memory Memory
 }
 
 // process is a program Run starts, as its tree and its start hold it.
@@ -632,6 +655,12 @@ func (c Cmd) refused() error {
 	}
 	if c.File != nil && !procMounted(c.procDir()) {
 		return errFileNoProc
+	}
+	if err := samplingRefused(c.Memory); err != nil {
+		return err
+	}
+	if err := c.disclaimRefused(); err != nil {
+		return err
 	}
 	return c.scriptRefused()
 }
@@ -806,15 +835,21 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 	if env == nil {
 		env = []string{}
 	}
-	path, extra := c.Path, c.ExtraFiles
+	path, args, extra := c.Path, c.Args, c.ExtraFiles
 	if c.File != nil {
 		// File goes after ExtraFiles, and the child execs it by its descriptor there (fileRuns).
 		extra = append(slices.Clip(extra), c.File)
 		path = c.procDir() + "/self/fd/" + strconv.Itoa(3+len(c.ExtraFiles))
 	}
-	cmd := exec.CommandContext(ctx, path, c.Args...) //nolint:gosec // a path the caller names, absolute or resolved against Dir, never a name looked up, or File's descriptor, with arguments no shell reads, on Windows a program file alone (programsOnly)
+	if c.Disclaim {
+		path, args, env = disclaimed(path, args, env, 3+len(extra))
+	}
+	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // a path the caller names, absolute or resolved against Dir, never a name looked up, or File's descriptor, with arguments no shell reads, on Windows a program file alone (programsOnly)
 	if c.File != nil {
 		cmd.Args[0] = c.File.Name()
+	}
+	if c.Disclaim {
+		cmd.Args[0] = disclaimMark
 	}
 	cmd.Dir, cmd.Env = c.Dir, env
 	// On Windows grouped moves these to the handles the child inherits, as exec takes none there.
@@ -891,7 +926,9 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// The writers are given output only now, as a run refused after its start gives none.
 	out.give()
+	sampled := sample(cmd.Process.Pid, c.Memory, c.seams().ticked)
 	killed, waited := g.wait()
+	memory := sampled.stop()
 	// A tree no signal reaches still holds the pipes, and waits on it no more.
 	unkillable := errors.Is(killed, errUnkillable)
 	wait := c.drain()
@@ -918,7 +955,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// A run that did not ask reads none, and a peak not read names no kind.
 	res.Peak, res.PeakRead, res.PeakKind = kindOf(peakOf(cmd, g, tree, readPeak))
-	res.Left, res.Held = leftAfter(g, escaped), g.heldOver()
+	res.Left, res.Held, res.Memory = leftAfter(g, escaped), g.heldOver(), memory
 	if exit, ok := errors.AsType[*exec.ExitError](waited); ok {
 		// A program's own exit is its Code; a death by a signal not the run's stays an error.
 		if exit.ExitCode() >= 0 {
