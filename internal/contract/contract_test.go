@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gitenv's contract rows hold until it is removed
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/go-testkit"
 )

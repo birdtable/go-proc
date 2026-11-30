@@ -2,7 +2,7 @@
 
 The git a test runs: a clean environment, the host's git, and a repository of its own.
 
-This package moves to github.com/birdtable/go-gitrun/gitenv/gittest; go-proc will mark it Deprecated once that module is public, and remove it one release later.
+Deprecated: use github.com/birdtable/go-gitrun/gitenv/gittest, which has the same API.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitenv/gittest.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest)
 
