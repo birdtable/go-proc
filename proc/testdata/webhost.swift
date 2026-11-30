@@ -1,6 +1,9 @@
 // webhost.swift: a WKWebView host for proc's Sampling rows on macOS (memory_darwin_test.go). It
-// loads a page that allocates 40 arrays of a million numbers, one every 100 ms, and once the last is
-// held, writes an empty file at the path it was given, its only argument. It runs until it is ended.
+// loads a page that allocates 40 arrays of a million numbers in one synchronous loop and, once the
+// last is held, writes an empty file at the path it was given, its only argument. It runs until it
+// is ended. At launch it writes CGSSessionScreenIsLocked=<true|false> to stderr: a locked screen
+// hides the window, and WebKit throttles a hidden page's timers and then suspends it, so the page
+// uses no timer, and a test that times out says which it was.
 import AppKit
 import WebKit
 
@@ -8,11 +11,9 @@ let html = """
 <html><body><p id=n>0</p><script>
 const keep = [];
 let n = 0;
-function grow() {
-  if (n < 40) { keep.push(new Array(1 << 20).fill(n)); n++; document.getElementById('n').textContent = n; setTimeout(grow, 100); return; }
-  window.webkit.messageHandlers.held.postMessage(n);
-}
-grow();
+for (; n < 40; n++) { keep.push(new Array(1 << 20).fill(n)); }
+document.getElementById('n').textContent = n;
+window.webkit.messageHandlers.held.postMessage(n);
 </script></body></html>
 """
 
@@ -21,6 +22,9 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
   var window: NSWindow!
   init(mark: String) { self.mark = mark }
   func applicationDidFinishLaunching(_ note: Notification) {
+    let session = CGSessionCopyCurrentDictionary() as? [String: Any]
+    let locked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
+    FileHandle.standardError.write("CGSSessionScreenIsLocked=\(locked)\n".data(using: .utf8)!)
     let config = WKWebViewConfiguration()
     config.userContentController.add(self, name: "held")
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
