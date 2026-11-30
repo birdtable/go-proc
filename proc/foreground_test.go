@@ -1,0 +1,87 @@
+//go:build linux || darwin || windows
+
+package proc
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// TestForegroundHandsOnThisProcesssOwnStdout: a program Foreground runs, whose caller's stdout is a
+// file, has that very file as its stdout (os.SameFile), with no pipe between, and all 3 MiB it
+// writes there are in the file once Foreground returns, with no cap.
+func TestForegroundHandsOnThisProcesssOwnStdout(t *testing.T) {
+	t.Parallel()
+	name := filepath.Join(t.TempDir(), "out")
+	out, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = out.Close() })
+	lines := foreRun(t, nil, out, "0s", "0s", "-", "-", "same-out", name)
+	foreID(t, lines)
+	res := foreResult(t, lines)
+	same, errS := os.ReadFile(name + ".same")
+	held, errH := os.ReadFile(name)
+	if res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" || errS != nil || string(same) != "same" || errH != nil || len(held) != 3<<20 {
+		t.Errorf("result %+v; the program's stdout %q (%v); the file holds %d bytes (%v), want 3 MiB", res, same, errS, len(held), errH)
+	}
+}
+
+// TestForegroundsStartedIDStopsTheProgramFromAnotherProcess: the id Started is given, Stopped from
+// another process while the program holds, ends it, and Foreground returns with the end the program
+// had: by a signal it did not send itself on Unix, by the job's end, an exit with code 1, on
+// Windows.
+func TestForegroundsStartedIDStopsTheProgramFromAnotherProcess(t *testing.T) {
+	t.Parallel()
+	lines := foreRun(t, nil, nil, "0s", "0s", "-", "-", "hold-while", foreBinary())
+	id := foreID(t, lines)
+	if err := Stop(id); err != nil {
+		t.Fatalf("Stop(%s) = %v", id, err)
+	}
+	res := foreResult(t, lines)
+	want := string(foreStopped)
+	if res.end != want || res.err != "<nil>" {
+		t.Errorf("result %+v, want End %s and no error", res, want)
+	}
+}
+
+// TestForegroundRefusesWhatItCannotHold: a negative Left or Grace, a NUL in Path, and a bare name
+// are refused before anything starts, and on Unix so is a Forward signal no process catches; on
+// Windows a Forward, a Left or a Grace is refused as unsupported.
+func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unsupported := foreUnsupported
+	for _, c := range []struct {
+		name string
+		f    Fore
+		want error
+	}{
+		{"a negative Left", Fore{Path: exe, Left: -time.Second}, errForeNegative},
+		{"a negative Grace", Fore{Path: exe, Grace: -time.Second}, errForeNegative},
+		{"a NUL in Path", Fore{Path: exe + "\x00"}, errNUL},
+		{"a bare name", Fore{Path: "go"}, ErrRefused},
+		{"a Left", Fore{Path: exe, Left: time.Second}, nil},
+		{"a Forward of SIGKILL", Fore{Path: exe, Forward: []os.Signal{os.Kill}}, errForeSignal},
+	} {
+		if c.want == nil && !unsupported {
+			continue
+		}
+		want := c.want
+		if unsupported && (c.f.Left > 0 || len(c.f.Forward) > 0) {
+			want = errors.ErrUnsupported
+		}
+		res, err := Foreground(context.Background(), c.f)
+		if !errors.Is(err, want) || !errors.Is(err, ErrRefused) || res.End != EndNone || res.Code != -1 {
+			t.Errorf("%s: %+v, %v, want a refusal matching %v and ErrRefused", c.name, res, err, want)
+		}
+	}
+}
