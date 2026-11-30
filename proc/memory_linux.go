@@ -22,35 +22,8 @@ func symbol(string) uintptr { return 0 }
 // responsibleOther is 0: Linux has no responsible process.
 func responsibleOther(int) int { return 0 }
 
-// listProcesses is every process /proc lists, by pid, with its parent from its stat: none where
-// /proc cannot be read. A process gone before its stat is read is left out.
-func listProcesses(bool) map[int]procEntry {
-	ents, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	procs := make(map[int]procEntry, len(ents))
-	for _, e := range ents {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
-		// The name, in parentheses, may hold any byte; the state and the parent follow its last ")".
-		i := bytes.LastIndexByte(b, ')')
-		if err != nil || i < 0 {
-			continue
-		}
-		f := bytes.Fields(b[i+1:])
-		if len(f) < 2 {
-			continue
-		}
-		if parent, err := strconv.Atoi(string(f[1])); err == nil {
-			procs[pid] = procEntry{parent: parent, responsible: pid}
-		}
-	}
-	return procs
-}
+// responsibleFor gives none: Linux has no responsible process.
+func responsibleFor(int) (int, bool) { return 0, false }
 
 // memoryOf is pid's figure, the Pss of its smaps_rollup, which the kernel gives in kB. A process
 // that has exited, a zombie's empty file among them, is gone; one whose file cannot be read, as

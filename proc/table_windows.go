@@ -30,7 +30,7 @@ func startOf(pid int) (Born, error) {
 	return o.born, nil
 }
 
-// table is Table: one Toolhelp snapshot, the snapshot listProcesses reads, then each process opened
+// table is Table: one Toolhelp snapshot, the snapshot processTable reads, then each process opened
 // for its times and its working set. pid 0, the idle process, is no process here.
 func table() (map[int]Proc, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)

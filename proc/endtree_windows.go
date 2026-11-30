@@ -59,7 +59,7 @@ func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
 // out of reach: it is no error, and is in Alive after the kill.
 func windowsSteps(job windows.Handle) endedSteps {
 	s := endedSteps{
-		table: processTable,
+		table: func() (map[int]tabEntry, error) { return processTable(procRoot{}) },
 		alive: func(pid int, born uint64) bool {
 			b, live, err := createdAt(pid)
 			return err == nil && b == born && live
@@ -112,8 +112,9 @@ func creation(h windows.Handle) (uint64, error) {
 }
 
 // processTable reads every process a snapshot of the system lists, each with its parent and its
-// creation time. One this process may not open has no creation time to read, and is left out.
-func processTable() (map[int]tabEntry, error) {
+// creation time, and no parent where the parent's pid names a newer process (reusedParents). One
+// this process may not open has no creation time to read, and is left out.
+func processTable(procRoot) (map[int]tabEntry, error) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, err
@@ -130,5 +131,5 @@ func processTable() (map[int]tabEntry, error) {
 	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
 		err = nil
 	}
-	return tab, errors.Join(err, windows.CloseHandle(snap))
+	return reusedParents(tab), errors.Join(err, windows.CloseHandle(snap))
 }

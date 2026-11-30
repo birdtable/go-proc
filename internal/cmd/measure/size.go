@@ -27,8 +27,9 @@ import (
 // process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
-// flight that it does not see.
-const Ceiling = 15938
+// flight that it does not see. 15902 is that 15938 less the 36 lines the memory sampling's own list
+// of the system's processes held on each system: it reads the ending's (processTable) instead.
+const Ceiling = 15902
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
