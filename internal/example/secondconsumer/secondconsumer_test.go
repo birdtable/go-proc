@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gitenv's consumer rows stay until gitenv leaves go-proc in v0.24.0
+	"github.com/birdtable/go-proc/gitenv"
 	"github.com/birdtable/go-proc/load"
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/go-proc/sandbox"

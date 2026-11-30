@@ -2,7 +2,8 @@
 // (GitPath) and a repository of the test's own (Repo). It imports the standard library, gitenv and
 // go-testkit, and only test files should import it.
 //
-// Deprecated: use github.com/birdtable/go-gitrun/gitenv/gittest, which has the same API.
+// This package moves to github.com/birdtable/go-gitrun/gitenv/gittest; go-proc will
+// mark it Deprecated once that module is public, and remove it one release later.
 package gittest
 
 import (
@@ -11,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gittest is deprecated with gitenv, and the two leave go-proc together in v0.24.0
+	"github.com/birdtable/go-proc/gitenv"
 	"github.com/birdtable/go-testkit"
 )
 

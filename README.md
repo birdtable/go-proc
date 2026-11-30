@@ -90,10 +90,11 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
   one login service or timer through the system's own tool.
 - [`gitenv`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv): an environment and arguments
-  that point git at one folder, and nowhere else. Deprecated: it moves to go-gitrun, with the same API,
-  and leaves go-proc in v0.24.0.
+  that point git at one folder, and nowhere else. It moves to github.com/birdtable/go-gitrun/gitenv;
+  go-proc will mark it Deprecated once that module is public, and remove it one release later.
 - [`gitenv/gittest`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest): the git a
-  test runs, for tests only. Deprecated, as `gitenv` is.
+  test runs, for tests only. It moves to github.com/birdtable/go-gitrun/gitenv/gittest, as `gitenv`
+  does, on the same terms.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero.
 

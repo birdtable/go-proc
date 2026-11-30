@@ -24,7 +24,8 @@
 // configuration (core.filemode, core.symlinks, core.ignorecase, and on macOS core.precomposeunicode).
 // Each states a fact of the disk, not a choice, so gitenv pins none; docs/gitenv.md lists each system's.
 //
-// Deprecated: use github.com/birdtable/go-gitrun/gitenv, which has the same API.
+// This package moves to github.com/birdtable/go-gitrun/gitenv; go-proc will mark it Deprecated
+// once that module is public, and remove it one release later.
 package gitenv
 
 import (
