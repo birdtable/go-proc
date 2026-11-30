@@ -1,10 +1,14 @@
 package proc
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // TestStartOfTicksAreStatsTwentySecondField: StartOf of this test binary and of pid 1 gives Ticks,
@@ -40,5 +44,36 @@ func TestStartOfTicksAreStatsTwentySecondField(t *testing.T) {
 		if !ok || ticks != want || !listedOK || listed != want {
 			t.Errorf("StartOf(%d).Ticks() = %d, %v, and Table's %d, %v; want stat's twenty-second field, %d", pid, ticks, ok, listed, listedOK, want)
 		}
+	}
+}
+
+// TestTableLeavesOutAProcessWhoseStatItIsRefused: Table's listing, each stat read by a stand-in,
+// leaves out a process whose stat is refused with EACCES or EPERM, as hidepid=noaccess refuses
+// another user's, and one gone, and holds the rest; a failure of any other kind fails the table.
+//
+// What it costs when this fails: on a system that mounts /proc with hidepid=noaccess, as hardened
+// hosts do, Table fails for every caller but root, where it should give the caller's own processes.
+func TestTableLeavesOutAProcessWhoseStatItIsRefused(t *testing.T) {
+	t.Parallel()
+	odd := errors.New("an odd failure")
+	read := func(pid int) (Proc, error) {
+		switch pid {
+		case 2:
+			return Proc{}, &fs.PathError{Op: "open", Path: "2/stat", Err: unix.EACCES}
+		case 3:
+			return Proc{}, &fs.PathError{Op: "open", Path: "3/stat", Err: unix.EPERM}
+		case 4:
+			return Proc{}, errNoProcess
+		case 5:
+			return Proc{}, odd
+		}
+		return Proc{PID: pid}, nil
+	}
+	procs, err := tableOf([]string{"self", "0", "1", "2", "3", "4", "6"}, read)
+	if _, one := procs[1]; err != nil || len(procs) != 2 || !one || procs[6].PID != 6 {
+		t.Errorf("Table with pids 2 and 3 refused and 4 gone: %v, %v; want pids 1 and 6 alone, and no error", procs, err)
+	}
+	if procs, err := tableOf([]string{"1", "5"}, read); !errors.Is(err, odd) || procs != nil {
+		t.Errorf("Table with pid 5's stat failing otherwise: %v, %v; want that failure and no table", procs, err)
 	}
 }

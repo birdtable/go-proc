@@ -96,7 +96,8 @@ type Proc struct {
 // that ends while it is read is left out, and one started meanwhile may be in it or not. Each is read
 // as Proc says, never its arguments or environment, and by no program run. Linux reads it from
 // /proc, below the mount procOwn checks; one mounted with hidepid shows another user's processes to
-// none but root. On a system Table does not read, it is an error that wraps errors.ErrUnsupported.
+// none but root, and Table leaves out each it is not shown or whose stat it is refused. On a system
+// Table does not read, it is an error that wraps errors.ErrUnsupported.
 func Table() (map[int]Proc, error) {
 	if !tableHere {
 		return nil, errNoTable

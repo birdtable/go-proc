@@ -80,15 +80,22 @@ func table() (procs map[int]Proc, err error) {
 	if err = errors.Join(err, dir.Close()); err != nil {
 		return nil, err
 	}
-	procs = make(map[int]Proc, len(names))
+	return tableOf(names, func(pid int) (Proc, error) { return procOf(r, pid, zero) })
+}
+
+// tableOf is Table from a listing of /proc's names, each pid's Proc by read. A name that is no pid,
+// a process gone, and one whose stat this process is refused, as hidepid=noaccess refuses another
+// user's to all but root, are left out; any other failure fails the table.
+func tableOf(names []string, read func(pid int) (Proc, error)) (map[int]Proc, error) {
+	procs := make(map[int]Proc, len(names))
 	for _, name := range names {
 		pid, err := strconv.Atoi(name)
 		if err != nil || pid < 1 {
 			continue
 		}
-		p, err := procOf(r, pid, zero)
+		p, err := read(pid)
 		switch {
-		case errors.Is(err, errNoProcess):
+		case errors.Is(err, errNoProcess), errors.Is(err, os.ErrPermission):
 			continue
 		case err != nil:
 			return nil, err
