@@ -25,27 +25,39 @@ func execPackages() map[string]string {
 	return map[string]string{"syscall": "syscall", "golang.org/x/sys/unix": "unix"}
 }
 
-// execFuncs is each exec of the module's own, by the folder of the package that declares it: the
-// sandbox's spawnExec, the macOS block's posix_spawn with POSIX_SPAWN_SETEXEC, which execs whatever
-// program it is given. Being unexported, it is named only in its own package.
+// execFuncs is each exec of the module's own, by the folder of the package that declares it, each a
+// posix_spawn with POSIX_SPAWN_SETEXEC on macOS, which execs whatever program it is given: the
+// sandbox's spawnExec, the block's exec, and proc's disclaimExec, the Disclaim shim's. Being
+// unexported, each is named only in its own package.
 func execFuncs() map[string]string {
-	return map[string]string{"sandbox": "spawnExec"}
+	return map[string]string{"proc": "disclaimExec", "sandbox": "spawnExec"}
 }
 
 // heldNames is each name of the module's own that reaches an exec without the exec of execFuncs,
-// by the folder of the package that declares it, to the one file that may name it: the sandbox's
-// spawnAddr, the address of the trampoline to libSystem's posix_spawn, which rawSyscall6 calls from
-// any file of the package as spawnExec does. A reference in any other file is a site, and want holds
-// none.
+// by the folder of the package that declares it, to the one file that may name it: each package's
+// spawnAddr, the address of its trampoline to libSystem's posix_spawn, which rawSyscall6 calls from
+// any file of the package as spawnExec and disclaimExec do. A reference in any other file is a site,
+// and want holds none.
 func heldNames() map[string]map[string]string {
-	return map[string]map[string]string{"sandbox": {"spawnAddr": "sandbox/spawn_darwin.go"}}
+	return map[string]map[string]string{
+		// The Disclaim shim's posix_spawn (ruling issuecomment-7276118442).
+		"proc":    {"spawnAddr": "proc/libc_darwin.go"},
+		"sandbox": {"spawnAddr": "sandbox/spawn_darwin.go"},
+	}
 }
 
-// want is each exec the module has: the shim's of its second stage and of the program, and the
-// sandbox block's of the program on Linux and on macOS, where spawnExec execs it and syscall.Exec is
-// handed in, for no path, to put the open-file limit back.
+// want is each exec the module has: the Linux shim's of its second stage and of the program; the
+// macOS Disclaim shim's of the program, where disclaimShim calls disclaimExec, which execs it as its
+// own responsible process, and init hands in syscall.Exec, for no path, to put the open-file limit
+// back; and the sandbox block's of the program on Linux and on macOS, where spawnExec execs it and
+// syscall.Exec is handed in for the same reason.
 func want() []string {
 	return []string{
+		// The Disclaim shim (ruling issuecomment-7276118442): posix_spawn with POSIX_SPAWN_SETEXEC and the
+		// disclaim execs the program as its own responsible process, so Sampling counts its XPC helpers.
+		"proc/libc_darwin.go disclaimShim disclaimExec",
+		// The same ruling: the exec of no path, which puts back the open-file limit before the spawn.
+		"proc/libc_darwin.go init syscall.Exec",
 		"proc/shim_linux.go shimSteps syscall.Exec",
 		"proc/shim_linux.go shimStart syscall.Exec",
 		"sandbox/kernel_darwin.go (darwinKernel).exec spawnExec",
@@ -118,12 +130,23 @@ func moduleFiles(top string, keep func(dir, name string) (bool, error)) ([]strin
 	return out, err
 }
 
-// trampolineFile is the one file of the module that may call a libc function itself: the macOS
-// block's, sandbox/spawn_darwin.go, whose spawnExec is the block's exec.
-const trampolineFile = "sandbox/spawn_darwin.go"
+// trampolineFiles is each file of the module that may call a libc function itself: the macOS
+// block's, sandbox/spawn_darwin.go, whose spawnExec is the block's exec; and proc/libc_darwin.go,
+// whose disclaimExec is the Disclaim shim's exec, and which reads a process's footprint and asks
+// for its responsible process.
+func trampolineFiles() []string {
+	return []string{
+		// dlsym, proc_pid_rusage and the Disclaim shim's posix_spawn (ruling issuecomment-7276118442).
+		"proc/libc_darwin.go",
+		"sandbox/spawn_darwin.go",
+	}
+}
 
-// trampolineFuncs is each function trampolineFile links from syscall to call a libc function at an
-// address: syscall6, and rawSyscall6, which makes the block's posix_spawn.
+// blockFile is the macOS block's file of trampolineFiles, which the planted rows copy.
+const blockFile = "sandbox/spawn_darwin.go"
+
+// trampolineFuncs is each function the files of trampolineFiles link from syscall to call a libc
+// function at an address: syscall6, and rawSyscall6, which makes each one's posix_spawn.
 func trampolineFuncs() []string {
 	return []string{"rawSyscall6", "syscall6"}
 }
@@ -138,7 +161,7 @@ func trampolineDirectives() []string {
 }
 
 // trampolines is each reference to a function of trampolineFuncs, and each directive of
-// trampolineDirectives, in the module's Go files beneath top outside trampolineFile, test files
+// trampolineDirectives, in the module's Go files beneath top outside trampolineFiles, test files
 // included, as "<file>:<line> <name or directive>", sorted by file and line: a call, or the function
 // handed on as a value. A field or method of that name is not one, nor is a directive's text inside a
 // string or after other text in a comment. A fixture that needs a directive lives in testdata.
@@ -154,7 +177,7 @@ func trampolines(top string) ([]string, error) {
 	}
 	var all []found
 	for _, rel := range files {
-		if rel == trampolineFile {
+		if slices.Contains(trampolineFiles(), rel) {
 			continue
 		}
 		fset := token.NewFileSet()
@@ -313,18 +336,20 @@ func extra(got, want []string) (more, missing []string) {
 	return more, left
 }
 
-// TestTheModuleExecsOnlyAtTheShimsTwoAndTheSandboxBlocksTwo: the module's non-test source names
-// syscall.Exec, x/sys/unix's Exec or the sandbox's spawnExec only at its four execs, each once: the
-// shim's of its second stage (shimSteps) and of the program (shimStart), and the sandbox block's of
-// the program on Linux, and on macOS, where it names both spawnExec and syscall.Exec. It names the
-// sandbox's spawnAddr, posix_spawn's trampoline, only in sandbox/spawn_darwin.go, where spawnExec
-// calls it. A raw execve is not this row's: the raw-syscall lint row keeps it to a file built for
-// one system.
+// TestTheModuleExecsOnlyAtTheExecsWantNames: the module's non-test source names syscall.Exec,
+// x/sys/unix's Exec, the sandbox's spawnExec or proc's disclaimExec only at its five execs, each
+// once: the Linux shim's of its second stage (shimSteps) and of the program (shimStart); the macOS
+// Disclaim shim's of the program, where it names both disclaimExec and syscall.Exec; and the
+// sandbox block's of the program on Linux, and on macOS, where it names both spawnExec and
+// syscall.Exec. It names each package's spawnAddr, posix_spawn's trampoline, only in its one file,
+// sandbox/spawn_darwin.go and proc/libc_darwin.go, where spawnExec and disclaimExec call it. A raw
+// execve is not this row's: the raw-syscall lint row keeps it to a file built for one system.
 //
 // What it costs when this fails: a new exec in the library replaces a process's image outside the
-// four whose environment, descriptors and privileges the shim and the block hold, and lint passes it
-// once its line carries a //nolint, or, through spawnExec or rawSyscall6 with spawnAddr, with none.
-func TestTheModuleExecsOnlyAtTheShimsTwoAndTheSandboxBlocksTwo(t *testing.T) {
+// five whose environment, descriptors and privileges the shims and the block hold, and lint passes
+// it once its line carries a //nolint, or, through spawnExec, disclaimExec or rawSyscall6 with
+// spawnAddr, with none.
+func TestTheModuleExecsOnlyAtTheExecsWantNames(t *testing.T) {
 	t.Parallel()
 	got, err := sites(root)
 	if err != nil {
@@ -332,30 +357,31 @@ func TestTheModuleExecsOnlyAtTheShimsTwoAndTheSandboxBlocksTwo(t *testing.T) {
 	}
 	more, missing := extra(got, want())
 	for _, s := range more {
-		t.Errorf("an exec that is none of the four: %s; route it through the shim or the block, or name it in want with why", s)
+		t.Errorf("an exec that is none of the five: %s; route it through a shim or the block, or name it in want with why", s)
 	}
 	for _, s := range missing {
 		t.Errorf("an exec want names is not in the source: %s; take it out of want with the code", s)
 	}
 }
 
-// TestAPlantedExecIsListedByItsFileAndFunction: in a scratch copy of the four files that exec, an
+// TestAPlantedExecIsListedByItsFileAndFunction: in a scratch copy of the files that exec, an
 // exec planted in a non-test file is listed by its file and function, and is the only site want
 // does not hold, however it is reached: a call that carries //nolint:forbidigo, x/sys/unix's Exec by
 // another name, the function handed on as a value in a method, a reference at the top level, a
 // second reference in a function want already names, a "." import, spawnExec called in another
-// file of the sandbox, and posix_spawn called through rawSyscall6 with spawnAddr in another darwin
-// file of the sandbox. One planted in a test file, in testdata, in a dot folder or in a module of
-// its own is not listed, nor is a blank import, spawnExec's own declaration, the references to
-// spawnAddr in sandbox/spawn_darwin.go, a field of either's name, or a name spawnExec or spawnAddr
-// in a package other than the sandbox's.
+// file of the sandbox, disclaimExec called in another file of proc, and posix_spawn called through
+// rawSyscall6 with spawnAddr in another darwin file of the sandbox or of proc. One planted in a test
+// file, in testdata, in a dot folder or in a module of its own is not listed, nor is a blank import,
+// spawnExec's or disclaimExec's own declaration, the references to spawnAddr in
+// sandbox/spawn_darwin.go and proc/libc_darwin.go, a field of either's name, a name spawnExec in a
+// package other than the sandbox's, or a name spawnAddr in a package that holds none.
 //
 // What it costs when this fails: the row over the real tree passes a new exec that is spelled
 // another way, and the library replaces a process's image where nothing holds what it is given.
 func TestAPlantedExecIsListedByItsFileAndFunction(t *testing.T) {
 	t.Parallel()
 	top := t.TempDir()
-	for _, s := range append(want(), "sandbox/spawn_darwin.go") {
+	for _, s := range slices.Concat(want(), trampolineFiles()) {
 		file := strings.Fields(s)[0]
 		b, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil {
@@ -378,7 +404,8 @@ func TestAPlantedExecIsListedByItsFileAndFunction(t *testing.T) {
 	plant(t, top, "proc/spawn.go", "package proc\n\nfunc spawnExec() {}\n\nfunc spawnAgain() { spawnExec() }\n")
 	plant(t, top, "sandbox/addr_darwin.go", "//go:build darwin\n\npackage sandbox\n\nfunc spawnAgain(path, argv, env uintptr) uintptr {\n\tbeforeExec()\n\tr, _, _ := rawSyscall6(spawnAddr, 0, path, 0, 0, argv, env)\n\tafterExec()\n\treturn r\n}\n")
 	plant(t, top, "sandbox/addrfield.go", "package sandbox\n\ntype addrs struct{ spawnAddr uintptr }\n\nfunc (a addrs) spawn() uintptr { return a.spawnAddr }\n")
-	plant(t, top, "proc/addr.go", "package proc\n\nvar spawnAddr uintptr\n\nfunc addrAgain() uintptr { return spawnAddr }\n")
+	plant(t, top, "service/addr.go", "package service\n\nvar spawnAddr uintptr\n\nfunc addrAgain() uintptr { return spawnAddr }\n")
+	plant(t, top, "proc/again_darwin.go", "//go:build darwin\n\npackage proc\n\nimport \"syscall\"\n\nfunc disclaimAgain(argv, env []string) error {\n\treturn disclaimExec(func(string, []string, []string) error { return syscall.ENOENT }, 3, argv, env)\n}\n\nfunc spawnAgain(path, argv, env uintptr) uintptr {\n\tr, _, _ := rawSyscall6(spawnAddr, 0, path, 0, 0, argv, env)\n\treturn r\n}\n")
 	// a second reference to syscall.Exec in shimStart, which want names once
 	shim := filepath.Join(top, "proc", "shim_linux.go")
 	b, err := os.ReadFile(shim)
@@ -396,6 +423,8 @@ func TestAPlantedExecIsListedByItsFileAndFunction(t *testing.T) {
 	}
 	more, missing := extra(got, want())
 	planted := []string{
+		"proc/again_darwin.go disclaimAgain disclaimExec",
+		"proc/again_darwin.go spawnAgain spawnAddr",
 		"proc/dot_unix.go (import) . syscall",
 		"proc/shim_linux.go shimStart syscall.Exec",
 		"proc/start_linux.go startAgain syscall.Exec",
@@ -409,22 +438,23 @@ func TestAPlantedExecIsListedByItsFileAndFunction(t *testing.T) {
 	}
 }
 
-// TestOnlyTheBlocksSpawnCallsLibcItself: no Go file of the module but sandbox/spawn_darwin.go, test
-// files included, names syscall6 or rawSyscall6 or carries a //go:linkname or //go:cgo_import_dynamic
-// directive. Those are how that file calls libSystem's posix_spawn with no cgo, and how any other
-// file could make an exec of its own that names neither Exec nor spawnExec.
+// TestOnlyTheTrampolineFilesCallLibcThemselves: no Go file of the module but sandbox/spawn_darwin.go
+// and proc/libc_darwin.go, test files included, names syscall6 or rawSyscall6 or carries a
+// //go:linkname or //go:cgo_import_dynamic directive. Those are how the two files call libSystem
+// with no cgo, posix_spawn among it, and how any other file could make an exec of its own that names
+// no Exec, spawnExec or disclaimExec.
 //
 // What it costs when this fails: a file imports posix_spawn or execve and calls it through a
 // trampoline of its own, an exec the other rows do not list and lint does not ban, and only a
 // reading of the source would find it.
-func TestOnlyTheBlocksSpawnCallsLibcItself(t *testing.T) {
+func TestOnlyTheTrampolineFilesCallLibcThemselves(t *testing.T) {
 	t.Parallel()
 	got, err := trampolines(root)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range got {
-		t.Errorf("a libc call or link outside %s: %s; make the call there, or hold the new file here with why", trampolineFile, s)
+		t.Errorf("a libc call or link outside %v: %s; make the call there, or hold the new file here with why", trampolineFiles(), s)
 	}
 }
 
@@ -440,11 +470,11 @@ func TestOnlyTheBlocksSpawnCallsLibcItself(t *testing.T) {
 func TestAPlantedTrampolineIsListedByItsFileAndLine(t *testing.T) {
 	t.Parallel()
 	top := t.TempDir()
-	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(trampolineFile)))
+	b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(blockFile)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	plant(t, top, trampolineFile, string(b))
+	plant(t, top, blockFile, string(b))
 	again := "//go:build darwin\n\npackage sandbox\n\n" +
 		"//go:cgo_import_dynamic libc_posix_spawn_again posix_spawn \"/usr/lib/libSystem.B.dylib\"\n\n" +
 		"var spawnAgainAddr uintptr\n\n" +
@@ -479,9 +509,14 @@ func TestAPlantedTrampolineIsListedByItsFileAndLine(t *testing.T) {
 }
 
 // trampolineAsm is each file not Go that the module builds: the assembly trampolines that jump to
-// the libc functions sandbox/spawn_darwin.go imports, one for each architecture macOS runs on.
+// the libc functions sandbox/spawn_darwin.go and proc/libc_darwin.go import, one of each for each
+// architecture macOS runs on.
 func trampolineAsm() []string {
-	return []string{"sandbox/spawn_darwin_amd64.s", "sandbox/spawn_darwin_arm64.s"}
+	return []string{
+		"sandbox/spawn_darwin_amd64.s", "sandbox/spawn_darwin_arm64.s",
+		// proc/libc_darwin.go's trampolines (ruling issuecomment-7276118442).
+		"proc/libc_darwin_amd64.s", "proc/libc_darwin_arm64.s",
+	}
 }
 
 // builtFiles is each file of the module beneath top that the go command builds into a package but is
@@ -500,13 +535,13 @@ func builtFiles(top string) ([]string, error) {
 	})
 }
 
-// TestTheModuleBuildsNoFileButGoAndTheTwoTrampolines: the only files of the module the go command
-// builds that are not Go are the two assembly trampolines of the macOS block. One missing is red,
-// as the row then holds a file that is not there.
+// TestTheModuleBuildsNoFileButGoAndTheTrampolines: the only files of the module the go command
+// builds that are not Go are the assembly trampolines of the macOS block and of proc's libSystem
+// calls, two each. One missing is red, as the row then holds a file that is not there.
 //
 // What it costs when this fails: an assembly file makes a syscall, a .syso links in code nothing
 // reads, or a .swig or a C file brings cgo in with no import "C", an exec no other row lists.
-func TestTheModuleBuildsNoFileButGoAndTheTwoTrampolines(t *testing.T) {
+func TestTheModuleBuildsNoFileButGoAndTheTrampolines(t *testing.T) {
 	t.Parallel()
 	got, err := builtFiles(root)
 	if err != nil {
@@ -514,15 +549,15 @@ func TestTheModuleBuildsNoFileButGoAndTheTwoTrampolines(t *testing.T) {
 	}
 	more, missing := extra(got, trampolineAsm())
 	for _, s := range more {
-		t.Errorf("a file the go command builds that is not Go: %s; the module builds only Go and the two trampolines, so take it out, or ask for a ruling that allows it", s)
+		t.Errorf("a file the go command builds that is not Go: %s; the module builds only Go and the trampolines, so take it out, or ask for a ruling that allows it", s)
 	}
 	for _, s := range missing {
 		t.Errorf("a trampoline trampolineAsm names is not in the source: %s; take it out of trampolineAsm with the code", s)
 	}
 }
 
-// TestAPlantedBuiltFileIsListedByItsPath: in a scratch tree that holds one of the two trampolines,
-// the other is missing, and an assembly file elsewhere, a .syso and a .swig are each listed, as are
+// TestAPlantedBuiltFileIsListedByItsPath: in a scratch tree that holds one of the trampolines, the
+// others are missing, and an assembly file elsewhere, a .syso and a .swig are each listed, as are
 // a C file and a header, a file built for another system and one whose build line excludes it. Not
 // listed: a C file in testdata, a file in a dot folder or in a module of its own, a name beginning
 // with "_", a Go file and a file the go command does not build.

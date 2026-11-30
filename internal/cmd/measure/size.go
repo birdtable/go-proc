@@ -18,7 +18,11 @@ import (
 // and folders by mount id, and refusing a folder below the caller's cgroup mount and a thread that
 // holds or maps an io_uring. 14037 is that 13975 and the 62 lines of the ready check refusing a
 // socket with descriptors queued in it, a handed one included, and the limit's statement of it.
-const Ceiling = 14260
+// 14260 is main's, with a run's kill reaching every process descended from its program. 14966
+// is that 14260 and the 706 lines of proc's memory sampling of a run's process set and
+// Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
+// creation time through EndTree's createdAt.
+const Ceiling = 14966
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
