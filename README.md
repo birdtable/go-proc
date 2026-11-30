@@ -150,7 +150,10 @@ On Linux, a `Limits.Contained` program that skipped the shim, which only an init
 own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
 kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted
 connection; or by one registered with an io_uring whose descriptor it registered with the ring and
-closed and that it no longer maps (a ring set up in its own memory is one way there). The check made
+closed and that it no longer maps (a ring set up in its own memory is one way there); or, where
+the kernel has binder, whose binderfs mounts in a user namespace, by one it sent in a binder
+transaction not yet read, which holds the file in no descriptor folder and no socket until
+the read (`drivers/android/binder.c`, v6.12, lines 2370-2397 and 4611-4640). The check made
 when it says ready refuses a socket the kernel counts queued descriptors in, and does not see these.
 The refusal includes a socket you hand the run (`Stdin`, `ExtraFiles`): the count cannot say whose the
 descriptors are, so hand a descriptor itself rather than queued in a socket you hand, and know that a
