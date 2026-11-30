@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a process is read and ended by its handle, which the calls of x/sys alone open
 )
@@ -111,25 +110,16 @@ func creation(h windows.Handle) (uint64, error) {
 	return uint64(c.HighDateTime)<<32 | uint64(c.LowDateTime), nil
 }
 
-// processTable reads every process a snapshot of the system lists, each with its parent and its
-// creation time, and no parent where the parent's pid names a newer process (reusedParents). One
-// this process may not open has no creation time to read, and is left out.
+// processTable reads every process eachProcess walks, each with its parent and its creation time,
+// and no parent where the parent's pid names a newer process (reusedParents). One this process may
+// not open has no creation time to read, and is left out.
 func processTable(procRoot) (map[int]tabEntry, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, err
-	}
 	tab := map[int]tabEntry{}
-	var pe windows.ProcessEntry32
-	pe.Size = uint32(unsafe.Sizeof(pe))
-	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
+	err := eachProcess(func(pe *windows.ProcessEntry32) {
 		pid := int(pe.ProcessID)
 		if born, live, err := createdAt(pid); err == nil {
 			tab[pid] = tabEntry{ppid: int(pe.ParentProcessID), born: born, dead: !live}
 		}
-	}
-	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		err = nil
-	}
-	return reusedParents(tab), errors.Join(err, windows.CloseHandle(snap))
+	})
+	return reusedParents(tab), err
 }

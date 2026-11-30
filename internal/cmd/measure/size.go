@@ -30,7 +30,9 @@ import (
 // flight that it does not see. 15902 is that 15938 less the 36 lines the memory sampling's own list
 // of the system's processes held on each system: it reads the ending's (processTable) instead.
 // 15887 is that 15902 less the 15 lines of the stubs every system but macOS held, now held once.
-const Ceiling = 15887
+// 15880 is that 15887 less 7: Table, the ending and the rest walk one listing of the processes on
+// Linux (pidsBelow) and one on Windows (eachProcess).
+const Ceiling = 15880
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

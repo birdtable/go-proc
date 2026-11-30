@@ -68,11 +68,11 @@ func TestTableLeavesOutAProcessWhoseStatItIsRefused(t *testing.T) {
 		}
 		return Proc{PID: pid}, nil
 	}
-	procs, err := tableOf([]string{"self", "0", "1", "2", "3", "4", "6"}, read)
+	procs, err := tableOf(pidNames([]string{"self", "0", "1", "2", "3", "4", "6"}), read)
 	if _, one := procs[1]; err != nil || len(procs) != 2 || !one || procs[6].PID != 6 {
 		t.Errorf("Table with pids 2 and 3 refused and 4 gone: %v, %v; want pids 1 and 6 alone, and no error", procs, err)
 	}
-	if procs, err := tableOf([]string{"1", "5"}, read); !errors.Is(err, odd) || procs != nil {
+	if procs, err := tableOf([]int{1, 5}, read); !errors.Is(err, odd) || procs != nil {
 		t.Errorf("Table with pid 5's stat failing otherwise: %v, %v; want that failure and no table", procs, err)
 	}
 }

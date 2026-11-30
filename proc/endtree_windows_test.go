@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -128,5 +129,41 @@ func TestEndOpenedCountsNoTerminateThatWasRefused(t *testing.T) {
 		if ended != c.ended || !errors.Is(err, c.want) || (c.want == nil && err != nil) || calls != c.calls {
 			t.Errorf("%s: endOpened = %v, %v after %d calls, want %v, %v after %d", c.name, ended, err, calls, c.ended, c.want, c.calls)
 		}
+	}
+}
+
+// TestProcessTableHoldsThisProcessAndNoExitedChildAsAlive: the ending's read of the system's
+// processes, by the one Toolhelp walk Table and parentsOf read too, holds this process with its
+// parent and creation time, no group and not dead; and a child that has exited, a handle to it still
+// open so Windows keeps it, either dead or not at all.
+//
+// What it costs when this fails: the ending reads no tree from a walk that lists nothing, or waits
+// out its settle on a process that has exited as though it ran on.
+func TestProcessTableHoldsThisProcessAndNoExitedChildAsAlive(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := exec.Command(exe, "-test.run=^$")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer child.Wait() //nolint:errcheck // reaped once read
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(child.Process.Pid)) //nolint:gosec // G115: a pid Windows gave
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // a handle only waited on
+	if ev, err := windows.WaitForSingleObject(h, windows.INFINITE); err != nil || ev != windows.WAIT_OBJECT_0 {
+		t.Fatalf("waiting for the child to exit: %d, %v", ev, err)
+	}
+	tab, err := processTable(procRoot{})
+	born, _, errB := createdAt(os.Getpid())
+	if want := (tabEntry{ppid: os.Getppid(), born: born}); err != nil || errB != nil || tab[os.Getpid()] != want {
+		t.Errorf("processTable holds this process (%d) as %+v, %v (%v); want %+v", os.Getpid(), tab[os.Getpid()], err, errB, want)
+	}
+	if e, ok := tab[child.Process.Pid]; ok && !e.dead {
+		t.Errorf("processTable holds the exited child (%d) as %+v; want it dead or left out", child.Process.Pid, e)
 	}
 }
