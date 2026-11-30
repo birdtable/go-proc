@@ -12,11 +12,17 @@ A hook the configuration names. Git 2.54 and later run a hook named by hook.<nam
 each event its hook.<name>.event lists, beside the hooks folder, so core.hooksPath does not reach
 it; the event pins do. They do not when the configuration also gives an event's name a hook of its
 own, a [hook "<event>"] section with a command or parallel key: git then reads hook.<event>.enabled
-as that one hook's switch, and the event's other hooks run. No pin takes a command key back. So a
-caller that reads a folder it does not own runs HookKeysArgs first, with the read's own environment,
-and reads the folder only when NoHook passes what it printed: no hook.<name>.command and no
-hook.<name>.event, of any name, and ReadArgs' pins there to show the read was made. The read is git
-config's and runs nothing.
+as that one hook's switch, and the event's other hooks run. No pin takes a command key back.
+HookKeysArgs, run with the read's own environment, and NoHook over what it printed find every such
+key: NoHook passes no hook.<name>.command and no hook.<name>.event, of any name, and wants ReadArgs'
+pins there to show the read was made. The read is git config's and runs nothing.
+
+NoHook guards a folder whose configuration nobody else writes before the read: a clone the caller
+made, say, to show it carries no hook. It does not guard a folder someone else can write. The check
+and the read are two runs of git over that folder's configuration, so a hook its owner names between
+them passes the check and runs under the read; and the read still runs the other programs below. A
+folder someone else can write is read through a clone the caller made itself, as the end of the
+next section says.
 
 No optional lock is not no write. --no-optional-locks keeps git status from writing the index it
 refreshes, but git diff and git describe --dirty refresh a stat-dirty index and write it back on

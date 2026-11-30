@@ -26,7 +26,7 @@ out, err := cmd.Output()
 
 - `Env(environ, add...)`: your environment without every `GIT_` name, the home variables and `NETRC`.
 - `ReadArgs(dir, args...)`: `-C dir`, no optional lock, no file system monitor, no hooks folder and every hook event off, then your arguments.
-- `HookKeysArgs(dir)` and `NoHook(out)`: the read of the folder's `hook.*` keys, and its check, before a read of a folder you do not own.
+- `HookKeysArgs(dir)` and `NoHook(out)`: the read of the folder's `hook.*` keys, and its check, for a folder nobody else writes before your read.
 - `Repo(environ, add...)`: your environment without the variables that name a repository, for a child that writes.
 - `Home(dir)` and `NoHome(empty)`: the `add` of a child whose home is `dir`, or that has no home of the person's.
 - `NoGlobalConfig()`: the `add` of a child that keeps its home but reads no global configuration.
@@ -37,12 +37,14 @@ out, err := cmd.Output()
 
 `ReadArgs` turns off the hooks folder, every hook event and the file system monitor, and no other
 key. On git 2.54 and later a folder's configuration can name a hook (`hook.<name>.command` and
-`.event`), and a `[hook "<event>"]` section with a command takes that event's switch away, so
-before you read a folder you do not own, run `HookKeysArgs` with the read's environment and refuse
-the folder unless `NoHook` passes what it printed. No optional lock is not no write: `git diff` and
-`git describe --dirty` still write back a stat-dirty index. A folder you do not own can also name a
-program through a filter, a diff or textconv driver, `gpg.program` or a remote's `uploadpack`. Read
-such a folder through a clone you made yourself.
+`.event`), and a `[hook "<event>"]` section with a command takes that event's switch away.
+`HookKeysArgs`, run with the read's environment, and `NoHook` over what it printed find every such
+key in a folder nobody else writes before your read, such as a clone you made. They do not guard a
+folder someone else can write: the check and the read are two runs of git, and a hook named between
+them runs under the read. No optional lock is not no write: `git diff` and `git describe --dirty`
+still write back a stat-dirty index. A folder someone else can write can also name a program through
+a filter, a diff or textconv driver, `gpg.program` or a remote's `uploadpack`. Read such a folder
+through a clone you made yourself.
 [docs/gitenv.md](../docs/gitenv.md) says what each read still runs.
 
 `Env` keeps your `PAGER`, `EDITOR`, `VISUAL` and `SSH_ASKPASS`. A child with no `HOME` still finds

@@ -9,8 +9,8 @@
 // textconv program, gpg.program, an uploadpack or ssh command):
 // https://github.com/birdtable/go-proc/blob/main/docs/gitenv.md says which. On git 2.54 and later
 // the configuration can also name a hook beside the hooks folder, and one configuration of those
-// keys takes an event's pin away: NoHook, over what a run of HookKeysArgs prints, finds every one, so
-// a caller that reads a folder it does not own runs that read first, or reads a clone of its own.
+// keys takes an event's pin away: NoHook, over what HookKeysArgs prints, finds every one in a folder
+// nobody else writes before the read. A folder others can write is read through the caller's clone.
 //
 // A program that runs git as a child of its own takes the environment it was started in, and a
 // hook, a harness or a person has set some of it. Left in, GIT_DIR makes every folder answer as one
