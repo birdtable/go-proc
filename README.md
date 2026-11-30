@@ -90,11 +90,10 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
   one login service or timer through the system's own tool.
 - [`gitenv`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv): an environment and arguments
-  that point git at one folder, and nowhere else.
+  that point git at one folder, and nowhere else. Deprecated: it moves to go-gitrun, with the same API,
+  and leaves go-proc in v0.24.0.
 - [`gitenv/gittest`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest): the git a
-  test runs, for tests only.
-- [`gitrun`](https://pkg.go.dev/github.com/birdtable/go-proc/gitrun): git run at a path you give,
-  every verb fixed words and typed slots held to the same rules, through `proc`.
+  test runs, for tests only. Deprecated, as `gitenv` is.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero.
 
@@ -105,8 +104,6 @@ each package but `proc` has a README with a short tour; `proc`'s is this page.
 
 go-proc's direct dependencies, as `go.mod` requires them:
 
-- [go-files](https://github.com/birdtable/go-files): `gitrun`'s reads of a repository's files
-  through no link, by its `confine` package. A program that imports no `gitrun` links none of it.
 - [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests and
   `gitenv/gittest`. A program that imports neither links none of it.
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
@@ -155,7 +152,7 @@ never quietly gives you less. What each system refuses, by name:
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. `gitenv` and `gitrun` refuse nothing by system. The package docs say exactly what each
+`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:

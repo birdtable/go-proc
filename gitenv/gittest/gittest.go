@@ -1,6 +1,8 @@
 // Package gittest is the git a test runs, for tests only: a git child's environment (Git), the host's git
 // (GitPath) and a repository of the test's own (Repo). It imports the standard library, gitenv and
 // go-testkit, and only test files should import it.
+//
+// Deprecated: use github.com/birdtable/go-gitrun/gitenv/gittest, which has the same API.
 package gittest
 
 import (
@@ -9,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gittest is deprecated with gitenv, and the two leave go-proc together in v0.24.0
 	"github.com/birdtable/go-testkit"
 )
 

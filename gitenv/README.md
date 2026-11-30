@@ -2,6 +2,8 @@
 
 An environment and arguments that point git at one folder, and nowhere else.
 
+Deprecated: use github.com/birdtable/go-gitrun/gitenv, which has the same API.
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitenv.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv)
 
 A program that runs git inherits whatever its caller set: a `GIT_DIR` from a hook, a
