@@ -21,8 +21,9 @@ import (
 // 14260 is main's, with a run's kill reaching every process descended from its program. 14966
 // is that 14260 and the 706 lines of proc's memory sampling of a run's process set and
 // Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
-// creation time through EndTree's createdAt.
-const Ceiling = 14966
+// creation time through EndTree's createdAt. 14994 is that 14966 and the 28 lines of TempEnv,
+// the temp variables naming one folder, and ErrTempEnv.
+const Ceiling = 14994
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
