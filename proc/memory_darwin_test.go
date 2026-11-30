@@ -106,6 +106,61 @@ func helpersUp(s MemorySample, mark string) bool {
 	return err == nil && len(webKitOf(s)) == len(webKitHelpers)
 }
 
+// metalLine is the line the web host writes to stderr at launch: the name of the machine's Metal
+// device, as MTLCreateSystemDefaultDevice gives it, or none.
+var metalLine = regexp.MustCompile(`MTLCreateSystemDefaultDevice=([^\n]*)`)
+
+// sightings is what a Disclaimed web host's ticks have shown: the tick its mark was first seen at
+// (-1 before), and the last tick's WebKit helpers and the names of its set's processes. A test reads
+// it once the host's run has returned.
+type sightings struct {
+	ticks, marked int
+	helpers       map[string]int
+	names         []string
+}
+
+// newSightings is a sightings before the host's first tick.
+func newSightings() *sightings {
+	return &sightings{marked: -1}
+}
+
+// see takes tick s of the host that writes mark, and says whether steadyTicks have passed since the
+// mark with the set still short of a WebKit helper: then the helper is not coming, and the run can
+// end.
+func (g *sightings) see(s MemorySample, mark string) bool {
+	defer func() { g.ticks++ }()
+	g.helpers, g.names = webKitOf(s), nil
+	for _, pid := range slices.Sorted(maps.Keys(s.Bytes)) {
+		g.names = append(g.names, execName(pid))
+	}
+	if _, err := os.Stat(mark); err == nil && g.marked < 0 {
+		g.marked = g.ticks
+	}
+	return g.marked >= 0 && g.ticks-g.marked >= steadyTicks && len(g.helpers) < len(webKitHelpers)
+}
+
+// short is whether the host wrote its mark and its set was still short of a WebKit helper at the
+// last tick.
+func (g *sightings) short() bool {
+	return g.marked >= 0 && len(g.helpers) < len(webKitHelpers)
+}
+
+// String says what the host's ticks showed, with its Metal device from stderr: the mark's tick, the
+// helpers the last tick held and those it did not, and its set's processes by name.
+func (g *sightings) String(res Result) string {
+	metal := "unsaid"
+	if m := metalLine.FindSubmatch(res.Stderr); m != nil {
+		metal = string(m[1])
+	}
+	var missing []string
+	for _, name := range webKitHelpers {
+		if _, has := g.helpers[name]; !has {
+			missing = append(missing, name)
+		}
+	}
+	return fmt.Sprintf("the mark at tick %d of %d (-1: never), the last tick's WebKit helpers %v, missing %v, its set %q, MTLCreateSystemDefaultDevice %s", g.marked, g.ticks, g.helpers, missing, g.names, metal)
+}
+
 // footprintLine is one process's line in footprint -f bytes: its pid and its footprint in bytes.
 var footprintLine = regexp.MustCompile(`\[(\d+)\]: \S+\s+Footprint: (\d+) B`)
 
@@ -213,6 +268,8 @@ func within1(a, b int64) bool {
 // of the other's; and once the page holds what it allocates and two samples in a row agree,
 // footprint(1) on the second's pids gives a total within 1% of its, or of the next one's. It passes
 // with the screen locked, as an unattended Mac's is.
+// Where a page holds and its set is still short of a helper steadyTicks later, it fails then, naming
+// the helpers it saw and the machine's Metal device.
 //
 // What it costs when this fails: a caller that sizes a machine by an app's memory sees its own
 // process and none of the WebKit helpers that hold most of it; or a sampler that takes in every
@@ -226,8 +283,11 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	otherMark := filepath.Join(t.TempDir(), "held")
 	otherCtx, otherCancel := context.WithCancel(t.Context())
 	otherUp, otherOver := make(chan []int, 1), make(chan struct{})
-	other, sent := hostCmd(t, host, otherMark, true), false
+	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings()
 	other.seam = &seams{ticked: func(s MemorySample) {
+		if otherSeen.see(s, otherMark) {
+			otherCancel()
+		}
 		if !sent && helpersUp(s, otherMark) {
 			sent = true
 			otherUp <- slices.Sorted(maps.Keys(s.Bytes))
@@ -250,9 +310,12 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	var otherSet []int
 	var oracle map[int]int64
 	var helpers map[string]int
-	w := newSettle()
+	w, seen := newSettle(), newSightings()
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
+		if seen.see(s, mark) {
+			cancel()
+		}
 		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
 		case heldNow:
 			select {
@@ -271,8 +334,11 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	res, err := Run(ctx, c)
 	otherCancel()
 	<-otherOver
+	if seen.short() || otherSeen.short() {
+		t.Fatalf("a Disclaim app's page held what it allocates, and its set never held all three WebKit helpers: the first app: %s; the second: %s", seen.String(res), otherSeen.String(otherRes))
+	}
 	if !endedWith(err, WhyCancelled) || !endedWith(otherErr, WhyCancelled) {
-		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled", hostEnd(err, res), hostEnd(otherErr, otherRes))
+		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled; the first app: %s; the second: %s", hostEnd(err, res), hostEnd(otherErr, otherRes), seen.String(res), otherSeen.String(otherRes))
 	}
 	at := w.at
 	mem := res.Memory
