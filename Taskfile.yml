@@ -18,9 +18,10 @@ version: "3"
 # helper's exit would otherwise be held a second.
 #
 # The push tier is hatch leak alone: what a push would publish, and no test. Every check
-# the push tier ran before is task ci, which CI's checks job runs on Linux, macOS and Windows on
-# every pull request, beside its test job, the whole suite as task test runs it, and its
-# govulncheck job. The release tier is task ci, task test and task vuln on one machine.
+# the push tier ran before is task ci, which CI's checks job runs on Linux on every pull request,
+# each member reading the build for linux, darwin and windows, beside its test job, the
+# whole suite as task test runs it, on the three systems, and its govulncheck job, on Linux for
+# each GOOS. The release tier is task ci, task test and task vuln on one machine.
 
 env:
   GOWORK: "off"
@@ -225,17 +226,15 @@ tasks:
   # One module is taken under the permissive half of a dual licence:
   # kernel.org/pub/linux/libs/security/libcap/psx, which go-landlock pulls in on Linux. Its licence
   # file reads "SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0-only", and go-licenses reports the
-  # GPL-2.0 half. go-licenses ignores by string prefix,
-  # so the first command fails on any package under that prefix whose module is not psx itself:
-  # the ignore reaches that one module and no other.
+  # GPL-2.0 half. go-licenses ignores by string prefix, so tools/gate first fails on any package under
+  # that prefix whose module is not psx itself: the ignore reaches that one module and no other. The
+  # allowed licences and the psx path are tools/gate/main.go's constants, allowedLicenses and
+  # psxModule, as they were this task's arguments. Both read the build for linux, darwin and windows,
+  # each by its GOOS, so the host decides nothing: CI runs task ci on Linux alone.
   licenses:
-    desc: every dependency's licence is one we may ship
-    vars:
-      PSX: kernel.org/pub/linux/libs/security/libcap/psx
+    desc: every dependency's licence is one we may ship, on linux, darwin and windows
     cmds:
-      - cmd: '{{.GATE}} psx {{.PSX}}'
-        timeout: 2m
-      - cmd: '{{.TOOL}}/go-licenses.mod go-licenses check ./... --allowed_licenses=BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC --ignore {{.PSX}}'
+      - cmd: '{{.GATE}} licenses'
         timeout: 10m
 
   # notice-check is in the release tier beside licenses: go-licenses checks each
@@ -321,15 +320,16 @@ tasks:
       - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 25m'
         timeout: 30m
 
-  # ci is every check but the tests and govulncheck, which CI runs on Linux, macOS and Windows on
-  # every pull request (.github/workflows/test.yml, its checks job), each member on the system the
-  # runner is: the build, vet and lint for every system, the layer rows, the API gate, size,
-  # notice-check, the secret scan over the history, the module, licence and changelog checks, the
-  # Taskfile's and the workflows' own checks, the second consumer, and on Linux proc's tests in a
-  # namespace. CI's test job is task test's suite and its govulncheck job task vuln's, each on the
-  # three systems. Run alone, it is no claim of done: green CI at the head is.
+  # ci is every check but the tests and govulncheck, which CI runs on Linux on every pull request
+  # (.github/workflows/test.yml, its checks job): the build, vet and lint for every system,
+  # the layer rows, the API gate, size, notice-check, the secret scan over the history, the module,
+  # licence and changelog checks, the Taskfile's and the workflows' own checks, the second consumer,
+  # and on Linux proc's tests in a namespace. Each member that reads the build reads it for linux,
+  # darwin and windows by GOOS, so the runner's system decides nothing. CI's test job is task
+  # test's suite on the three systems, and its govulncheck job task vuln's on Linux for each GOOS.
+  # Run alone, it is no claim of done: green CI at the head is.
   ci:
-    desc: every check CI's checks job runs on each system, the tests and govulncheck aside; alone, no claim of done
+    desc: every check CI's checks job runs, for each system, the tests and govulncheck aside; alone, no claim of done
     deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, verify, licenses, notice-check, changelog, example]
 
   # The release tier is task ci with task test, the whole suite, task vuln and the staged secret scan,

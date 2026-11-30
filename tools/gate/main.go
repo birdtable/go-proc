@@ -4,8 +4,8 @@
 //
 //	go -C tools/gate run . -top <the repository's top> <step> [arguments]
 //
-// and its steps are lint, layers, namespace, psx and notice-check, each the member of
-// that name, or for psx the first command of licenses; lint-gate and build, the gate-lint member and
+// and its steps are lint, layers, namespace, licenses and notice-check, each the member of that
+// name, licenses for linux, darwin and windows by GOOS; lint-gate and build, the gate-lint member and
 // the build member's build of the gate itself; and budget, each tier's budget step (budget.go says
 // how). A step's exit is 0 when it holds, 1 when it does not or could not finish, or when a line it
 // wrote was not written, and 2 for arguments it does not take. It is a module of its own, as the
@@ -53,7 +53,7 @@ func steps() map[string]step {
 		"lint-gate":    lintGateStep,
 		"layers":       layersStep,
 		"namespace":    namespaceStep,
-		"psx":          psxStep,
+		"licenses":     licensesStep,
 		"notice-check": noticeStep,
 		"build":        buildStep,
 		"budget":       budgetStep,
@@ -136,7 +136,7 @@ func runStep(ctx context.Context, all map[string]step, args []string, stdout, st
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, namespace, psx, notice-check, lint-gate, build or budget")
+		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, namespace, licenses, notice-check, lint-gate, build or budget")
 		return 2
 	}
 	s, ok := all[args[0]]
@@ -441,22 +441,62 @@ func outside(list, mod string) []string {
 	return out
 }
 
-// psxStep fails on any package of the build under the path of the module it is given whose module is
-// not that one, so that licenses' --ignore of it reaches that module and no other.
-func psxStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) != 1 || args[0] == "" {
-		fmt.Fprintf(stderr, "gate: psx takes one module path, and was given %q\n", args)
-		return errUsage
+// psxModule is the one module licenses takes under the permissive half of a dual licence,
+// "BSD-3-Clause OR GPL-2.0-only", which go-landlock pulls in on Linux: go-licenses reports the
+// GPL-2.0 half, so it is ignored, and by string prefix, which psx holds to that module alone.
+const psxModule = "kernel.org/pub/linux/libs/security/libcap/psx"
+
+// allowedLicenses are the licences a dependency of the build may carry.
+const allowedLicenses = "BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC"
+
+// licenseSystems are the systems licenses reads, each by its own GOOS.
+func licenseSystems() []string { return []string{"linux", "darwin", "windows"} }
+
+// licensesStep is the licenses member, for linux, darwin and windows, each by its GOOS: first psx,
+// then go-licenses, pinned in tools/go-licenses.mod, which fails on a licence outside
+// allowedLicenses. go list and go-licenses read the packages of the build for the GOOS of their
+// environment, so one run reads one system's, and the host decides nothing. go tool -n builds
+// go-licenses once for the machine it runs on; GOOS goes to go-licenses alone, as go tool with GOOS
+// set would build it for that system and could not start it here.
+func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if err := noArgs("licenses", args, stderr); err != nil {
+		return err
 	}
-	mod := args[0]
-	c := command(ctx, nil, "go", "list", "-deps", "-f", "{{if .Module}}{{.ImportPath}} {{.Module.Path}}{{end}}", "./...")
+	systems := licenseSystems()
+	for _, goos := range systems {
+		if err := psx(ctx, goos, psxModule, stderr); err != nil {
+			return err
+		}
+	}
+	bin, err := tool(ctx, "go-licenses")
+	if err != nil {
+		return err
+	}
+	var res []result
+	for _, goos := range systems {
+		c := command(ctx, []string{"CGO_ENABLED=0", "GOOS=" + goos}, bin,
+			"check", "./...", "--allowed_licenses="+allowedLicenses, "--ignore", psxModule)
+		out, err := c.CombinedOutput()
+		res = append(res, result{out, err})
+	}
+	if err := report(stdout, "licenses", systems, res); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "licenses: held for %s\n", strings.Join(systems, ", "))
+	return nil
+}
+
+// psx fails on any package of the build for goos under mod's path whose module is not mod, so that
+// go-licenses' --ignore of mod reaches that module and no other.
+func psx(ctx context.Context, goos, mod string, stderr io.Writer) error {
+	c := command(ctx, []string{"GOOS=" + goos}, "go", "list", "-deps", "-f", "{{if .Module}}{{.ImportPath}} {{.Module.Path}}{{end}}", "./...")
 	c.Stderr = child(stderr)
 	list, err := c.Output()
 	if err != nil {
-		return fmt.Errorf("go list: %w", err)
+		return fmt.Errorf("go list for %s: %w", goos, err)
 	}
 	if bad := outside(string(list), mod); len(bad) != 0 {
-		fmt.Fprintf(stderr, "licenses: a package under %s's path that is not of that module, which its ignore would pass:\n", mod)
+		fmt.Fprintf(stderr, "licenses: %s: a package under %s's path that is not of that module, which its ignore would pass:\n", goos, mod)
 		for _, l := range bad {
 			fmt.Fprintln(stderr, l)
 		}

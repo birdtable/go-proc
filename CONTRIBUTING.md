@@ -31,12 +31,13 @@ go tool -modfile=tools/task.mod task test       # the whole suite, with the race
   runs `go build` and `go vet` of the packages the push changes. The private list is a file named by
   `GRAGAS_NAMES_FILE`, and with that unset the push is refused, so a push from outside the
   maintainers' machines goes without `task hooks`, and CI holds the pull request.
-- CI runs on Linux, macOS and Windows for every pull request: `task test`, the whole suite with the
-  race detector; govulncheck; and `task ci`, every other check: the build and lint for every
-  system, the layer rows, `task api`, which holds the exported names to `api/`, `task size`,
-  `task notice-check`, which holds `NOTICE` to the modules of the build, the secret scan, the
-  module, licence and changelog checks, and the Taskfile's and the workflows' own checks. A pull
-  request lands green on all three.
+- CI runs for every pull request: `task test`, the whole suite with the race detector, on Linux,
+  macOS and Windows; and on Linux, for linux, darwin and windows by `GOOS`, govulncheck and
+  `task ci`, every other check: the build and lint for every system, the layer rows, `task api`,
+  which holds the exported names to `api/`, `task size`, `task notice-check`, which holds `NOTICE`
+  to the modules of the build, the secret scan, the module, licence and changelog checks, and the
+  Taskfile's and the workflows' own checks. The tests are the one job on a Mac. A pull request
+  lands with every job green.
 - `release` runs `task ci`, `task test` and govulncheck on one machine, before a tag.
 
 On Linux `task ci` and the release tier also run `proc`'s tests in a user and pid namespace of their own

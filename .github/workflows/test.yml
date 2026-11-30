@@ -1,5 +1,8 @@
-# Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners, on Linux,
-# macOS and Windows for every pull request, every push to main, every tag and by hand. A push runs
+# Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners for every pull
+# request, every push to main, every tag and by hand: go test on Linux, macOS and Windows, and
+# govulncheck and task ci on Linux, each reading the build for linux, darwin and windows by GOOS. A
+# run takes one macOS job, the tests, which alone need a Mac: birdtable's macOS runners are
+# five at once across the organisation. A push runs
 # no test before it leaves (hooks/pre-push is hatch leak alone), so this is where a change is
 # tested, and a pull request lands on these jobs green at its head and a review. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched
@@ -97,19 +100,17 @@ jobs:
           fi
 
   # task ci: every check the push tier ran before it became hatch leak, and the release tier's, but
-  # the tests and govulncheck, which the jobs beside it run. Its members run together, each on the
-  # system of its runner: the build, vet and lint for every system, the layer rows, the API gate,
-  # size, notice-check, the secret scan over the history, the module, licence and changelog checks
-  # (the changelog task parses every .changes/unreleased fragment), the Taskfile's and the
-  # workflows' own checks, the second consumer, and on Linux proc's tests in a namespace under
-  # tini. go-task prints each member's command as it starts it, so the log names every step, and the
-  # first member that fails fails the job.
+  # the tests and govulncheck, which the jobs beside it run. Its members run together: the build,
+  # vet and lint for every system, the layer rows, the API gate, size, notice-check, the secret scan
+  # over the history, the module, licence and changelog checks (the changelog task parses every
+  # .changes/unreleased fragment), the Taskfile's and the workflows' own checks, the second consumer,
+  # and proc's tests in a namespace under tini. It runs on Linux alone: each member that
+  # reads the build reads it for linux, darwin and windows by GOOS, licenses included, and the rest
+  # read files that are the same on every system. The second consumer's tests run in the test job on
+  # all three. go-task prints each member's command as it starts it, so the log names every step,
+  # and the first member that fails fails the job.
   checks:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -129,7 +130,6 @@ jobs:
       # runner has unshare, and tini is Ubuntu's package. As in the test job, the AppArmor rule that
       # keeps an unprivileged account from mapping itself is lifted on the runner alone.
       - name: tini, and unprivileged user namespaces
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tini
@@ -184,16 +184,17 @@ jobs:
             exit 1
           fi
 
-  # govulncheck over each module of the repo, on the systems the test job runs on. A standard library
+  # govulncheck over each module of the repo, for the systems the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
-  # the files of the system it runs on, so each system runs it on its own runner.
+  # the files of the build go list gives for the GOOS of its environment, so each system is a GOOS of
+  # its own, on Linux.
   govulncheck:
     strategy:
       fail-fast: false
       matrix:
         # The same systems as the test job, for the same reason.
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+        goos: [linux, darwin, windows]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
@@ -217,9 +218,14 @@ jobs:
           cache: false
       # govulncheck is the version tools/govulncheck.mod pins, as task vuln runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, the repo's one nested module.
-      - name: govulncheck
+      # The root module, then tools/gate, the repo's one nested module. go tool -n builds it for the
+      # runner and prints its path; GOOS goes to govulncheck alone, as go tool with GOOS set would
+      # build it for that system and could not start it here.
+      - name: govulncheck for ${{ matrix.goos }}
+        env:
+          VULN_GOOS: ${{ matrix.goos }}
         run: |
           go version
-          go tool -modfile=tools/govulncheck.mod govulncheck ./...
-          go tool -modfile=tools/govulncheck.mod govulncheck -C tools/gate ./...
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          GOOS="$VULN_GOOS" "$bin" ./...
+          GOOS="$VULN_GOOS" "$bin" -C tools/gate ./...
