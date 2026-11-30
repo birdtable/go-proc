@@ -96,6 +96,12 @@ tasks:
       - for: { matrix: { OS: [linux, darwin, windows], ARCH: [amd64, arm64] } }
         cmd: CGO_ENABLED=0 GOOS={{.ITEM.OS}} GOARCH={{.ITEM.ARCH}} go build ./...
         timeout: 5m
+      # The Unix systems with no test runner here, each on one architecture: a call that one of them
+      # lacks (syscall.Getpgrp, on solaris, illumos and aix) breaks only its build, which nothing else
+      # here would catch.
+      - for: [solaris/amd64, illumos/amd64, aix/ppc64]
+        cmd: CGO_ENABLED=0 GOOS={{index (splitList "/" .ITEM) 0}} GOARCH={{index (splitList "/" .ITEM) 1}} go build ./...
+        timeout: 5m
       - cmd: '{{.GATE}} build'
         timeout: 5m
 

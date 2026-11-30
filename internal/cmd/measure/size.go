@@ -13,10 +13,11 @@ import (
 // are for. The module's size is held there so a pull request past the ceiling fails at its own head,
 // not at the tag. 12654 is 12586, the 60 lines of gitenv's hook event pins, HookKeysArgs and
 // NoHook, and 8 lines of their docs: the pins hold from git 2.55, not on 2.54.x, NoHook reads no
-// submodule's configuration, and its error quotes the key. 12841 is that 12654 and the 187 lines of
-// proc's ready check placing each thread's cwd, root and folders by mount id, and refusing a folder
-// below the caller's cgroup mount and a thread that holds or maps an io_uring.
-const Ceiling = 12841
+// submodule's configuration, and its error quotes the key. 13493 is main's 13306, with EndTree and
+// EndTreeID, and the 187 lines of proc's ready check placing each thread's cwd, root and folders by
+// mount id, and refusing a folder below the caller's cgroup mount and a thread that holds or maps an
+// io_uring.
+const Ceiling = 13493
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and
