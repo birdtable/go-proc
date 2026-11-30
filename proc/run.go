@@ -1282,6 +1282,34 @@ func SystemEnv() []string {
 // testkit.Isolate sets the same list, which a proc test holds equal to this one.
 func HomeEnv(root string) []string { return homevars.Under(root) }
 
+// ErrTempEnv is wrapped by each refusal of TempEnv, so a caller tells a folder it gave wrong from
+// any other error without matching text. The refusal names the folder it refuses.
+var ErrTempEnv = errors.New("proc: TempEnv refuses the folder it is given")
+
+var errTempEnvDir = fmt.Errorf("%w: dir is empty or relative, and a child reads a relative folder against its own Dir", ErrTempEnv)
+
+// TempEnv is NAME=dir for each variable a program on this system reads for its temp folder alone,
+// TMPDIR, TMP and TEMP on every system, in that order, all naming the one folder dir as given.
+// Appended to an Env, Bare's among them, each replaces the variable of the same name, so a child
+// that finds its temp folder by these variables, os.TempDir among them, finds dir, while its home,
+// configuration and cache folders stay as the rest of the Env names them. HomeEnv points the same
+// three names at three folders beneath its root; TempEnv is for a caller that keeps the child's
+// home and moves its temp files alone, to a folder it counts and prunes.
+//
+// It refuses an empty or relative dir, judged by filepath.IsAbs on this system, with an error that
+// wraps ErrTempEnv, names dir and gives no list. It makes no folder, and does not judge dir's
+// owner, mode or links, or whether it is there: the caller makes it before the run.
+func TempEnv(dir string) ([]string, error) {
+	if dir == "" || !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%w: %q", errTempEnvDir, dir)
+	}
+	var env []string
+	for _, k := range homevars.Temp(homevars.Here) {
+		env = append(env, k+"="+dir)
+	}
+	return env, nil
+}
+
 // ErrHomeCache is wrapped by each refusal of HomeEnvCache, so a caller tells a folder it gave wrong
 // from any other error without matching text. Each refusal names the folder it refuses.
 var ErrHomeCache = errors.New("proc: HomeEnvCache refuses the folders it is given")

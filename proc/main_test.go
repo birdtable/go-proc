@@ -126,6 +126,7 @@ func leaked() []string {
 //     a NUL.
 //   - pwd: writes the folder it runs in to stdout.
 //   - stdin: copies stdin to stdout.
+//   - tempdir: writes os.TempDir to stdout, which needs no home, as the folders mode's reads do.
 //   - extra <n> <word>: writes word to the file this helper inherited as n, a descriptor on Unix
 //     and a handle on Windows (Cmd.ExtraFiles).
 //   - write <n> <m> <then>: writes n bytes to stdout and m to stderr, then exits 0, or holds.
@@ -167,6 +168,8 @@ func helper(mode string, args []string) int {
 		return wrote(os.Stdout.WriteString(strings.Join(os.Environ(), "\x00") + "\x00"))
 	case mode == "folders":
 		return folders()
+	case mode == "tempdir":
+		return wrote(os.Stdout.WriteString(os.TempDir()))
 	case mode == "stdin":
 		_, err := io.Copy(os.Stdout, os.Stdin)
 		return wrote(0, err)
