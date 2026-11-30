@@ -133,9 +133,12 @@ go-proc's direct dependencies, as `go.mod` requires them:
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
-`proc` is a guard against accidents, not a jail. On Unix a child that leaves its process group is
-not reached by `Run` or `Stop`. `EndTree` and `EndTreeID` reach it if it, or an ancestor of it in
-the tree, was still in the tree when they read it. On Windows a process that a system service starts on a child's behalf (WMI, Task
+`proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
+end) reaches every process descended from its program, across process groups and sessions, as read
+when the kill fires, and so do `EndTree` and `EndTreeID` as read when they are called; `Stop` reaches
+the tree's process group alone. A process that left the tree before that read, by a double fork
+whose middle process had already exited, is reparented to init or a subreaper and not reached; on
+Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
 exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A program killed

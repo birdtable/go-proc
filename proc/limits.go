@@ -220,6 +220,8 @@ type seams struct {
 	symbol func(name string) uintptr
 	// ticked is handed each sample of a run's Memory as it is read.
 	ticked func(MemorySample)
+	// procs stands in for the run's read of the proc mount at its kill, on Unix (group.useProcs).
+	procs func(func(procRoot) error) error
 }
 
 // seams is c's, or none.
