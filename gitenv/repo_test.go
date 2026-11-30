@@ -154,19 +154,19 @@ func TestAPlantedHookDoesNotRunUnderReadArgs(t *testing.T) {
 }
 
 // What it costs when this fails: a type or a second spelling of the entry points grows beside the
-// seven functions, and each caller has to learn which one to take.
+// nine functions, and each caller has to learn which one to take.
 //
-// The package exports Env, Repo, ReadArgs, Home, NoHome, NoGlobalConfig and CommitMode and nothing
-// else: no Names, no type, and no Without, which slices.DeleteFunc over
+// The package exports Env, Repo, ReadArgs, HookKeysArgs, NoHook, Home, NoHome, NoGlobalConfig and
+// CommitMode and nothing else: no Names, no type, and no Without, which slices.DeleteFunc over
 // slices.Clone replaces.
-func TestThePackageExportsTheSevenFunctionsAndNothingElse(t *testing.T) {
+func TestThePackageExportsTheNineFunctionsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	src, err := os.ReadFile("gitenv.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := exported(t, string(src)); !slices.Equal(got, []string{"CommitMode", "Env", "Home", "NoGlobalConfig", "NoHome", "ReadArgs", "Repo"}) {
-		t.Errorf("gitenv.go exports %q, want CommitMode, Env, Home, NoGlobalConfig, NoHome, ReadArgs and Repo", got)
+	if got := exported(t, string(src)); !slices.Equal(got, []string{"CommitMode", "Env", "Home", "HookKeysArgs", "NoGlobalConfig", "NoHome", "NoHook", "ReadArgs", "Repo"}) {
+		t.Errorf("gitenv.go exports %q, want CommitMode, Env, Home, HookKeysArgs, NoGlobalConfig, NoHome, NoHook, ReadArgs and Repo", got)
 	}
 	// The plant: a second function and a type are found by the same reader.
 	plant := "package p\n\nfunc Env() {}\nfunc Names() {}\ntype Policy struct{}\nvar Default = 1\n"
