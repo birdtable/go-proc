@@ -16,7 +16,7 @@ const hogMiB = 64
 // TestSamplingCountsTheProgramAndEachChildFromItsFirstTick: a program that starts one child holding
 // hogMiB, and, once a sample has counted that child, a second, is sampled every SampleFloor: the
 // second is in no sample before the test let it start, and in every sample from the first that
-// lists it; no figure is unread; the peak is at least both children's; it passes a Limit under that;
+// lists it to the test's cancel, three ticks on; no figure of those is unread; the peak is at least both children's; it passes a Limit under that;
 // and Responsible is zero, but on macOS, where the test binary is not its own responsible process
 // and the program shares it, and names it.
 //
@@ -30,7 +30,11 @@ func TestSamplingCountsTheProgramAndEachChildFromItsFirstTick(t *testing.T) {
 	stdin, said := io.Pipe()
 	defer func() { _ = stdin.Close() }()
 	var first, second int
-	firstAt, secondAt, ticks := -1, -1, 0
+	firstAt, secondAt, endAt, ticks := -1, -1, -1, 0
+	// heldTicks is how many ticks past the second child's first the test lets the run go before it
+	// cancels: a sample after the cancel is read as the tree is killed, and may list either child
+	// or neither, so the samples the test holds to the listing end at the cancel's tick.
+	const heldTicks = 3
 	c := helperCmd(t, "hog-kids", strconv.Itoa(hogMiB))
 	c.Stdin = stdin
 	c.Memory = Sampling{Every: SampleFloor, Limit: hogMiB << 20}
@@ -51,6 +55,8 @@ func TestSamplingCountsTheProgramAndEachChildFromItsFirstTick(t *testing.T) {
 			}
 		case firstAt >= 0 && secondAt < 0 && len(big) == 2:
 			second, secondAt = big[0]+big[1]-first, ticks
+		case secondAt >= 0 && endAt < 0 && ticks >= secondAt+heldTicks:
+			endAt = ticks
 			cancel()
 		}
 	}}
@@ -59,10 +65,10 @@ func TestSamplingCountsTheProgramAndEachChildFromItsFirstTick(t *testing.T) {
 		t.Fatalf("a run the test ends once both children hold %d MiB: %v, Code %d, stderr %q, want it cancelled", hogMiB, err, res.Code, res.Stderr)
 	}
 	mem := res.Memory
-	if firstAt < 0 || secondAt <= firstAt || len(mem.Samples) <= secondAt {
-		t.Fatalf("the first child counted at tick %d, the second at %d, of %d samples; want both, the second later", firstAt, secondAt, len(mem.Samples))
+	if firstAt < 0 || secondAt <= firstAt || endAt < secondAt+heldTicks || len(mem.Samples) <= endAt {
+		t.Fatalf("the first child counted at tick %d, the second at %d, the run cancelled at %d, of %d samples; want both, the second later, and %d ticks more", firstAt, secondAt, endAt, len(mem.Samples), heldTicks)
 	}
-	for i, s := range mem.Samples {
+	for i, s := range mem.Samples[:endAt+1] {
 		_, has := s.Bytes[second]
 		if i <= firstAt && has || i >= secondAt && !has {
 			t.Errorf("tick %d: the second child (%d) is listed %v; it started after tick %d and was first counted at %d", i, second, has, firstAt, secondAt)
