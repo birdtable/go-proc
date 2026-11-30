@@ -53,7 +53,7 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 	if code := run([]string{"size"}, dir, nil, &out); code != 0 {
 		t.Errorf("size exited %d at the ceiling, and want 0: %s", code, &out)
 	}
-	if want := "runtime packages (all but testenv): 14994\ntestenv: 0\nnon-test Go lines outside internal/: 14994 (the ceiling is 14994)\n"; out.String() != want {
+	if want := fmt.Sprintf("runtime packages (all but testenv): %d\ntestenv: 0\nnon-test Go lines outside internal/: %d (the ceiling is %d)\n", Ceiling, Ceiling, Ceiling); out.String() != want {
 		t.Errorf("size said %q, and want %q", &out, want)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "a", "a.go"), []byte(lines(1001)), 0o600); err != nil {
@@ -61,9 +61,9 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 	}
 	out.Reset()
 	if code := run([]string{"size"}, dir, nil, &out); code != 1 {
-		t.Errorf("size exited %d at 14,995 lines, and want 1: %s", code, &out)
+		t.Errorf("size exited %d at %d lines, and want 1: %s", code, Ceiling+1, &out)
 	}
-	if want := "14995 lines is 1 above the ceiling"; !strings.Contains(out.String(), want) {
+	if want := fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1); !strings.Contains(out.String(), want) {
 		t.Errorf("size did not say %q:\n%s", want, &out)
 	}
 }
