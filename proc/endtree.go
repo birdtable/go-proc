@@ -42,8 +42,9 @@ var errEndRoot = errors.New("proc: the pid is below 2 or is this process, or the
 //
 // Before anything is signalled it reads the whole tree, each process by its pid and its start time:
 // once a parent dies, its children are given to another parent (init, launchd or a subreaper on Unix)
-// and no read finds them through it. Every signal after goes to a pid only while it still has the start
-// time it was read with, so a process that took a pid since is never sent one. On Unix each process
+// and no read finds them through it. A process that took a pid is not sent a signal once its start time
+// differs from the read's; on Unix one that took it between that check and the kill is (a pidfd would
+// close that window on Linux), and Windows checks and ends by one handle. On Unix each process
 // gets SIGTERM, then, once grace has passed or every one has ended, the tree is read again, each new
 // child of a process of the first read is added, and each gets SIGKILL. The group gets each signal
 // too, while pid still leads it with the start time read. On Linux, with the SIGKILL, each cgroup
@@ -114,6 +115,15 @@ func grown(tab map[int]tabEntry, tree map[int]uint64, later bool) map[int]uint64
 		}
 	}
 	return tree
+}
+
+// sentBy is whether an end that answered err sent anything, and its error: none where gone is set
+// (ESRCH, EPERM, or Windows's ERROR_ACCESS_DENIED for a process already exiting).
+func sentBy(err error, gone bool) (bool, error) {
+	if gone {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // byPid is tree as TreeProcesses in pid order.

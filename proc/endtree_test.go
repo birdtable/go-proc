@@ -162,3 +162,27 @@ func TestEndTreeRefusesAPidItMayNotEnd(t *testing.T) {
 		t.Errorf("EndTreeID with a grace below 0 = %v, want the refusal", err)
 	}
 }
+
+// TestSentByCountsNoEndThatFoundTheProcessGone: an end that answered nil sent something; one whose
+// process had gone, may not be signalled, or was refused as already exiting (gone) sent nothing and
+// is no error; any other refusal sent nothing and is its error. A process sent nothing is not in
+// TreeEnd.Signalled.
+func TestSentByCountsNoEndThatFoundTheProcessGone(t *testing.T) {
+	t.Parallel()
+	refused := errors.New("refused")
+	for _, c := range []struct {
+		name string
+		err  error
+		gone bool
+		sent bool
+		want error
+	}{
+		{"an end that answered nil", nil, false, true, nil},
+		{"a process gone, not signalled or exiting", refused, true, false, nil},
+		{"any other refusal", refused, false, false, refused},
+	} {
+		if sent, err := sentBy(c.err, c.gone); sent != c.sent || !errors.Is(err, c.want) || (c.want == nil && err != nil) {
+			t.Errorf("%s: sentBy = %v, %v, want %v, %v", c.name, sent, err, c.sent, c.want)
+		}
+	}
+}

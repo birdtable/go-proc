@@ -97,3 +97,36 @@ func TestEndTreeIDOfAJobNoneHasIsStale(t *testing.T) {
 		t.Fatalf("EndTreeID of a job no process holds = %v, want ErrStale", err)
 	}
 }
+
+// TestEndOpenedCountsNoTerminateThatWasRefused: endOpened, of this process's own handle and creation
+// time, with a stand-in terminate, counts an answer of nil as ended, ERROR_ACCESS_DENIED, which
+// Windows answers for a process already exiting, as nothing ended and no error, and any other error
+// as nothing ended, with it; a creation time that differs calls no terminate. No process is ended.
+func TestEndOpenedCountsNoTerminateThatWasRefused(t *testing.T) {
+	t.Parallel()
+	h := windows.CurrentProcess()
+	born, err := creation(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := errors.New("another refusal")
+	for _, c := range []struct {
+		name   string
+		born   uint64
+		answer error
+		ended  bool
+		want   error
+		calls  int
+	}{
+		{"a terminate that answers nil", born, nil, true, nil, 1},
+		{"a terminate refused with ERROR_ACCESS_DENIED", born, windows.ERROR_ACCESS_DENIED, false, nil, 1},
+		{"a terminate refused otherwise", born, other, false, other, 1},
+		{"a creation time that differs", born + 1, nil, false, nil, 0},
+	} {
+		calls := 0
+		ended, err := endOpened(h, c.born, func(windows.Handle, uint32) error { calls++; return c.answer })
+		if ended != c.ended || !errors.Is(err, c.want) || (c.want == nil && err != nil) || calls != c.calls {
+			t.Errorf("%s: endOpened = %v, %v after %d calls, want %v, %v after %d", c.name, ended, err, calls, c.ended, c.want, c.calls)
+		}
+	}
+}

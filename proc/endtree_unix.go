@@ -82,10 +82,7 @@ func unixSteps(r procRoot, root int, born uint64, group bool) endedSteps {
 		return syscall.SIGKILL
 	}
 	sent := func(err error) (bool, error) {
-		if errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM) {
-			return false, nil
-		}
-		return err == nil, err
+		return sentBy(err, errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM))
 	}
 	s := endedSteps{
 		table: func() (map[int]tabEntry, error) { return processTable(r) },

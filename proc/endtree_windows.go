@@ -70,13 +70,7 @@ func windowsSteps(job windows.Handle) endedSteps {
 				return false, nil
 			}
 			defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
-			if b, err := creation(h); err != nil || b != born || exiting(h) {
-				return false, nil
-			}
-			if err := windows.TerminateProcess(h, 1); err != nil && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-				return false, err
-			}
-			return true, nil
+			return endOpened(h, born, windows.TerminateProcess)
 		},
 		pause: func() { time.Sleep(time.Millisecond) },
 		now:   time.Now,
@@ -86,6 +80,15 @@ func windowsSteps(job windows.Handle) endedSteps {
 		s.group = func(bool) error { return windows.TerminateJobObject(job, 1) }
 	}
 	return s
+}
+
+// endOpened ends the process h names by terminate while it was created at born and is not exiting.
+func endOpened(h windows.Handle, born uint64, terminate func(windows.Handle, uint32) error) (bool, error) {
+	if b, err := creation(h); err != nil || b != born || exiting(h) {
+		return false, nil
+	}
+	err := terminate(h, 1)
+	return sentBy(err, errors.Is(err, windows.ERROR_ACCESS_DENIED))
 }
 
 // createdAt is process pid's creation time and whether it has not begun to exit.
