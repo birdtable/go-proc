@@ -13,21 +13,26 @@ import (
 )
 
 // A hook the folder's configuration names, hook.<name>.command for the event hook.<name>.event
-// names, does not run under ReadArgs: not for post-index-change, which diff and describe --dirty
-// fire when they write back a stat-dirty index and write-tree when it writes back the index's tree
-// of a staged file, and not for reference-transaction, which update-ref fires. The control is the
-// same run with ReadArgs' hook pins taken out, where git 2.54 and later run the program. An older
-// git runs no such hook and so proves nothing here: the test fails on it, as a skip would fail the
-// run anyway (tests.admission.5), and says which git it found.
+// names, does not run under ReadArgs on git 2.55 and later: not for post-index-change, which diff and
+// describe --dirty fire when they write back a stat-dirty index and write-tree when it writes back
+// the index's tree of a staged file, and not for reference-transaction, which update-ref fires. The
+// control is the same run with ReadArgs' hook pins taken out, where the program runs. On git 2.54.0
+// and 2.54.1, which read hook.<event>.enabled only as one hook's own switch, the program runs under
+// ReadArgs too, as the docs say. On every git, NoHook refuses what HookKeysArgs printed there before
+// the read. A git before 2.54 runs no such hook and so proves nothing here: the test fails on it, as
+// a skip would fail the run anyway (tests.admission.5), and says which git it found.
 //
 // What it costs when this fails: a read of a folder that is not the caller's runs a program that
-// folder's configuration names, with the caller's own rights, on git 2.54 and later.
-func TestAHookTheConfigurationNamesDoesNotRunUnderReadArgs(t *testing.T) {
+// folder's configuration names, with the caller's own rights, on a git the docs say it does not, or
+// the check the docs send a caller on git 2.54.x to passes that folder.
+func TestAHookTheConfigurationNamesIsOffUnderReadArgsFromGit255AndNoHookRefusesIt(t *testing.T) {
 	t.Parallel()
-	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
+	major, minor := gitVersion(t)
+	if major < 2 || major == 2 && minor < 54 {
 		t.Fatalf("git %d.%d runs no hook its configuration names, so this test proves nothing on it: run it with git 2.54 or later first on PATH", major, minor)
 	}
-	ran := 0
+	pinsHold := major > 2 || minor >= 55
+	ran, refused := 0, 0
 	for _, tc := range []struct {
 		name, event string
 		args        []string
@@ -40,21 +45,34 @@ func TestAHookTheConfigurationNamesDoesNotRunUnderReadArgs(t *testing.T) {
 		for _, control := range []bool{true, false} {
 			ran++
 			dir, marker := configuredHook(t, tc.event)
+			env := gitenv.Env(os.Environ(), who()...)
+			if !control {
+				keys, err := gitIn(t, env, gitenv.HookKeysArgs(dir)...)
+				if err != nil {
+					t.Fatalf("%s: git %q: %v\n%s", tc.name, gitenv.HookKeysArgs(dir), err, keys)
+				}
+				if gitenv.NoHook([]byte(keys)) == nil {
+					t.Errorf("%s on %s: NoHook passed a folder whose configuration names a hook\n%q", tc.name, tc.event, keys)
+				} else {
+					refused++
+				}
+			}
 			args := gitenv.ReadArgs(dir, tc.args...)
 			if control {
 				args = withoutHookPins(args)
 			}
-			out, err := gitIn(t, gitenv.Env(os.Environ(), who()...), args...)
+			out, err := gitIn(t, env, args...)
 			if err != nil {
 				t.Errorf("%s (control %v): git failed: %v\n%s", tc.name, control, err, out)
 			}
-			if _, statErr := os.Stat(marker); (statErr == nil) != control {
-				t.Errorf("%s on %s (control %v): the program ran %v, want %v\n%q\n%s", tc.name, tc.event, control, statErr == nil, control, args, out)
+			want := control || !pinsHold
+			if _, statErr := os.Stat(marker); (statErr == nil) != want {
+				t.Errorf("%s on %s on git %d.%d (control %v): the program ran %v, want %v\n%q\n%s", tc.name, tc.event, major, minor, control, statErr == nil, want, args, out)
 			}
 		}
 	}
-	if ran != 8 {
-		t.Fatalf("ran %d of 8 runs", ran)
+	if ran != 8 || refused != 4 {
+		t.Fatalf("ran %d of 8 runs, and NoHook refused %d of 4 folders", ran, refused)
 	}
 }
 
@@ -155,7 +173,7 @@ func TestNoHookRefusesAKeyThatNamesAHookAndAReadThatIsNone(t *testing.T) {
 // The section that takes an event's pin away: beside a hook the configuration names for
 // post-index-change, a [hook "post-index-change"] section with a command makes the event's name a
 // hook's own, git reads ReadArgs' hook.post-index-change.enabled=false as that hook's switch, and
-// the named hook runs under ReadArgs' diff on git 2.54 and later; a run of HookKeysArgs there is
+// the named hook runs under ReadArgs' diff on git 2.55 and later; a run of HookKeysArgs there is
 // refused by NoHook. In a folder with no hook key, NoHook passes the read. The read is git
 // config's, on every system and every git.
 //
@@ -181,7 +199,7 @@ func TestNoHookRefusesTheSectionThatTakesAnEventsPinAway(t *testing.T) {
 			t.Errorf("%s: NoHook = %v, want refused %v", tc.name, err, tc.refused)
 		}
 	}
-	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
+	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 55 {
 		return
 	}
 	out, err := gitIn(t, gitenv.Env(os.Environ(), who()...), gitenv.ReadArgs(named, "diff")...)
@@ -192,7 +210,7 @@ func TestNoHookRefusesTheSectionThatTakesAnEventsPinAway(t *testing.T) {
 
 // Every hook event git v2.56.0 defines is in ReadArgs' pins: its hook_name_list, which
 // tools/generate-hooklist.sh builds from the headings of Documentation/githooks.adoc (blob
-// ed045940d18ba56a3a68004311d71800f987cf09), the table hook.c's is_known_hook reads. On git 2.54 and
+// ed045940d18ba56a3a68004311d71800f987cf09), the table hook.c's is_known_hook reads. On git 2.55 and
 // later each pinned name is also one the running git knows as an event: it refuses a hook given that
 // name with an event, as is_known_hook makes it, and a name that is no event (the plant) it lists.
 //
@@ -217,7 +235,7 @@ func TestReadArgsPinsEveryHookEventGitDefines(t *testing.T) {
 	if got := gitenv.HookEvents(); len(got) != len(table) {
 		t.Errorf("ReadArgs pins %d events, and git v2.56.0's table holds %d", len(got), len(table))
 	}
-	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 54 {
+	if major, minor := gitVersion(t); major < 2 || major == 2 && minor < 55 {
 		return
 	}
 	dir := repo(t, "a.txt")
@@ -226,5 +244,31 @@ func TestReadArgsPinsEveryHookEventGitDefines(t *testing.T) {
 		if known := strings.Contains(out, "collides with a known event name"); known != (name != "probe") {
 			t.Errorf("hook.%s.event: git knows %s as an event %v, want %v (%v)\n%s", name, name, known, name != "probe", err, out)
 		}
+	}
+}
+
+// NoHook's error carries the key it refuses quoted, as the file's other errors carry outside text:
+// the name between hook. and .command is the folder's bytes, and git allows any byte there but a
+// newline and a NUL, so a name with an ESC, a carriage return and a BEL is refused with none of them
+// raw in the error. Planted failure: the key printed with %s.
+//
+// What it costs when this fails: the error a caller prints or logs carries the folder's control
+// bytes raw, and a terminal that shows it runs the escape the folder wrote.
+func TestNoHookQuotesTheKeyItRefuses(t *testing.T) {
+	t.Parallel()
+	var pins string
+	for _, e := range gitenv.HookEvents() {
+		pins += "hook." + e + ".enabled\nfalse\x00"
+	}
+	key := "hook.\x1b[2Kx\r\x07.command"
+	err := gitenv.NoHook([]byte(pins + key + "\nx\x00"))
+	if err == nil {
+		t.Fatalf("NoHook passed %q", key)
+	}
+	if strings.IndexFunc(err.Error(), func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		t.Errorf("NoHook's error holds a control byte raw: %q", err.Error())
+	}
+	if want := strconv.Quote(strings.ToLower(key)); !strings.Contains(err.Error(), want) {
+		t.Errorf("NoHook's error is %q, want it to name the key as %s", err.Error(), want)
 	}
 }

@@ -8,9 +8,11 @@
 // and no other key, so a folder's own configuration can still name a program (a filter, a diff or
 // textconv program, gpg.program, an uploadpack or ssh command):
 // https://github.com/birdtable/go-proc/blob/main/docs/gitenv.md says which. On git 2.54 and later
-// the configuration can also name a hook beside the hooks folder, and one configuration of those
-// keys takes an event's pin away: NoHook, over what HookKeysArgs prints, finds every one in a folder
-// nobody else writes before the read. A folder others can write is read through the caller's clone.
+// the configuration can also name a hook beside the hooks folder. The event pins turn it off from
+// git 2.55; on 2.54.x nothing ReadArgs adds does. One configuration of those keys takes an event's
+// pin away. NoHook, over what HookKeysArgs prints, finds every one in the folder's own configuration,
+// not a submodule's, in a folder nobody else writes before the read: on 2.54.x that, or the caller's
+// own clone, is all that holds. A folder others can write is read through the caller's clone.
 //
 // A program that runs git as a child of its own takes the environment it was started in, and a
 // hook, a harness or a person has set some of it. Left in, GIT_DIR makes every folder answer as one
@@ -130,9 +132,13 @@ func movesGit(name string) bool {
 //
 // hook.<event>.enabled=false, for every event githooks(5) names, turns off a hook the configuration
 // names (hook.<name>.command, for each event its hook.<name>.event lists), which git 2.54 and later
-// run beside the hooks folder, unless the configuration also gives an event's name a hook of its
-// own (a [hook "<event>"] section with a command or parallel key): git then reads the event's pin as
-// that one hook's, and the event's other hooks run. NoHook finds every such configuration.
+// run beside the hooks folder, on git 2.55 and later, the first to read the key as an event's
+// switch: git 2.54.0 and 2.54.1 read it only as one hook's own, so there it turns off no such hook.
+// Nor does it, on any git, when the configuration also gives an event's name a hook of its own (a
+// [hook "<event>"] section with a command or parallel key): git then reads the event's pin as that
+// one hook's, and the event's other hooks run. NoHook finds every such configuration in the folder's
+// own configuration; a read that enters a submodule runs a git there under the submodule's own,
+// which NoHook never reads, so such a read takes --ignore-submodules.
 //
 // A folder's own configuration can still name a program a read runs (docs/gitenv.md says which), so
 // a caller that reads a folder it does not own reads a clone it made itself.
@@ -165,8 +171,10 @@ func HookKeysArgs(dir string) []string {
 
 // NoHook is nil when out, what a run of HookKeysArgs printed, names no hook the configuration
 // runs: no hook.<name>.command and no hook.<name>.event, of any name or none and any case, the keys
-// without which git runs no such hook. It is an error naming the first such key, or saying out holds
-// none of ReadArgs' pins and so is no read of HookKeysArgs: an empty out is refused, not passed.
+// without which git runs no such hook. It is an error naming the first such key, quoted, as a name
+// is the folder's bytes and may hold a control character, or saying out holds none of ReadArgs'
+// pins and so is no read of HookKeysArgs: an empty out is refused, not passed. It reads the folder's
+// own configuration alone, never a submodule's.
 func NoHook(out []byte) error {
 	pinned := false
 	for rec := range strings.SplitSeq(string(out), "\x00") {
@@ -175,7 +183,7 @@ func NoHook(out []byte) error {
 		switch {
 		case !strings.HasPrefix(key, "hook."):
 		case strings.HasSuffix(key, ".command") || strings.HasSuffix(key, ".event"):
-			return fmt.Errorf("gitenv: the configuration names a hook: %s", key)
+			return fmt.Errorf("gitenv: the configuration names a hook: %q", key)
 		case key == "hook.post-index-change.enabled" && value == "false":
 			pinned = true
 		}
