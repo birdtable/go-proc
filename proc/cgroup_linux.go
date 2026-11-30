@@ -1440,9 +1440,9 @@ const ringLink = "anon_inode:[io_uring]"
 // registered files are held by the ring, in no fd folder, past the close of each, and a ring
 // whose descriptor is closed is kept by its mapping and submitted to by its own polling thread: a
 // write to the caller's cgroup through it is no descriptor the check sees. The shim holds no ring,
-// so a thread that maps one, or holds its descriptor (fdsOf), is no pass. A ring set up in memory of
-// its own (IORING_SETUP_NO_MMAP) whose descriptor the thread registered with the ring and closed is
-// in neither, and is not seen.
+// so a thread that maps one, or holds its descriptor (fdsOf), is no pass. A ring whose descriptor the
+// thread registered with the ring and closed, and that it no longer maps, is in neither, and is not
+// seen: a ring set up in memory of its own (IORING_SETUP_NO_MMAP) is one way there.
 func (t *runCgroup) ringOf(tid string) string {
 	b, err := t.readFile(filepath.Join(t.proc, tid, "maps"))
 	if errors.Is(err, os.ErrNotExist) {

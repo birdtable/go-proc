@@ -94,9 +94,9 @@ type Limits struct {
 	// a pipe or a pidfd, is not judged by its mount. A thread that holds an io_uring's descriptor or maps
 	// one is refused, as the shim holds no ring and a ring's registered files are in no fd folder. A
 	// start that skipped the shim can still keep a descriptor on the caller's cgroup mount in flight in a
-	// socket pair the tree holds both ends of, sent and not yet received, or registered with a ring set
-	// up in memory of its own (IORING_SETUP_NO_MMAP) whose descriptor it registered with the ring and
-	// closed; no read of a thread's finds either, and the check does not see them. The run's cgroup is frozen across the check, and a cgroup that cannot be
+	// socket pair the tree holds both ends of, sent and not yet received, or registered with a ring whose
+	// descriptor it registered with the ring and closed and that it no longer maps, a ring set up in
+	// memory of its own (IORING_SETUP_NO_MMAP) being one way there; no read of a thread's finds either, and the check does not see them. The run's cgroup is frozen across the check, and a cgroup that cannot be
 	// frozen refuses the run. The shim starts the program only once the check has passed, so the check
 	// reads no step of the program's. Where the kernel, a security module or a container refuses an unprivileged user namespace or the proc mount, the run is
 	// refused, wrapping ErrRefused and errors.ErrUnsupported, a security module's EACCES among them,
