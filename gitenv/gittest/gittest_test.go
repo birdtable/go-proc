@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/birdtable/go-proc/gitenv"
+	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gittest is tested over gitenv until both are removed
 )
 
 // TestGitGivesAChildItsOwnConfigurationAndAnIdentityAndNoOtherGitName: Git of a folder is Clean of
