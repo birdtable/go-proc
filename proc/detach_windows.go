@@ -73,6 +73,7 @@ func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
 	if err != nil {
 		return Tree{}, err
 	}
+	detachFromTerminal(cmd)
 	guard, err := killingJob("leader's guard job")
 	if err == nil {
 		err = errors.Join(admit(guard, job, cmd, at), windows.CloseHandle(guard))
@@ -90,14 +91,13 @@ func jobName() string {
 	return jobPrefix + hex.EncodeToString(b[:])
 }
 
-// admit starts cmd suspended and in guard (startHeld), gives the leader its handle of job, assigns
+// admit starts cmd, its SysProcAttr set, suspended and in guard (startHeld), gives the leader its handle of job, assigns
 // it to job, resumes it, and lifts guard's kill on close. A leader not started is no tree and
 // nothing runs. A leader not put in guard is killed and reaped. A leader in guard that is not given
 // its handle, not assigned, not resumed, or whose guard is not lifted, is ended with guard, and with
 // what it started, and reaped, so nothing started runs: what it costs is the tree, which Start does
 // not give. at is detachWith's.
 func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) error {
-	detachFromTerminal(cmd)
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	started, err := startHeld(guard, cmd)
 	switch {
