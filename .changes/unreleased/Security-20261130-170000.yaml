@@ -1,0 +1,3 @@
+kind: Security
+body: 'Linux, `Limits.Contained`: the docs now state that the check made when the run''s report says ready does not see a descriptor held in a binder transaction. Between the send and the receiver''s read, the kernel holds the file in the transaction, in no descriptor folder and no socket, and binderfs mounts in a user namespace; so where the kernel has binder, a start that skipped the shim, which only an init function of the caller''s own binary can do, can keep a descriptor on the caller''s cgroup mount past ready that way.'
+time: 2026-11-30T17:00:00.000000+00:00
