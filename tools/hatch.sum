@@ -10,6 +10,8 @@ github.com/birdtable/hatch v0.7.0 h1:nHON71w0t1goPLZaxYC//WJwAMjp35R9ALSQWY53DrM
 github.com/birdtable/hatch v0.7.0/go.mod h1:9ukyR7IkieWeXE3QJnSeWutCRFXDzE9zL0ctfRz/XZ4=
 github.com/birdtable/hatch v0.11.1-0.20261130163556-3abcedc467a5 h1:prhHMKDJd5WTu2RYWn+UQT+cXHRp4dysdefLCZlo19w=
 github.com/birdtable/hatch v0.11.1-0.20261130163556-3abcedc467a5/go.mod h1:r2K/ia60ZE+kUk1tt9JMZiV356oHGAUigxlKaX1Pn2g=
+github.com/birdtable/hatch v0.11.1-0.20261130190116-948ab914041b h1:l6tY8SWiozUh+fe01VG4QR7f5h+iCceZ+GLHqGmE1OI=
+github.com/birdtable/hatch v0.11.1-0.20261130190116-948ab914041b/go.mod h1:r2K/ia60ZE+kUk1tt9JMZiV356oHGAUigxlKaX1Pn2g=
 github.com/bitfield/gotestdox v0.2.2 h1:x6RcPAbBbErKLnapz1QeAlf3ospg8efBsedU93CDsnE=
 github.com/bitfield/gotestdox v0.2.2/go.mod h1:D+gwtS0urjBrzguAkTM2wodsTQYFHdpx8eqRJ3N+9pY=
 github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=
