@@ -93,10 +93,19 @@ type Limits struct {
 	// the cgroup one is, is refused, as is one it cannot place. A descriptor that is no folder, a socket,
 	// a pipe or a pidfd, is not judged by its mount. A thread that holds an io_uring's descriptor or maps
 	// one is refused, as the shim holds no ring and a ring's registered files are in no fd folder. A
-	// start that skipped the shim can still keep a descriptor on the caller's cgroup mount in flight in a
-	// socket pair the tree holds both ends of, sent and not yet received, or registered with a ring whose
-	// descriptor it registered with the ring and closed and that it no longer maps, a ring set up in
-	// memory of its own (IORING_SETUP_NO_MMAP) being one way there; no read of a thread's finds either, and the check does not see them. The run's cgroup is frozen across the check, and a cgroup that cannot be
+	// thread that holds a socket with descriptors queued in it, sent and not yet received, is refused: an
+	// AF_UNIX socket's fdinfo counts them as scm_fds (net/unix/af_unix.c, unix_show_fdinfo). The shim's
+	// second stage holds every descriptor the run hands the tree (Stdin, ExtraFiles) until the go-ahead,
+	// and a handed AF_UNIX socket with any descriptor queued in it at ready is refused too,
+	// as the count cannot say whose it is: a caller hands a descriptor itself, not queued in a socket it
+	// hands, and a local process that can reach a handed listener's or bound datagram socket's address
+	// can have the run refused. A count can read high, which only refuses more. Two stay unseen: on a kernel before Linux 5.6 the fdinfo has
+	// no count, and before 6.1 a listening socket counts none of the descriptors its unaccepted
+	// connections hold (unix_count_nr_fds came in 6.1); a listening socket is not refused for it, as
+	// healthy trees hold them. A start that skipped the shim can still keep a descriptor on the caller's
+	// cgroup mount so, or registered with a ring whose descriptor it registered with the ring and closed
+	// and that it no longer maps, a ring set up in memory of its own (IORING_SETUP_NO_MMAP) being one way
+	// there; no read of a thread's finds either, and the check does not see them. The run's cgroup is frozen across the check, and a cgroup that cannot be
 	// frozen refuses the run. The shim starts the program only once the check has passed, so the check
 	// reads no step of the program's. Where the kernel, a security module or a container refuses an unprivileged user namespace or the proc mount, the run is
 	// refused, wrapping ErrRefused and errors.ErrUnsupported, a security module's EACCES among them,

@@ -845,8 +845,8 @@ func (t *runCgroup) started() error {
 // the user's cgroups before the byte. It reads each thread's own descriptors, and refuses one on
 // a cgroup file system or a mount namespace, or a folder on a mount none of the thread's mountinfo
 // lists (fdsOf), and places the thread's working folder and root by mount id, refusing one on such a
-// mount or on a cgroup mount that is not the shim's cover (placesOf). It does not see a descriptor in
-// flight in a socket pair the tree holds both ends of. A cgroup that
+// mount or on a cgroup mount that is not the shim's cover (placesOf). It refuses a socket whose fdinfo
+// counts descriptors queued in it (queuedOf), and does not see one the kernel does not count. A cgroup that
 // cannot be read is no pass. The run's cgroup is frozen across the read of its threads, its folders and
 // its mounts, and thawed after, so no thread is forked between the list and the check: a forger's
 // child that kept its capabilities is a thread of the list, or it never ran. A cgroup that cannot be
@@ -964,6 +964,9 @@ func (t *runCgroup) shimTookFrozen() error {
 			why = t.ringOf(tid)
 		}
 		if why != "" {
+			if strings.Contains(why, queuedWhy) {
+				return fmt.Errorf("%w: %w: thread %s %s", errRefused, errQueued{}, tid, why)
+			}
 			return fmt.Errorf("%w: %w: thread %s %s", errRefused, errShimForged, tid, why)
 		}
 	}
@@ -982,8 +985,8 @@ func (t *runCgroup) shimTookFrozen() error {
 // working folder, against the mounts held lists: a folder on a clone open_tree made of a mount above
 // the cgroup one reaches the caller's cgroup mount below it, and is on a mount no mountinfo lists. A
 // file reaches no mount past its own, and a socket, a pipe, an anonymous inode, a pidfd and a
-// namespace are no folder, so none of them is judged so, a socket that carries a descriptor in
-// flight among them, which no read of the thread's sees.
+// namespace are no folder, so none of them is judged so; a socket with descriptors queued in it is
+// refused by its count (queuedOf).
 func (t *runCgroup) fdsOf(tid string, held threadMounts) string {
 	dir := filepath.Join(t.proc, tid, "fd")
 	entries, err := os.ReadDir(dir)
@@ -1007,7 +1010,7 @@ func (t *runCgroup) fdsOf(tid string, held threadMounts) string {
 		if err != nil {
 			return "descriptor " + e.Name() + " could not be read: " + err.Error()
 		}
-		if why := linkRefused(e.Name(), link); why != "" {
+		if why := t.linkRefused(tid, e.Name(), link); why != "" {
 			return why
 		}
 		fs, err := magic(fd)
@@ -1421,14 +1424,64 @@ func peakOf(_ *process, _ *group, tree *runCgroup, ran bool) (int64, bool) {
 	return tree.peak, true
 }
 
-// linkRefused is why the descriptor name, whose link is link, is no pass by that link alone, or "":
-// a mount namespace, or an io_uring (ringOf).
-func linkRefused(name, link string) string {
+// linkRefused is why the descriptor name of the thread tid, whose link is link, is no pass by what
+// its link names, or "": a mount namespace, an io_uring (ringOf), or a socket with descriptors
+// queued in it (queuedOf).
+func (t *runCgroup) linkRefused(tid, name, link string) string {
 	switch {
 	case strings.HasPrefix(link, "mnt:["):
 		return "holds descriptor " + name + " on a mount namespace"
 	case link == ringLink:
 		return "holds descriptor " + name + ", an io_uring, whose registered files no read of a thread's sees"
+	case strings.HasPrefix(link, "socket:["):
+		return t.queuedOf(tid, name)
+	}
+	return ""
+}
+
+// queuedWhy is what a refusal of a socket with descriptors queued in it says of it.
+const queuedWhy = ", a socket with descriptors queued in it at ready"
+
+// errQueued is a run refused for a socket of its tree with descriptors queued in it at ready. It
+// matches errShimForged, as every refusal of the check does, but says no more than it knows: the
+// count cannot say whose the descriptors are, a forger's or the caller's, so a caller that has a
+// descriptor to give the run hands that descriptor itself in ExtraFiles, not queued in a socket.
+type errQueued struct{}
+
+func (errQueued) Error() string {
+	return "a socket the run's tree holds had descriptors queued in it, sent and not yet received, when the shim said ready, and the check cannot say whose they are; hand a descriptor to the run in ExtraFiles, not queued in a socket it is handed"
+}
+
+// Unwrap is errShimForged, the class of every refusal the check makes.
+func (errQueued) Unwrap() error { return errShimForged }
+
+// queuedOf is "" where the socket that the descriptor name of the thread tid holds has no descriptor
+// queued in it, sent and not yet received, or is gone; and else that it has, or why its fdinfo could
+// not be read. An AF_UNIX socket's fdinfo counts them, as scm_fds (net/unix/af_unix.c
+// unix_show_fdinfo, Linux 5.6 on): the files every send that carries them queues, on a datagram socket
+// and a connected stream or seqpacket one, and on a listening one those its unaccepted connections
+// hold from Linux 6.1 on. A descriptor on the caller's cgroup mount sent through a socket pair the
+// tree holds both ends of waits there, in no fd folder, until it is received. The shim's second
+// stage holds no socket of its own, but holds, until the go-ahead, every descriptor the run hands the
+// tree (Stdin, ExtraFiles): a handed AF_UNIX socket with a descriptor queued in it at ready is
+// refused too, as the count cannot say whose it is (errQueued). A count that does not parse is no
+// pass, and one that reads high only ever refuses more. Another family's socket carries no descriptor and
+// has no scm_fds; nor has a kernel before 5.6, and before 6.1 a listening socket counts none of its
+// unaccepted connections': neither is seen.
+func (t *runCgroup) queuedOf(tid, name string) string {
+	b, err := t.readFile(filepath.Join(t.proc, tid, "fdinfo", name))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "descriptor " + name + " could not be read: " + err.Error()
+	}
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(line, "scm_fds:"); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err != nil || n != 0 {
+				return "holds descriptor " + name + queuedWhy + " (scm_fds " + strings.TrimSpace(v) + ")"
+			}
+		}
 	}
 	return ""
 }

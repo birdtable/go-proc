@@ -16,8 +16,9 @@ import (
 // submodule's configuration, and its error quotes the key. 13975 is main's 13788, with EndTree,
 // EndTreeID and Foreground, and the 187 lines of proc's ready check placing each thread's cwd, root
 // and folders by mount id, and refusing a folder below the caller's cgroup mount and a thread that
-// holds or maps an io_uring.
-const Ceiling = 13975
+// holds or maps an io_uring. 14037 is that 13975 and the 62 lines of the ready check refusing a
+// socket with descriptors queued in it, a handed one included, and the limit's statement of it.
+const Ceiling = 14037
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, gitenv and

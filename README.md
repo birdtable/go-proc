@@ -141,10 +141,15 @@ job's handle: held open, the handle keeps the job, and that process, alive after
 exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A program killed
 after Windows makes a child and before the next call puts it in its job leaves the child suspended.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
-own binary can do, can keep your cgroup mount by a descriptor in flight in a socket pair it holds
-both ends of, or by one registered with an io_uring whose descriptor it registered with the ring and
-closed and that it no longer maps (a ring set up in its own memory is one way there): the check made
-when it says ready does not see either.
+own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
+kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted
+connection; or by one registered with an io_uring whose descriptor it registered with the ring and
+closed and that it no longer maps (a ring set up in its own memory is one way there). The check made
+when it says ready refuses a socket the kernel counts queued descriptors in, and does not see these.
+The refusal includes a socket you hand the run (`Stdin`, `ExtraFiles`): the count cannot say whose the
+descriptors are, so hand a descriptor itself rather than queued in a socket you hand, and know that a
+local process that can reach a handed listener's or bound datagram socket's address can have the run
+refused.
 The package docs say exactly what each bound holds.
 
 ## Systems
