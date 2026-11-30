@@ -132,7 +132,8 @@ exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits
 after Windows makes a child and before the next call puts it in its job leaves the child suspended.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
 own binary can do, can keep your cgroup mount by a descriptor in flight in a socket pair it holds
-both ends of: the check made when it says ready does not see it.
+both ends of, or by one registered with an io_uring set up in its own memory whose descriptor it
+registered with the ring and closed: the check made when it says ready does not see either.
 The package docs say exactly what each bound holds.
 
 ## Systems

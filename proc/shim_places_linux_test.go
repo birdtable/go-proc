@@ -90,11 +90,23 @@ func TestShimTookRefusesAFolderOffTheThreadsMountsOrOnTheCallersCgroupMount(t *t
 	for _, c := range []struct {
 		name, cwd, root string
 		fds             []string
+		mounts, maps    string // mountinfo lines after heldMounts, and the thread's maps
 		bad             string // "" for a pass, else what the refusal says
 	}{
 		{name: "a cwd and a root on mounts its mountinfo lists", cwd: "/m/24/dir", root: "/m/24/dir"},
 		{name: "a cwd on the shim's cover", cwd: "/m/91/dir", root: "/m/24/dir"},
-		{name: "a cwd on the cover's tmpfs", cwd: "/m/90/dir", root: "/m/24/dir"},
+		{name: "a cwd on the cover's tmpfs, which the caller's cgroup mount holds", cwd: "/m/90/dir", root: "/m/24/dir",
+			bad: "thread 7 has its cwd on mount 90, below cgroup mount 35, which is not the shim's cover"},
+		{name: "a cwd on a mount the cover holds", cwd: "/m/140/dir", root: "/m/24/dir", mounts: belowCover},
+		{name: "a cwd on a tmpfs two folders down in the caller's cgroup mount, under the cover", cwd: "/m/130/dir", root: "/m/24/dir", mounts: belowCaller,
+			bad: "thread 7 has its cwd on mount 130, below cgroup mount 35, which is not the shim's cover"},
+		{name: "a descriptor of a folder on that tmpfs", cwd: "/m/24/dir", root: "/m/24/dir", fds: []string{"/m/130/dir"}, mounts: belowCaller,
+			bad: "thread 7 holds descriptor 0, a folder, on mount 130, below cgroup mount 35, which is not the shim's cover"},
+		{name: "a descriptor of an io_uring", cwd: "/m/24/dir", root: "/m/24/dir", fds: []string{"pipe:[3]", ringLink},
+			bad: "thread 7 holds descriptor 1, an io_uring, whose registered files no read of a thread's sees"},
+		{name: "a mapping of an io_uring, its descriptor closed", cwd: "/m/24/dir", root: "/m/24/dir", maps: ringMaps,
+			bad: "thread 7 maps an io_uring, whose registered files no read of a thread's sees"},
+		{name: "maps with no io_uring", cwd: "/m/24/dir", root: "/m/24/dir", maps: plainMaps},
 		{name: "a thread that is gone, with no cwd or root", fds: []string{"/m/24/dir"}},
 		{name: "a file on a mount no mountinfo lists", cwd: "/m/24/dir", root: "/m/24/dir", fds: []string{"/m/120/file"}},
 		{name: "a folder on a mount its mountinfo lists", cwd: "/m/24/dir", root: "/m/24/dir", fds: []string{"/m/24/dir"}},
@@ -113,7 +125,14 @@ func TestShimTookRefusesAFolderOffTheThreadsMountsOrOnTheCallersCgroupMount(t *t
 		{name: "a descriptor that cannot be placed", cwd: "/m/24/dir", root: "/m/24/dir", fds: []string{"/m/eacces/dir"},
 			bad: "thread 7 descriptor 0 could not be placed: permission denied"},
 	} {
-		err := placesRun(t, c.cwd, c.root, c.fds...).shimTook()
+		run := placesRun(t, c.cwd, c.root, c.fds...)
+		tookMounts(t, run.proc, "7", heldMounts+c.mounts)
+		if c.maps != "" {
+			if err := os.WriteFile(filepath.Join(run.proc, "7", "maps"), []byte(c.maps), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := run.shimTook()
 		switch {
 		case c.bad == "" && err != nil:
 			t.Errorf("%s: %v, want nil", c.name, err)
@@ -156,3 +175,17 @@ func TestShimTookDoesNotSeeADescriptorInFlight(t *testing.T) {
 		t.Errorf("a thread that holds both ends of a socket pair: %v; the gap limits.go names has closed, so limits.go, the README's bounds and this row change", err)
 	}
 }
+
+// belowCaller is a tmpfs, 130, the caller's cgroup mount holds two folders down, at a point the cover
+// does not reach: ".." from it climbs into the caller's mount. belowCover is a mount, 140, the cover
+// holds.
+const (
+	belowCaller = "130 35 0:50 / /sys/fs/cgroup/a/b rw - tmpfs tmpfs rw\n"
+	belowCover  = "140 91 0:51 / /sys/fs/cgroup/run/x rw - tmpfs tmpfs rw\n"
+)
+
+// plainMaps is a thread's maps with no io_uring; ringMaps adds the rings of one.
+const (
+	plainMaps = "00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/prog\n7ffd1c000000-7ffd1c021000 rw-p 00000000 00:00 0 [stack]\n"
+	ringMaps  = plainMaps + "7f0a1c000000-7f0a1c004000 rw-s 00000000 00:0f 1050 anon_inode:[io_uring]\n"
+)

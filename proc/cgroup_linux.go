@@ -960,6 +960,9 @@ func (t *runCgroup) shimTookFrozen() error {
 		if why == "" {
 			why = t.fdsOf(tid, held)
 		}
+		if why == "" {
+			why = t.ringOf(tid)
+		}
 		if why != "" {
 			return fmt.Errorf("%w: %w: thread %s %s", errRefused, errShimForged, tid, why)
 		}
@@ -1004,8 +1007,8 @@ func (t *runCgroup) fdsOf(tid string, held threadMounts) string {
 		if err != nil {
 			return "descriptor " + e.Name() + " could not be read: " + err.Error()
 		}
-		if strings.HasPrefix(link, "mnt:[") {
-			return "holds descriptor " + e.Name() + " on a mount namespace"
+		if why := linkRefused(e.Name(), link); why != "" {
+			return why
 		}
 		fs, err := magic(fd)
 		if errors.Is(err, os.ErrNotExist) {
@@ -1033,12 +1036,12 @@ func folderOf(mount func(string) (string, bool, error), fd, name, link string, h
 		return ""
 	}
 	id, folder, err := mount(fd)
-	switch _, listed := held.listed[id]; {
+	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return ""
 	case err != nil:
 		return "descriptor " + name + " could not be placed: " + err.Error()
-	case folder && !listed:
+	case folder && held.off(id) != "":
 		return "holds descriptor " + name + ", a folder, " + held.off(id)
 	}
 	return ""
@@ -1140,15 +1143,24 @@ func (t *runCgroup) placesOf(tid string, held threadMounts) string {
 	return ""
 }
 
-// off is "" where the mount id is one held lists and is no cgroup mount, or is the shim's cover,
-// and else where a folder on it is.
+// off is "" where the mount id is the shim's cover, or one held lists that is no cgroup mount and has
+// none among its parents, by parent id, up to a cover; and else where a folder on it is. A mount
+// the caller's cgroup mount holds below its point, under the cover, is such a parent's: ".." from
+// a folder on it climbs into the caller's mount, not through the cover.
 func (held threadMounts) off(id string) string {
-	kind, listed := held.listed[id]
-	switch {
+	cgroup := func(m string) bool { return held.listed[m] == "cgroup2" || held.listed[m] == "cgroup" }
+	switch _, listed := held.listed[id]; {
+	case held.covers[id]:
+		return ""
 	case !listed:
 		return "on mount " + id + ", which none of its mountinfo lists"
-	case (kind == "cgroup2" || kind == "cgroup") && !held.covers[id]:
+	case cgroup(id):
 		return "on cgroup mount " + id + ", which is not the shim's cover"
+	}
+	for p, n := held.parent[id], 0; n < len(held.listed) && !held.covers[p]; p, n = held.parent[p], n+1 {
+		if cgroup(p) {
+			return "on mount " + id + ", below cgroup mount " + p + ", which is not the shim's cover"
+		}
 	}
 	return ""
 }
@@ -1407,4 +1419,42 @@ func peakOf(_ *process, _ *group, tree *runCgroup, ran bool) (int64, bool) {
 		return 0, false
 	}
 	return tree.peak, true
+}
+
+// linkRefused is why the descriptor name, whose link is link, is no pass by that link alone, or "":
+// a mount namespace, or an io_uring (ringOf).
+func linkRefused(name, link string) string {
+	switch {
+	case strings.HasPrefix(link, "mnt:["):
+		return "holds descriptor " + name + " on a mount namespace"
+	case link == ringLink:
+		return "holds descriptor " + name + ", an io_uring, whose registered files no read of a thread's sees"
+	}
+	return ""
+}
+
+// ringLink is the link of an io_uring's descriptor, and the name its rings are mapped under.
+const ringLink = "anon_inode:[io_uring]"
+
+// ringOf is "" where the thread tid maps no io_uring, or is gone, and else that it does. A ring's
+// registered files are held by the ring, in no fd folder, past the close of each, and a ring
+// whose descriptor is closed is kept by its mapping and submitted to by its own polling thread: a
+// write to the caller's cgroup through it is no descriptor the check sees. The shim holds no ring,
+// so a thread that maps one, or holds its descriptor (fdsOf), is no pass. A ring set up in memory of
+// its own (IORING_SETUP_NO_MMAP) whose descriptor the thread registered with the ring and closed is
+// in neither, and is not seen.
+func (t *runCgroup) ringOf(tid string) string {
+	b, err := t.readFile(filepath.Join(t.proc, tid, "maps"))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "maps could not be read: " + err.Error()
+	}
+	for line := range strings.Lines(string(b)) {
+		if strings.HasSuffix(strings.TrimSuffix(line, "\n"), " "+ringLink) {
+			return "maps an io_uring, whose registered files no read of a thread's sees"
+		}
+	}
+	return ""
 }

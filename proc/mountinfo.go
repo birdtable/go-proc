@@ -114,15 +114,15 @@ func uncoveredCgroups(mountinfo, cover string) ([]string, error) {
 // threadMounts is what a thread's mountinfo says of the mounts a folder of its may be on: listed is
 // the file system type of each mount it lists, by mount id, and covers the id of each that is the
 // shim's cover over a cgroup mount (uncoveredCgroups). A mount in none of its mountinfo is
-// detached, as a clone open_tree made is, or is another mount namespace's.
+// detached, as a clone open_tree made is, or is another mount namespace's. parent is each mount's parent, by id.
 type threadMounts struct {
-	listed map[string]string
-	covers map[string]bool
+	listed, parent map[string]string
+	covers         map[string]bool
 }
 
 // readMounts is uncoveredCgroups' open mount points, and the mounts mountinfo holds.
 func readMounts(mountinfo, cover string) ([]string, threadMounts, error) {
-	held := threadMounts{listed: map[string]string{}, covers: map[string]bool{}}
+	held := threadMounts{listed: map[string]string{}, parent: map[string]string{}, covers: map[string]bool{}}
 	rows, err := mountRows(mountinfo)
 	if err != nil {
 		return nil, held, err
@@ -132,6 +132,7 @@ func readMounts(mountinfo, cover string) ([]string, threadMounts, error) {
 	for _, r := range rows {
 		byID[r.id] = r
 		held.listed[r.id] = r.kind
+		held.parent[r.id] = r.parent
 	}
 	for _, r := range rows {
 		if p, ok := byID[r.parent]; ok && p.point == r.point {
