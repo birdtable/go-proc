@@ -1,12 +1,18 @@
 // Package gitenv gives git an environment and arguments that name one folder, built on git's own
 // rules for its variables and -c keys. It adds what git leaves to its caller: no variable of the
 // caller's that points git at another repository, work tree, index, object store or configuration,
-// and no hook and no file system monitor from the folder's own configuration. It imports the
-// standard library only and starts no program.
+// and no hook and no file system monitor from the folder's own configuration, within the limits
+// below. It imports the standard library only and starts no program.
 //
-// ReadArgs turns off those two keys, core.hooksPath and core.fsmonitor, and no other, so a folder's
-// own configuration can still name a program (a filter, a diff or textconv program, gpg.program, an
-// uploadpack or ssh command): https://github.com/birdtable/go-proc/blob/main/docs/gitenv.md says which.
+// ReadArgs turns off core.hooksPath, core.fsmonitor and hook.<event>.enabled for each hook event,
+// and no other key, so a folder's own configuration can still name a program (a filter, a diff or
+// textconv program, gpg.program, an uploadpack or ssh command):
+// https://github.com/birdtable/go-proc/blob/main/docs/gitenv.md says which. On git 2.54 and later
+// the configuration can also name a hook beside the hooks folder. The event pins turn it off from
+// git 2.55; on 2.54.x nothing ReadArgs adds does. One configuration of those keys takes an event's
+// pin away. NoHook, over what HookKeysArgs prints, finds every one in the folder's own configuration,
+// not a submodule's, in a folder nobody else writes before the read: on 2.54.x that, or the caller's
+// own clone, is all that holds. A folder others can write is read through the caller's clone.
 //
 // A program that runs git as a child of its own takes the environment it was started in, and a
 // hook, a harness or a person has set some of it. Left in, GIT_DIR makes every folder answer as one
@@ -116,14 +122,76 @@ func movesGit(name string) bool {
 }
 
 // ReadArgs is the arguments of a git that reads the folder dir and nothing else: git runs in dir,
-// takes no optional lock (so a read leaves the index alone), runs no file system monitor and runs no
-// hook, whatever the folder's own configuration says, and then args, the subcommand and its own.
-// The path of no hook folder is /dev/null, which git reads as an empty one on every system it runs on.
+// takes no optional lock, runs no file system monitor, runs no hook from a hooks folder and turns off
+// each hook event, whatever the folder's own configuration says, and then args, the subcommand and
+// its own. The path of no hook folder is /dev/null, which git reads as an empty one on every system
+// it runs on.
+//
+// No optional lock is not no write: git status leaves the index alone under it, but diff and
+// describe --dirty refresh a stat-dirty index and write it back, which fires post-index-change.
+//
+// hook.<event>.enabled=false, for every event githooks(5) names, turns off a hook the configuration
+// names (hook.<name>.command, for each event its hook.<name>.event lists), which git 2.54 and later
+// run beside the hooks folder, on git 2.55 and later, the first to read the key as an event's
+// switch: git 2.54.0 and 2.54.1 read it only as one hook's own, so there it turns off no such hook.
+// Nor does it, on any git, when the configuration also gives an event's name a hook of its own (a
+// [hook "<event>"] section with a command or parallel key): git then reads the event's pin as that
+// one hook's, and the event's other hooks run. NoHook finds every such configuration in the folder's
+// own configuration; a read that enters a submodule runs a git there under the submodule's own,
+// which NoHook never reads, so such a read takes --ignore-submodules.
+//
 // A folder's own configuration can still name a program a read runs (docs/gitenv.md says which), so
 // a caller that reads a folder it does not own reads a clone it made itself.
 func ReadArgs(dir string, args ...string) []string {
 	out := []string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
+	// Each hook event git v2.56.0 defines, turned off: hook.c's hook_name_list, which
+	// tools/generate-hooklist.sh builds from the headings of Documentation/githooks.adoc. The list
+	// lives here, not in a package variable, so nothing can change it; the tests hold it to git's
+	// table and to the running git.
+	for _, e := range []string{
+		"applypatch-msg", "pre-applypatch", "post-applypatch", "pre-commit", "pre-merge-commit",
+		"prepare-commit-msg", "commit-msg", "post-commit", "pre-rebase", "post-checkout", "post-merge",
+		"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+		"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite", "sendemail-validate",
+		"fsmonitor-watchman", "p4-changelist", "p4-prepare-changelist", "p4-post-changelist",
+		"p4-pre-submit", "post-index-change",
+	} {
+		out = append(out, "-c", "hook."+e+".enabled=false")
+	}
 	return append(out, args...)
+}
+
+// HookKeysArgs is the arguments of a git that reads the hook.* keys of the folder dir's
+// configuration as a run of ReadArgs(dir, ...) reads them, ReadArgs' own pins among them, each key
+// and its value ended by a NUL. Run it with the read's own environment, and give what it prints to
+// NoHook before the read.
+func HookKeysArgs(dir string) []string {
+	return ReadArgs(dir, "config", "-z", "--get-regexp", `^hook\.`)
+}
+
+// NoHook is nil when out, what a run of HookKeysArgs printed, names no hook the configuration
+// runs: no hook.<name>.command and no hook.<name>.event, of any name or none and any case, the keys
+// without which git runs no such hook. It is an error naming the first such key, quoted, as a name
+// is the folder's bytes and may hold a control character, or saying out holds none of ReadArgs'
+// pins and so is no read of HookKeysArgs: an empty out is refused, not passed. It reads the folder's
+// own configuration alone, never a submodule's.
+func NoHook(out []byte) error {
+	pinned := false
+	for rec := range strings.SplitSeq(string(out), "\x00") {
+		key, value, _ := strings.Cut(rec, "\n")
+		key = strings.ToLower(key)
+		switch {
+		case !strings.HasPrefix(key, "hook."):
+		case strings.HasSuffix(key, ".command") || strings.HasSuffix(key, ".event"):
+			return fmt.Errorf("gitenv: the configuration names a hook: %q", key)
+		case key == "hook.post-index-change.enabled" && value == "false":
+			pinned = true
+		}
+	}
+	if !pinned {
+		return errors.New("gitenv: no hook key read: out holds none of ReadArgs' pins, so it is no read of HookKeysArgs")
+	}
+	return nil
 }
 
 // The refusals of Home and NoHome, each wrapped with the folder it refuses.

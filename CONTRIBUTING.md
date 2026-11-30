@@ -26,7 +26,8 @@ go tool -modfile=tools/task.mod task pre-push   # build, lint, short tests, API 
 - `pre-commit` runs on each commit: formatting, vet, lint and the fastest tests.
 - `pre-push` runs on each push: the build for every system, the short tests, `task api`,
   which holds the exported names to `api/`, and `task notice-check`, which holds `NOTICE` to the
-  modules of the build: a change to `go.mod` names its module in `NOTICE` too.
+  modules of the build: a module the build takes is named in `NOTICE` too. CI's test job runs it
+  on Linux as well, so a pull request is held to it without `task hooks`.
 - `release` runs every test and every check, the module audit and licences among them.
 
 On Linux the tiers also run `proc`'s tests in a user and pid namespace of their own
