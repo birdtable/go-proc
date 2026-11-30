@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a row names file system types by their numbers
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a row names file system types by their numbers, and queues a descriptor in a socket pair
 )
 
 // placedLink is the mount seam of these rows: a planted proc link whose text is /m/<id>/dir or
@@ -162,20 +162,6 @@ func TestShimTookJudgesNoDescriptorThatIsNoFolderByItsMount(t *testing.T) {
 	}
 }
 
-// TestShimTookDoesNotSeeADescriptorInFlight is the record of a gap, not a guard: shimTook passes a
-// thread that holds both ends of a socket pair, as a program that skipped the shim does that keeps a
-// descriptor on the caller's cgroup mount in flight in it, sent and not yet received, where no read
-// of the thread's finds it. limits.go and the README's bounds name it. The row fails when the check
-// starts to refuse such a thread: the gap has closed then, and limits.go, the README and this row
-// change with it.
-func TestShimTookDoesNotSeeADescriptorInFlight(t *testing.T) {
-	t.Parallel()
-	run := placesRun(t, "/m/24/dir", "/m/24/dir", "socket:[21]", "socket:[22]")
-	if err := run.shimTook(); err != nil {
-		t.Errorf("a thread that holds both ends of a socket pair: %v; the gap limits.go names has closed, so limits.go, the README's bounds and this row change", err)
-	}
-}
-
 // belowCaller is a tmpfs, 130, the caller's cgroup mount holds two folders down, at a point the cover
 // does not reach: ".." from it climbs into the caller's mount. belowCover is a mount, 140, the cover
 // holds.
@@ -189,3 +175,109 @@ const (
 	plainMaps = "00400000-00452000 r-xp 00000000 08:02 173521 /usr/bin/prog\n7ffd1c000000-7ffd1c021000 rw-p 00000000 00:00 0 [stack]\n"
 	ringMaps  = plainMaps + "7f0a1c000000-7f0a1c004000 rw-s 00000000 00:0f 1050 anon_inode:[io_uring]\n"
 )
+
+// fdinfoOf plants, for each descriptor of thread 7 beneath run's proc, its fdinfo: a file holding the
+// text given, or, for one that begins "->", a link to the path after it.
+func fdinfoOf(t *testing.T, run *runCgroup, infos ...string) {
+	t.Helper()
+	dir := filepath.Join(run.proc, "7", "fdinfo")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for n, info := range infos {
+		name := filepath.Join(dir, strconv.Itoa(n))
+		var err error
+		if to, ok := strings.CutPrefix(info, "->"); ok {
+			err = os.Symlink(to, name)
+		} else {
+			err = os.WriteFile(name, []byte(info), 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestShimTookRefusesASocketWithDescriptorsQueuedInIt: shimTook, of a thread that holds the shim's
+// covers and the status the shim leaves, refuses one that holds a socket whose fdinfo counts
+// descriptors queued in it (scm_fds above 0), sent and not yet received, as a program that skipped
+// the shim can keep a descriptor on the caller's cgroup mount so; and one whose socket's fdinfo cannot
+// be read. It passes a socket that counts none, and one with no count, another family's. Planted
+// fdinfo stands for each.
+//
+// What it costs when this fails: a program that skipped the shim keeps a descriptor on the caller's
+// cgroup mount in a socket pair it holds both ends of, receives it after ready, and freezes or kills
+// the caller's cgroups or lifts its own limit; or a run the shim set up is refused.
+func TestShimTookRefusesASocketWithDescriptorsQueuedInIt(t *testing.T) {
+	t.Parallel()
+	const fdinfo = "pos:\t0\nflags:\t02000002\nmnt_id:\t8\nino:\t21\n"
+	for _, c := range []struct {
+		name, info, bad string
+	}{
+		{"a socket with a descriptor queued", fdinfo + "scm_fds: 1\n", "thread 7 holds descriptor 1, a socket with descriptors queued in it (scm_fds 1)"},
+		{"a socket with none queued", fdinfo + "scm_fds: 0\n", ""},
+		{"another family's socket, with no count", fdinfo, ""},
+		{"a socket whose fdinfo cannot be read", "->" + "/", "thread 7 descriptor 1 could not be read"},
+	} {
+		run := placesRun(t, "/m/24/dir", "/m/24/dir", "pipe:[3]", "socket:[21]")
+		fdinfoOf(t, run, "pos:\t0\n", c.info)
+		err := run.shimTook()
+		switch {
+		case c.bad == "" && err != nil:
+			t.Errorf("%s: %v, want nil", c.name, err)
+		case c.bad != "" && (!errors.Is(err, ErrRefused) || !errors.Is(err, errShimForged) || !strings.Contains(fmt.Sprint(err), c.bad)):
+			t.Errorf("%s: %v, want a refusal that is errShimForged and says %q", c.name, err, c.bad)
+		}
+	}
+}
+
+// TestShimTookRefusesASocketPairWithAFolderQueuedInIt: a socket pair of this process, a descriptor of
+// a folder sent through one end and not received at the other, is refused by shimTook when a thread
+// holds that end: its fdinfo is the kernel's own, read through a link to it, and counts the folder.
+// Once the folder is received the same end passes.
+//
+// What it costs when this fails: as TestShimTookRefusesASocketWithDescriptorsQueuedInIt's rows, read
+// from the kernel rather than planted.
+func TestShimTookRefusesASocketPairWithAFolderQueuedInIt(t *testing.T) {
+	t.Parallel()
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(pair[0]); _ = unix.Close(pair[1]) })
+	folder, err := unix.Open(t.TempDir(), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(folder) })
+	if err := unix.Sendmsg(pair[0], []byte{0}, unix.UnixRights(folder), nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	end := strconv.Itoa(pair[1])
+	link, err := os.Readlink(filepath.Join("/proc/self/fd", end))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := placesRun(t, "/m/24/dir", "/m/24/dir", link)
+	fdinfoOf(t, run, "->"+filepath.Join("/proc/self/fdinfo", end))
+	err = run.shimTook()
+	if want := "thread 7 holds descriptor 0, a socket with descriptors queued in it (scm_fds 1)"; !errors.Is(err, errShimForged) || !strings.Contains(fmt.Sprint(err), want) {
+		t.Errorf("a socket pair's end with a folder queued in it: %v, want a refusal that says %q", err, want)
+	}
+	oob := make([]byte, unix.CmsgSpace(4))
+	if _, _, _, _, err := unix.Recvmsg(pair[1], make([]byte, 1), oob, unix.MSG_CMSG_CLOEXEC); err != nil {
+		t.Fatal(err)
+	}
+	if msgs, err := unix.ParseSocketControlMessage(oob); err == nil {
+		for _, m := range msgs {
+			if fds, err := unix.ParseUnixRights(&m); err == nil {
+				for _, fd := range fds {
+					_ = unix.Close(fd)
+				}
+			}
+		}
+	}
+	if err := run.shimTook(); err != nil {
+		t.Errorf("the same end once the folder is received: %v, want nil", err)
+	}
+}

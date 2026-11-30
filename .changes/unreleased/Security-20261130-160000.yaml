@@ -1,0 +1,3 @@
+kind: Security
+body: 'Linux, `Limits.Contained`: the check made when the run''s report says ready now refuses a thread that holds an AF_UNIX socket with descriptors queued in it, sent and not yet received, as its fdinfo counts them (`scm_fds`). A start that skipped the shim, which only an init function of the caller''s own binary can do, could keep a descriptor on the caller''s cgroup mount in a socket pair it holds both ends of and receive it after ready. Two cases stay unseen and are stated in the docs: a kernel before Linux 5.6, whose fdinfo has no count, and, before Linux 6.1, a listening socket''s unaccepted connections, which it does not count. Listening sockets are not refused.'
+time: 2026-11-30T16:00:00.000000+00:00
