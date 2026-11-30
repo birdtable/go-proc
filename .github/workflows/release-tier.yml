@@ -110,5 +110,30 @@ jobs:
               *) echo "namespace: $RUNNER_SYSTEM has no pid namespace, so it has nothing to run" ;;
             esac
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # task release's members each have a time limit sized for a warm cache, and the limit covers
+      # the member's compile. This step does that first build once, outside every member's limit:
+      # the modules, each pinned tool (each tools/<name>.mod is named after its tool), the standard
+      # library for each system vet and build read, and the race test's packages, compiled and not
+      # run, into the runner's temporary folder. Nothing is kept between runs: the caches are this
+      # job's own.
+      - name: warm the module and build caches
+        run: |
+          go mod download
+          go -C tools/gate mod download
+          for m in tools/*.mod; do
+            go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
+          done
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/mips64le solaris/amd64 illumos/amd64 aix/ppc64; do
+            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std
+          done
+          CGO_ENABLED=1 go test -race -c -o "$RUNNER_TEMP/warm/" ./...
+      # The release tier as the Taskfile spells it, every member of it; --output=prefixed names each
+      # line of the log by its member. The members are one list of deps, so task would start all of
+      # them at once: on a 4-vCPU runner they then compile side by side, and in run 46528668557
+      # layers ran 4 s past its 10m limit on Windows with every check green. --concurrency 3 runs
+      # three members at a time. A task gives back its slot while it waits on its deps, so release
+      # and release-members hold none, and a member's limit starts when its command does, so a
+      # member waiting its turn is not charged for the wait. No limit is raised and no member is
+      # left out.
       - name: task release
-        run: go tool -modfile=tools/task.mod task release
+        run: go tool -modfile=tools/task.mod task --output=prefixed --concurrency 3 release
