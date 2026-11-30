@@ -339,7 +339,7 @@ tasks:
   # The push tier is one budget step, cpu: hatch budget --cpu runs task pre-push-members
   # in a tree of its own and judges it by that tree's CPU time. A command line can start only a task
   # that is not internal, so pre-push-members is public; run alone it is no claim of done. The step's
-  # timeout is above hatch's hang guard, ten times the 10 s wall row, so hatch, not go-task, names a
+  # timeout is above hatch's hang guard, ten times the 12 s wall row, so hatch, not go-task, names a
   # hang.
   pre-push:
     desc: the tier a push runs, and the only claim of done
