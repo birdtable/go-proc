@@ -13,9 +13,6 @@ import (
 	"time"
 )
 
-// errNoProcess is a leader read of a pid no process has.
-var errNoProcess = errors.New("no process has the pid")
-
 // detachFromTerminal puts the leader in a session of its own, and so a process group of its own.
 //
 // Without it the child stays in the terminal's process group, and closing the terminal sends

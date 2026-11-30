@@ -88,11 +88,18 @@ func memoryOf(pid int) (int64, figureState) {
 	if windows.GetExitCodeProcess(h, &code) == nil && code != stillActive {
 		return 0, figureGone
 	}
-	m := memoryCounters{cb: uint32(unsafe.Sizeof(memoryCounters{}))}
-	// kernel32.dll is loaded from the system folder alone, as createJob loads it.
-	r, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("K32GetProcessMemoryInfo").Call(uintptr(h), uintptr(unsafe.Pointer(&m)), uintptr(m.cb)) //nolint:errcheck,gosec // G103: the call fills the struct Windows defines, by its address and size; a failure is its zero result
-	if r == 0 {
+	m, ok := countersOf(h)
+	if !ok {
 		return 0, figureUnread
 	}
 	return int64(m.privateWorkingSet), figureRead //nolint:gosec // G115: a working set is far below 2^63 bytes
+}
+
+// countersOf is the memory counters of the process h opens, by K32GetProcessMemoryInfo, and
+// whether Windows gave them.
+func countersOf(h windows.Handle) (memoryCounters, bool) {
+	m := memoryCounters{cb: uint32(unsafe.Sizeof(memoryCounters{}))}
+	// kernel32.dll is loaded from the system folder alone, as createJob loads it.
+	r, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("K32GetProcessMemoryInfo").Call(uintptr(h), uintptr(unsafe.Pointer(&m)), uintptr(m.cb)) //nolint:errcheck,gosec // G103: the call fills the struct Windows defines, by its address and size; a failure is its zero result
+	return m, r != 0
 }

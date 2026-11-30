@@ -136,7 +136,7 @@ func moduleFiles(top string, keep func(dir, name string) (bool, error)) ([]strin
 // for its responsible process.
 func trampolineFiles() []string {
 	return []string{
-		// dlsym, proc_pid_rusage and the Disclaim shim's posix_spawn (ruling issuecomment-7276118442).
+		// dlsym, proc_pid_rusage, proc_pidpath (Table's names, #509) and the Disclaim shim's posix_spawn (ruling issuecomment-7276118442).
 		"proc/libc_darwin.go",
 		"sandbox/spawn_darwin.go",
 	}

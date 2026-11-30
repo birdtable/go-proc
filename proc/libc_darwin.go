@@ -18,7 +18,9 @@ import (
 // name, for the reasons that file gives. The functions:
 //   - dlsym, which looks up the two private functions below by name as a call needs them, so a
 //     macOS that no longer exports one refuses what needs it, and never fails to start;
-//   - proc_pid_rusage, a process's phys_footprint (footprint);
+//   - proc_pid_rusage, a process's phys_footprint (footprint), and its resident size and CPU time
+//     for Table (rusage);
+//   - proc_pidpath, the path of the file a process execs, whose base name is Table's Name (pidPath);
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec).
 //
@@ -41,6 +43,7 @@ func afterExec()
 
 //go:cgo_import_dynamic libc_dlsym dlsym "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_proc_pid_rusage proc_pid_rusage "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_pidpath proc_pidpath "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawn posix_spawn "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawnattr_init posix_spawnattr_init "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawnattr_setflags posix_spawnattr_setflags "/usr/lib/libSystem.B.dylib"
@@ -53,6 +56,7 @@ func afterExec()
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	pidPathAddr                                                              uintptr //nolint:gochecknoglobals // set by the assembly's DATA line, the libc function's trampoline
 )
 
 const (
@@ -61,11 +65,17 @@ const (
 	// <spawn.h>'s flags.
 	spawnSetExec        = 0x0040
 	spawnCloexecDefault = 0x4000
-	// <sys/resource.h>'s RUSAGE_INFO_V4, the size of its struct rusage_info_v4 and the offset of
-	// its ri_phys_footprint, as clang gives them on macOS 27.
+	// <sys/resource.h>'s RUSAGE_INFO_V4, the size of its struct rusage_info_v4 and the offsets of
+	// its ri_user_time, ri_system_time, ri_resident_size and ri_phys_footprint, as clang gives
+	// them on macOS 27.
 	rusageInfoV4    = 4
 	rusageV4Size    = 296
+	userOffset      = 16
+	systemOffset    = 24
+	residentOffset  = 64
 	footprintOffset = 72
+	// <sys/proc_info.h>'s PROC_PIDPATHINFO_MAXSIZE, the most proc_pidpath writes.
+	pidPathMax = 4096
 	// responsibleSymbol is the private function a process's responsible process is asked by.
 	responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
 )
@@ -85,6 +95,14 @@ func symbol(name string) uintptr {
 // footprint is pid's phys_footprint in bytes, by proc_pid_rusage, and whether it was read, the
 // process gone, or the figure refused, as for another user's process.
 func footprint(pid int) (int64, figureState) {
+	info, state := rusage(pid)
+	return int64(info[footprintOffset/8]), state //nolint:gosec // G115: a footprint is far below 2^63 bytes
+}
+
+// rusage is pid's struct rusage_info_v4, by proc_pid_rusage, as 8-byte words, and whether it was
+// read, the process gone, or the struct refused, as another user's is to a caller not root: all
+// zero but where read.
+func rusage(pid int) ([rusageV4Size / 8]uint64, figureState) {
 	var info [rusageV4Size / 8]uint64
 	// proc_pid_rusage fills the struct by its address (G103); it gives -1 as a C int, which
 	// syscall6 does not read as an error, so its errno is not read either: a failure is told by
@@ -92,11 +110,24 @@ func footprint(pid int) (int64, figureState) {
 	r, _, _ := syscall6(rusageAddr, uintptr(pid), rusageInfoV4, uintptr(unsafe.Pointer(&info)), 0, 0, 0) //nolint:errcheck,gosec // see above
 	switch {
 	case int32(r) == 0: //nolint:gosec // G115: the C int proc_pid_rusage gives
-		return int64(info[footprintOffset/8]), figureRead //nolint:gosec // G115: a footprint is far below 2^63 bytes
+		return info, figureRead
 	case errors.Is(signalPid(syscall.Kill, pid, 0), syscall.ESRCH):
-		return 0, figureGone
+		return [rusageV4Size / 8]uint64{}, figureGone
 	}
-	return 0, figureUnread
+	return [rusageV4Size / 8]uint64{}, figureUnread
+}
+
+// pidPath is the path of the file pid execs, by proc_pidpath, and whether macOS gave one.
+func pidPath(pid int) (string, bool) {
+	var buf [pidPathMax]byte
+	// proc_pidpath writes the path into buf by its address (G103) and gives its length as a C int,
+	// 0 on a failure, whose errno is not read.
+	r, _, _ := syscall6(pidPathAddr, uintptr(pid), uintptr(unsafe.Pointer(&buf[0])), pidPathMax, 0, 0, 0) //nolint:errcheck,gosec // see above
+	n := int(int32(r))                                                                                    //nolint:gosec // G115: the C int proc_pidpath gives
+	if n <= 0 || n > pidPathMax {
+		return "", false
+	}
+	return string(buf[:n]), true
 }
 
 // responsibleFor is pid's responsible process, by the private function, and whether macOS gave
