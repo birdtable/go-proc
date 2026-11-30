@@ -1,3 +1,0 @@
-kind: Added
-body: 'proc: `TempEnv(dir)` is `TMPDIR`, `TMP` and `TEMP`, in that order, each naming the one folder `dir`, for a caller that keeps a child''s home and moves its temp files alone to a folder of its own; appended to an `Env`, `Bare`''s among them, a child finds `os.TempDir` at `dir`. An empty or relative `dir` is refused with an error wrapping the new `ErrTempEnv`, and no folder is made.'
-time: 2026-11-30T11:00:00.000000+00:00
