@@ -2118,3 +2118,38 @@ func TestAContainedRunItsCheckKilledOnAnOomEndsLimitThoughItsLastReadFails(t *te
 		}
 	}
 }
+
+// TestAContainedRunHandedASocketWithADescriptorQueuedIsRefused: a Contained run, held to 64 MiB,
+// handed among its ExtraFiles one end of a socket pair that a folder of the test's was sent into
+// before Run, and not received, is refused at ready with errQueued, which is errShimForged, and
+// ErrRefused, with Code -1 and no output: the count cannot say whose the queued descriptor is (Linux
+// 5.6 on). Where no cgroup is delegated, or cgroup v2 has no nsdelegate, the run is refused before
+// its start.
+//
+// What it costs when this fails: a socket handed to the tree carries a descriptor queued in it past
+// the check, which the tree receives once it runs, as a forger's own socket pair would.
+func TestAContainedRunHandedASocketWithADescriptorQueuedIsRefused(t *testing.T) {
+	t.Parallel()
+	const what = "a Contained run handed a socket with a folder queued in it"
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender, end := os.NewFile(uintptr(pair[0]), "sender"), os.NewFile(uintptr(pair[1]), "end")
+	t.Cleanup(func() { _ = sender.Close(); _ = end.Close() })
+	folder, err := os.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = folder.Close() })
+	if err := unix.Sendmsg(pair[0], []byte{0}, unix.UnixRights(int(folder.Fd())), nil, 0); err != nil {
+		t.Fatal(err)
+	}
+	cmd := containedCmd(t, what, "none", "16", "exit", "")
+	cmd.ExtraFiles = []*os.File{end}
+	res, held, err := runContained(t, what, cmd)
+	if held && (!errors.As(err, new(errQueued)) || !errors.Is(err, errShimForged) || !errors.Is(err, ErrRefused) ||
+		!strings.Contains(fmt.Sprint(err), "queued in it at ready") || res.Code != -1 || len(res.Stdout) != 0) {
+		t.Errorf("%s: %v, Code %d, stdout %q, want errQueued, errShimForged and ErrRefused, Code -1 and no output", what, err, res.Code, res.Stdout)
+	}
+}

@@ -136,6 +136,10 @@ kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket'
 connection; or by one registered with an io_uring whose descriptor it registered with the ring and
 closed and that it no longer maps (a ring set up in its own memory is one way there). The check made
 when it says ready refuses a socket the kernel counts queued descriptors in, and does not see these.
+The refusal includes a socket you hand the run (`Stdin`, `ExtraFiles`): the count cannot say whose the
+descriptors are, so hand a descriptor itself rather than queued in a socket you hand, and know that a
+local process that can reach a handed listener's or bound datagram socket's address can have the run
+refused.
 The package docs say exactly what each bound holds.
 
 ## Systems

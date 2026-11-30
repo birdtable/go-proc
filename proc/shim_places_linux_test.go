@@ -214,9 +214,10 @@ func TestShimTookRefusesASocketWithDescriptorsQueuedInIt(t *testing.T) {
 	for _, c := range []struct {
 		name, info, bad string
 	}{
-		{"a socket with a descriptor queued", fdinfo + "scm_fds: 1\n", "thread 7 holds descriptor 1, a socket with descriptors queued in it (scm_fds 1)"},
+		{"a socket with a descriptor queued", fdinfo + "scm_fds: 1\n", "thread 7 holds descriptor 1, a socket with descriptors queued in it at ready (scm_fds 1)"},
 		{"a socket with none queued", fdinfo + "scm_fds: 0\n", ""},
 		{"another family's socket, with no count", fdinfo, ""},
+		{"a count that does not parse", fdinfo + "scm_fds: x\n", "thread 7 holds descriptor 1, a socket with descriptors queued in it at ready (scm_fds x)"},
 		{"a socket whose fdinfo cannot be read", "->" + "/", "thread 7 descriptor 1 could not be read"},
 	} {
 		run := placesRun(t, "/m/24/dir", "/m/24/dir", "pipe:[3]", "socket:[21]")
@@ -261,7 +262,7 @@ func TestShimTookRefusesASocketPairWithAFolderQueuedInIt(t *testing.T) {
 	run := placesRun(t, "/m/24/dir", "/m/24/dir", link)
 	fdinfoOf(t, run, "->"+filepath.Join("/proc/self/fdinfo", end))
 	err = run.shimTook()
-	if want := "thread 7 holds descriptor 0, a socket with descriptors queued in it (scm_fds 1)"; !errors.Is(err, errShimForged) || !strings.Contains(fmt.Sprint(err), want) {
+	if want := "thread 7 holds descriptor 0, a socket with descriptors queued in it at ready (scm_fds 1)"; !errors.Is(err, errShimForged) || !strings.Contains(fmt.Sprint(err), want) {
 		t.Errorf("a socket pair's end with a folder queued in it: %v, want a refusal that says %q", err, want)
 	}
 	oob := make([]byte, unix.CmsgSpace(4))
