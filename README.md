@@ -121,11 +121,14 @@ go-proc's direct dependencies, as `go.mod` requires them:
 - **Peak memory.** `Cmd.ReadPeak` reports the most memory the run held.
 - **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, and
   `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process.
+- **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
+  across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
 `proc` is a guard against accidents, not a jail. On Unix a child that leaves its process group is
-not reached. On Windows a process that a system service starts on a child's behalf (WMI, Task
+not reached by `Run` or `Stop`. `EndTree` and `EndTreeID` reach it if it, or an ancestor of it in
+the tree, was still in the tree when they read it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
 exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A program killed
@@ -148,7 +151,7 @@ never quietly gives you less. What each system refuses, by name:
 | Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
 | Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
-| FreeBSD and other Unix | as macOS, and `Start`, `Stop` and `Interrupt` | every run | every call | every read |
+| FreeBSD and other Unix | as macOS, and `Start`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID` | every run | every call | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
@@ -170,6 +173,16 @@ What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 |---|---|
 | Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
 | Linux, macOS and other Unix | nothing: `Held` is nil |
+
+What `EndTree` and `EndTreeID` can't reach, by system. Everywhere, that includes a process that left
+the tree before their first read by a double fork whose middle process had already exited, and a
+process that runs as another user:
+
+| System | Out of reach |
+|---|---|
+| Linux | a process that left the tree after every ancestor of it in the tree had exited, so init or a subreaper took it, unless it shares a run's cgroup with a process the read found, since `cgroup.kill` ends that cgroup whole; a process that a `/proc` mounted with `hidepid` hides |
+| macOS | a process that left the tree after every ancestor of it in the tree had exited, so launchd took it |
+| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
 
 ## Stability
 
