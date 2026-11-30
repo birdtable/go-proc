@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,7 +15,9 @@ import (
 )
 
 // processEntry reads the parent, group, start time and state of process pid from <pid>/stat below r.
-// A zombie (Z) or a dead task (X) has exited. A pid no process has is errNoProcess.
+// A dead task (X) has exited, and so has a zombie (Z) whose task folder holds no thread but itself: a
+// leader that exited its thread alone (pthread_exit) reads Z while its other threads run on, and is
+// not dead. A pid no process has is errNoProcess.
 func processEntry(r procRoot, pid int) (tabEntry, error) {
 	f, err := stat(r, pid)
 	if err != nil {
@@ -26,7 +29,22 @@ func processEntry(r procRoot, pid int) (tabEntry, error) {
 	if err := errors.Join(errP, errG, errB); err != nil {
 		return tabEntry{}, fmt.Errorf("the stat of process %d: %w", pid, err)
 	}
-	return tabEntry{ppid: ppid, pgid: pgid, born: born, dead: f[0] == "Z" || f[0] == "X"}, nil
+	return tabEntry{ppid: ppid, pgid: pgid, born: born, dead: f[0] == "X" || f[0] == "Z" && !threadsOn(r, pid)}, nil
+}
+
+// threadsOn is whether process pid's task folder below r holds a thread other than its leader. One
+// that cannot be read holds none: the process has gone.
+func threadsOn(r procRoot, pid int) bool {
+	fd, err := r.at(r.fd, strconv.Itoa(pid)+"/task", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	if err != nil {
+		return false
+	}
+	dir := os.NewFile(uintptr(fd), "task")
+	names, err := dir.Readdirnames(-1)
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return false
+	}
+	return slices.ContainsFunc(names, func(n string) bool { return n != strconv.Itoa(pid) })
 }
 
 // processTable reads every process below r, as groupLeft lists them: each folder named by a pid, and
