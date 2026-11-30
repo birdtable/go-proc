@@ -15,6 +15,11 @@ TEXT libc_proc_pid_rusage_trampoline<>(SB),NOSPLIT,$0-0
 GLOBL	·rusageAddr(SB), RODATA, $8
 DATA	·rusageAddr(SB)/8, $libc_proc_pid_rusage_trampoline<>(SB)
 
+TEXT libc_proc_pidpath_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_proc_pidpath(SB)
+GLOBL	·pidPathAddr(SB), RODATA, $8
+DATA	·pidPathAddr(SB)/8, $libc_proc_pidpath_trampoline<>(SB)
+
 TEXT libc_posix_spawn_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_posix_spawn(SB)
 GLOBL	·spawnAddr(SB), RODATA, $8
