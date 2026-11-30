@@ -1,0 +1,129 @@
+package proc
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec" //nolint:depguard // proc is the runner: Foreground starts the program its caller names, by a path never looked up, with arguments no shell reads
+	"slices"
+	"strings"
+	"time"
+)
+
+// Fore is a program to run in this process's foreground: in a tree of its own, on Unix a process
+// group in this process's session and on Windows a Job Object that shares this process's console,
+// with this process's own stdin, stdout and stderr handed on as they are, with no pipe and no cap,
+// and no deadline but its context's.
+type Fore struct {
+	// Path, Args, Dir and Env are taken as Detached's are: Path is never looked up, and a nil Env is
+	// Bare().
+	Path string
+	Args []string
+	Dir  string
+	Env  []string
+	// Started, where set, is called once, as soon as the program runs, with its tree's id, which Stop,
+	// Interrupt and EndTreeID take from any process. Its error is returned with the run's, which goes
+	// on.
+	Started func(TreeID) error
+	// Forward is the signals this process passes on to the tree's process group while the tree runs,
+	// and does not act on itself until Foreground returns (Unix). nil is none. SIGKILL and SIGSTOP,
+	// which no process catches, are refused, and on Windows any is: a tree there shares the console,
+	// which sends it Ctrl+C itself.
+	Forward []os.Signal
+	// Left is how long a tree that still holds processes once the program has exited is given to end
+	// them: zero ends them at once; above zero sends them one SIGTERM, waits up to Left for them to
+	// exit, then ends what is left (EndTreeID's end). Windows, where nothing a program can catch is
+	// sent, refuses a Left above zero.
+	Left time.Duration
+	// Grace is what the context's end gives the tree: one SIGTERM, then the tree ended Grace later or
+	// once it has exited; zero ends it at once. Windows refuses a Grace above zero, as Left.
+	Grace time.Duration
+}
+
+// ForeResult is how a Foreground run ended: End, Code, Signal and Status as Result's say, and Left,
+// whether the tree held a process other than the program once it had exited, which was then ended.
+type ForeResult struct {
+	Code   int
+	End    EndKind
+	Signal os.Signal
+	Status uint32
+	Left   bool
+}
+
+var (
+	errForeNegative = fmt.Errorf("%w: Left or Grace is negative", ErrRefused)
+	errForeSignal   = fmt.Errorf("%w: Forward names a signal no process can catch, or none of this system's", ErrRefused)
+)
+
+// Foreground runs f's program in this process's foreground and returns once it has exited and its
+// tree is ended: the program exits, then each process the tree still holds, its process group's and
+// each one's descendants across groups and sessions (EndTreeID's tree), is ended as Left says, while
+// the program is left unreaped, so the id Started gave stays live for a Stop or an EndTreeID from
+// another process until then. The context's end ends the tree as Grace says, the result's End then
+// EndNone and its error the context's cause. On Unix the tree is a process group of this session,
+// not the terminal's foreground group: a program of it that reads the terminal is stopped by
+// SIGTTIN. A process that left the tree's group, and whose every ancestor in the tree had exited
+// before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
+// where there is one, is not Foreground's. A system with no tree to name, or a Fore refused as
+// Start refuses a Detached, starts nothing, as does a negative Left or Grace, or one Windows
+// refuses.
+func Foreground(ctx context.Context, f Fore) (ForeResult, error) {
+	return foreground(ctx, f, procFS{dir: procMount})
+}
+
+// foreground is Foreground, with proc the mount procOwn checks; a test of the package gives a
+// stand-in.
+func foreground(ctx context.Context, f Fore, proc procFS) (ForeResult, error) {
+	none := ForeResult{Code: -1}
+	if err := unnamed(treeIDHere); err != nil {
+		return none, err
+	}
+	if err := foreRefused(f); err != nil {
+		return none, err
+	}
+	env := f.Env
+	if env == nil {
+		env = Bare()
+	}
+	cmd := exec.Command(f.Path, f.Args...) //nolint:gosec,noctx // a path the caller names, never looked up, with arguments no shell reads; the context's end is foreTree's, which ends the whole tree
+	cmd.Dir, cmd.Env = f.Dir, append([]string{}, env...)
+	// The program's stdio is this process's own, handed on: nothing is written here.
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr //nolint:forbidigo // cli.errors.3: Foreground's contract is the program writing to this process's own stdout and stderr
+	return foreTree(ctx, f, cmd, proc)
+}
+
+// foreRefused is why f is not run here, or nil.
+func foreRefused(f Fore) error {
+	nul := func(s string) bool { return strings.IndexByte(s, 0) >= 0 }
+	switch {
+	case nul(f.Path) || slices.ContainsFunc(f.Args, nul) || slices.ContainsFunc(f.Env, nul) || nul(f.Dir):
+		return errNUL
+	case f.Left < 0 || f.Grace < 0:
+		return errForeNegative
+	}
+	if err := pathRefused(f.Path); err != nil {
+		return err
+	}
+	if programsOnly {
+		if err := unstartable(f.Path, f.Dir); err != nil {
+			return err
+		}
+	}
+	return foreHeld(f)
+}
+
+// foreEnded is res with the reaped program's end read from cmd, and EndNone where cut, the
+// context's cause, ended the run, with that cause joined to err.
+func foreEnded(cmd *process, left bool, cut, err error) (ForeResult, error) {
+	res := ForeResult{Code: -1, Left: left}
+	if cmd.ProcessState != nil {
+		res.Code = cmd.ProcessState.ExitCode()
+		res.End, res.Signal, res.Status = endOf(cmd.ProcessState)
+	}
+	if cut != nil {
+		res.Code, res.End, res.Signal, res.Status = -1, EndNone, nil, 0
+		err = errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), err)
+	}
+	return res, err
+}
