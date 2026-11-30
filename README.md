@@ -127,8 +127,9 @@ go-proc's direct dependencies, as `go.mod` requires them:
   stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
   signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
   (`DefaultLeft`), or the wait you set, or at once. On Unix the tree is not the terminal's foreground
-  group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, and the terminal's Ctrl+C
-  or a hangup ends the tree with this process; an empty `Forward` passes it none.
+  group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
+  ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
+  an empty `Forward` passes it none.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 

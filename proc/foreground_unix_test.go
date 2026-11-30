@@ -90,6 +90,17 @@ func TestForegroundsNilForwardPassesOnSIGINT(t *testing.T) {
 	}
 }
 
+// TestForegroundsNilForwardLeavesASignalThisProcessIgnores: with Forward nil and SIGINT ignored in the
+// process that calls Foreground, as a shell's background job starts, a SIGINT sent to it is not passed
+// on, and the program, which counts none in 10 s, exits 0: the ignore holds.
+func TestForegroundsNilForwardLeavesASignalThisProcessIgnores(t *testing.T) {
+	t.Parallel()
+	res, n, err := foreForward(t, "ignored")
+	if string(n) != "0" || err != nil || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
+		t.Errorf("the count %q (%v); result %+v, want 0 and an exit 0", n, err, res)
+	}
+}
+
 // TestForegroundsEmptyForwardPassesOnNone: with Forward empty and not nil, a SIGINT sent to the process
 // that called Foreground does not reach the program, which counts none in 10 s and exits 0.
 func TestForegroundsEmptyForwardPassesOnNone(t *testing.T) {

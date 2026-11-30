@@ -22,7 +22,8 @@ import (
 //
 //   - fore <control> <left> <grace> <forward> <cancel> <mode> <args...>: runs Foreground of the helper <mode>
 //     <args...> with Left and Grace the durations given, Forward SIGINT where forward is "int", an
-//     empty Forward where it is "none" (SIGINT then ignored here), and a nil one where it is "-", and
+//     empty Forward where it is "none" (SIGINT then ignored here), a nil one where it is "-", and a
+//     nil one with SIGINT ignored here before the call where it is "ignored", and
 //     its context cancelled once a line comes on its stdin where cancel is "stdin"; writes "id <id>"
 //     once Started is called and a result line once Foreground returns (foreLine), each to the
 //     descriptor or handle numbered <control> (foreControl), which the program it runs is not handed;
@@ -94,6 +95,9 @@ func foreHelper(control string, opts, child []string) int {
 	switch forward {
 	case "int":
 		f.Forward = []os.Signal{os.Interrupt}
+	case "ignored":
+		// A nil Forward, with SIGINT ignored here before the call, as a shell's background job starts.
+		signal.Ignore(os.Interrupt)
 	case "none":
 		// No signal is passed on, and a SIGINT the test sends here must not end this helper.
 		f.Forward = []os.Signal{}
