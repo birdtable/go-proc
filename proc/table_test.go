@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -72,10 +73,13 @@ func TestStartOfAReapedChildIsErrNoProcess(t *testing.T) {
 	}
 }
 
-// TestFootprintOfAnotherUsersProcessIsAnErrorNotZero: Footprint(1), pid 1 another user's process
-// to a test not run as root, is an error with no figure; run as root, it is a figure above 0. On
-// Windows, where no process has pid 1, it is ErrNoProcess; on a system Sampling reads nothing on,
-// an error that wraps errors.ErrUnsupported.
+// TestFootprintOfAnotherUsersProcessIsAnErrorNotZero: Footprint(1) is an error with no figure where
+// PID 1 is another user's process and the test is not run as root, and a figure above 0 where the
+// test runs as root or PID 1 is this user's own: in a pid namespace of the run's own, as task
+// namespace runs proc's tests, PID 1 is the run's own init. Which premise held is read first, by
+// PID 1's owner, logged on a pass and named in a failure. On Windows, where no process has pid 1,
+// it is ErrNoProcess; on a system Sampling reads nothing on, an error that wraps
+// errors.ErrUnsupported.
 //
 // What it costs when this fails: a caller that sums the footprints of a set of processes counts a
 // figure it was refused as 0 bytes, and the total reads as lower than it is with nothing to say so.
@@ -91,14 +95,26 @@ func TestFootprintOfAnotherUsersProcessIsAnErrorNotZero(t *testing.T) {
 		if !errors.Is(err, ErrNoProcess) || n != 0 {
 			t.Errorf("Footprint(1) on Windows: %d %q, %v; want ErrNoProcess", n, kind, err)
 		}
-	case os.Geteuid() == 0:
-		if err != nil || n <= 0 || kind != footprintHere {
-			t.Errorf("Footprint(1) as root: %d %q, %v; want a figure above 0, %q", n, kind, err, footprintHere)
-		}
 	default:
-		if !errors.Is(err, os.ErrPermission) || n != 0 || kind != "" {
-			t.Errorf("Footprint(1), another user's process: %d %q, %v; want an error that wraps os.ErrPermission, and no figure", n, kind, err)
+		owner, euid := pid1Owner(t), os.Geteuid()
+		var premise string
+		switch {
+		case euid == 0:
+			premise = fmt.Sprintf("this test runs as root, and PID 1 is uid %d's", owner)
+		case owner == euid:
+			premise = fmt.Sprintf("PID 1 is this user's own (uid %d), as a pid namespace's own init is", owner)
+		default:
+			premise = fmt.Sprintf("PID 1 is another user's (uid %d) to this one (euid %d), not root", owner, euid)
+			if !errors.Is(err, os.ErrPermission) || n != 0 || kind != "" {
+				t.Fatalf("Footprint(1), %s: %d %q, %v; want an error that wraps os.ErrPermission, and no figure (a host that lets this user read another user's memory, by CAP_SYS_PTRACE, does not hold this premise)", premise, n, kind, err)
+			}
+			t.Logf("premise held: %s; Footprint(1) is refused: %v", premise, err)
+			return
 		}
+		if err != nil || n <= 0 || kind != footprintHere {
+			t.Fatalf("Footprint(1), %s: %d %q, %v; want a figure above 0, %q", premise, n, kind, err, footprintHere)
+		}
+		t.Logf("premise held: %s; Footprint(1) is %d %q", premise, n, kind)
 	}
 }
 
