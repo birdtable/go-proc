@@ -140,6 +140,67 @@ func readsAgree(a, b MemorySample) bool {
 	return wa != 0 && wa == wb && steady(a.Bytes[wa], b.Bytes[wb]) && steady(a.Total, b.Total)
 }
 
+// totalsAgree is whether b, read hostEvery after a, agrees with it within half a percent in the
+// set's Total: the reads of an app that is not its own responsible process, whose set holds no
+// WebContent.
+func totalsAgree(a, b MemorySample) bool {
+	return steady(a.Total, b.Total)
+}
+
+// A step is what one tick was to a settle.
+type step int
+
+const (
+	waiting    step = iota // the page does not yet hold what it allocates, or the reads do not yet agree
+	heldNow                // the page holds what it allocates from this tick
+	steadyNow              // this read agrees with the one before, after the page held
+	pastSteady             // a tick after the steady one
+	gaveUpNow              // steadyTicks passed with no two reads agreeing, which the settle reported
+	stopped                // a tick after it gave up
+)
+
+// settle is a test's wait, once its page holds what it allocates, for two reads in a row that
+// agree, bounded by steadyTicks.
+type settle struct {
+	ticks, held, at int // the tick count, the tick the page held at and the steady one, each -1 before
+	last            MemorySample
+	gaveUp          bool
+}
+
+// newSettle is a settle before its first tick.
+func newSettle() *settle {
+	return &settle{held: -1, at: -1}
+}
+
+// next takes tick s, where up says whether the page holds what it allocates and agree whether two
+// reads in a row agree, and says what the tick was. Where steadyTicks pass with no two reads
+// agreeing, it reports it to t.
+func (w *settle) next(t *testing.T, s MemorySample, up bool, agree func(a, b MemorySample) bool) step {
+	t.Helper()
+	defer func() { w.ticks++ }()
+	switch {
+	case w.gaveUp:
+		return stopped
+	case w.held < 0 && !up:
+		return waiting
+	case w.held < 0:
+		w.held, w.last = w.ticks, s
+		return heldNow
+	case w.at >= 0:
+		return pastSteady
+	case agree(w.last, s):
+		w.at = w.ticks
+		return steadyNow
+	case w.ticks-w.held >= steadyTicks:
+		t.Errorf("the page held what it allocates at tick %d, and no two reads in a row of the %d after agreed within half a percent: the last two totals %d and %d", w.held, steadyTicks, w.last.Total, s.Total)
+		w.gaveUp = true
+		return gaveUpNow
+	default:
+		w.last = s
+		return waiting
+	}
+}
+
 // within1 is whether a is within 1% of b.
 func within1(a, b int64) bool {
 	return 100*a >= 99*b && 100*a <= 101*b
@@ -189,34 +250,22 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	var otherSet []int
 	var oracle map[int]int64
 	var helpers map[string]int
-	var last MemorySample
-	held, at, ticks, gaveUp := -1, -1, 0, false
+	w := newSettle()
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
-		defer func() { ticks++ }()
-		if gaveUp {
-			return
-		}
-		switch {
-		case held < 0 && helpersUp(s, mark):
+		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
+		case heldNow:
 			select {
 			case otherSet = <-otherUp:
 			case <-otherOver:
 				t.Error("the second app's run ended before its WebKit helpers were up")
 				cancel()
-				return
 			}
-			held, last = ticks, s
-		case held >= 0 && at < 0 && readsAgree(last, s):
-			oracle, helpers, at = footprintOf(t, slices.Sorted(maps.Keys(s.Bytes))), webKitOf(s), ticks
-		case held >= 0 && at < 0 && ticks-held >= steadyTicks:
-			t.Errorf("the page held what it allocates at tick %d, and no two reads in a row of the %d after agreed within half a percent: the last two totals %d and %d", held, steadyTicks, last.Total, s.Total)
-			gaveUp = true
+		case steadyNow:
+			oracle, helpers = footprintOf(t, slices.Sorted(maps.Keys(s.Bytes))), webKitOf(s)
+		case pastSteady, gaveUpNow:
 			cancel()
-		case held >= 0 && at < 0:
-			last = s
-		case at >= 0:
-			cancel()
+		case waiting, stopped:
 		}
 	}}
 	res, err := Run(ctx, c)
@@ -225,6 +274,7 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	if !endedWith(err, WhyCancelled) || !endedWith(otherErr, WhyCancelled) {
 		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled", hostEnd(err, res), hostEnd(otherErr, otherRes))
 	}
+	at := w.at
 	mem := res.Memory
 	if at < 0 || len(mem.Samples) < at+2 {
 		t.Fatalf("the reads were steady at tick %d, of %d samples; want them steady, and a tick after", at, len(mem.Samples))
@@ -286,27 +336,12 @@ func TestSamplingWithoutDisclaimNamesTheInheritedResponsibleProcess(t *testing.T
 	mark := filepath.Join(t.TempDir(), "held")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	var last MemorySample
-	held, ticks, gaveUp := -1, 0, false
+	w := newSettle()
 	c := hostCmd(t, host, mark, false)
 	c.seam = &seams{ticked: func(s MemorySample) {
-		defer func() { ticks++ }()
-		if gaveUp {
-			return
-		}
 		_, errMark := os.Stat(mark)
-		switch {
-		case errMark != nil:
-		case held < 0:
-			held, last = ticks, s
-		case steady(last.Total, s.Total):
+		if got := w.next(t, s, errMark == nil, totalsAgree); got == steadyNow || got == gaveUpNow {
 			cancel()
-		case ticks-held >= steadyTicks:
-			t.Errorf("the page held what it allocates at tick %d, and no two reads in a row of the %d after agreed within half a percent: the last two totals %d and %d", held, steadyTicks, last.Total, s.Total)
-			gaveUp = true
-			cancel()
-		default:
-			last = s
 		}
 	}}
 	res, err := Run(ctx, c)
