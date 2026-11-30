@@ -126,7 +126,9 @@ go-proc's direct dependencies, as `go.mod` requires them:
 - **Running in the foreground.** `proc.Foreground` runs a program with your own stdin, stdout and
   stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
   signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
-  (`DefaultLeft`), or the wait you set, or at once.
+  (`DefaultLeft`), or the wait you set, or at once. On Unix the tree is not the terminal's foreground
+  group, so name SIGINT, SIGQUIT, SIGHUP and SIGTERM in `Forward` to have the terminal's Ctrl+C or a
+  hangup end the tree, not this process alone.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
@@ -154,7 +156,7 @@ never quietly gives you less. What each system refuses, by name:
 |---|---|---|---|---|
 | Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
-| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward`, `Left` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
+| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
 | FreeBSD and other Unix | as macOS, and `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID` | every run | every call | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps

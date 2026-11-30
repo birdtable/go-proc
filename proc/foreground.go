@@ -24,10 +24,14 @@ type Fore struct {
 	Env  []string
 	// Started, where set, is called once, as soon as the program runs, with its tree's id, which Stop,
 	// Interrupt and EndTreeID take from any process. Its error is returned with the run's, which goes
-	// on.
+	// on. Until it returns no Forward signal is passed on and the context's end waits, so it is kept short.
 	Started func(TreeID) error
 	// Forward is the signals this process passes on to the tree's process group while the tree runs,
-	// and does not act on itself until Foreground returns (Unix). nil is none. SIGKILL and SIGSTOP,
+	// and does not act on itself until Foreground returns (Unix). nil is none. The tree's group is not
+	// the terminal's foreground group, so the terminal's Ctrl+C (SIGINT), Ctrl+\ (SIGQUIT) and hangup
+	// (SIGHUP) reach this process alone: a caller that wants the tree ended however this process is
+	// asked to stop names SIGINT, SIGQUIT, SIGHUP and SIGTERM here, as with nil a signal that ends this
+	// process leaves the tree running, unended, with no one holding its id. SIGKILL and SIGSTOP,
 	// which no process catches, are refused, and on Windows any is: a tree there shares the console,
 	// which sends it Ctrl+C itself.
 	Forward []os.Signal
@@ -67,11 +71,10 @@ var (
 // another process until then. The context's end ends the tree as Grace says, the result's End then
 // EndNone and its error the context's cause. On Unix the tree is a process group of this session,
 // not the terminal's foreground group: a program of it that reads the terminal is stopped by
-// SIGTTIN. A process that left the tree's group, and whose every ancestor in the tree had exited
+// SIGTTIN, and the terminal's signals reach it only by Forward. A process that left the tree's group, and whose every ancestor in the tree had exited
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
 // where there is one, is not Foreground's. A system with no tree to name, or a Fore refused as
-// Start refuses a Detached, starts nothing, as does a negative Left or Grace, or one Windows
-// refuses.
+// Start refuses a Detached, starts nothing, as does a negative Grace, or one Windows refuses.
 func Foreground(ctx context.Context, f Fore) (ForeResult, error) {
 	return foreground(ctx, f, procFS{dir: procMount})
 }
