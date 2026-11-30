@@ -216,6 +216,8 @@ type seams struct {
 	// procDir stands in for /proc, below which a File run's child execs its file, and which Run
 	// checks is a proc mount.
 	procDir string
+	// procs stands in for the run's read of the proc mount at its kill, on Unix (group.useProcs).
+	procs func(func(procRoot) error) error
 }
 
 // seams is c's, or none.
