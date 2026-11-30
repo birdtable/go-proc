@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,12 @@ import (
 // webKitHelpers are the names of the XPC helpers WebKit starts for a WKWebView, which launchd
 // starts, so no process of the app's is their parent.
 var webKitHelpers = []string{"com.apple.WebKit.WebContent", "com.apple.WebKit.Networking", "com.apple.WebKit.GPU"} //nolint:gochecknoglobals // the rows' fixed list
+
+// webKitRequired are the helpers a Disclaimed app's set must hold once its page holds what it
+// allocates: WebContent, the process that allocates it, and Networking. WebKit starts its GPU helper
+// when it chooses to: on 30 Nov, a CI runner whose only Metal device was Apple Paravirtual device
+// started none for either app in a run, so GPU is held to its own app's set only while it runs.
+var webKitRequired = webKitHelpers[:2] //nolint:gochecknoglobals // the rows' fixed list
 
 // webHost is testdata/webhost.swift, built by swiftc into a folder of the test's own.
 func webHost(t *testing.T) string {
@@ -100,10 +107,139 @@ func webKitOf(s MemorySample) map[string]int {
 	return got
 }
 
-// helpersUp is whether s holds each of the three WebKit helpers and the host has written mark.
+// helpersUp is whether s holds each of webKitRequired and the host has written mark.
 func helpersUp(s MemorySample, mark string) bool {
 	_, err := os.Stat(mark)
-	return err == nil && len(webKitOf(s)) == len(webKitHelpers)
+	return err == nil && len(missingOf(webKitOf(s))) == 0
+}
+
+// missingOf is each of webKitRequired that helpers does not hold.
+func missingOf(helpers map[string]int) []string {
+	var missing []string
+	for _, name := range webKitRequired {
+		if _, has := helpers[name]; !has {
+			missing = append(missing, name)
+		}
+	}
+	return missing
+}
+
+// webKitOwnedBy is every WebKit process, by pid, that macOS names app as the responsible process
+// of, from responsibleFor over the whole process list: the oracle each tick's set is held to, apart
+// from memorySet's walk.
+func webKitOwnedBy(app int) map[int]string {
+	got := map[int]string{}
+	all, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil || app <= 0 {
+		return got
+	}
+	for _, p := range all {
+		pid := int(p.Proc.P_pid)
+		if name := execName(pid); strings.HasPrefix(name, "com.apple.WebKit.") {
+			if r, ok := responsibleFor(pid); ok && r == app {
+				got[pid] = name
+			}
+		}
+	}
+	return got
+}
+
+// metalLine is the line the web host writes to stderr at launch: the name of the machine's Metal
+// device, as MTLCreateSystemDefaultDevice gives it, or none.
+var metalLine = regexp.MustCompile(`MTLCreateSystemDefaultDevice=([^\n]*)`)
+
+// metalOf is the Metal device a web host's run named at launch: unsaid where it wrote none.
+func metalOf(res Result) string {
+	if m := metalLine.FindSubmatch(res.Stderr); m != nil {
+		return string(m[1])
+	}
+	return "unsaid"
+}
+
+// sightings is what a Disclaimed web host's ticks have shown: the tick its mark was first seen at
+// (-1 before), the last tick's WebKit helpers and the names of its set's processes, and every WebKit
+// process macOS named the host's own at a tick, with each the next tick's set left out while it
+// still ran. A test reads it once the host's run has returned.
+type sightings struct {
+	ticks, marked int
+	helpers       map[string]int
+	names         []string
+	stop          func()         // ends the host's run once a required helper is not coming
+	owned         map[int]string // every WebKit process macOS named the host's own, by pid
+	last          map[int]string // those of the last tick, which this tick's set must hold
+	missed        []string       // each owned process a later tick's set left out while it ran
+}
+
+// newSightings is a sightings before the host's first tick, which calls stop once a required
+// helper is not coming.
+func newSightings(stop func()) *sightings {
+	return &sightings{marked: -1, stop: stop, owned: map[int]string{}}
+}
+
+// see takes tick s of the host that writes mark. Each WebKit process macOS named the host's own at
+// the last tick, and still running under its name, must be in s; then it takes this tick's, for the
+// next. It calls stop where steadyTicks have passed since the mark with the set still short of a
+// required helper: then the helper is not coming.
+func (g *sightings) see(s MemorySample, mark string) {
+	defer func() { g.ticks++ }()
+	host := 0
+	g.helpers, g.names = webKitOf(s), nil
+	for _, pid := range slices.Sorted(maps.Keys(s.Bytes)) {
+		name := execName(pid)
+		if name == "webhost" {
+			host = pid
+		}
+		g.names = append(g.names, name)
+	}
+	for pid, name := range g.last {
+		if _, has := s.Bytes[pid]; !has && execName(pid) == name {
+			g.missed = append(g.missed, fmt.Sprintf("%d (%s) at tick %d", pid, name, g.ticks))
+		}
+	}
+	g.last = webKitOwnedBy(host)
+	maps.Copy(g.owned, g.last)
+	if _, err := os.Stat(mark); err == nil && g.marked < 0 {
+		g.marked = g.ticks
+	}
+	if g.short() && g.ticks-g.marked >= steadyTicks {
+		g.stop()
+	}
+}
+
+// short is whether the host wrote its mark and its set was still short of a required WebKit helper
+// at the last tick.
+func (g *sightings) short() bool {
+	return g.marked >= 0 && len(missingOf(g.helpers)) > 0
+}
+
+// String says what the host's ticks showed, with its Metal device from stderr: the mark's tick, the
+// helpers the last tick held and the required ones it did not, and its set's processes by name.
+func (g *sightings) String(res Result) string {
+	return fmt.Sprintf("the mark at tick %d of %d (-1: never), the last tick's WebKit helpers %v, missing %v, its set %q, MTLCreateSystemDefaultDevice %s", g.marked, g.ticks, g.helpers, missingOf(g.helpers), g.names, metalOf(res))
+}
+
+// ownedApart fails t where a Disclaimed app's set left out a WebKit process macOS named its own, or
+// the other app's set held one; and logs, in one line, each app whose WebKit started no GPU helper,
+// so a green run says which case it covered.
+func ownedApart(t *testing.T, apps [2]string, seen [2]*sightings, res [2]Result) {
+	t.Helper()
+	var noGPU []string
+	for i, g := range seen {
+		if len(g.missed) > 0 {
+			t.Errorf("%s's set left out %d times a WebKit process macOS names its own, first %s", apps[i], len(g.missed), g.missed[0])
+		}
+		for pid, name := range g.owned {
+			if at := slices.IndexFunc(res[1-i].Memory.Samples, func(s MemorySample) bool { _, has := s.Bytes[pid]; return has }); at >= 0 {
+				t.Errorf("%s's tick %d holds %d (%s), which macOS names %s's own", apps[1-i], at, pid, name, apps[i])
+			}
+		}
+		if !slices.Contains(slices.Collect(maps.Values(g.owned)), webKitHelpers[2]) {
+			noGPU = append(noGPU, fmt.Sprintf("%s (MTLCreateSystemDefaultDevice %s)", apps[i], metalOf(res[i])))
+		}
+	}
+	if len(noGPU) > 0 {
+		t.Logf("WebKit started no %s for %s, so those sets were checked without it, as on a runner whose Metal device is Apple Paravirtual device", webKitHelpers[2], strings.Join(noGPU, " and "))
+	}
 }
 
 // footprintLine is one process's line in footprint -f bytes: its pid and its footprint in bytes.
@@ -207,12 +343,18 @@ func within1(a, b int64) bool {
 }
 
 // TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts: a WKWebView app started with
-// Disclaim, whose page allocates, is sampled with its WebContent, Networking and GPU helpers, which
+// Disclaim, whose page allocates, is sampled with its WebContent and Networking helpers, which
 // launchd starts and no process of the app's is the parent of, and Responsible is zero; a second app
 // started the same way at the same time is sampled with its own, and neither's set holds a process
-// of the other's; and once the page holds what it allocates and two samples in a row agree,
-// footprint(1) on the second's pids gives a total within 1% of its, or of the next one's. It passes
-// with the screen locked, as an unattended Mac's is.
+// of the other's. Each tick's set holds every WebKit process macOS named the app's own at the tick
+// before, by responsibleFor, while it still runs, and the other app's holds none of them: so GPU is
+// checked where WebKit starts it, and a run where it started none logs so, as on a runner whose
+// Metal device is Apple Paravirtual device, where WebKit does not always start it. And once the
+// page holds what it allocates and two samples in a row agree, footprint(1) on the second's pids
+// gives a total within 1% of its, or of the next one's. It passes with the screen locked, as an
+// unattended Mac's is.
+// Where a page holds and its set is still short of WebContent or Networking steadyTicks later, it
+// fails then, naming the helpers it saw and the machine's Metal device.
 //
 // What it costs when this fails: a caller that sizes a machine by an app's memory sees its own
 // process and none of the WebKit helpers that hold most of it; or a sampler that takes in every
@@ -226,8 +368,9 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	otherMark := filepath.Join(t.TempDir(), "held")
 	otherCtx, otherCancel := context.WithCancel(t.Context())
 	otherUp, otherOver := make(chan []int, 1), make(chan struct{})
-	other, sent := hostCmd(t, host, otherMark, true), false
+	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings(otherCancel)
 	other.seam = &seams{ticked: func(s MemorySample) {
+		otherSeen.see(s, otherMark)
 		if !sent && helpersUp(s, otherMark) {
 			sent = true
 			otherUp <- slices.Sorted(maps.Keys(s.Bytes))
@@ -250,9 +393,10 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	var otherSet []int
 	var oracle map[int]int64
 	var helpers map[string]int
-	w := newSettle()
+	w, seen := newSettle(), newSightings(cancel)
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
+		seen.see(s, mark)
 		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
 		case heldNow:
 			select {
@@ -271,9 +415,13 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	res, err := Run(ctx, c)
 	otherCancel()
 	<-otherOver
-	if !endedWith(err, WhyCancelled) || !endedWith(otherErr, WhyCancelled) {
-		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled", hostEnd(err, res), hostEnd(otherErr, otherRes))
+	if seen.short() || otherSeen.short() {
+		t.Fatalf("a Disclaim app's page held what it allocates, and its set never held both WebContent and Networking: the first app: %s; the second: %s", seen.String(res), otherSeen.String(otherRes))
 	}
+	if !endedWith(err, WhyCancelled) || !endedWith(otherErr, WhyCancelled) {
+		t.Fatalf("two Disclaim apps the test ends once each page holds what it allocates and two reads agree: %s and %s, want both cancelled; the first app: %s; the second: %s", hostEnd(err, res), hostEnd(otherErr, otherRes), seen.String(res), otherSeen.String(otherRes))
+	}
+	ownedApart(t, [2]string{"the first app", "the second app"}, [2]*sightings{seen, otherSeen}, [2]Result{res, otherRes})
 	at := w.at
 	mem := res.Memory
 	if at < 0 || len(mem.Samples) < at+2 {

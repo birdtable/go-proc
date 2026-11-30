@@ -3,8 +3,11 @@
 // last is held, writes an empty file at the path it was given, its only argument. It runs until it
 // is ended. At launch it writes CGSSessionScreenIsLocked=<true|false> to stderr: a locked screen
 // hides the window, and WebKit throttles a hidden page's timers and then suspends it, so the page
-// uses no timer, and a test that times out says which it was.
+// uses no timer, and a test that times out says which it was. It also writes
+// MTLCreateSystemDefaultDevice=<name|none>, the machine's Metal device, which a test whose set never
+// holds WebKit's GPU helper names beside it.
 import AppKit
+import Metal
 import WebKit
 
 let html = """
@@ -25,6 +28,8 @@ final class Host: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
     let session = CGSessionCopyCurrentDictionary() as? [String: Any]
     let locked = session?["CGSSessionScreenIsLocked"] as? Bool ?? false
     FileHandle.standardError.write("CGSSessionScreenIsLocked=\(locked)\n".data(using: .utf8)!)
+    let metal = MTLCreateSystemDefaultDevice()?.name ?? "none"
+    FileHandle.standardError.write("MTLCreateSystemDefaultDevice=\(metal)\n".data(using: .utf8)!)
     let config = WKWebViewConfiguration()
     config.userContentController.add(self, name: "held")
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled], backing: .buffered, defer: false)
