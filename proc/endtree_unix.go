@@ -8,6 +8,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: this process's group is read by getpgid, which syscall does not give on every Unix (solaris, illumos, aix)
 )
 
 // endTree is EndTree here: pid's start time and group are read below the checked proc mount, and the
@@ -61,9 +63,11 @@ func onProcs(act func(procRoot) (TreeEnd, error)) (end TreeEnd, err error) {
 }
 
 // endFrom ends the tree under root, born at born, and, where group is set and root's group is not
-// this process's, that group.
+// this process's, that group. This process's group is read by getpgid(0), which every Unix gives; one
+// that cannot be read signals no group, as it may be this process's.
 func endFrom(r procRoot, root int, born uint64, group bool, grace time.Duration) (TreeEnd, error) {
-	group = group && root != syscall.Getpgrp()
+	own, err := unix.Getpgid(0)
+	group = group && err == nil && root != own
 	s := unixSteps(r, root, born, group)
 	return endAll(s, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, root, born, group, false) },
 		endPlan{what: fmt.Sprintf("the tree under %d", root), term: true, self: os.Getpid(), grace: grace, settle: endSettle})
