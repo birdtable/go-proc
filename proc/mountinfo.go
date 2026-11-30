@@ -107,14 +107,31 @@ func coverRoot(mountinfo, run string) (string, error) {
 // namespace, and the reader is always the caller. A line that is no mountinfo line is
 // EINVAL.
 func uncoveredCgroups(mountinfo, cover string) ([]string, error) {
+	open, _, err := readMounts(mountinfo, cover)
+	return open, err
+}
+
+// threadMounts is what a thread's mountinfo says of the mounts a folder of its may be on: listed is
+// the file system type of each mount it lists, by mount id, and covers the id of each that is the
+// shim's cover over a cgroup mount (uncoveredCgroups). A mount in none of its mountinfo is
+// detached, as a clone open_tree made is, or is another mount namespace's.
+type threadMounts struct {
+	listed map[string]string
+	covers map[string]bool
+}
+
+// readMounts is uncoveredCgroups' open mount points, and the mounts mountinfo holds.
+func readMounts(mountinfo, cover string) ([]string, threadMounts, error) {
+	held := threadMounts{listed: map[string]string{}, covers: map[string]bool{}}
 	rows, err := mountRows(mountinfo)
 	if err != nil {
-		return nil, err
+		return nil, held, err
 	}
 	byID := map[string]mountRow{}
 	over := map[string]bool{} // the ids with a mount over them at their own point
 	for _, r := range rows {
 		byID[r.id] = r
+		held.listed[r.id] = r.kind
 	}
 	for _, r := range rows {
 		if p, ok := byID[r.parent]; ok && p.point == r.point {
@@ -131,7 +148,9 @@ func uncoveredCgroups(mountinfo, cover string) ([]string, error) {
 		below, ok2 := byID[tmp.parent]
 		if r.kind != "cgroup2" || r.root != cover || !ok || !ok2 || tmp.kind != "tmpfs" || tmp.point != r.point || !isCgroup(below) || below.point != r.point {
 			open = append(open, r.point)
+		} else {
+			held.covers[r.id] = true
 		}
 	}
-	return open, nil
+	return open, held, nil
 }

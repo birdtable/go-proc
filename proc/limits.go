@@ -86,10 +86,14 @@ type Limits struct {
 	// refusal and the kill. A second process of the same user, outside the run's cgroup namespace, can
 	// move a process of the run to another cgroup of the user's: that process is charged there, so
 	// the run's memory limit does not hold for it while the move lasts, and the tree's kill reaches it
-	// through the run's pid namespace. A start that skipped the shim can also keep a reference to the
-	// caller's cgroup mount that is no descriptor on a cgroup file system, as a thread's working directory
-	// or root, a clone of a mount above the cgroup one, or a descriptor in flight in a socket pair the tree
-	// holds both ends of, none of which the check reads. The run's cgroup is frozen across the check, and a cgroup that cannot be
+	// through the run's pid namespace. The check also places each thread's working directory and root,
+	// and each descriptor of a folder, by mount id: one on a cgroup mount other than the shim's cover, as
+	// the caller's mount kept under it is, or on a mount none of the thread's mountinfo lists, as a
+	// detached clone of a mount above the cgroup one is, is refused, as is one it cannot place. A
+	// descriptor that is no folder, a socket, a pipe or a pidfd, is not judged by its mount. A start that
+	// skipped the shim can still keep a descriptor on the caller's cgroup mount in flight in a socket pair
+	// the tree holds both ends of, sent and not yet received, which no read of a thread's finds, and the
+	// check does not see it. The run's cgroup is frozen across the check, and a cgroup that cannot be
 	// frozen refuses the run. The shim starts the program only once the check has passed, so the check
 	// reads no step of the program's. Where the kernel, a security module or a container refuses an unprivileged user namespace or the proc mount, the run is
 	// refused, wrapping ErrRefused and errors.ErrUnsupported, a security module's EACCES among them,
