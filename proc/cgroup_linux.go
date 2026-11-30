@@ -402,6 +402,9 @@ type runCgroup struct {
 	read func(string) ([]byte, error)
 	// magic is the file system type of a path, nil is statfs (a test's seam).
 	magic func(string) (int64, error)
+	// mount is the mount id of the file a path names and whether it is a folder, nil is statMount (a
+	// test's seam).
+	mount func(string) (string, bool, error)
 	// signal sends a signal to the pid shimTook's refusal kills, nil is syscall.Kill (a test's seam).
 	signal func(pid int, sig syscall.Signal) error
 	// ctx is the run's own context, which bounds the wait of freeze for the frozen state.
@@ -840,7 +843,10 @@ func (t *runCgroup) started() error {
 // hands back after ready, a cgroup write made before the byte to a cgroup other than the run's,
 // which the tree's kill does not undo, or a thread moved out of the run's cgroup into another of
 // the user's cgroups before the byte. It reads each thread's own descriptors, and refuses one on
-// a cgroup file system or a mount namespace (fdsOf). A cgroup that
+// a cgroup file system or a mount namespace, or a folder on a mount none of the thread's mountinfo
+// lists (fdsOf), and places the thread's working folder and root by mount id, refusing one on such a
+// mount or on a cgroup mount that is not the shim's cover (placesOf). It does not see a descriptor in
+// flight in a socket pair the tree holds both ends of. A cgroup that
 // cannot be read is no pass. The run's cgroup is frozen across the read of its threads, its folders and
 // its mounts, and thawed after, so no thread is forked between the list and the check: a forger's
 // child that kept its capabilities is a thread of the list, or it never ran. A cgroup that cannot be
@@ -944,11 +950,18 @@ func (t *runCgroup) shimTookFrozen() error {
 	}
 	for _, tid := range threads {
 		why := t.shimTookOf(tid)
+		var held threadMounts
 		if why == "" {
-			why = t.coversOf(tid, cover)
+			held, why = t.coversOf(tid, cover)
 		}
 		if why == "" {
-			why = t.fdsOf(tid)
+			why = t.placesOf(tid, held)
+		}
+		if why == "" {
+			why = t.fdsOf(tid, held)
+		}
+		if why == "" {
+			why = t.ringOf(tid)
 		}
 		if why != "" {
 			return fmt.Errorf("%w: %w: thread %s %s", errRefused, errShimForged, tid, why)
@@ -965,8 +978,13 @@ func (t *runCgroup) shimTookFrozen() error {
 // the Go runtime's: the runtime of a stage in a cgroup namespace opens the cpu.max it finds under the
 // cover and keeps it, a descriptor on a cgroup file system, unless the stage is started with GODEBUG
 // containermaxprocs=0 (execSecondStage); those of the caller's that were not close-on-exec went at its exec. A thread or a descriptor that is gone is
-// gone; one that cannot be read is no pass.
-func (t *runCgroup) fdsOf(tid string) string {
+// gone; one that cannot be read is no pass. A descriptor of a folder is judged as placesOf judges a
+// working folder, against the mounts held lists: a folder on a clone open_tree made of a mount above
+// the cgroup one reaches the caller's cgroup mount below it, and is on a mount no mountinfo lists. A
+// file reaches no mount past its own, and a socket, a pipe, an anonymous inode, a pidfd and a
+// namespace are no folder, so none of them is judged so, a socket that carries a descriptor in
+// flight among them, which no read of the thread's sees.
+func (t *runCgroup) fdsOf(tid string, held threadMounts) string {
 	dir := filepath.Join(t.proc, tid, "fd")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -979,6 +997,7 @@ func (t *runCgroup) fdsOf(tid string) string {
 	if magic == nil {
 		magic = sysCgroups{}.magic
 	}
+	mount := t.mountOf()
 	for _, e := range entries {
 		fd := filepath.Join(dir, e.Name())
 		link, err := os.Readlink(fd)
@@ -988,8 +1007,8 @@ func (t *runCgroup) fdsOf(tid string) string {
 		if err != nil {
 			return "descriptor " + e.Name() + " could not be read: " + err.Error()
 		}
-		if strings.HasPrefix(link, "mnt:[") {
-			return "holds descriptor " + e.Name() + " on a mount namespace"
+		if why := linkRefused(e.Name(), link); why != "" {
+			return why
 		}
 		fs, err := magic(fd)
 		if errors.Is(err, os.ErrNotExist) {
@@ -1001,6 +1020,29 @@ func (t *runCgroup) fdsOf(tid string) string {
 		if fs == unix.CGROUP2_SUPER_MAGIC || fs == unix.CGROUP_SUPER_MAGIC {
 			return "holds descriptor " + e.Name() + " on a cgroup file system"
 		}
+		if why := folderOf(mount, fd, e.Name(), link, held); why != "" {
+			return why
+		}
+	}
+	return ""
+}
+
+// folderOf is "" where the descriptor name, at the proc link fd whose text is link, is no folder, is
+// gone, or is a folder on a mount held lists, or where held lists none, its thread gone; and else
+// why it is no pass. A socket, a pipe, an anonymous inode, a pidfd or a namespace links to its kind,
+// not a path, and is not placed.
+func folderOf(mount func(string) (string, bool, error), fd, name, link string, held threadMounts) string {
+	if held.listed == nil || !strings.HasPrefix(link, "/") {
+		return ""
+	}
+	id, folder, err := mount(fd)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return ""
+	case err != nil:
+		return "descriptor " + name + " could not be placed: " + err.Error()
+	case folder && held.off(id) != "":
+		return "holds descriptor " + name + ", a folder, " + held.off(id)
 	}
 	return ""
 }
@@ -1013,7 +1055,9 @@ const coversTries = 20
 // which mount points are open, or why its mountinfo could not be read. A task that is
 // ending answers EINVAL: that is gone where its status says zombie or dead, or is no file, and else is
 // read again up to coversTries times; one that still answers it, or any other error, is no pass.
-func (t *runCgroup) coversOf(pid, cover string) string {
+// With a pass it gives the mounts the mountinfo lists, which placesOf and fdsOf judge a folder by, and
+// none where the process is gone.
+func (t *runCgroup) coversOf(pid, cover string) (threadMounts, string) {
 	read := t.readFile
 	var b []byte
 	var err error
@@ -1023,22 +1067,100 @@ func (t *runCgroup) coversOf(pid, cover string) string {
 			break
 		}
 		if status, statusErr := read(filepath.Join(t.proc, pid, "status")); errors.Is(statusErr, os.ErrNotExist) || (statusErr == nil && taskEnded(status)) {
-			return ""
+			return threadMounts{}, ""
 		}
 		time.Sleep(time.Millisecond)
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return ""
+		return threadMounts{}, ""
 	}
 	if err != nil {
-		return "mounts could not be read: " + err.Error()
+		return threadMounts{}, "mounts could not be read: " + err.Error()
 	}
-	open, err := uncoveredCgroups(string(b), cover)
+	open, held, err := readMounts(string(b), cover)
 	if err != nil {
-		return "mounts could not be read: " + err.Error()
+		return threadMounts{}, "mounts could not be read: " + err.Error()
 	}
 	if len(open) > 0 {
-		return "keeps a cgroup mount uncovered at " + strings.Join(open, ", ")
+		return threadMounts{}, "keeps a cgroup mount uncovered at " + strings.Join(open, ", ")
+	}
+	return held, ""
+}
+
+// errNoMountID is a statx that gives no mount id or no file type, as before Linux 5.8: a folder the
+// check cannot place is no pass. A contained run needs cgroup.kill, Linux 5.14, so it is not met
+// where the run started.
+var errNoMountID = errors.New("the kernel's statx gave no mount id (Linux 5.8)")
+
+// statMount is the mount id of the file path names, a proc link followed to the file it holds, and
+// whether that is a folder, by statx with AT_STATX_DONT_SYNC, so a file on a FUSE mount the frozen
+// tree serves is answered from the kernel's cache and asks nothing of the tree.
+func statMount(path string) (string, bool, error) {
+	var st unix.Statx_t
+	if err := unix.Statx(unix.AT_FDCWD, path, unix.AT_STATX_DONT_SYNC, unix.STATX_TYPE|unix.STATX_MNT_ID, &st); err != nil {
+		return "", false, err
+	}
+	if st.Mask&unix.STATX_MNT_ID == 0 || st.Mask&unix.STATX_TYPE == 0 {
+		return "", false, errNoMountID
+	}
+	return strconv.FormatUint(st.Mnt_id, 10), st.Mode&unix.S_IFMT == unix.S_IFDIR, nil
+}
+
+// mountOf is t's mount seam, or statMount where there is none.
+func (t *runCgroup) mountOf() func(string) (string, bool, error) {
+	if t.mount != nil {
+		return t.mount
+	}
+	return statMount
+}
+
+// placesOf is "" where the working folder (cwd) and the root of the thread tid are each on a mount
+// held lists, and, where that is a cgroup mount, on the shim's cover, judged by mount id, never by
+// path; or where the thread is gone, held then holding none. Else it says which is not, and where
+// it is. A program that skipped the shim can keep the caller's cgroup mount as its folder or root
+// under the cover, where the mount is listed and is no cover; or a folder on a clone of a mount above
+// it that open_tree made and the program left detached, or on a mount of the caller's namespace,
+// which no mountinfo of the thread's lists. The shim takes its folder again by its path, through
+// the covers (shimEnter), and keeps its root, so neither is so. A folder that cannot be placed is no
+// pass.
+func (t *runCgroup) placesOf(tid string, held threadMounts) string {
+	if held.listed == nil {
+		return ""
+	}
+	mount := t.mountOf()
+	for _, place := range []string{"cwd", "root"} {
+		id, _, err := mount(filepath.Join(t.proc, tid, place))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "has a " + place + " that could not be placed: " + err.Error()
+		}
+		if why := held.off(id); why != "" {
+			return "has its " + place + " " + why
+		}
+	}
+	return ""
+}
+
+// off is "" where the mount id is the shim's cover, or one held lists that is no cgroup mount and has
+// none among its parents, by parent id, up to a cover; and else where a folder on it is. A mount
+// the caller's cgroup mount holds below its point, under the cover, is such a parent's: ".." from
+// a folder on it climbs into the caller's mount, not through the cover.
+func (held threadMounts) off(id string) string {
+	cgroup := func(m string) bool { return held.listed[m] == "cgroup2" || held.listed[m] == "cgroup" }
+	switch _, listed := held.listed[id]; {
+	case held.covers[id]:
+		return ""
+	case !listed:
+		return "on mount " + id + ", which none of its mountinfo lists"
+	case cgroup(id):
+		return "on cgroup mount " + id + ", which is not the shim's cover"
+	}
+	for p, n := held.parent[id], 0; n < len(held.listed) && !held.covers[p]; p, n = held.parent[p], n+1 {
+		if cgroup(p) {
+			return "on mount " + id + ", below cgroup mount " + p + ", which is not the shim's cover"
+		}
 	}
 	return ""
 }
@@ -1297,4 +1419,42 @@ func peakOf(_ *process, _ *group, tree *runCgroup, ran bool) (int64, bool) {
 		return 0, false
 	}
 	return tree.peak, true
+}
+
+// linkRefused is why the descriptor name, whose link is link, is no pass by that link alone, or "":
+// a mount namespace, or an io_uring (ringOf).
+func linkRefused(name, link string) string {
+	switch {
+	case strings.HasPrefix(link, "mnt:["):
+		return "holds descriptor " + name + " on a mount namespace"
+	case link == ringLink:
+		return "holds descriptor " + name + ", an io_uring, whose registered files no read of a thread's sees"
+	}
+	return ""
+}
+
+// ringLink is the link of an io_uring's descriptor, and the name its rings are mapped under.
+const ringLink = "anon_inode:[io_uring]"
+
+// ringOf is "" where the thread tid maps no io_uring, or is gone, and else that it does. A ring's
+// registered files are held by the ring, in no fd folder, past the close of each, and a ring
+// whose descriptor is closed is kept by its mapping and submitted to by its own polling thread: a
+// write to the caller's cgroup through it is no descriptor the check sees. The shim holds no ring,
+// so a thread that maps one, or holds its descriptor (fdsOf), is no pass. A ring whose descriptor the
+// thread registered with the ring and closed, and that it no longer maps, is in neither, and is not
+// seen: a ring set up in memory of its own (IORING_SETUP_NO_MMAP) is one way there.
+func (t *runCgroup) ringOf(tid string) string {
+	b, err := t.readFile(filepath.Join(t.proc, tid, "maps"))
+	if errors.Is(err, os.ErrNotExist) {
+		return ""
+	}
+	if err != nil {
+		return "maps could not be read: " + err.Error()
+	}
+	for line := range strings.Lines(string(b)) {
+		if strings.HasSuffix(strings.TrimSuffix(line, "\n"), " "+ringLink) {
+			return "maps an io_uring, whose registered files no read of a thread's sees"
+		}
+	}
+	return ""
 }
