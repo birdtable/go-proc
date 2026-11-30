@@ -6,9 +6,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
-
-	"golang.org/x/sys/unix"
 )
 
 // TestStartOfTicksAreStatsTwentySecondField: StartOf of this test binary and of pid 1 gives Ticks,
@@ -59,9 +58,9 @@ func TestTableLeavesOutAProcessWhoseStatItIsRefused(t *testing.T) {
 	read := func(pid int) (Proc, error) {
 		switch pid {
 		case 2:
-			return Proc{}, &fs.PathError{Op: "open", Path: "2/stat", Err: unix.EACCES}
+			return Proc{}, &fs.PathError{Op: "open", Path: "2/stat", Err: syscall.EACCES}
 		case 3:
-			return Proc{}, &fs.PathError{Op: "open", Path: "3/stat", Err: unix.EPERM}
+			return Proc{}, &fs.PathError{Op: "open", Path: "3/stat", Err: syscall.EPERM}
 		case 4:
 			return Proc{}, errNoProcess
 		case 5:
