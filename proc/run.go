@@ -872,6 +872,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, tree.end(false))
 	}
+	g.useProcs(c.seams().procs)
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
@@ -892,7 +893,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 		_, read := out.drain(c.drain())
 		stopped, treeErr := in.stop(), tree.end(false)
 		started[2], waited = endedOr(ctx, out, g, started[2], waited)
-		return Result{Code: -1}, errors.Join(append(started, gone(killed), waited, read, stopped, treeErr)...)
+		return Result{Code: -1}, errors.Join(append(started, gone(killed), g.nestedFault(), waited, read, stopped, treeErr)...)
 	}
 	// The writers are given output only now, as a run refused after its start gives none.
 	out.give()
@@ -932,7 +933,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	// The tree is ended and every pipe read: Run waits on the writers last, so a slow one holds no
 	// kill, no drain and no cgroup's removal, and returns with no Write in flight.
-	return res, errors.Join(slices.Concat(why, []error{gone(killed), waited, read, treeErr, out.given()})...)
+	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.nestedFault(), waited, read, treeErr, out.given()})...)
 }
 
 // endedOr is the shim's refusal and the tree's wait, or, where endings names why the run ended, that

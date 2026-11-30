@@ -103,11 +103,17 @@ type group struct {
 	left bool
 	// seen is every process a listing before one of the group's signals held, the leader aside.
 	seen []int
-	// nested is every process descended from the leader, its group's aside, by pid and start time, read
-	// at the run's kill before its first signal (snapNested), and nestedErr how reading and signalling
-	// them went. nil is a run not killed.
+	// nested is every process descended from the leader, by pid and start time, read at the run's kill
+	// before its first signal (snapNested) and again before each SIGKILL (growNested), ownGroup which
+	// of them are of the run's own group, born the leader's start time, killing whether a kill has
+	// fired, nestedErr how reading and signalling them went, and procs a test's stand-in read of the
+	// proc mount (useProcs). nil nested is a run not killed, or a read that failed.
 	nested    map[int]uint64
+	ownGroup  map[int]bool
+	born      uint64
+	killing   bool
 	nestedErr error
+	procs     func(func(procRoot) error) error
 }
 
 // leaderPid is the pid of the group's leader, and whether there is one: the process run started,
@@ -150,12 +156,13 @@ func (g *group) cancel() error {
 	g.cut = true
 	g.snapNested()
 	if g.grace == 0 || g.late != nil {
+		g.growNested()
 		err := g.reached(g.signalled(syscall.SIGKILL))
-		g.endNested(false)
+		g.sendNested(false)
 		return err
 	}
 	err := g.reached(g.signalled(syscall.SIGTERM))
-	g.endNested(true)
+	g.sendNested(true)
 	if err != nil {
 		return err
 	}
@@ -194,9 +201,10 @@ func (g *group) kill() error {
 	if g.ended {
 		return os.ErrProcessDone
 	}
-	g.snapNested()
+	g.killing = true
+	g.growNested()
 	err := g.reached(g.signalled(syscall.SIGKILL))
-	g.endNested(false)
+	g.sendNested(false)
 	return err
 }
 
@@ -227,9 +235,6 @@ func (g *group) wait() (killed, waited error) {
 		<-fired
 		killed = errors.Join(killed, gone(g.lateErr))
 	}
-	g.mu.Lock()
-	killed = errors.Join(killed, g.nestedErr)
-	g.mu.Unlock()
 	return killed, g.cmd.Wait()
 }
 
@@ -278,11 +283,13 @@ func (g *group) end() error {
 func (g *group) exitedThen(err error) error {
 	if err != nil {
 		g.left = true
+		g.growBeforeStop()
 		err = errors.Join(err, gone(g.stop()))
 		g.stopNested()
 		return err
 	}
 	g.left = g.frozenLeft()
+	g.growBeforeStop()
 	err = g.stop()
 	if g.stopNested() {
 		g.left = true
@@ -290,15 +297,24 @@ func (g *group) exitedThen(err error) error {
 	return err
 }
 
+// growBeforeStop reads the tree again before the group's stop kills it, once a kill has fired
+// (growNested): a member of the group ends at the stop, and a child it started in a session of its
+// own is read through it only before.
+func (g *group) growBeforeStop() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.growNested()
+}
+
 // stopNested kills, once the group is stopped, each nested process a kill read that is still there
-// (endNested), as the group's stop kills its own, and notes whether one is still alive once endSettle
+// (sendNested), as the group's stop kills its own, and notes whether one is still alive once endSettle
 // has passed, which Left counts. A run whose kill never fired has none.
 func (g *group) stopNested() bool {
 	g.mu.Lock()
-	g.endNested(false)
+	g.sendNested(false)
 	tree := maps.Clone(g.nested)
 	g.mu.Unlock()
-	return nestedLeft(tree)
+	return g.nestedLeft(tree)
 }
 
 // frozenLeft stops every process of the group by SIGSTOP, then lists the group, the leader aside

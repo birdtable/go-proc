@@ -24,8 +24,15 @@ import (
 //   - end-id <id>: calls EndTreeID on id with a grace of one second and writes what it answered.
 //   - run-nested <file> <how> <binary>: runs, by Run with no Grace, the helper spawn-pid <file> <how>
 //     <binary>, and waits for it: a run nested in the tree of the run that runs this one;
+//   - run-nested-ignoring <file> <how> <binary>: run-nested, with SIGTERM ignored;
 //   - spawn-pid <file> <how> <binary>: starts the helper pid-file <file> <how> <binary>, in a session of
 //     its own where how is "setsid", then holds while process binary lives;
+//   - group-of <binary> <mode> <args...>: ignores SIGTERM, starts the helper <mode> <args...> in its own
+//     process group, and holds while process binary lives;
+//   - term-spawn <file> <binary>: at its first SIGTERM, starts the helper pid-file <file> - <binary> in a
+//     session of its own, then holds while process binary lives;
+//   - term-count <file> <binary>: writes a line to <file> at each SIGTERM, holding while process binary
+//     lives;
 //   - pid-file <file> <how> <binary>: ignores SIGTERM where how is "ignore-term", writes its pid to
 //     <file>, then holds while process binary lives.
 func endTreeModes(mode string, args []string) (int, bool) {
@@ -53,6 +60,15 @@ func endTreeModes(mode string, args []string) (int, bool) {
 	case mode == "end-id" && len(args) == 1:
 		end, err := EndTreeID(TreeID(args[0]), time.Second)
 		return wrote(fmt.Fprintf(os.Stdout, "signalled %d alive %d err %v\n", len(end.Signalled), len(end.Alive), err)), true
+	case mode == "group-of" && len(args) >= 2:
+		return groupOf(args), true
+	case mode == "term-spawn" && len(args) == 2:
+		return termSpawn(args[0], args[1]), true
+	case mode == "term-count" && len(args) == 2:
+		return termCount(args[0], args[1]), true
+	case mode == "run-nested-ignoring" && len(args) == 3:
+		signal.Ignore(syscall.SIGTERM)
+		return runNested(args), true
 	case mode == "run-nested" && len(args) == 3:
 		return runNested(args), true
 	case mode == "spawn-pid" && len(args) == 3:
@@ -184,4 +200,50 @@ func spawnPid(args []string) int {
 		return wrote(0, err)
 	}
 	return holdWhile(args[2])
+}
+
+// groupOf is the group-of helper.
+func groupOf(args []string) int {
+	signal.Ignore(syscall.SIGTERM)
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	member := &process{Path: exe, Args: append([]string{exe, helperMode + args[1]}, args[2:]...), Stdout: os.Stdout}
+	if err := startTestProcess(member); err != nil {
+		return wrote(0, err)
+	}
+	return holdWhile(args[0])
+}
+
+// termSpawn is the term-spawn helper.
+func termSpawn(file, binary string) int {
+	terms := make(chan os.Signal, 8)
+	signal.Notify(terms, syscall.SIGTERM)
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	go func() {
+		<-terms
+		child := &process{Path: exe, Args: []string{exe, helperMode + "pid-file", file, "-", binary}}
+		ownGroup(child)
+		_ = startTestProcess(child)
+	}()
+	return holdWhile(binary)
+}
+
+// termCount is the term-count helper.
+func termCount(file, binary string) int {
+	terms := make(chan os.Signal, 8)
+	signal.Notify(terms, syscall.SIGTERM)
+	go func() {
+		for range terms {
+			if f, err := os.OpenFile(file, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600); err == nil {
+				_, _ = f.WriteString("term\n")
+				_ = f.Close()
+			}
+		}
+	}()
+	return holdWhile(binary)
 }

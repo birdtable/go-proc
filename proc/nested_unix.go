@@ -21,72 +21,130 @@ func withProcs(act func(procRoot) error) error {
 	return errors.Join(act(r), r.close())
 }
 
-// snapNested reads, once, at the run's kill and before its first signal, every process descended
-// from the leader, across process groups and sessions, by pid and start time (EndTree's snapshot):
-// a nested run's group, a process that called setsid, and the children of each. A parent the kill
-// ends gives its children to another parent, after which no read finds them through it, so the read
-// comes first. The leader aside, they are nested, which the kill signals beside the group. A system
-// that cannot read its processes snapshots none, and its error is the kill's. With g.mu held.
+// onProcs is withProcs, or the stand-in a test of the package gave the group (useProcs).
+func (g *group) onProcs(act func(procRoot) error) error {
+	if g.procs != nil {
+		return g.procs(act)
+	}
+	return withProcs(act)
+}
+
+// useProcs makes procs the group's read of the proc mount; nil is withProcs. A test of the package
+// gives a stand-in by Cmd's seams.
+func (g *group) useProcs(procs func(func(procRoot) error) error) { g.procs = procs }
+
+// snapNested reads every process descended from the leader, across process groups and sessions, by
+// pid and start time (EndTree's snapshot), at the run's kill and before its first signal: a nested
+// run's group, a process that called setsid, and the children of each. A parent the kill ends gives
+// its children to another parent, after which no read finds them through it, so the read comes first.
+// The leader aside, they are nested, and those of the run's own group, which the group's signal
+// reaches, are noted. A read that fails leaves no snapshot, so the next step of the kill reads again,
+// and its error is the run's; a system that names no tree reads none, with no error. With g.mu held.
 func (g *group) snapNested() {
 	pid, ok := g.leaderPid()
+	g.killing = true
 	if g.nested != nil || !ok {
 		return
 	}
-	g.nested = map[int]uint64{}
-	err := withProcs(func(r procRoot) error {
+	if unnamed(treeIDHere) != nil {
+		g.nested = map[int]uint64{}
+		return
+	}
+	err := g.onProcs(func(r procRoot) error {
 		tab, err := processTable(r)
 		if err != nil {
 			return err
 		}
 		e, ok := tab[pid]
 		if !ok {
+			g.nested = map[int]uint64{}
 			return nil
 		}
-		for p, b := range treeOf(tab, pid, e.born, true, false) {
-			if p != pid {
-				g.nested[p] = b
-			}
-		}
+		g.born, g.nested, g.ownGroup = e.born, map[int]uint64{}, map[int]bool{}
+		g.keepNested(tab, treeOf(tab, pid, e.born, true, false))
 		return nil
 	})
-	if !errors.Is(err, errors.ErrUnsupported) {
-		g.nestedErr = errors.Join(g.nestedErr, err)
+	g.nestedErr = errors.Join(g.nestedErr, err)
+}
+
+// keepNested keeps tree, as tab read it, the leader aside, in the snapshot, noting each process of the
+// run's own group. With g.mu held.
+func (g *group) keepNested(tab map[int]tabEntry, tree map[int]uint64) {
+	pid, _ := g.leaderPid()
+	for p, b := range tree {
+		if p != pid {
+			g.nested[p], g.ownGroup[p] = b, tab[p].pgid == pid
+		}
 	}
 }
 
-// endNested sends each nested process SIGTERM where term is set, and else SIGKILL, each only while
-// its start time reads as the snapshot gave it (EndTree's end): a process that took a pid since is
-// sent nothing. Before a SIGKILL the processes are read again and each new child of a nested one is
-// added. A process gone, or out of reach (EPERM), is no error. With g.mu held.
-func (g *group) endNested(term bool) {
+// growNested reads the processes again, once a kill has fired, and adds each new child of a process
+// of the snapshot or of the leader, before the group's SIGKILL, as EndTree reads again before its
+// kill: a process started during the Grace, in a session of its own, by a member the group's kill
+// then ends, is in it. A snapshot not yet read is read now. With g.mu held.
+func (g *group) growNested() {
+	pid, ok := g.leaderPid()
+	if !g.killing || !ok {
+		return
+	}
+	if g.nested == nil {
+		g.snapNested()
+		return
+	}
+	if len(g.nested) == 0 && g.born == 0 {
+		return
+	}
+	err := g.onProcs(func(r procRoot) error {
+		tab, err := processTable(r)
+		if err != nil {
+			return err
+		}
+		tree := maps.Clone(g.nested)
+		tree[pid] = g.born
+		g.keepNested(tab, grown(tab, tree, false))
+		return nil
+	})
+	g.nestedErr = errors.Join(g.nestedErr, err)
+}
+
+// sendNested sends each nested process outside the run's own group SIGTERM where term is set, and
+// else SIGKILL, each only while its start time reads as the snapshot gave it (EndTree's end): a
+// process that took a pid since is sent nothing, and one of the group has had the group's own. A
+// process gone, or out of reach (EPERM), is no error. With g.mu held.
+func (g *group) sendNested(term bool) {
 	if len(g.nested) == 0 {
 		return
 	}
-	err := withProcs(func(r procRoot) error {
+	err := g.onProcs(func(r procRoot) error {
 		s := unixSteps(r, 0, 0, false)
-		if !term {
-			if tab, err := s.table(); err == nil {
-				g.nested = grown(tab, g.nested, false)
-			}
-		}
 		var errs []error
 		for _, pid := range slices.Sorted(maps.Keys(g.nested)) {
-			_, err := s.end(pid, g.nested[pid], term)
-			errs = append(errs, err)
+			if !g.ownGroup[pid] {
+				_, err := s.end(pid, g.nested[pid], term)
+				errs = append(errs, err)
+			}
 		}
 		return errors.Join(errs...)
 	})
 	g.nestedErr = errors.Join(g.nestedErr, err)
 }
 
-// nestedLeft is whether a process of tree, a snapshot endNested has killed, is still alive once
+// nestedFault is how reading and signalling the nested processes went: the run's error beside the
+// group's kill, never dropped as a group already gone is.
+func (g *group) nestedFault() error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.nestedErr
+}
+
+// nestedLeft is whether a process of tree, a snapshot whose kill has been sent, is still alive once
 // endSettle has passed or none is: one the kill did not end, which Left counts.
-func nestedLeft(tree map[int]uint64) bool {
+func (g *group) nestedLeft(tree map[int]uint64) bool {
 	if len(tree) == 0 {
 		return false
 	}
 	left := false
-	_ = withProcs(func(r procRoot) error { //nolint:errcheck // a mount that cannot be read leaves left false: the kill's own error says so
+	_ = g.onProcs(func(r procRoot) error { //nolint:errcheck // a mount that cannot be read leaves left false: the kill's own error says so
 		s := unixSteps(r, 0, 0, false)
 		s.waitFor(tree, s.now().Add(endSettle))
 		left = slices.ContainsFunc(slices.Collect(maps.Keys(tree)), func(p int) bool { return s.alive(p, tree[p]) })
