@@ -1,6 +1,6 @@
 # Runs go vet, go test and govulncheck on GitHub's hosted runners: on Linux and Windows for every
-# pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand. It
-# holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand, and
+# notice-check on Linux. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -94,6 +94,13 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+      # notice-check, as the push and release tiers run it (Taskfile.yml), so a pull request that
+      # adds a module to the build without naming it in NOTICE is red here, not first at the tag. It
+      # reads the build list for linux, darwin and windows alike, so the Linux runner alone runs it.
+      # It runs whatever the steps before it did, so a red test leaves it still read.
+      - name: notice-check
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: CGO_ENABLED=0 go -C tools/gate run . -top "$GITHUB_WORKSPACE" notice-check
 
   # govulncheck over each module of the repo, on the systems the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads

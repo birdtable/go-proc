@@ -273,9 +273,11 @@ tasks:
 
   # notice-check is in the release tier beside licenses: go-licenses checks each
   # licence and reads no prose, so nothing else compares NOTICE with go.mod, which is how three tags
-  # shipped a module go.mod had dropped. It is in the push tier too, so a change to go.mod is refused
-  # at its own push until NOTICE follows, not at the tag: v0.23.0's checks found NOTICE three
-  # modules behind, after three pull requests that changed go.mod had passed the push tier and CI.
+  # shipped a module go.mod had dropped. It is in the push tier too, so a module the build takes is
+  # refused at its own push, where `task hooks` ran, until NOTICE names it, not at the tag: v0.23.0's
+  # checks found NOTICE three modules behind, after three pull requests that changed go.mod had
+  # passed the push tier and CI. CI's test job runs it on Linux, for a pull request pushed without
+  # the hooks.
   # It costs the push tier about 1 s and 2 s of CPU on a warm cache. tools/gate runs go list for
   # each system and hands its lines to measure, which starts no program; a go list that fails fails
   # the task, and one that prints nothing makes measure refuse.
