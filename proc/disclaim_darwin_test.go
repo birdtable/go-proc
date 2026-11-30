@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -44,5 +45,27 @@ func TestDisclaimHandsTheProgramItsArgvEnvironmentAndStreams(t *testing.T) {
 	res, err := Run(t.Context(), c)
 	if err != nil || res.Code != 127 || !strings.Contains(string(res.Stderr), "the disclaimed start of the program failed") || len(res.Stdout) != 0 {
 		t.Errorf("a Path the shim cannot exec: %v, Code %d, stdout %q, stderr %q; want code 127 and the shim's reason", err, res.Code, res.Stdout, res.Stderr)
+	}
+}
+
+// TestTheDisclaimShimStartsNothingInASetIDProcess: the shim, handed an argv Run would write, in a
+// process whose ids are not its real ones, returns an error and calls no exec, not even the one
+// of no path; with its real ids it makes that first exec.
+//
+// What it costs when this fails: a set-user-id or set-group-id binary that links go-proc runs any
+// program a local user names, with the binary's ids, by an argv[0] of the shim's mark; the
+// binary need never set Disclaim, as the shim runs before main.
+func TestTheDisclaimShimStartsNothingInASetIDProcess(t *testing.T) {
+	t.Parallel()
+	args := []string{"3", "1", "/bin/echo"}
+	for _, setID := range []bool{true, false} {
+		execs := 0
+		err := disclaimShim(func(string, []string, []string) error {
+			execs++
+			return syscall.EPERM
+		}, setID, args)
+		if setID && (err == nil || execs != 0) || !setID && execs != 1 {
+			t.Errorf("the shim with set ids %v: %v, %d execs; want an error and none with them, and the first exec without", setID, err, execs)
+		}
 	}
 }

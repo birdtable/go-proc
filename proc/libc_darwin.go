@@ -147,18 +147,25 @@ var responsible = sync.OnceValue(func() uintptr { return symbol(responsibleSymbo
 
 // init is the Disclaim shim, in a process started with disclaimMark as its argv[0]; it returns at
 // once in every other. Go gives a start no hook between its fork and its exec, so the shim is the
-// caller's own binary, started with no environment, and becomes the program before main.
+// caller's own binary, started with no environment, and becomes the program before main. Whoever
+// execs a binary chooses its argv[0], so in a set-user-id or set-group-id binary the shim starts
+// nothing (disclaimShim).
 func init() { //nolint:gochecknoinits // the shim runs before main, in the caller's own binary
 	if len(os.Args) > 3 && os.Args[0] == disclaimMark {
-		err := disclaimShim(syscall.Exec, os.Args[1:])                                                            //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
+		setID := syscall.Getuid() != syscall.Geteuid() || syscall.Getgid() != syscall.Getegid()
+		err := disclaimShim(syscall.Exec, setID, os.Args[1:])                                                     //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
 		_, _ = syscall.Write(2, []byte("go-proc: the disclaimed start of the program failed: "+err.Error()+"\n")) //nolint:errcheck // the shim exits 127 whether or not its reason was written
 		os.Exit(127)                                                                                              //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
 	}
 }
 
 // disclaimShim reads the shim's argv, as disclaimed wrote it, and execs the program by
-// disclaimExec. It returns only when the exec did not happen.
-func disclaimShim(exec func(argv0 string, argv, envv []string) error, args []string) error {
+// disclaimExec. Where setID, the process's ids not its real ones, it execs nothing: the program
+// would run with them. It returns only when the exec did not happen.
+func disclaimShim(exec func(argv0 string, argv, envv []string) error, setID bool, args []string) error {
+	if setID {
+		return errors.New("the shim starts nothing in a set-user-id or set-group-id process")
+	}
 	files, err := strconv.Atoi(args[0])
 	if err != nil {
 		return err
