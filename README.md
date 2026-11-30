@@ -123,6 +123,13 @@ go-proc's direct dependencies, as `go.mod` requires them:
   `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
+- **Running in the foreground.** `proc.Foreground` runs a program with your own stdin, stdout and
+  stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
+  signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
+  (`DefaultLeft`), or the wait you set, or at once. On Unix the tree is not the terminal's foreground
+  group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
+  ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
+  an empty `Forward` passes it none.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
@@ -155,8 +162,8 @@ never quietly gives you less. What each system refuses, by name:
 |---|---|---|---|---|
 | Linux | `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` |
-| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
-| FreeBSD and other Unix | as macOS, and `Start`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID` | every run | every call | every read |
+| Windows | `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read |
+| FreeBSD and other Unix | as macOS, and `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID` | every run | every call | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
@@ -179,7 +186,8 @@ What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 | Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
 | Linux, macOS and other Unix | nothing: `Held` is nil |
 
-What `EndTree` and `EndTreeID` can't reach, by system. Everywhere, that includes a process that left
+What `EndTree` and `EndTreeID` can't reach, by system, and so what `Foreground`'s end of what a
+program left can't reach. Everywhere, that includes a process that left
 the tree before their first read by a double fork whose middle process had already exited, and a
 process that runs as another user:
 

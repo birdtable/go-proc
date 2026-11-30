@@ -223,7 +223,7 @@ func helper(mode string, args []string) int {
 	}
 	// Each further mode is a function that says whether mode and args are its own, so a mode added
 	// to this list costs helper no branch.
-	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, endTreeModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, systemHelper} {
+	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, endTreeModes, foreModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, systemHelper} {
 		if code, ok := run(mode, args); ok {
 			return code
 		}
