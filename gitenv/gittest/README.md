@@ -2,6 +2,8 @@
 
 The git a test runs: a clean environment, the host's git, and a repository of its own.
 
+This package moves to github.com/birdtable/go-gitrun/gitenv/gittest; go-proc will mark it Deprecated once that module is public, and remove it one release later.
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/gitenv/gittest.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest)
 
 `gittest` is for tests only. Built on `gitenv` and go-testkit's `Clean`, it gives a git child no
