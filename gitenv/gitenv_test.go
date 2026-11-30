@@ -150,14 +150,17 @@ func TestEnvDropsEveryGitNameAndTheHomesAndKeepsTheRestAndSetsItsTwo(t *testing.
 	}
 }
 
-// ReadArgs puts git in the folder, takes no optional lock, turns the file system monitor and the
-// hooks off, and then the caller's arguments, whatever they hold.
+// ReadArgs puts git in the folder, takes no optional lock, turns the file system monitor, the hooks
+// folder and each hook event off, and then the caller's arguments, whatever they hold.
 //
 // What it costs when this fails: a read of a folder takes the folder's own configuration at its word
 // and runs the program it names, or leaves a lock a person's git then waits on.
 func TestReadArgsPutGitInTheFolderAndTurnOffTheMonitorAndTheHooks(t *testing.T) {
 	t.Parallel()
 	prefix := []string{"-C", "/work", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
+	for _, e := range gitenv.HookEvents() {
+		prefix = append(prefix, "-c", "hook."+e+".enabled=false")
+	}
 	checked := 0
 	for name, tc := range map[string]struct {
 		dir  string

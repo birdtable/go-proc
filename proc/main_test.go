@@ -126,6 +126,7 @@ func leaked() []string {
 //     a NUL.
 //   - pwd: writes the folder it runs in to stdout.
 //   - stdin: copies stdin to stdout.
+//   - tempdir: writes os.TempDir to stdout, which needs no home, as the folders mode's reads do.
 //   - extra <n> <word>: writes word to the file this helper inherited as n, a descriptor on Unix
 //     and a handle on Windows (Cmd.ExtraFiles).
 //   - write <n> <m> <then>: writes n bytes to stdout and m to stderr, then exits 0, or holds.
@@ -223,7 +224,7 @@ func helper(mode string, args []string) int {
 	}
 	// Each further mode is a function that says whether mode and args are its own, so a mode added
 	// to this list costs helper no branch.
-	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, systemHelper} {
+	for _, run := range []func(string, []string) (int, bool){refusedNil, treeModes, endTreeModes, foreModes, extraMode, endModes, pwdMode, pathSplitMode, systemEnvMode, tempDirMode, memoryModes, systemHelper} {
 		if code, ok := run(mode, args); ok {
 			return code
 		}
@@ -355,6 +356,14 @@ func folders() int {
 		}
 	}
 	return wrote(os.Stdout.WriteString(strings.Join([]string{home, config, cache, os.TempDir()}, "\x00") + "\x00"))
+}
+
+// tempDirMode runs the tempdir mode, and says whether mode and args are it.
+func tempDirMode(mode string, args []string) (int, bool) {
+	if mode != "tempdir" || len(args) != 0 {
+		return 0, false
+	}
+	return wrote(os.Stdout.WriteString(os.TempDir())), true
 }
 
 // systemEnvMode runs the system-env mode, and says whether mode and args are it: it prints

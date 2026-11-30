@@ -69,3 +69,9 @@ func isTerminal(*os.File) (bool, error) { return false, nil }
 
 // brokenPipe is false: Run refuses every run here, with errNoTree, and copies nothing.
 func brokenPipe(error) bool { return false }
+
+// nestedFault is nil: this system's kill reads no tree of nested processes.
+func (*group) nestedFault() error { return nil }
+
+// useProcs does nothing: this system reads no proc mount at a kill.
+func (*group) useProcs(func(func(procRoot) error) error) {}
