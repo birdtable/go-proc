@@ -186,3 +186,18 @@ func TestSentByCountsNoEndThatFoundTheProcessGone(t *testing.T) {
 		}
 	}
 }
+
+// TestReusedParentsLeavesNoParentThatWasBornAfterItsChild: a process whose parent's pid names a
+// process born after it has no parent, 0; one whose parent was born no later than it, or whose
+// parent's pid no read process holds, keeps the pid it read.
+//
+// What it costs when this fails: on Windows, which gives an exited parent's pid to a new process, a
+// run's memory set holds that new process's children, which are none of the run's.
+func TestReusedParentsLeavesNoParentThatWasBornAfterItsChild(t *testing.T) {
+	t.Parallel()
+	tab := map[int]tabEntry{10: {born: 100}, 20: {ppid: 10, born: 50}, 30: {ppid: 10, born: 100}, 40: {ppid: 10, born: 150}, 50: {ppid: 99, born: 1}}
+	want := map[int]tabEntry{10: {born: 100}, 20: {born: 50}, 30: {ppid: 10, born: 100}, 40: {ppid: 10, born: 150}, 50: {ppid: 99, born: 1}}
+	if got := reusedParents(tab); !maps.Equal(got, want) {
+		t.Errorf("reusedParents = %v, want %v", got, want)
+	}
+}

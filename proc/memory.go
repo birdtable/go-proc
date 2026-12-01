@@ -168,7 +168,7 @@ const (
 // responsible process is in the set (macOS alone gives one), and so on until it grows no more. A
 // root that is no longer listed gives none.
 func memorySet(root int, byResponsible bool) []int {
-	procs := listProcesses(byResponsible)
+	procs := listProcesses(procFS{dir: procMount}, byResponsible)
 	set := map[int]bool{}
 	if _, ok := procs[root]; ok {
 		set[root] = true
@@ -188,3 +188,32 @@ func memorySet(root int, byResponsible bool) []int {
 // listProcesses was asked for it, on macOS; itself where it is its own, where macOS would not say,
 // and on every other system.
 type procEntry struct{ parent, responsible int }
+
+// listProcesses is every process of the ending's read of the system (processTable), below the proc
+// mount procOwn checks at proc, by pid: none where proc is refused or nothing was read, and a read
+// that failed partway, as a Toolhelp snapshot may, as far as it went.
+func listProcesses(proc procFS, byResponsible bool) map[int]procEntry {
+	r, err := procOwn(proc)
+	if err != nil {
+		return nil
+	}
+	defer r.close()           //nolint:errcheck // a mount only read
+	tab, _ := processTable(r) //nolint:errcheck // a read that failed partway is listed as far as it went
+	return procsOf(tab, byResponsible, responsibleFor)
+}
+
+// procsOf is tab as the sampling lists it: each process's parent, and, where byResponsible, its
+// responsible process as responsible gives it, or itself where that gives none.
+func procsOf(tab map[int]tabEntry, byResponsible bool, responsible func(int) (int, bool)) map[int]procEntry {
+	procs := make(map[int]procEntry, len(tab))
+	for pid, e := range tab {
+		one := procEntry{parent: e.ppid, responsible: pid}
+		if byResponsible {
+			if r, ok := responsible(pid); ok {
+				one.responsible = r
+			}
+		}
+		procs[pid] = one
+	}
+	return procs
+}

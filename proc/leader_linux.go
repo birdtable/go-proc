@@ -67,6 +67,34 @@ func statNamed(r procRoot, pid int) (string, []string, error) {
 	return name, fields, nil
 }
 
+// pidsBelow is each pid a folder below r names, by pidNames: the one listing of the system's
+// processes here, which Table, the ending (processTable), the sampling through it, and groupLeft
+// each read.
+func pidsBelow(r procRoot) ([]int, error) {
+	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), procMount)
+	names, err := dir.Readdirnames(-1)
+	if err = errors.Join(err, dir.Close()); err != nil {
+		return nil, err
+	}
+	return pidNames(names), nil
+}
+
+// pidNames is each of names that is a pid as /proc names its folder: 1 or more, in decimal, with no
+// sign or leading zero. self, thread-self and the mount's files are none.
+func pidNames(names []string) []int {
+	pids := make([]int, 0, len(names))
+	for _, name := range names {
+		if pid, err := strconv.Atoi(name); err == nil && pid > 0 && strconv.Itoa(pid) == name {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
 // groupLeft is whether group pgid holds a process other than except, by a scan of /proc: any whose
 // stat names the group, in any state, a zombie or one exiting among them. A process listed that ends
 // before its stat is read is not one, and one born after the listing is not seen: the caller freezes
@@ -80,22 +108,16 @@ func groupLeft(pgid, except int, gap func()) (left bool) {
 		return true
 	}
 	defer func() { left = r.close() != nil || left }()
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	pids, err := pidsBelow(r)
 	if err != nil {
-		return true
-	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if errors.Join(err, dir.Close()) != nil {
 		return true
 	}
 	if gap != nil {
 		gap()
 	}
 	group := strconv.Itoa(pgid)
-	for _, name := range names {
-		pid, err := strconv.Atoi(name)
-		if err != nil || pid == except {
+	for _, pid := range pids {
+		if pid == except {
 			continue
 		}
 		fields, err := stat(r, pid)
