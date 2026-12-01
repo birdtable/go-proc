@@ -419,8 +419,8 @@ func (g *group) limited() bool { return g.watch.limited() }
 // inCgroup places nothing: the job holds the tree here, and no run has a cgroup.
 func (*group) inCgroup(*runCgroup) error { return nil }
 
-// resume resumes the threads of process pid, started suspended with the one thread. os/exec keeps
-// the thread's handle to itself, so the thread is found by a snapshot of its owner.
+// resume resumes the threads of process pid, started suspended with the one thread. born closes
+// the thread's handle CreateProcess gave it, so the thread is found by a snapshot of its owner.
 func resume(pid uint32) error {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {

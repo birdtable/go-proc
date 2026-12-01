@@ -811,14 +811,14 @@ func program(path string) bool {
 }
 
 // unstartable is why Run on Windows does not start path in dir, or nil. A Windows that cannot make
-// a process in its job starts nothing (oldWindows). Then path and the file
-// exec.LookPath finds for it by PATHEXT, under dir when path is relative and dir is not empty, the
-// lookup exec makes for the program it starts, must both name a program file, and a batch file
-// among them is refused by its own error, errBatch, before errNotProgram. exec keeps what it finds
-// apart from the Path of its exec.Cmd, so that Path is no answer, and exec takes a path whose
-// extension is in PATHEXT as it is, so path is read too. A path the lookup finds nothing for is read by its name alone, and exec
-// then finds nothing to start. The two lookups read the same folder, and whoever could change the
-// answer between them could change the program itself.
+// a process in its job starts nothing (oldWindows). Then path and the file exec.LookPath finds for
+// it by PATHEXT, under dir when path is relative and dir is not empty, must both name a program
+// file, and a batch file among them is refused by its own error, errBatch, before errNotProgram.
+// born starts the Path of the exec.Cmd as named, by CreateProcess's application name with no
+// extension added; that Path is path as given, or the file exec.Command's own lookup found for it,
+// which is the lookup made here, so both names are read. A path the lookup finds nothing for is
+// read by its name alone, and born then finds nothing to start. The two lookups read the same
+// folder, and whoever could change the answer between them could change the program itself.
 func unstartable(path, dir string) error {
 	if err := oldWindows(); err != nil {
 		return err
