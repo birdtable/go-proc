@@ -2,9 +2,10 @@
 # The pre-push tier: what leaves, and gofmt. No test, build, vet or lint runs here: those are CI's, on the pull
 # request. Git runs this from the install `hatch hook arm` makes in the clone's git dir from origin/main's hooks/,
 # with the hatch that origin/main's tools/hatch.mod and tools/hatch.sum pin beside it, never one the branch being
-# pushed pins, and it runs no go command. The whole push is meant to take 10 s at most (budgets.yaml,
-# pre-push-budget); the --timeout below, ten times that, is only a hang guard. GRAGAS_NAMES_FILE names the
-# private-names list hatch leak reads.
+# pushed pins. This script runs no go command itself; the armed hatch it starts does: `go env` on every push, and
+# `go tool -n gitleaks` in leak's secrets step, which builds gitleaks when the build cache is cold. The whole push
+# is meant to take 10 s at most on a warm build cache (budgets.yaml, pre-push-budget); the --timeout below, ten
+# times that, is only a hang guard. GRAGAS_NAMES_FILE names the private-names list hatch leak reads.
 #
 # Git passes the remote's name and url as $1 and $2, and a push can name its remote anything and set any
 # variable, so this hook takes no option and reads no switch of its own: every call runs the armed check and
@@ -20,16 +21,21 @@ for a in "${1:-}" "${2:-}"; do
 done
 d=$(cd "$(dirname "$0")" && pwd)
 h="$d/hatch"
-# A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch beside this hook, or
-# one hatch does not call armed (its hooks or its pin differ from origin/main's), is refused.
-refuse() {
-  echo "pre-push: $1, so the push is not checked: refused. Arm the clone, then push again: go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm" >&2
+# A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch beside this hook is
+# refused, and so is a push hatch hook armed refuses: it names its own reason on the line above this hook's, a
+# clone whose hooks or pin differ from origin/main's or a variable it will not run under, so this hook claims none.
+# The version in the arm advice is the one tools/hatch.mod pins.
+arm="go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm"
+[ -x "$h" ] || {
+  echo "pre-push: no armed hatch is beside this hook, so the push is not checked: refused. Arm the clone, then push again: $arm" >&2
   exit 2
 }
-[ -x "$h" ] || refuse "no armed hatch is beside this hook"
 cd "$(git rev-parse --show-toplevel)"
 # armed refuses the git variables a hook is given in a linked worktree.
-env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || refuse "this clone is not armed with origin/main's hooks and pin"
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || {
+  echo "pre-push: hatch hook armed refused, for the reason hatch gives on the line above, so the push is not checked: refused. Where that reason is a clone not armed with origin/main's hooks and pin, arm it, then push again: $arm" >&2
+  exit 2
+}
 exec "$h" hook pre-push "$@" \
   --sources hooks/pre-push,hooks/pre-push-tier,tools/hatch.mod,tools/hatch.sum \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \

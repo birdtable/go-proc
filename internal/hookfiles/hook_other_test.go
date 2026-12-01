@@ -16,11 +16,19 @@ import (
 )
 
 // fake is a hatch that writes each call's arguments as a line to the file $HATCH_CALLS names, and exits
-// with $HATCH_ARMED's code for hook armed, $HATCH_LEAK's for leak, and 0 for any other call.
+// with $HATCH_ARMED's code for hook armed, $HATCH_LEAK's for leak, and 0 for any other call. As hatch
+// v0.13.0 does (internal/hook/arm.go, redirected), hook armed first refuses with exit 2 and its own line
+// when any variable whose name begins GIT_CONFIG, in any case, is set.
 const fake = `#!/bin/sh
 printf '%s\n' "$*" >> "$HATCH_CALLS"
 case "$1 ${2:-}" in
-"hook armed") exit "${HATCH_ARMED:-0}" ;;
+"hook armed")
+  v=$(env | grep -i -m 1 -o '^GIT_CONFIG[^=]*' || true)
+  if [ -n "$v" ]; then
+    echo "hatch hook armed: refused: $v is set: it could point git at another repository or another config, so what armed reads or writes is not this clone's: unset it" >&2
+    exit 2
+  fi
+  exit "${HATCH_ARMED:-0}" ;;
 "leak "*) exit "${HATCH_LEAK:-0}" ;;
 esac
 exit 0
@@ -80,16 +88,19 @@ func start(t *testing.T, path, dir string, env []string, args ...string) proc.Re
 }
 
 // run runs sh on the file name of the install dir with args, as git runs a hook, at the top of a fresh
-// git repository, with env added, and returns what it did.
+// git repository, with env added, and returns what it did. git init runs under GIT_CONFIG_GLOBAL and
+// GIT_CONFIG_NOSYSTEM; the hook runs with no GIT_CONFIG variable but what env adds, since hatch hook armed
+// refuses one, and under testkit.Main's own home, so it reads no config of the person's.
 func run(t *testing.T, dir, name string, env []string, args ...string) ran {
 	t.Helper()
-	environ := append(testkit.Clean(os.Environ()), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	clean := testkit.Clean(os.Environ())
 	repo := t.TempDir()
-	if r := start(t, testkit.GitPath(t), repo, environ, "init", "-q", repo); r.Code != 0 {
+	initEnv := append(slices.Clone(clean), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if r := start(t, testkit.GitPath(t), repo, initEnv, "init", "-q", repo); r.Code != 0 {
 		t.Fatalf("git init exited %d: %s", r.Code, r.Stderr)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
-	environ = append(append(environ, "HATCH_CALLS="+calls), env...)
+	environ := append(append(clean, "HATCH_CALLS="+calls), env...)
 	r := start(t, "/bin/sh", repo, environ, append([]string{filepath.Join(dir, name)}, args...)...)
 	out := ran{stderr: string(r.Stderr), code: r.Code}
 	body, err := os.ReadFile(calls)
@@ -110,15 +121,34 @@ func runner(remote, url string) string {
 		" --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE --timeout 100s -- sh "
 }
 
+// pinned is the hatch version tools/hatch.mod pins, read from its require line.
+func pinned(t *testing.T) string {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join(root, "tools", "hatch.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(body)) {
+		if f := strings.Fields(line); len(f) >= 2 && f[0] == "github.com/birdtable/hatch" && strings.HasPrefix(f[1], "v") {
+			return f[1]
+		}
+	}
+	t.Fatal("tools/hatch.mod requires no github.com/birdtable/hatch version")
+	return ""
+}
+
 // What it costs when this fails: a push to a remote named --tier, or to any remote, runs leak and fmt,
 // or nothing, without the armed check and the hook runner, so a clone armed with no hooks or pin of
 // main's, or a pushed tree the runner would refuse, pushes as checked; or an unarmed clone pushes; or a
 // remote named --tools=x reaches hatch's flag parser and runs an sh from the pushed tree in place of the
-// tier.
+// tier; or a push hatch hook armed refuses for a variable is blamed on an unarmed clone; or the arm
+// advice names a hatch other than the one tools/hatch.mod pins, so it installs a hatch that still refuses.
 func TestPrePushRunsTheArmedCheckAndTheRunnerWhateverTheRemote(t *testing.T) {
 	t.Parallel()
 	const url = "https://example.invalid/go-proc.git"
 	const flag = "which hatch would read as a flag of its own: refused"
+	const refused = "pre-push: hatch hook armed refused, for the reason hatch gives on the line above"
+	arm := "go run github.com/birdtable/hatch/cmd/hatch@" + pinned(t) + " hook arm"
 	for _, c := range []struct {
 		name      string
 		withHatch bool
@@ -127,15 +157,17 @@ func TestPrePushRunsTheArmedCheckAndTheRunnerWhateverTheRemote(t *testing.T) {
 		url       string
 		code      int
 		calls     []string
-		said      string
+		said      []string
 	}{
-		{"a remote named --tools=x", true, nil, "--tools=x", url, 2, nil, "argument --tools=x begins with -, " + flag},
-		{"a remote named --tier", true, nil, "--tier", url, 2, nil, "argument --tier begins with -, " + flag},
-		{"a url that begins with -", true, nil, "origin", "-x", 2, nil, "argument -x begins with -, " + flag},
-		{"a remote named origin", true, nil, "origin", url, 0, []string{"hook armed", runner("origin", url)}, ""},
-		{"no hatch beside it", false, nil, "origin", url, 2, nil, "no armed hatch is beside this hook"},
+		{"a remote named --tools=x", true, nil, "--tools=x", url, 2, nil, []string{"argument --tools=x begins with -, " + flag}},
+		{"a remote named --tier", true, nil, "--tier", url, 2, nil, []string{"argument --tier begins with -, " + flag}},
+		{"a url that begins with -", true, nil, "origin", "-x", 2, nil, []string{"argument -x begins with -, " + flag}},
+		{"a remote named origin", true, nil, "origin", url, 0, []string{"hook armed", runner("origin", url)}, nil},
+		{"no hatch beside it", false, nil, "origin", url, 2, nil, []string{"no armed hatch is beside this hook", "push again: " + arm}},
 		{"a clone hatch does not call armed", true, []string{"HATCH_ARMED=1"}, "origin", url, 2, []string{"hook armed"},
-			"this clone is not armed with origin/main's hooks and pin"},
+			[]string{refused, "not armed with origin/main's hooks and pin, arm it, then push again: " + arm}},
+		{"a push under GIT_CONFIG_GLOBAL", true, []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, "origin", url, 2,
+			[]string{"hook armed"}, []string{"hatch hook armed: refused: GIT_CONFIG_", refused}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -156,8 +188,10 @@ func TestPrePushRunsTheArmedCheckAndTheRunnerWhateverTheRemote(t *testing.T) {
 					t.Errorf("call %d is %q, and want %q", i, got, want)
 				}
 			}
-			if !strings.Contains(r.stderr, c.said) {
-				t.Errorf("stderr is %q, and want it to say %q", r.stderr, c.said)
+			for _, said := range c.said {
+				if !strings.Contains(r.stderr, said) {
+					t.Errorf("stderr is %q, and want it to say %q", r.stderr, said)
+				}
 			}
 		})
 	}
