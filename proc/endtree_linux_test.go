@@ -107,7 +107,7 @@ func TestProcessTableReadsBelowItsRootTheGroupAndWhetherEachHasExited(t *testing
 		t.Fatal(err)
 	}
 	r := procRoot{fd: fd}
-	defer r.close() //nolint:errcheck // a folder only read
+	defer r.close()
 	want := map[int]tabEntry{
 		7: {ppid: 1, pgid: 5, born: 100}, 8: {ppid: 1, pgid: 8, born: 200, dead: true},
 		9: {ppid: 1, pgid: 9, born: 300}, 11: {ppid: 1, pgid: 11, born: 400, dead: true},

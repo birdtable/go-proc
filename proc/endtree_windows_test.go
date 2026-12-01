@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
@@ -145,18 +144,17 @@ func TestProcessTableHoldsThisProcessAndNoExitedChildAsAlive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	child := exec.Command(exe, "-test.run=^$")
-	if err := child.Start(); err != nil {
+	child := &process{Path: exe, Args: []string{exe, "-test.run=^$"}}
+	if err := startTestProcess(child); err != nil {
 		t.Fatal(err)
 	}
-	defer child.Wait() //nolint:errcheck // reaped once read
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(child.Process.Pid)) //nolint:gosec // G115: a pid Windows gave
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(child.Process.Pid))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer windows.CloseHandle(h) //nolint:errcheck // a handle only waited on
-	if ev, err := windows.WaitForSingleObject(h, windows.INFINITE); err != nil || ev != windows.WAIT_OBJECT_0 {
-		t.Fatalf("waiting for the child to exit: %d, %v", ev, err)
+	defer windows.CloseHandle(h)
+	if err := child.Wait(); err != nil {
+		t.Fatalf("the child: %v", err)
 	}
 	tab, err := processTable(procRoot{})
 	born, _, errB := createdAt(os.Getpid())
