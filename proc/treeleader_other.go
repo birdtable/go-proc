@@ -4,6 +4,7 @@ package proc
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"syscall"
@@ -15,13 +16,15 @@ import (
 // ended is why no signal is sent any more, nil until the leader is reaped or released:
 // os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released. mu is
 // held by each send for its check and its send, and by wait for its mark and its reap, so no signal
-// goes out between the two, and the pid is the leader's while a sender holds it.
+// goes out between the two, and the pid is the leader's while a sender holds it. gone is Wait's
+// error once the leader was found reaped elsewhere.
 type leading struct {
 	p      *os.Process
 	sender func(pid int, sig syscall.Signal) error
 	exitOf func(pid int) error
 	mu     sync.Mutex
 	ended  error
+	gone   error
 }
 
 // asLeader is the Leader of the process exec started.
@@ -56,13 +59,17 @@ func (l *leading) send(sig os.Signal) error {
 // and reaps it, so a send is either before the reap, to a pid still the leader's, or refused. The
 // reap under mu does not block, as the leader has exited. Where exitOf errs, that error is wait's,
 // and the leader is left unreaped and unmarked, so a later wait may reap it and no send reaches a
-// pid the kernel gave to another process. Only on a system with no such wait (exitWaits false,
-// exited_other.go's) does wait reap and then mark, as an *os.Process does there. A wait after the
-// mark reaps nothing new: it gives p's own answer.
+// pid the kernel gave to another process. An ECHILD from exitOf is a leader reaped elsewhere, which
+// lose ends instead. Only on a system with no such wait (exitWaits false, exited_other.go's) does
+// wait reap and then mark, as an *os.Process does there. A wait after the mark reaps nothing new:
+// it gives p's own answer.
 func (l *leading) wait() (*os.ProcessState, error) {
 	l.mu.Lock()
-	ended := l.ended
+	ended, gone := l.ended, l.gone
 	l.mu.Unlock()
+	if gone != nil {
+		return nil, gone
+	}
 	if ended != nil {
 		return l.p.Wait()
 	}
@@ -71,7 +78,11 @@ func (l *leading) wait() (*os.ProcessState, error) {
 		l.end(os.ErrProcessDone)
 		return state, err
 	}
-	if err := l.exitOf(l.p.Pid); err != nil {
+	err := l.exitOf(l.p.Pid)
+	if errors.Is(err, syscall.ECHILD) {
+		return nil, l.lose(err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	l.mu.Lock()
@@ -80,6 +91,21 @@ func (l *leading) wait() (*os.ProcessState, error) {
 		l.ended = os.ErrProcessDone
 	}
 	return l.p.Wait()
+}
+
+// lose marks the leader ended, as a reap does, once its exit wait answers ECHILD: it was reaped
+// elsewhere, by another wait in this process or with SIGCHLD ignored, and its pid may be another
+// process's, so no send goes to it. Every Wait from then on gives the same error.
+func (l *leading) lose(err error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended == nil {
+		l.ended = os.ErrProcessDone
+	}
+	if l.gone == nil {
+		l.gone = fmt.Errorf("the leader was reaped elsewhere, by another wait in this process or with SIGCHLD ignored: %w", err)
+	}
+	return l.gone
 }
 
 // release releases p; a send after it is refused.

@@ -31,7 +31,9 @@ func (l *Leader) Signal(sig os.Signal) error { return l.send(sig) }
 // reaped. A second Wait after one that reaped is an error. On Unix, when waiting for the exit with
 // the pid still held fails (macOS, say, with no descriptor left for the kqueue), Wait gives that
 // error and leaves the leader unreaped: Kill and Signal still go to it, and Wait may be called
-// again. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
+// again. A leader already reaped elsewhere (another wait in this process, or SIGCHLD ignored) is
+// ended as a reap ends it: each Wait gives an error saying so, wrapping syscall.ECHILD, and Kill and
+// Signal are os.ErrProcessDone and send nothing. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
 // the handle to Release, or to the collector.
 func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
 

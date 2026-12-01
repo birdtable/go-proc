@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -77,5 +78,42 @@ func TestAWaitThatCannotWaitUnreapedReapsNothing(t *testing.T) {
 		if len(wrong) > 0 {
 			t.Fatalf("round %d: %s", round, strings.Join(wrong, "; "))
 		}
+	}
+}
+
+// TestAWaitThatFindsTheLeaderReapedElsewhereEndsIt: where the exit wait answers ECHILD, as Linux's
+// waitid does for a child reaped by another wait in this process or with SIGCHLD ignored, the
+// leader's pid may be another process's by then. Wait gives an error saying so, a Kill after it is
+// os.ErrProcessDone and sends nothing, and a second Wait gives the same error. The exit wait is a
+// seam that answers ECHILD; the leader itself is held, and killed and reaped by p at the end.
+//
+// What it costs when this fails: a Kill or Signal after such a Wait goes to a pid the kernel may
+// have given to another process.
+func TestAWaitThatFindsTheLeaderReapedElsewhereEndsIt(t *testing.T) {
+	t.Parallel()
+	l, sends := recordedLeader(t, "hold")
+	t.Cleanup(func() {
+		_ = l.p.Kill()
+		_, _ = l.p.Wait()
+	})
+	l.exitOf = func(pid int) error { return fmt.Errorf("waiting for process %d to exit: %w", pid, syscall.ECHILD) }
+	_, first := l.Wait()
+	killErr := l.Kill()
+	_, second := l.Wait()
+	var wrong []string
+	if !errors.Is(first, syscall.ECHILD) || !strings.Contains(fmt.Sprint(first), "reaped elsewhere") {
+		wrong = append(wrong, fmt.Sprintf("the first Wait gave %v, want an error saying the leader was reaped elsewhere", first))
+	}
+	if !errors.Is(killErr, os.ErrProcessDone) {
+		wrong = append(wrong, fmt.Sprintf("the Kill after it gave %v, want os.ErrProcessDone", killErr))
+	}
+	if n, _ := sends.read(); n != 0 {
+		wrong = append(wrong, fmt.Sprintf("%d sends went out after the Wait, want none", n))
+	}
+	if fmt.Sprint(second) != fmt.Sprint(first) {
+		wrong = append(wrong, fmt.Sprintf("the second Wait gave %v, want the first's error", second))
+	}
+	if len(wrong) > 0 {
+		t.Fatal(strings.Join(wrong, "; "))
 	}
 }

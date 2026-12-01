@@ -66,8 +66,10 @@ import (
 // marking the leader ended and reaping it under the lock Kill sends under. 16823 is that 16776 and
 // 47: the Unix leader's Wait giving its exit wait's error and reaping nothing, with each system's
 // exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
-// closing it stops (16); and the Leader's docs saying both (8).
-const Ceiling = 16823
+// closing it stops (16); and the Leader's docs saying both (8). 16851 is that 16823 and 28: the Unix
+// leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
+// to its pid and each Wait gives that error (26), and the docs saying so (2).
+const Ceiling = 16851
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
