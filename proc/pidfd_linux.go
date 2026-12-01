@@ -37,7 +37,7 @@ func heldPidfd(fd int, probe func(*os.File) error) *os.File {
 	}
 	f := os.NewFile(uintptr(fd), "pidfd")
 	if err := probe(f); errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EPERM) || errors.Is(err, unix.EBADF) {
-		_ = f.Close() // the Leader then holds no fd; a close that fails leaves nothing it could send by
+		_ = f.Close() //nolint:errcheck // the Leader then holds no fd: a close that fails leaves nothing it could send by
 		return nil
 	}
 	return f
