@@ -7,7 +7,7 @@ version: "3"
 # pinned tool fits too. A member waits only for one it needs; none of these needs
 # another, so none waits. Each tier's budget step is tools/gate's budget, which has hatch budget
 # hold it to its budget in budgets.yaml: the
-# commit and release tiers by their elapsed seconds. The push tier runs no test and has no budget.
+# commit and release tiers by their elapsed seconds. The push tier runs no test and no budget step.
 # hatch is pinned in tools/hatch.mod and called through go tool, as
 # test calls hatch tests.
 #
@@ -17,9 +17,9 @@ version: "3"
 # gives it: the tests start the race-built test binary as their helpers, and each
 # helper's exit would otherwise be held a second.
 #
-# The push tier is hatch leak alone: what a push would publish, and no test. Every check
-# the push tier ran before is task ci, which CI's checks job runs on Linux on every pull request,
-# each member reading the build for linux, darwin and windows, beside its test job, the
+# The push tier is hatch leak and hatch fmt alone: what a push would publish, and gofmt, with no
+# test, build, vet or lint. Every check the push tier ran before is task ci, which CI's checks job
+# runs on Linux on every pull request, each member reading the build for linux, darwin and windows, beside its test job, the
 # whole suite as task test runs it, on the three systems, and its govulncheck job, on Linux for
 # each GOOS. The release tier is task ci, task test and task vuln on one machine.
 
@@ -44,11 +44,14 @@ tasks:
     cmds:
       - go tool -modfile=tools/task.mod task --list
 
+  # hatch installs origin/main's hooks/ into the clone's git dir, with the hatch origin/main's
+  # tools/hatch.mod and tools/hatch.sum pin beside them, and points core.hooksPath there
+  # (CONTRIBUTING.md). Run it again after main's hooks/ or that pin moves.
   hooks:
-    desc: point git at hooks/, once per clone
+    desc: arm the clone with origin/main's pre-push hook and pinned hatch, once per clone and after main's hook or pin moves
     cmds:
-      - cmd: git config core.hooksPath hooks
-        timeout: 1m
+      - cmd: '{{.TOOL}}/hatch.mod hatch hook arm'
+        timeout: 5m
 
   fmt:
     desc: fail on a file gofmt would change
@@ -307,18 +310,19 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, workflows, secrets-staged, example, taskfile]
 
-  # The push tier guards what a push would publish and tests nothing. hatch leak, pinned in
-  # tools/hatch.mod, reads the pushed refs from HATCH_HOOK_REFS, which hooks/pre-push has hatch hook
-  # pre-push give it, or, run by hand, HEAD against its merge base with origin/main. Its steps are a
-  # change under hooks/, the shared public-text patterns, the private-names list GRAGAS_NAMES_FILE
-  # names (unset, it refuses), gitleaks over the range by tools/gitleaks.mod's pin as origin/main
-  # holds it, and go build and go vet of the packages the push changes. hatch's own timeout is under
-  # the step's, so hatch, not go-task, names a hang.
+  # The push tier guards what a push would publish, and gofmt, and builds, vets, lints and tests
+  # nothing. hooks/pre-push runs the same two with the armed hatch beside it, never this task: this is
+  # the tier by hand, with the pinned hatch. hatch leak reads HEAD against its merge base with
+  # origin/main (HATCH_HOOK_REFS, at a push). Its steps are a change under hooks/, the shared
+  # public-text patterns, the private-names list GRAGAS_NAMES_FILE names (unset, it refuses), and
+  # gitleaks over the range by tools/gitleaks.mod's pin as origin/main holds it.
   pre-push:
-    desc: the tier a push runs, hatch leak, what leaves and not whether it works; CI runs task ci and the tests on the pull request
+    desc: "what a push runs: hatch leak and gofmt, no test, build, vet or lint (hooks/pre-push runs the same two); CI runs task ci and the tests on the pull request"
     cmds:
-      - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 25m'
-        timeout: 30m
+      - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 4m'
+        timeout: 5m
+      - cmd: '{{.TOOL}}/hatch.mod hatch fmt'
+        timeout: 1m
 
   # ci is every check but the tests and govulncheck, which CI runs on Linux on every pull request
   # (.github/workflows/test.yml, its checks job): the build, vet and lint for every system,

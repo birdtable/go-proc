@@ -4,8 +4,8 @@
 # service's live rows, on Linux and Windows for a pull request and on the three systems otherwise. A
 # pull request's run takes one macOS job, the tests, which alone need a Mac there: birdtable's macOS
 # runners are five at once across the organisation. A push to main, a tag or a run by hand adds the
-# live rows' macOS job, the one proof of launchctl itself. A push runs no test before it
-# leaves (hooks/pre-push is hatch leak alone), so this is where a change is
+# live rows' macOS job, the one proof of launchctl itself. A push runs no test, build, vet or lint
+# before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is
 # tested, and a pull request lands on these jobs green at its head and a review. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is

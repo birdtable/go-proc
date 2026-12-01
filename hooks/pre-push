@@ -1,11 +1,30 @@
 #!/bin/sh
-# The pre-push tier: what a push would publish, and no test. hatch, pinned in tools/hatch.mod, reads
-# git's pushed refs and runs task pre-push, which is hatch leak, once for each pushed tree, giving it
-# those refs in HATCH_HOOK_REFS. Each pushed commit must carry this hook, the Taskfile and the pins
-# of hatch and task as the work tree holds them. The tests run in CI on the pull request.
+# The pre-push tier: what leaves, and gofmt. No test, build, vet or lint runs here: those are CI's, on the pull
+# request. Git runs this from the install `hatch hook arm` makes in the clone's git dir from origin/main's hooks/,
+# with the hatch that origin/main's tools/hatch.mod and tools/hatch.sum pin beside it, never one the branch being
+# pushed pins, and it runs no go command. The whole push is meant to take 10 s at most (budgets.yaml,
+# pre-push-budget); the --timeout below, ten times that, is only a hang guard. GRAGAS_NAMES_FILE names the
+# private-names list hatch leak reads.
 set -eu
+d=$(cd "$(dirname "$0")" && pwd)
+h="$d/hatch"
+# The task of the hook runner below, run in the tree being pushed. A remote cannot be named --tier by git's own call.
+if [ "${1:-}" = --tier ]; then
+  "$h" leak --names-list-env GRAGAS_NAMES_FILE
+  exec "$h" fmt
+fi
+# A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch beside this hook, or
+# one hatch does not call armed (its hooks or its pin differ from origin/main's), is refused.
+refuse() {
+  echo "pre-push: $1, so the push is not checked: refused. Arm the clone, then push again: go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm" >&2
+  exit 2
+}
+[ -x "$h" ] || refuse "no armed hatch is beside this hook"
 cd "$(git rev-parse --show-toplevel)"
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
-  --sources hooks/pre-push,Taskfile.yml,tools/hatch.mod,tools/hatch.sum,tools/task.mod,tools/task.sum \
+# armed refuses the git variables a hook is given in a linked worktree.
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || refuse "this clone is not armed with origin/main's hooks and pin"
+exec "$h" hook pre-push "$@" \
+  --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
-  -- go tool -modfile=tools/task.mod task pre-push
+  --timeout 100s \
+  -- sh "$d/pre-push" --tier

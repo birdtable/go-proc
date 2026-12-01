@@ -72,9 +72,9 @@ func TestHooksHoldPrePushAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(got) != 0 {
-		t.Errorf("hooks/ holds more than %s as a regular file: %q. git runs each hook in hooks/ from the "+
-			"checked-out tree in every clone where task hooks ran, so a hook added here runs on checkout, "+
-			"merge or rebase; go-proc keeps %s alone", hook, got, hook)
+		t.Errorf("hooks/ holds more than %s as a regular file: %q. task hooks copies main's hooks/ whole "+
+			"into every clone it arms, so a hook added here runs there on checkout, merge or rebase; "+
+			"go-proc keeps %s alone", hook, got, hook)
 	}
 }
 
