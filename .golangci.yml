@@ -274,38 +274,19 @@ linters:
         # of the module to none of the module's packages, so a package with no row imports nothing of it. A
         # row denies the module's path, the root exactly and every path under it, so a module named
         # go-proc-other is not taken for it, and in lax mode an allow wins only where it is longer than that
-        # deny: each allow is one package, exactly, with $, so gitenv allows gitenv and not gitenv/gittest.
+        # deny: each allow is one package, exactly, with $, so sandbox allows sandbox and not sandbox/cmd/netblock.
         # A file is in a row by its folder's name, the last folders of its path, as layers.yaml names it.
         # task layers holds each rule red on a planted import (gate/layers/testdata), in the push and
         # release tiers.
-        layers-gitenv:
-          files: ["**/gitenv/*.go", "!$test"]
+        layers-sandbox:
+          files: ["**/sandbox/*.go", "!$test"]
           list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
           deny: &layers-deny
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
             - pkg: github.com/birdtable/go-proc/
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
-        layers-gitenv-tests:
-          files: ["**/gitenv/*_test.go"]
-          list-mode: lax
-          allow: [github.com/birdtable/go-proc/gitenv$]
-          deny: *layers-deny
-        layers-gitenv/gittest:
-          files: ["**/gitenv/gittest/*.go", "!$test"]
-          list-mode: lax
-          allow: [github.com/birdtable/go-proc/gitenv$]
-          deny: *layers-deny
-        layers-gitenv/gittest-tests:
-          files: ["**/gitenv/gittest/*_test.go"]
-          list-mode: lax
-          allow: [github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/gitenv/gittest$]
-          deny: *layers-deny
-        layers-sandbox:
-          files: ["**/sandbox/*.go", "!$test"]
-          list-mode: lax
-          allow: [github.com/birdtable/go-proc/proc$]
-          deny: *layers-deny
         layers-sandbox-tests:
           files: ["**/sandbox/*_test.go"]
           list-mode: lax
@@ -376,7 +357,6 @@ linters:
           list-mode: lax
           allow:
             - github.com/birdtable/go-proc/internal/example/secondconsumer$
-            - github.com/birdtable/go-proc/gitenv$
             - github.com/birdtable/go-proc/load$
             - github.com/birdtable/go-proc/proc$
             - github.com/birdtable/go-proc/sandbox$
@@ -389,13 +369,11 @@ linters:
         layers-internal/contract-tests:
           files: ["**/internal/contract/*_test.go"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/gitenv$, github.com/birdtable/go-proc/proc$]
+          allow: [github.com/birdtable/go-proc/proc$]
           deny: *layers-deny
         layers-no-row:
           files:
             - "$all"
-            - "!**/gitenv/*.go"
-            - "!**/gitenv/gittest/*.go"
             - "!**/sandbox/*.go"
             - "!**/sandbox/cmd/netblock/*.go"
             - "!**/proc/*.go"
@@ -619,8 +597,7 @@ linters:
       # cli.config.3: the config package and main read the environment; only
       # the config package's own files, not a package below it.
       # This repo: a test reads the environment testkit.Main made with std's os.Environ and os.LookupEnv.
-      # gitenv/gittest's Git reads the same.
-      - path: (^|/)cmd/[^/]+/main\.go$|(^|/)internal/config/[^/]+\.go$|(^|/)gitenv/gittest/|_test\.go$
+      - path: (^|/)cmd/[^/]+/main\.go$|(^|/)internal/config/[^/]+\.go$|_test\.go$
         linters: [forbidigo]
         text: "cli\\.config\\.3:"
       # cli.errors.3: main wires the process streams into run.
@@ -666,13 +643,13 @@ linters:
         text: "proc-test-start:"
       # The TestMain of every package reads the environment and the folders testkit.Main gave the run, to
       # plant and check them (cli.config.3, cli.config.5).
-      - path: (^|/)(gitenv|gitenv/gittest|proc|sandbox|service)/main_test\.go$
+      - path: (^|/)(proc|sandbox|service)/main_test\.go$
         linters: [forbidigo]
         text: "cli\\.config\\.[35]:"
-      # The tests of gitenv, gitenv/gittest and proc start git, sh and go themselves, to see what a child of theirs
+      # The tests of proc start sh and go themselves, to see what a child of theirs
       # sees, and service/live_test.go (built only with -tags live) runs systemctl, launchctl or
       # schtasks as the Runner it hands the package; the runner's own tests are the ones that may.
-      - path: (^|/)(gitenv|gitenv/gittest|proc)/[^/]*_test\.go$|(^|/)service/live_test\.go$
+      - path: (^|/)proc/[^/]*_test\.go$|(^|/)service/live_test\.go$
         linters: [depguard]
         text: "cli\\.process\\.1:"
       # A test whose body opens with "// serial: <why>" cannot run in parallel; paralleltest does not read

@@ -27,13 +27,14 @@ import (
 // process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
-// flight that it does not see.
-const Ceiling = 15938
+// flight that it does not see. 15501 is that 15938 less the 437 lines of gitenv (297) and
+// gitenv/gittest (140), which left for go-gitrun one release after they were marked Deprecated.
+const Ceiling = 15501
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
-// gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
-// name comes back. Ceiling holds the total alone.
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
+// testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
+// the total alone.
 type Count struct {
 	Runtime int
 	Testenv int
