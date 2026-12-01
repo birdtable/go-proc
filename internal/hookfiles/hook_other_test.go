@@ -112,28 +112,34 @@ func runner(remote, url string) string {
 
 // What it costs when this fails: a push to a remote named --tier, or to any remote, runs leak and fmt,
 // or nothing, without the armed check and the hook runner, so a clone armed with no hooks or pin of
-// main's, or a pushed tree the runner would refuse, pushes as checked; or an unarmed clone pushes.
+// main's, or a pushed tree the runner would refuse, pushes as checked; or an unarmed clone pushes; or a
+// remote named --tools=x reaches hatch's flag parser and runs an sh from the pushed tree in place of the
+// tier.
 func TestPrePushRunsTheArmedCheckAndTheRunnerWhateverTheRemote(t *testing.T) {
 	t.Parallel()
 	const url = "https://example.invalid/go-proc.git"
+	const flag = "which hatch would read as a flag of its own: refused"
 	for _, c := range []struct {
 		name      string
 		withHatch bool
 		env       []string
 		remote    string
+		url       string
 		code      int
 		calls     []string
 		said      string
 	}{
-		{"a remote named --tier", true, nil, "--tier", 0, []string{"hook armed", runner("--tier", url)}, ""},
-		{"a remote named origin", true, nil, "origin", 0, []string{"hook armed", runner("origin", url)}, ""},
-		{"no hatch beside it", false, nil, "origin", 2, nil, "no armed hatch is beside this hook"},
-		{"a clone hatch does not call armed", true, []string{"HATCH_ARMED=1"}, "origin", 2, []string{"hook armed"},
+		{"a remote named --tools=x", true, nil, "--tools=x", url, 2, nil, "argument --tools=x begins with -, " + flag},
+		{"a remote named --tier", true, nil, "--tier", url, 2, nil, "argument --tier begins with -, " + flag},
+		{"a url that begins with -", true, nil, "origin", "-x", 2, nil, "argument -x begins with -, " + flag},
+		{"a remote named origin", true, nil, "origin", url, 0, []string{"hook armed", runner("origin", url)}, ""},
+		{"no hatch beside it", false, nil, "origin", url, 2, nil, "no armed hatch is beside this hook"},
+		{"a clone hatch does not call armed", true, []string{"HATCH_ARMED=1"}, "origin", url, 2, []string{"hook armed"},
 			"this clone is not armed with origin/main's hooks and pin"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			r := run(t, install(t, c.withHatch), hook, c.env, c.remote, url)
+			r := run(t, install(t, c.withHatch), hook, c.env, c.remote, c.url)
 			if r.code != c.code {
 				t.Errorf("pre-push exited %d, and want %d: %s", r.code, c.code, r.stderr)
 			}

@@ -9,7 +9,15 @@
 # Git passes the remote's name and url as $1 and $2, and a push can name its remote anything and set any
 # variable, so this hook takes no option and reads no switch of its own: every call runs the armed check and
 # the hook runner. What the runner runs, leak and gofmt, is pre-push-tier beside it, which git never calls.
+# hatch hook pre-push reads its own flags among git's two arguments, so before anything runs, a remote name or
+# url that begins with - is refused: a remote named --tools=x would otherwise set the runner's PATH.
 set -eu
+for a in "${1:-}" "${2:-}"; do
+  case "$a" in -*)
+    echo "pre-push: git's argument $a begins with -, which hatch would read as a flag of its own: refused" >&2
+    exit 2 ;;
+  esac
+done
 d=$(cd "$(dirname "$0")" && pwd)
 h="$d/hatch"
 # A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch beside this hook, or
