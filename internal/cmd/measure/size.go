@@ -37,8 +37,11 @@ import (
 // each system's argv for them, and the reading of systemctl show's seven properties and of the keys
 // launchctl print prints for a job, as launchd gives no machine answer for a pid. 15662 is that
 // 16099 less the 437 lines of gitenv (297) and gitenv/gittest (140), which left for go-gitrun one
-// release after they were marked Deprecated.
-const Ceiling = 15662
+// release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
+// folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
+// two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
+// loadFolders, now a test's helper.
+const Ceiling = 15642
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

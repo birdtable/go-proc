@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -71,13 +72,8 @@ func statNamed(r procRoot, pid int) (string, []string, error) {
 // processes here, which Table, the ending (processTable), the sampling through it, and groupLeft
 // each read.
 func pidsBelow(r procRoot) ([]int, error) {
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	names, err := r.names(".")
 	if err != nil {
-		return nil, err
-	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
 		return nil, err
 	}
 	return pidNames(names), nil
@@ -275,6 +271,17 @@ func (r procRoot) read(dir int, rel string) ([]byte, error) {
 	f := os.NewFile(uintptr(fd), rel)
 	b, err := io.ReadAll(f)
 	return b, errors.Join(err, f.Close())
+}
+
+// names is the name of each entry of the folder rel below the mount, as at opens it.
+func (r procRoot) names(rel string) ([]string, error) {
+	fd, err := r.at(r.fd, rel, unix.O_RDONLY|unix.O_DIRECTORY, below)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), filepath.Join(procMount, rel))
+	names, err := dir.Readdirnames(-1)
+	return names, errors.Join(err, dir.Close())
 }
 
 // procOwn opens and checks p's dir, the mount the guard reads, as the kernel's and this pid
