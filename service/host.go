@@ -16,12 +16,17 @@ import (
 // testing.Testing(). staged is nil but in a test of the package too, which makes a file in a
 // Windows task's folder before the task's XML is written there, as another account could; staging
 // runs it only under testing.Testing(). task is what such a test plants for a Windows task's folder
-// as it is read back and removed (taskSeams).
+// as it is read back and removed (taskSeams). system is the folders of a System plan, admin says
+// whether the caller runs as root or elevated with Administrators, and elevated whether its token
+// is elevated at all.
 type host struct {
 	goos     string
 	uid      int
 	folders  []string
 	err      error
+	system   []string
+	admin    bool
+	elevated bool
 	readlink func(string) (string, error)
 	staged   func(dir string)
 	task     taskSeams
@@ -46,9 +51,57 @@ func (h host) staging(dir string) {
 
 // here is this system as a host.
 func here() host {
-	h := host{goos: runtime.GOOS, uid: os.Getuid()}
+	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: elevated()}
 	h.folders, h.err = foldersOf(h.goos, h.uid)
 	return h
+}
+
+// scope is the folders a plan of scope s may be in on h, or its refusal: a scope that is neither
+// User nor System, or a System plan that a caller who is not an administrator asks to change
+// (changes), or on Windows to read at all.
+func (h host) scope(s Scope, changes bool) ([]string, error) {
+	switch {
+	case s == User:
+		return h.folders, nil
+	case s != System:
+		return nil, refuse("the plan's scope is %d, which is neither User nor System", s)
+	case h.admin || !changes && h.goos != "windows":
+		return h.system, nil
+	case h.goos == "windows" && h.elevated:
+		return nil, refuse(elevatedWithoutAdmins)
+	case h.goos == "windows":
+		return nil, refuse("the plan is the computer's (System), and the caller's token is not elevated: a System task is installed, removed, run, ended and read by an elevated caller alone")
+	}
+	return nil, refuse("the plan is the computer's (System), and the caller does not run as root: a System unit is installed, removed, started and restarted by root alone")
+}
+
+// elevatedWithoutAdmins is the refusal of a Windows caller whose token Windows reads as elevated, by
+// its privileges and groups whatever UAC did, and that holds no Administrators: of every call of a
+// System plan, as for any caller that is not an administrator, and of a User install (createTask).
+const elevatedWithoutAdmins = "the caller's token is elevated without the Administrators group: Windows reads a token as elevated by its privileges and groups, whatever UAC did, so a member of Backup Operators or another privileged group and a service account's own token (LOCAL SERVICE, NETWORK SERVICE, a virtual or managed account) are elevated without it. Such a token is refused every call of a System plan, which is the Administrators' alone, and the install of a User plan, whose task.xml would be written where a token with fewer rights may rewrite it before the elevated schtasks reads it. Use a token that holds Administrators, the one way for a service account; a user whose token UAC split may install a User task from the token it did not elevate"
+
+// SystemFolders are the folders a System plan's files may be in on this system, and every call
+// refuses a file of one in any other: on Linux /etc/systemd/system, where systemctl enable makes its
+// links, and /run/systemd/system, which systemd's system manager reads and which is emptied at boot;
+// on macOS /Library/LaunchDaemons. Each is a folder the tool itself reads from. On Windows there are
+// none, as for Folders. It is ErrAbsent on a system with no tool.
+func SystemFolders() ([]string, error) {
+	if folders := systemFoldersOf(runtime.GOOS); folders != nil {
+		return folders, nil
+	}
+	return nil, errAbsent
+}
+
+func systemFoldersOf(goos string) []string {
+	switch goos {
+	case "linux":
+		return []string{"/etc/systemd/system", "/run/systemd/system"}
+	case "darwin":
+		return []string{"/Library/LaunchDaemons"}
+	case "windows":
+		return []string{}
+	}
+	return nil
 }
 
 // Folders are the folders a plan's files may be in on this system, and every call refuses a file in

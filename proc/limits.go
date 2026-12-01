@@ -105,7 +105,14 @@ type Limits struct {
 	// healthy trees hold them. A start that skipped the shim can still keep a descriptor on the caller's
 	// cgroup mount so, or registered with a ring whose descriptor it registered with the ring and closed
 	// and that it no longer maps, a ring set up in memory of its own (IORING_SETUP_NO_MMAP) being one way
-	// there; no read of a thread's finds either, and the check does not see them. The run's cgroup is frozen across the check, and a cgroup that cannot be
+	// there; no read of a thread's finds either, and the check does not see them. A binder transaction holds
+	// each file it sends in flight too, from the send until the receiver reads it, in no fd folder and no
+	// socket: binder_translate_fd takes the file into the transaction's fd_fixups, and
+	// binder_apply_fd_fixups installs it only at the read (drivers/android/binder.c, v6.12, lines
+	// 2370-2397, 4611-4640 and 4989). binderfs mounts in a user namespace (FS_USERNS_MOUNT, binderfs.c,
+	// line 802), so where the kernel has binder, a start that skipped the shim can keep a descriptor
+	// past ready in a transaction not yet read, and the check does not see it.
+	// The run's cgroup is frozen across the check, and a cgroup that cannot be
 	// frozen refuses the run. The shim starts the program only once the check has passed, so the check
 	// reads no step of the program's. Where the kernel, a security module or a container refuses an unprivileged user namespace or the proc mount, the run is
 	// refused, wrapping ErrRefused and errors.ErrUnsupported, a security module's EACCES among them,
@@ -222,6 +229,9 @@ type seams struct {
 	ticked func(MemorySample)
 	// procs stands in for the run's read of the proc mount at its kill, on Unix (group.useProcs).
 	procs func(func(procRoot) error) error
+	// countLag is added to each count of the run's job's active processes, on Windows, as a count
+	// that still holds a process that has ended gives it (group.useCountLag).
+	countLag int
 }
 
 // seams is c's, or none.

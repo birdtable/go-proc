@@ -3,8 +3,8 @@ Copyright 2026 The go-proc Authors
 
 This product is licensed under the Apache License, Version 2.0 (LICENSE).
 
-The packages gitenv, sandbox and proc were first written in an earlier shared module of the same
-authors, under the same licence, and were moved here unchanged in behaviour.
+The packages sandbox and proc were first written in an earlier shared module of the same authors,
+under the same licence, and were moved here unchanged in behaviour.
 
 The library uses these modules, each under its own licence:
 
@@ -29,11 +29,19 @@ The library uses these modules, each under its own licence:
 
     This product includes software developed at
     SoundCloud Ltd. (http://soundcloud.com/).
+- github.com/coreos/go-systemd/v22 v22.7.0, by whose unit package the service package writes a
+  Description's systemd unit, that package alone, which imports the standard library alone:
+  Apache-2.0. Its NOTICE reads:
+
+    CoreOS Project
+    Copyright 2018 CoreOS, Inc
+
+    This product includes software developed at CoreOS, Inc.
+    (http://www.coreos.com/).
 - github.com/landlock-lsm/go-landlock v0.11.2, through which the sandbox package sets its Linux
   folder rules: MIT.
 - kernel.org/pub/linux/libs/security/libcap/psx v1.2.78, which go-landlock requires on Linux:
   BSD-3-Clause OR GPL-2.0-only, taken here as BSD-3-Clause, the half its authors offer for
   permissive use, as Taskfile.yml's licenses task records.
 - github.com/birdtable/go-testkit v0.3.1, of the same authors: the
-  environment the library's tests run in, which the gitenv/gittest package, for tests alone,
-  imports for its Clean. No other package of the library imports it: Apache-2.0.
+  environment the library's tests run in. No package of the library imports it: Apache-2.0.

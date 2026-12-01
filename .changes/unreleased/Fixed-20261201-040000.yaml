@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`proc`, Windows: a run whose program starts nothing could read `Result.Left` true with `Result.Held` nil, where the job''s count of active processes still held a process that had ended, its program already waited for among them. Where that count is still above zero but the job''s listing, read after it, holds no process but the program, `Left` is false now: each process of the job that runs is in its listing. The run holds a handle of its program until the job is read, so no process of the job can take the program''s pid and be passed over as the program. `Left` true never comes with `Held` nil, and a process still running keeps `Left` true, named in `Held`.'
+time: 2026-12-01T04:00:00.000000+00:00

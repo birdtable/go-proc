@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a job's processes, their parents and their images are read by calls in x/sys alone
 )
@@ -21,12 +20,14 @@ const consoleHostWithin = 5 * time.Second
 const consoleHostWithinMs = uint32(consoleHostWithin / time.Millisecond)
 
 // jobLeft is whether job holds a live process once its leader, pid leader, has been waited for, and
-// what it held then, as jobView.left reads them, by the job's own calls.
-func jobLeft(job windows.Handle, leader int) (bool, []HeldProcess) {
+// what it held then, as jobView.left reads them, by the job's own calls. lag is added to each count
+// of the job's active processes: 0 but in a test of the package, which stands in for a count that
+// still holds a process that has ended.
+func jobLeft(job windows.Handle, leader, lag int) (bool, []HeldProcess) {
 	return jobView[windows.Handle]{
 		live: func() (int, error) {
 			u, err := accounted(job)
-			return u.Live, err
+			return u.Live + lag, err
 		},
 		listed:  func() ([]int, error) { return listed(job) },
 		parents: parentsOf,
@@ -113,21 +114,9 @@ func exiting(h windows.Handle) bool {
 	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
 }
 
-// parentsOf is the parent of each process, by its pid, as a snapshot of the system's processes
-// gives it.
+// parentsOf is the parent of each process, by its pid, as eachProcess walks them.
 func parentsOf() (map[int]int, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, err
-	}
 	parents := map[int]int{}
-	var pe windows.ProcessEntry32
-	pe.Size = uint32(unsafe.Sizeof(pe))
-	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
-		parents[int(pe.ProcessID)] = int(pe.ParentProcessID)
-	}
-	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		err = nil
-	}
-	return parents, errors.Join(err, windows.CloseHandle(snap))
+	err := eachProcess(func(pe *windows.ProcessEntry32) { parents[int(pe.ProcessID)] = int(pe.ParentProcessID) })
+	return parents, err
 }

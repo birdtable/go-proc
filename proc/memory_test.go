@@ -2,6 +2,7 @@ package proc
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -76,5 +77,38 @@ func TestDisclaimIsRefusedOffMacOSAndWithoutItsPrivateFunction(t *testing.T) {
 		if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Disclaim, the lookup finding %d: the helper started (%v), want nothing started", found, err)
 		}
+	}
+}
+
+// TestTheSamplingListNamesAResponsibleProcessOnlyWhereAskedAndGiven: the sampling's list of the
+// system's processes gives each its parent, and its responsible process where asked for it and the
+// lookup gives one; itself where the lookup gives none, and where it is not asked, when the lookup
+// is not called.
+//
+// What it costs when this fails: on macOS, a Disclaimed app's WebKit helpers, whose parent is
+// launchd, are left out of its set, so its Peak is a fraction of what it holds; or a run that is not
+// its own responsible process counts every process its terminal started.
+func TestTheSamplingListNamesAResponsibleProcessOnlyWhereAskedAndGiven(t *testing.T) {
+	t.Parallel()
+	tab := map[int]tabEntry{10: {ppid: 1}, 11: {ppid: 10}, 20: {ppid: 1}, 21: {ppid: 1}}
+	asked := 0
+	responsible := func(pid int) (int, bool) {
+		asked++
+		switch pid {
+		case 20:
+			return 10, true
+		case 21:
+			return 0, false
+		}
+		return pid, true
+	}
+	want := map[int]procEntry{10: {1, 10}, 11: {10, 11}, 20: {1, 10}, 21: {1, 21}}
+	if got := procsOf(tab, true, responsible); !maps.Equal(got, want) {
+		t.Errorf("procsOf asked for responsible processes = %v, want %v", got, want)
+	}
+	asked = 0
+	want = map[int]procEntry{10: {1, 10}, 11: {10, 11}, 20: {1, 20}, 21: {1, 21}}
+	if got := procsOf(tab, false, responsible); !maps.Equal(got, want) || asked != 0 {
+		t.Errorf("procsOf not asked = %v, with %d lookups; want %v, with none", got, asked, want)
 	}
 }

@@ -1,14 +1,14 @@
-# Each tier's budget and measured floor, in seconds. The budget is a fixed ceiling: commit 2 s,
-# release 20 s;
+# Each tier's budget and measured floor, in seconds. The commit and release tiers are judged by wall time,
+# against a fixed ceiling: commit 2 s, release 20 s;
 # it stands over any rule of floor times a factor. The floor is the least of
 # three runs of the tier on a quiet host of the kind named below, from a fresh clone, through the slot, and is
 # kept beside its budget as the proof there is room. A tier that runs past its budget on that kind of host fails.
 # The release tier on a Linux or Windows amd64 release session (GITHUB_ACTIONS unset) has its own budget, release-budget-session.
 # On any other kind of host no budget applies, and the time is printed.
-# A hosted runner (GITHUB_ACTIONS set) has no budget: its run is held by the timeout of its job.
+# A hosted runner (GITHUB_ACTIONS set) has no budget: its run is held by the timeout of its job, release-tier.yml's 35 minutes.
 # The host is <os>-<arch> as Go names them. tools/gate's budget step reads the one host line, and hatch budget
 # reads a budget row through its --row, a key, a colon, a space and whole seconds; so the shape is narrow: a
-# comment line, or a key, a colon and a number.
+# comment line, or a key, a colon and a number, and a floor, with its decimals, is no row to it.
 # The push tier has no row: it is hatch leak, which runs no test, and its CPU and wall rows went with its tests,
 # which CI runs on the pull request.
 host: darwin-arm64

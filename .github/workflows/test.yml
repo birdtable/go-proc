@@ -1,9 +1,11 @@
 # Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners for every pull
 # request, every push to main, every tag and by hand: go test on Linux, macOS and Windows, and
-# govulncheck and task ci on Linux, each reading the build for linux, darwin and windows by GOOS. A
-# run takes one macOS job, the tests, which alone need a Mac: birdtable's macOS runners are
-# five at once across the organisation. A push runs
-# no test before it leaves (hooks/pre-push is hatch leak alone), so this is where a change is
+# govulncheck and task ci on Linux, each reading the build for linux, darwin and windows by GOOS; and
+# service's live rows, on Linux and Windows for a pull request and on the three systems otherwise. A
+# pull request's run takes one macOS job, the tests, which alone need a Mac there: birdtable's macOS
+# runners are five at once across the organisation. A push to main, a tag or a run by hand adds the
+# live rows' macOS job, the one proof of launchctl itself. A push runs no test before it
+# leaves (hooks/pre-push is hatch leak alone), so this is where a change is
 # tested, and a pull request lands on these jobs green at its head and a review. It holds no
 # secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
@@ -181,6 +183,73 @@ jobs:
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$refused" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
+  # service's live rows (-tags live) on each system's own tool, in the runner's account: a made-up
+  # unit is installed, started, read, restarted and removed, and then, as an administrator, a made-up
+  # unit of the computer's (the System row's step below). They settle what the fake tool of the
+  # test job cannot: a plain kickstart on a running job on macOS, and schtasks /end's exit code for a
+  # task that is not running on Windows. A runner with no login session for the unit (no user
+  # manager on Linux, no gui domain on macOS) skips those rows with the reason, which the step
+  # prints; a skip is not red here, as the test job's is, because it says what the runner lacks,
+  # not what the code does. On macOS the log carries each recorded launchctl print, scrubbed, as a
+  # line "record <case> <version> <base64>" for service/testdata.
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux and Windows for a pull request, and macOS as well on a push to main, a tag or a run by
+        # hand, so a pull request's run takes one macOS job, the test job's.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: service's live rows
+        run: |
+          out="$RUNNER_TEMP/live.log"
+          status=0
+          go test -tags live -count=1 -v ./service/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          grep -E -A1 '^\s*--- SKIP' "$out" | tr -d '\r' || true
+          line="live: $passed passed, $failed failed, $skipped skipped"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+      # service's System row as an administrator: under sudo on Linux and macOS, whose runners take
+      # it with no password, and in the runner's own elevated account on Windows. A made-up unit of
+      # the computer's is installed, started, found running as the identity its body names, and
+      # removed. A skip is red here, as it says the step lacked the rights it exists for.
+      - name: service's System row
+        if: ${{ !cancelled() }}
+        working-directory: service
+        run: |
+          out="$RUNNER_TEMP/system.log"
+          bin="$RUNNER_TEMP/service.test"
+          as=sudo
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; as=; fi
+          go test -c -tags live -o "$bin" .
+          status=0
+          $as "$bin" -test.run '^TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames$' -test.count=1 -test.v > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
             exit 1
           fi
 

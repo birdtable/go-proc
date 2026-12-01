@@ -23,13 +23,48 @@ import (
 // Cmd.Disclaim, its darwin shim's set-id refusal among them, which reads a Windows process's
 // creation time through EndTree's createdAt. 14994 is that 14966 and the 28 lines of TempEnv,
 // the temp variables naming one folder, and ErrTempEnv. 15409 is that 14994 and the 415 lines of
-// the memory package (332) and load.Online (83).
-const Ceiling = 15409
+// the memory package (332) and load.Online (83). 15931 is that 15409 and the 522 lines of proc's
+// process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
+// leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
+// and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
+// flight that it does not see. 15948 is that 15938 and the 10 lines of a sampling tick keeping the
+// last responsible answer macOS gave, for a root on its way out that it gives none for. 15912 is
+// that 15948 less the 36 lines the memory sampling's own list of the system's processes held on
+// each system: it reads the ending's (processTable) instead. 15897 is that 15912 less the 15 lines
+// of the stubs every system but macOS held, now held once. 15890 is that 15897 less 7: Table, the
+// ending and the rest walk one listing of the processes on Linux (pidsBelow) and one on Windows
+// (eachProcess). 16099 is that 15890 and the 209 lines of service's Start, Restart and Detail:
+// each system's argv for them, and the reading of systemctl show's seven properties and of the keys
+// launchctl print prints for a job, as launchd gives no machine answer for a pid. 15662 is that
+// 16099 less the 437 lines of gitenv (297) and gitenv/gittest (140), which left for go-gitrun one
+// release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
+// folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
+// two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
+// loadFolders, now a test's helper. 15696 is that 15642 and the 54 lines, on Windows, of a
+// test's seam that makes each count of a run's job one high (19), Left read false where the job's
+// listing, read after a count that lags, holds no process but the leader (6), and the run's group
+// holding a handle of its program until its job is read, so the program's pid in the job's listing
+// names no other process (29). 15793 is that 15696 and the 97 lines of service's System
+// scope: the computer's manager on each system, its folders, and the refusal, before anything is
+// written, of a caller who is not root or elevated. 16005 is that and the 212 of service's
+// Description: one program said once and rendered as each system's unit (through go-systemd's
+// serializer), plist or task, with the refusal of what the system cannot hold. 16041 is that and
+// the 36 lines, on Windows, of a System task's folder and task.xml owned by Administrators and
+// granting it and SYSTEM alone, so the caller's token that is not elevated cannot rewrite them.
+// 16108 is that and the 67 lines, on Windows, of an elevated caller's task folder of either scope
+// being the Administrators' and SYSTEM's, in the system's own temp folder, a temp folder on a
+// remote volume refused, and admin wanting Administrators enabled in the token. 16120 is that and
+// the 12 of a Linux account written into User= as it is, and refused where it cannot be. 16129
+// is that and the 9 of a System task registered with a protected DACL granting Administrators and
+// SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
+// 16149 is that and the 20 of an install on Windows refused to a token elevated without the
+// Administrators group, whose task folder could be neither the user's own nor the Administrators'.
+const Ceiling = 16149
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
-// gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
-// name comes back. Ceiling holds the total alone.
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
+// testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
+// the total alone.
 type Count struct {
 	Runtime int
 	Testenv int

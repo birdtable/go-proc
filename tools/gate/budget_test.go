@@ -41,11 +41,13 @@ func TestEndRowIsTheHostsOwn(t *testing.T) {
 	}{
 		{"pre-commit", "darwin-arm64", false, "pre-commit-budget"},
 		{"release", "darwin-arm64", false, "release-budget"},
-		{"release", "darwin-arm64", true, "release-budget"},
+		{"release", "darwin-arm64", true, ""},
+		{"pre-commit", "darwin-arm64", true, ""},
 		{"release", "linux-amd64", false, "release-budget-session"},
 		{"release", "windows-amd64", false, "release-budget-session"},
 		{"release", "linux-amd64", true, ""},
 		{"release", "windows-amd64", true, ""},
+		{"release", "linux-arm64", true, ""},
 		{"release", "linux-arm64", false, ""},
 		{"release", "windows-arm64", false, ""},
 		{"release", "darwin-amd64", false, ""},
@@ -116,6 +118,15 @@ func budgets(t *testing.T, wall int) string {
 	return f
 }
 
+// noBudgetLine is what a step that applied no row prints of why, written out here, not taken from
+// the step: on a hosted runner, that it is one; elsewhere, the kind of host.
+func noBudgetLine(host string, hosted bool) string {
+	if hosted {
+		return "no budget on a hosted runner (GITHUB_ACTIONS is set)"
+	}
+	return "no budget for this kind of host (" + host + ")"
+}
+
 // testBudgeter is a budgeter on host at the repository's top, with budgets as its budgets.yaml,
 // and starts in a folder of its own.
 func testBudgeter(t *testing.T, host string, hosted bool, budgets string) (*budgeter, *bytes.Buffer, *bytes.Buffer) {
@@ -146,6 +157,8 @@ func TestBudgetEndIsRedOverTheBudgetAndGreenInside(t *testing.T) {
 	}{
 		{"pre-commit", "darwin-arm64", false, "pre-commit-budget"},
 		{"release", "darwin-arm64", false, "release-budget"},
+		{"release", "darwin-arm64", true, ""},
+		{"pre-commit", "darwin-arm64", true, ""},
 		{"release", "linux-amd64", false, "release-budget-session"},
 		{"release", "windows-amd64", false, "release-budget-session"},
 		{"release", "linux-amd64", true, ""},
@@ -164,8 +177,8 @@ func TestBudgetEndIsRedOverTheBudgetAndGreenInside(t *testing.T) {
 				if red != errors.Is(err, errRed) || (!red && err != nil) {
 					t.Errorf("end is %v, and want red %v: %s%s", err, red, out, errs)
 				}
-				if c.row == "" && !strings.Contains(out.String(), "no budget for this kind of host ("+c.host+")") {
-					t.Errorf("end on %s printed %q, and want the time with no budget", c.host, out)
+				if c.row == "" && !strings.Contains(out.String(), noBudgetLine(c.host, c.hosted)) {
+					t.Errorf("end on %s, hosted %v, printed %q, and want the time with no budget: %q", c.host, c.hosted, out, noBudgetLine(c.host, c.hosted))
 				}
 				if c.row != "" && !strings.Contains(out.String()+errs.String(), c.row) {
 					t.Errorf("end on %s printed %s%s, and want row %s", c.host, out, errs, c.row)

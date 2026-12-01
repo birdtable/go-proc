@@ -88,13 +88,7 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   network closed and its files held to a few folders, or from the command line with
   `sandbox/cmd/netblock`.
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
-  one login service or timer through the system's own tool.
-- [`gitenv`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv): an environment and arguments
-  that point git at one folder, and nowhere else. Deprecated: use
-  github.com/birdtable/go-gitrun/gitenv, which has the same API.
-- [`gitenv/gittest`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest): the git a
-  test runs, for tests only. Deprecated: use github.com/birdtable/go-gitrun/gitenv/gittest, which
-  has the same API.
+  one service or timer, the user's or the computer's, through the system's own tool.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero, and the machine's CPUs online.
 - [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory): the machine's memory, swap,
@@ -107,8 +101,8 @@ each package but `proc` has a README with a short tour; `proc`'s is this page.
 
 go-proc's direct dependencies, as `go.mod` requires them:
 
-- [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests and
-  `gitenv/gittest`. A program that imports neither links none of it.
+- [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests. No
+  package of go-proc imports it, so a program links none of it.
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
 - [gopsutil](https://github.com/shirou/gopsutil): `load`'s averages on Linux.
 - [procfs](https://github.com/prometheus/procfs): `memory`'s figures on Linux.
@@ -150,7 +144,10 @@ On Linux, a `Limits.Contained` program that skipped the shim, which only an init
 own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
 kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted
 connection; or by one registered with an io_uring whose descriptor it registered with the ring and
-closed and that it no longer maps (a ring set up in its own memory is one way there). The check made
+closed and that it no longer maps (a ring set up in its own memory is one way there); or, where
+the kernel has binder, whose binderfs mounts in a user namespace, by one it sent in a binder
+transaction not yet read, which holds the file in no descriptor folder and no socket until
+the read (`drivers/android/binder.c`, v6.12, lines 2370-2397 and 4611-4640). The check made
 when it says ready refuses a socket the kernel counts queued descriptors in, and does not see these.
 The refusal includes a socket you hand the run (`Stdin`, `ExtraFiles`): the count cannot say whose the
 descriptors are, so hand a descriptor itself rather than queued in a socket you hand, and know that a
@@ -160,11 +157,17 @@ The package docs say exactly what each bound holds.
 
 ## Systems
 
-Linux, macOS and Windows, on amd64 and arm64, are built and vetted on every change. The tests run
-on macOS (arm64), Linux (amd64) and Windows (amd64); arm64 on Linux and Windows is built and
-vetted, not tested. For v0.23.0, the full release checks ran on macOS at the tagged commit, and
-vet and the tests, with the race detector, ran on Linux, macOS and Windows at the tagged commit in
-CI, and so did govulncheck. No full release checks ran on Linux or Windows for this release.
+Tested, in CI on GitHub's hosted runners: Linux on amd64 (`ubuntu-latest`), Windows on amd64
+(`windows-latest`) and macOS on arm64 (`macos-latest`). Built and vetted, not tested: Linux and
+Windows on arm64, and macOS on amd64. Built, not vetted or tested: Solaris and illumos on amd64,
+and AIX on ppc64. FreeBSD and the other Unix systems of the table below are not built in CI. For
+v0.24.0, the full release checks (`task release`) ran on Linux, macOS and
+Windows at the tagged commit, in CI (`.github/workflows/release-tier.yml`), and with them vet, the
+tests with the race detector, and govulncheck. Two of the checks read less there. `namespace`,
+which runs proc's tests in a user and pid namespace of their own, has nothing to run on macOS or
+Windows, which have no pid namespace. On Linux, proc's `Contained` tests run in a cgroup that
+systemd has not delegated, so they prove only the refusal; CI's `contained` job runs them in a
+delegated one.
 
 Where a system can't hold what you ask, go-proc refuses with an error, before anything starts, and
 never quietly gives you less. What each system refuses, by name:
@@ -174,12 +177,12 @@ never quietly gives you less. What each system refuses, by name:
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` |
 | Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com` | every run | a task that holds a `%` | every read | every read |
-| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID` | every run | every call | every read | every read |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID`; `StartOf`, `Table` and `Footprint` | every run | every call | every read | every read |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
+`load`'s `ErrNoAverage`. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:

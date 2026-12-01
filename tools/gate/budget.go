@@ -38,8 +38,9 @@ import (
 // Nothing here is taken from a Task var or the caller's environment: a start or load kept in a var
 // would be whatever the caller's environment said, as `LOAD=16 git push`. The tier, the step and the
 // run are the Taskfile's words and go-task's pid. GITHUB_ACTIONS is read, as the one name from the
-// environment that decides anything: it marks a hosted runner, whose job's timeout holds it, so a
-// release session's budget is not applied there.
+// environment that decides anything: it marks a hosted runner, whose job's timeout holds it, so no
+// row applies there, for any tier, on any kind of host: not the named host's, though a hosted macOS
+// runner is darwin-arm64 too, and not a release session's.
 
 // budgetTiers are the tiers the step times.
 func budgetTiers() []string { return []string{"pre-commit", "release"} }
@@ -224,13 +225,15 @@ func fileHost(budgets string, data []byte) (string, error) {
 	return hosts[0], nil
 }
 
-// endRow is the row a tier's end is held to: the tier's own on the kind of host budgets.yaml names; a
-// release session's on Linux or Windows amd64 off a hosted runner; and none elsewhere, "".
+// endRow is the row a tier's end is held to: none on a hosted runner, ""; the tier's own on the kind
+// of host budgets.yaml names; a release session's on Linux or Windows amd64; and none elsewhere, "".
 func endRow(tier, host, named string, hosted bool) string {
 	switch {
+	case hosted:
+		return ""
 	case host == named:
 		return tier + "-budget"
-	case tier == "release" && !hosted && slices.Contains(sessionHosts(), host):
+	case tier == "release" && slices.Contains(sessionHosts(), host):
 		return "release-budget-session"
 	}
 	return ""
@@ -281,10 +284,18 @@ func (b *budgeter) end(ctx context.Context, tier, f string) error {
 		if load != "" {
 			at = " at load " + load
 		}
-		fmt.Fprintf(b.stdout, "%s took %ds%s; no budget for this kind of host (%s), so none applies\n", tier, elapsed, at, b.host)
+		fmt.Fprintf(b.stdout, "%s took %ds%s; %s, so none applies\n", tier, elapsed, at, b.noBudget())
 		return nil
 	}
 	return b.hatch(ctx, b.stdout, endArgs(b.budgets, tier, row, start, load)...)
+}
+
+// noBudget is why a tier's members ran with no row: a hosted runner, or a kind of host with none.
+func (b *budgeter) noBudget() string {
+	if b.hosted {
+		return "no budget on a hosted runner (GITHUB_ACTIONS is set), whose job's timeout holds it"
+	}
+	return "no budget for this kind of host (" + b.host + ")"
 }
 
 // named is the kind of host budgets.yaml names.

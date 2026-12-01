@@ -100,8 +100,8 @@ func readmes(t *testing.T, root string) map[string][]byte {
 
 // TestTheREADMENamesNoTicketOrDecision: no README.md of the repository, the root's or a package's,
 // names an issue, pull request or decision number, or a word of the list readmeRefs is given, here
-// two made-up words, in any case; the walk finds the root's README and gitenv/gittest's, two folders
-// down; the planted lines with one are each found, and a plain line, which holds a listed word only
+// two made-up words, in any case; the walk finds the root's README and load's, a folder down; the
+// planted lines with one are each found, and a plain line, which holds a listed word only
 // inside a longer one, is not.
 //
 // What it costs when this fails: an outside reader meets a reference to a tracker or a ruling they
@@ -111,7 +111,7 @@ func TestTheREADMENamesNoTicketOrDecision(t *testing.T) {
 	// The list is two made-up words, so this file names none the check is used to keep out.
 	refs := readmeRefs("zorvex", "quillon")
 	all := readmes(t, "..")
-	for _, must := range []string{"README.md", "gitenv/gittest/README.md"} {
+	for _, must := range []string{"README.md", "load/README.md"} {
 		if _, ok := all[must]; !ok {
 			t.Fatalf("the walk did not reach %s: it read %d READMEs", must, len(all))
 		}

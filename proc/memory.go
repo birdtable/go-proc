@@ -54,8 +54,10 @@ type Memory struct {
 	Over    bool
 	// Responsible is, on macOS, the program's responsible process where that is another process,
 	// as for a program started from a terminal without Disclaim: the set is then the program and
-	// its descendants alone, and counts no helper by its responsible process. It is -1 where macOS
-	// would not say, zero where the program is its own, and zero on every other system.
+	// its descendants alone, and counts no helper by its responsible process. It is zero where the
+	// program is its own, and zero on every other system. It is the last answer macOS gave at a
+	// tick: a tick macOS gives none at, as for a program on its way out, keeps the one before, and
+	// that tick's set is taken by it. It is -1 where macOS gave none at any tick.
 	Responsible int
 }
 
@@ -63,9 +65,10 @@ var errNoSampling = notHeld{fmt.Errorf("%w: this system gives go-proc no per-pro
 
 // sampler is a run's Sampling under way: a goroutine that reads a tick every s.Every until stop.
 type sampler struct {
-	done chan struct{}
-	wg   sync.WaitGroup
-	mem  Memory
+	done     chan struct{}
+	wg       sync.WaitGroup
+	mem      Memory
+	answered bool // whether macOS gave the root's responsible process at a tick: mem.Responsible is then its last answer
 }
 
 // samplingRefused is why s is not a Sampling this system takes, or nil.
@@ -111,15 +114,22 @@ func sample(root int, s Sampling, ticked func(MemorySample)) *sampler {
 // tick reads one sample of the set rooted at root, adds it to the Memory and gives it: none where
 // root is no longer listed. The root's responsible
 // process is asked at every tick, as a Disclaim run's root is first the caller's own binary, which
-// becomes the program its own responsible process.
+// becomes the program its own responsible process. A tick macOS gives no answer at keeps the last
+// it gave, for Memory.Responsible and for this tick's set: a root on its way out, as one a cancel
+// has signalled is until it is reaped, is still listed and gets none, and its set would otherwise
+// drop the helpers it held a tick before.
 func (sm *sampler) tick(root int, limit int64) (MemorySample, bool) {
 	at := time.Now()
 	other := responsibleOther(root)
+	if other < 0 && sm.answered {
+		other = sm.mem.Responsible
+	}
 	set := memorySet(root, other == 0)
 	if len(set) == 0 {
 		return MemorySample{}, false
 	}
 	sm.mem.Responsible = other
+	sm.answered = other >= 0
 	one := MemorySample{At: at, Bytes: make(map[int]int64, len(set))}
 	for _, pid := range set {
 		switch n, state := memoryOf(pid); state {
@@ -158,7 +168,7 @@ const (
 // responsible process is in the set (macOS alone gives one), and so on until it grows no more. A
 // root that is no longer listed gives none.
 func memorySet(root int, byResponsible bool) []int {
-	procs := listProcesses(byResponsible)
+	procs := listProcesses(procFS{dir: procMount}, byResponsible)
 	set := map[int]bool{}
 	if _, ok := procs[root]; ok {
 		set[root] = true
@@ -178,3 +188,32 @@ func memorySet(root int, byResponsible bool) []int {
 // listProcesses was asked for it, on macOS; itself where it is its own, where macOS would not say,
 // and on every other system.
 type procEntry struct{ parent, responsible int }
+
+// listProcesses is every process of the ending's read of the system (processTable), below the proc
+// mount procOwn checks at proc, by pid: none where proc is refused or nothing was read, and a read
+// that failed partway, as a Toolhelp snapshot may, as far as it went.
+func listProcesses(proc procFS, byResponsible bool) map[int]procEntry {
+	r, err := procOwn(proc)
+	if err != nil {
+		return nil
+	}
+	defer r.close()           //nolint:errcheck // a mount only read
+	tab, _ := processTable(r) //nolint:errcheck // a read that failed partway is listed as far as it went
+	return procsOf(tab, byResponsible, responsibleFor)
+}
+
+// procsOf is tab as the sampling lists it: each process's parent, and, where byResponsible, its
+// responsible process as responsible gives it, or itself where that gives none.
+func procsOf(tab map[int]tabEntry, byResponsible bool, responsible func(int) (int, bool)) map[int]procEntry {
+	procs := make(map[int]procEntry, len(tab))
+	for pid, e := range tab {
+		one := procEntry{parent: e.ppid, responsible: pid}
+		if byResponsible {
+			if r, ok := responsible(pid); ok {
+				one.responsible = r
+			}
+		}
+		procs[pid] = one
+	}
+	return procs
+}

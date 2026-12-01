@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -33,21 +34,49 @@ const (
 
 // errTaskFolderOpen is the reason an install is refused when the folder it made does not read back
 // as taskDirSD made it.
-var errTaskFolderOpen = errors.New("the task's folder does not read back as it was made, the user its owner and a protected DACL that allows the user alone, as on a file system that keeps no ACLs, so another account could reach task.xml")
+var errTaskFolderOpen = errors.New("the task's folder does not read back as it was made, its owner and a protected DACL that allows those it was made for alone, as on a file system that keeps no ACLs, so another account or token could reach task.xml")
+
+// errTaskRootRemote is the reason an install is refused when the temp folder the task's folder
+// would be made in is on a remote volume.
+var errTaskRootRemote = errors.New("the temp folder for the task's folder is on a remote volume, whose server may answer the read-back of its descriptor as it likes and give schtasks another task.xml")
 
 // taskSeams are nil but in a test of the package, and taken only under testing.Testing(): folderSD
-// stands in for the descriptor read back from a made task folder, and removing runs as the folder
-// is removed, while it is still held.
+// stands in for the descriptor read back from a made task folder, rootPath for the temp folder's
+// path read back by its handle, and removing runs as the folder is removed, while it is still held.
 type taskSeams struct {
 	folderSD func() (*windows.SECURITY_DESCRIPTOR, error)
+	rootPath func() string
 	removing func(dir string)
 }
 
-// taskDirSD is the descriptor a task's folder and its task.xml are made with: its owner is sid,
-// whatever owner the token would give (an elevated administrator's is the Administrators group), and
-// its DACL, protected from the temp folder's, grants sid alone full access.
-func taskDirSD(sid string) (*windows.SECURITY_DESCRIPTOR, error) {
-	return windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")")
+// taskGrants is who a task's folder and its task.xml are owned by and grant full access, in the
+// order their DACL lists them, for a caller that is elevated or not, whatever the task's scope: it
+// is the caller's token that runs schtasks on the file. One that is not elevated has its user,
+// whatever owner the token would give. An elevated one has the Administrators group, and it and
+// SYSTEM: under UAC the same user's token that is not elevated has the same user SID and holds
+// Administrators deny-only, so it may neither write task.xml nor rewrite its DACL before the
+// elevated schtasks reads it, for a System task or a User one.
+func taskGrants(elevated bool, user *windows.SID) (owner *windows.SID, grants []*windows.SID, err error) {
+	if !elevated {
+		return user, []*windows.SID{user}, nil
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return nil, nil, err
+	}
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	return admins, []*windows.SID{admins, system}, err
+}
+
+// taskDirSD is the descriptor a task's folder and its task.xml are made with: its owner is owner,
+// and its DACL, protected from the temp folder's, grants each of grants full access.
+func taskDirSD(owner *windows.SID, grants []*windows.SID) (*windows.SECURITY_DESCRIPTOR, error) {
+	var b strings.Builder
+	b.WriteString("O:" + owner.String() + "D:P")
+	for _, g := range grants {
+		b.WriteString("(A;OICI;FA;;;" + g.String() + ")")
+	}
+	return windows.SecurityDescriptorFromString(b.String())
 }
 
 // taskFolder is the folder one task's XML is written in, held by a handle that shares no delete from
@@ -55,31 +84,68 @@ func taskDirSD(sid string) (*windows.SECURITY_DESCRIPTOR, error) {
 type taskFolder struct {
 	dir   string                       // its path as the handle names it, through no junction or link
 	h     windows.Handle               // the folder, open for listing, its descriptor and its delete
-	sd    *windows.SECURITY_DESCRIPTOR // taskDirSD for this process's user
+	sd    *windows.SECURITY_DESCRIPTOR // taskDirSD for the caller and this process's user
 	seams taskSeams
 }
 
-// makeTaskFolder makes a new folder, task- and 16 random hex digits, in the system's temp folder,
-// with taskDirSD for this process's user, and holds it. The descriptor is the folder's from the call
-// that makes it, so nothing of the temp folder's grants is on it; it is read back by the handle, and
-// a folder that does not keep it is removed and refused (errTaskFolderOpen). Its path is the one the
-// handle names, so a temp folder that is a junction, which its own grants may let another account
-// point elsewhere, is not on the path schtasks reads.
+// taskRoots is the temp folders, in order, a task's folder is made in the first of that opens. An
+// elevated caller's are the system's, SystemTemp where Windows has it and then the Windows folder's
+// Temp: the TMP and TEMP os.TempDir reads are the user's own, which the same user's token that is
+// not elevated may set, and so name a folder it may rename or a share whose server it runs. A caller
+// that is not elevated has os.TempDir, its own.
+func taskRoots(elevated bool) ([]string, error) {
+	if !elevated {
+		return []string{os.TempDir()}, nil
+	}
+	win, err := windows.GetSystemWindowsDirectory()
+	return []string{filepath.Join(win, "SystemTemp"), filepath.Join(win, "Temp")}, err
+}
+
+// openTaskRoot opens the first of roots there is and the caller may make a folder in, and gives
+// its path.
+func openTaskRoot(roots []string) (windows.Handle, string, error) {
+	for i, root := range roots {
+		rp, err := windows.UTF16PtrFromString(root)
+		if err != nil {
+			return 0, root, err
+		}
+		rh, err := windows.CreateFile(rp, windows.FILE_TRAVERSE|fileAddSubdirectory|windows.SYNCHRONIZE, shareAll, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+		if err == nil || i == len(roots)-1 || !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) && !errors.Is(err, windows.ERROR_PATH_NOT_FOUND) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return rh, root, err
+		}
+	}
+	return 0, "", errors.New("no temp folder for the task's folder")
+}
+
+// makeTaskFolder makes a new folder, task- and 16 random hex digits, in the temp folder taskRoots
+// gives the caller, with taskDirSD for the caller, elevated or not, and this process's user
+// (taskGrants), and holds it. A temp folder on a remote volume is refused (errTaskRootRemote). The
+// descriptor is the folder's from the call that makes it, so nothing of the temp folder's grants is
+// on it; it is read back by the handle, and a folder that does not keep it is removed and refused
+// (errTaskFolderOpen). Its path is the one the handle names, so a temp folder that is a junction,
+// which its own grants may let another account point elsewhere, is not on the path schtasks reads.
 func makeTaskFolder(hst host) (f *taskFolder, err error) {
+	var seams taskSeams
+	if testing.Testing() {
+		seams = hst.task
+	}
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("this process's user could not be read: %w", err)
 	}
-	sd, err := taskDirSD(u.User.Sid.String())
+	owner, grants, err := taskGrants(hst.admin, u.User.Sid)
 	if err != nil {
 		return nil, err
 	}
-	root := os.TempDir()
-	rp, err := windows.UTF16PtrFromString(root)
+	sd, err := taskDirSD(owner, grants)
 	if err != nil {
 		return nil, err
 	}
-	rh, err := windows.CreateFile(rp, windows.FILE_TRAVERSE|fileAddSubdirectory|windows.SYNCHRONIZE, shareAll, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	roots, err := taskRoots(hst.admin)
+	if err != nil {
+		return nil, err
+	}
+	rh, root, err := openTaskRoot(roots)
 	if err != nil {
 		return nil, &os.PathError{Op: "open", Path: root, Err: err}
 	}
@@ -88,6 +154,16 @@ func makeTaskFolder(hst host) (f *taskFolder, err error) {
 			err, f = errors.Join(cerr, f.remove()), nil
 		}
 	}()
+	final, err := finalPath(rh)
+	if seams.rootPath != nil {
+		final = seams.rootPath()
+	}
+	if err != nil {
+		return nil, err
+	}
+	if remote(final) {
+		return nil, fmt.Errorf("%s: %w", final, errTaskRootRemote)
+	}
 	for range taskDirTries {
 		var b [8]byte
 		_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error: it ends the program when it cannot read
@@ -102,11 +178,8 @@ func makeTaskFolder(hst host) (f *taskFolder, err error) {
 		if err != nil {
 			return nil, &os.PathError{Op: "mkdir", Path: filepath.Join(root, name), Err: err}
 		}
-		f = &taskFolder{h: h, sd: sd}
-		if testing.Testing() {
-			f.seams = hst.task
-		}
-		if err := f.check(u.User.Sid); err != nil {
+		f = &taskFolder{h: h, sd: sd, seams: seams}
+		if err := f.check(owner, grants); err != nil {
 			return nil, errors.Join(err, f.remove())
 		}
 		return f, nil
@@ -116,13 +189,10 @@ func makeTaskFolder(hst host) (f *taskFolder, err error) {
 
 // check reads the folder's path and its descriptor back by its handle. The path keeps its \\?\, so
 // no Win32 rule of names, as a trailing dot or space dropped, turns it to another folder.
-func (f *taskFolder) check(user *windows.SID) error {
-	buf := make([]uint16, pathLen)
-	n, err := windows.GetFinalPathNameByHandle(f.h, &buf[0], pathLen, 0)
-	if err != nil || n >= pathLen {
-		return errors.Join(errors.New("the task's folder's path could not be read from its handle"), err)
+func (f *taskFolder) check(owner *windows.SID, grants []*windows.SID) (err error) {
+	if f.dir, err = finalPath(f.h); err != nil {
+		return err
 	}
-	f.dir = windows.UTF16ToString(buf[:n])
 	sd, err := windows.GetSecurityInfo(f.h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if f.seams.folderSD != nil {
 		sd, err = f.seams.folderSD()
@@ -130,32 +200,55 @@ func (f *taskFolder) check(user *windows.SID) error {
 	if err != nil {
 		return err
 	}
-	if !soleUser(sd, user) {
+	if !heldBy(sd, owner, grants) {
 		return errTaskFolderOpen
 	}
 	return nil
 }
 
-// soleUser is whether sd's owner is user and its DACL is protected and one ACE that allows user full
-// access.
-func soleUser(sd *windows.SECURITY_DESCRIPTOR, user *windows.SID) bool {
-	owner, _, err := sd.Owner()
-	if err != nil || owner == nil || !owner.Equals(user) {
+// finalPath is the path of the folder h holds, as the handle names it, through no junction or link.
+func finalPath(h windows.Handle) (string, error) {
+	buf := make([]uint16, pathLen)
+	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], pathLen, 0)
+	if err != nil || n >= pathLen {
+		return "", errors.Join(errors.New("a folder's path could not be read from its handle"), err)
+	}
+	return windows.UTF16ToString(buf[:n]), nil
+}
+
+// remote says whether the path a handle names, \\?\ and then a drive or UNC, is on another
+// computer's volume: a share, or a drive letter mapped to one, which the handle names by its share.
+func remote(final string) bool {
+	return len(final) >= 8 && strings.EqualFold(final[:8], `\\?\UNC\`)
+}
+
+// heldBy is whether sd's owner is owner and its DACL is protected and, in order, one ACE for each of
+// grants that allows it full access, and no other.
+func heldBy(sd *windows.SECURITY_DESCRIPTOR, owner *windows.SID, grants []*windows.SID) bool {
+	o, _, err := sd.Owner()
+	if err != nil || o == nil || !o.Equals(owner) {
 		return false
 	}
 	if ctl, _, err := sd.Control(); err != nil || ctl&windows.SE_DACL_PROTECTED == 0 {
 		return false
 	}
 	acl, _, err := sd.DACL()
-	if err != nil || acl == nil || acl.AceCount != 1 {
+	if err != nil || acl == nil || int(acl.AceCount) != len(grants) {
 		return false
 	}
-	var ace *windows.ACCESS_ALLOWED_ACE
-	if windows.GetAce(acl, 0, &ace) != nil {
-		return false
+	var i uint32
+	for _, g := range grants {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if windows.GetAce(acl, i, &ace) != nil {
+			return false
+		}
+		sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // G103: the ACE's SID starts at SidStart, as the struct Windows defines it
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Mask != fileAllAccess || !sid.Equals(g) {
+			return false
+		}
+		i++
 	}
-	sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // G103: the ACE's SID starts at SidStart, as the struct Windows defines it
-	return ace.Header.AceType == windows.ACCESS_ALLOWED_ACE_TYPE && ace.Mask == fileAllAccess && sid.Equals(user)
+	return true
 }
 
 // write makes the file name in the folder, by its handle and with the folder's descriptor, so its

@@ -1,3 +1,0 @@
-kind: Added
-body: 'load: `Online` gives the CPUs the machine has online, whatever this process''s affinity or cpuset: `/sys/devices/system/cpu/online` on Linux and `hw.logicalcpu` on macOS. `Reading.CPUs` is unchanged, `runtime.NumCPU()`. Other systems get an error that matches `errors.ErrUnsupported`.'
-time: 2026-11-30T12:00:01.000000+00:00

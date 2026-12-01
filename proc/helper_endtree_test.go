@@ -89,8 +89,8 @@ func endTreeModes(mode string, args []string) (int, bool) {
 }
 
 // parentOf starts the parent-of helper of mode, and returns it, the pid of the child it started, and
-// its output's lines after that one.
-func parentOf(t *testing.T, mode string) (*process, int, *bufio.Scanner) {
+// its output's other lines.
+func parentOf(t *testing.T, mode string) (*process, int, *helperLines) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -107,10 +107,68 @@ func parentOf(t *testing.T, mode string) (*process, int, *bufio.Scanner) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = parent.Wait() })
-	lines := bufio.NewScanner(r)
-	child := childOf(t, lines)
+	t.Cleanup(func() { reap(parent) })
+	lines := &helperLines{scan: bufio.NewScanner(r)}
+	child, err := lines.child()
+	if err != nil {
+		t.Fatal(err)
+	}
 	return parent, child, lines
+}
+
+// helperLines reads a helper's output by lines. A parent-of helper and the child it starts write to
+// one pipe, so the child's first line may come before the parent's "child <pid>".
+type helperLines struct {
+	scan *bufio.Scanner
+	held []string // lines read before the one a read looked for, in the order they came
+}
+
+// next gives the next line, the held lines first, and false at the output's end.
+func (l *helperLines) next() (string, bool) {
+	if len(l.held) > 0 {
+		line := l.held[0]
+		l.held = l.held[1:]
+		return line, true
+	}
+	if !l.scan.Scan() {
+		return "", false
+	}
+	return l.scan.Text(), true
+}
+
+// child reads to the line "child <pid>" and gives that pid. The lines that came before it are held,
+// for next to give.
+func (l *helperLines) child() (int, error) {
+	var before []string
+	for {
+		line, ok := l.next()
+		if !ok {
+			return 0, fmt.Errorf("no child line after %q: %w", before, l.scan.Err())
+		}
+		if n, found := strings.CutPrefix(line, "child "); found {
+			pid, err := strconv.Atoi(n)
+			if err != nil {
+				return 0, fmt.Errorf("the child line %q", line)
+			}
+			l.held = slices.Concat(before, l.held)
+			return pid, nil
+		}
+		before = append(before, line)
+	}
+}
+
+// TestAParentOfHelpersTwoLinesAreReadInEitherOrder: the parent's "child <pid>" and its child's
+// "ready", in either order, give the pid, and then "ready".
+func TestAParentOfHelpersTwoLinesAreReadInEitherOrder(t *testing.T) {
+	t.Parallel()
+	for _, out := range []string{"child 42\nready\n", "ready\nchild 42\n"} {
+		lines := &helperLines{scan: bufio.NewScanner(strings.NewReader(out))}
+		pid, err := lines.child()
+		line, ok := lines.next()
+		if pid != 42 || err != nil || line != "ready" || !ok {
+			t.Errorf("%q: child %d, %v, then %q, %v; want 42, then ready", out, pid, err, line, ok)
+		}
+	}
 }
 
 // childOf reads the line "child <pid>" from lines.
@@ -246,4 +304,33 @@ func termCount(file, binary string) int {
 		}
 	}()
 	return holdWhile(binary)
+}
+
+// reap ends c, a helper a test started, by endTestProcess, and waits for it. A helper that holds
+// while the test binary lives never ends by itself, so a wait alone, in the cleanup of a row that
+// failed before the helper was ended, would hold the package to go test's timeout. A helper a row
+// has already waited for is not signalled again: its pid may now be another process's.
+func reap(c *process) {
+	if c.ProcessState == nil {
+		_ = endTestProcess(c)
+	}
+	_ = c.Wait()
+}
+
+// TestReapEndsAHelperThatHolds: reap of a helper that holds while this binary lives returns, with
+// the helper killed.
+func TestReapEndsAHelperThatHolds(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &process{Path: exe, Args: []string{exe, helperMode + "hold-while", strconv.Itoa(os.Getpid())}}
+	if err := startTestProcess(c); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the reap of a helper that holds", func() { reap(c) })
+	if c.ProcessState == nil || c.ProcessState.Success() {
+		t.Errorf("the helper's end %v, want it killed", c.ProcessState)
+	}
 }

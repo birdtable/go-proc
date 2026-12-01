@@ -33,6 +33,9 @@ func (g *group) onProcs(act func(procRoot) error) error {
 // gives a stand-in by Cmd's seams.
 func (g *group) useProcs(procs func(func(procRoot) error) error) { g.procs = procs }
 
+// useCountLag does nothing: this system has no job to count.
+func (*group) useCountLag(int) {}
+
 // snapNested reads every process descended from the leader, across process groups and sessions, by
 // pid and start time (EndTree's snapshot), at the run's kill and before its first signal: a nested
 // run's group, a process that called setsid, and the children of each. A parent the kill ends gives

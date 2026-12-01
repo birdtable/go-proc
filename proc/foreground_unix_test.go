@@ -136,7 +136,7 @@ func foreForward(t *testing.T, forward string) (foreLine, []byte, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Wait() })
+	t.Cleanup(func() { reap(c) })
 	lines := bufio.NewScanner(r)
 	foreID(t, lines)
 	if !out.Scan() || out.Text() != "ready" {
@@ -332,7 +332,7 @@ func foreTarget(t *testing.T) (procRoot, int, uint64) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Wait() })
+	t.Cleanup(func() { reap(c) })
 	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" || err != nil {
 		t.Fatalf("the helper's first line %q, %v", line, err)
 	}

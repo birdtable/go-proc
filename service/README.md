@@ -1,13 +1,14 @@
 # service
 
-Install, remove and query one login service or timer through the system's own tool.
+Install, remove, query, start and restart one login service or timer through the system's own tool.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/service.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/service)
 
 `service` drives `systemctl --user` on Linux, `launchctl` in the login session on macOS and
 `schtasks` on Windows, always in the user's scope. You write the unit, the plist or the task XML.
 `service` writes the files, runs the tool, asks again, and refuses what a tool would misread,
-adding the checks those tools leave out, and reads only their machine answers. It uses the standard library, and `golang.org/x/sys` on Windows.
+adding the checks those tools leave out, and reads only their machine answers, but for `Detail`
+and `Restart` on macOS, which read the keys `launchctl print` prints. It uses the standard library, and `golang.org/x/sys` on Windows.
 
 ```
 go get github.com/birdtable/go-proc/service
@@ -26,6 +27,8 @@ if err := service.Install(ctx, p, run); err != nil { // files written, unit take
 	return err
 }
 st, err := service.Query(ctx, p, run) // st.Installed, st.Enabled, st.Active if st.ActiveKnown
+err = service.Restart(ctx, p, run)    // program ended and run again
+d, err := service.Detail(ctx, p, run) // d.Phase, d.PID; d.Reason is for showing only
 err = service.Remove(ctx, p, run)     // unit dropped, files removed, then asked
 ```
 
@@ -37,7 +40,10 @@ hands in a fake.
 
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
   does, and removing what is not installed succeeds.
+- `Start`, `Restart`, `Detail`: run the unit now, end its program and run it again, or report
+  whether it runs, its pid, its file and why its last run ended.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
+- `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.
 - `Folders()`: the folders a plan's files may be in. Nothing is written anywhere else.
 - `Quote(goos, s)`: one argument as that system reads it back.
 - `ErrUsage`, `ErrPercent`, `ErrAbsent`: a plan refused before anything is written, a `%` in a
@@ -50,6 +56,8 @@ hands in a fake.
 - Task Scheduler has no per-user namespace. A caller running as an administrator can replace or
   delete another account's task of the same name.
 - `State.Active` is known on Linux only. On macOS and Windows `ActiveKnown` is false.
+- On macOS `Detail` reads `launchctl print`, which launchd writes for a person, and sets `Printed`.
+  On Windows its `Phase` is `PhaseUnknown`. Decide on `Phase` and `PID`; only show `Reason`.
 - A timer that must run while the person is logged out needs `loginctl enable-linger`. That is
   yours to tell them. The package does not do it.
 

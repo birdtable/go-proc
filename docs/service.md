@@ -15,16 +15,101 @@ Windows (exit 1 is not installed). Only machine answers decide: exit codes, syst
 properties and the task's XML. No word a tool prints for a person is read, so a Windows in another
 display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
+## The computer's units (System)
+
+A plan whose Scope is System is the computer's, not the user's. On Linux each call runs systemctl
+with no --user, so systemd's system manager takes it, and its files are in /etc/systemd/system,
+where enable makes its links, or /run/systemd/system, which is emptied at boot. On macOS each call
+addresses launchd's system domain (launchctl bootstrap system, print system/<label>) and its plist
+is in /Library/LaunchDaemons. On Windows the argv is a User plan's, run elevated, and the task is
+the computer's as every task is. SystemFolders() gives the folders. The identity a unit runs as is
+in its own body: User= in the unit, UserName in the plist, the Principal of the task's XML, and
+root or SYSTEM where the body names none; the package reads none of them.
+
+Install, Remove, Start and Restart of a System plan are refused, before anything is written or run,
+with an error that matches ErrUsage, unless the caller runs as root on Linux and macOS or with an
+elevated token on Windows. Query and Detail of one run for any caller on Linux and macOS, where
+systemctl show and launchctl print answer any account; on Windows they are refused so too, since
+Query reads a task as not held from schtasks' exit code alone and could not tell that from a refusal
+to read the computer's task.
+
+## One description, each system's plan (Description)
+
+A Description says one program to keep as a service once for every system: its Name, Scope, Argv
+(an absolute path and its arguments), Env (NAME=value pairs), Restart (RestartNever,
+RestartOnFailure or RestartAlways), OneShot and Account. Plan() renders it as this system's plan,
+which Install takes as any other:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| file | Name.service in the scope's first folder | Name.plist in the scope's folder | the task's XML, no path |
+| program | ExecStart=, each argument quoted | ProgramArguments | Command and Arguments |
+| Env | one Environment= each | EnvironmentVariables | refused: a task has no environment of its own |
+| started | WantedBy=default.target (User), multi-user.target (System) | RunAtLoad | LogonTrigger (User), BootTrigger (System) |
+| OnFailure | Restart=on-failure | KeepAlive, SuccessfulExit false | RestartOnFailure, every minute, at most 999 times |
+| Always | Restart=always | KeepAlive true | refused: Task Scheduler restarts on failure alone |
+| OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
+| Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
+
+The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
+quoted first, so a newline or a carriage return in an argument or an environment value is an
+escape inside its own line and never a setting of its own. User= takes no quoting, so the account
+is written as it is, and one holding whitespace, a control character, a quote, a backslash or a %
+is refused. The plist and the task are the package's own. An Account is taken for a System plan
+alone, and with none the program runs as root or SYSTEM. A task has no time limit and runs on
+battery. A System task carries a SecurityDescriptor, a protected DACL granting the Administrators
+group and SYSTEM alone: without it the task inherits the Task Scheduler root folder's, which
+grants the built-in Administrator account by its own SID. A System plan whose task XML is written
+by hand, not rendered from a Description, carries what its XML says. Plan refuses, with ErrUsage and before anything is written: a
+scope that is neither User nor System, an Account for a User plan, a name Install would refuse, no
+program or one that is not an absolute path on the system (from / on Linux and macOS, from a drive's
+root or a share on Windows), a Restart that is none of the three, OneShot with RestartAlways, and an
+Env entry that is not NAME=value with NAME a letter or '_' and then letters, digits and '_'. On
+Windows a % in the program or its arguments is ErrPercent, as at Install.
+
+## Start, Restart and Detail
+
+Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
+macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
+Windows. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
+was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
+a state other than running, one plain kickstart follows, since code signing can refuse the first
+spawn after -k and a plain kickstart does nothing to a job that runs. Each refuses a plan as
+Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
+tool.
+
+Detail reads, on Linux, systemctl show -p
+LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath: ActiveState active or
+reloading is PhaseRunning, inactive PhaseStopped, failed PhaseFailed and any other PhaseUnknown,
+with MainPID as the PID, FragmentPath as the Path, and Result as the Reason when it is not
+success. On macOS launchd gives no machine answer for a pid, so Detail reads the keys launchctl
+print prints for the job itself, one tab in (path, pid, state, last exit code, last terminating
+signal, last exit reason), and sets Printed: a pid or a state of running is PhaseRunning, a last
+exit by a signal, an exit code other than 0 or a last exit reason is PhaseFailed, any other state
+PhaseStopped, and a print with no state PhaseUnknown; the Reason is the last exit reason as
+printed. On Windows Detail is Query's State and PhaseUnknown. A unit the system does not hold is
+its State, PhaseUnknown and no error. Restart on macOS reads the same keys, and no other call reads
+words a tool prints for a person.
+
+The caller decides on Phase and PID alone, and only shows Reason to a person: it is the tool's own
+text, which another release or display language may word otherwise. Where Printed is set, Phase
+and PID come from that text too; a launchd that renames a key reads PhaseUnknown or PID 0, never
+another job's pid, since a nested block's keys are left out.
+
 ## What a plan is refused for
 
 A plan is refused before anything is written or run, with an error that matches ErrUsage, when its
 runner is nil; its name is empty, longer than 230 bytes, holds a capital or a character outside
 lower-case ASCII letters, digits, '.', '-' and '_', starts with '-' or '.', ends in '.', or begins
 (before its first '.') with a Windows device name; a file is not an absolute path in its clean
-form or not in one of Folders(); on Windows its file has a Path; on macOS or Windows it has other
+form or not in one of its scope's folders (Folders() for User, SystemFolders() for System); its
+Scope is neither User nor System; it is System and the caller is not root or elevated (above); on
+Windows its file has a Path; on macOS or Windows it has other
 than one file; on macOS the plist's top Label is not the plan's name, or its file is marked UTF16;
 on Linux a file holds a NUL, or a carriage return with no newline after it; or on macOS or Windows
-the body declares a DOCTYPE with an internal subset. On Windows Install also refuses a task's XML
+the body declares a DOCTYPE with an internal subset. On Windows Install of either scope is refused
+to a caller whose token is elevated without the Administrators group (below), and it refuses a task's XML
 that does not parse, whose root element is not a Task, that declares an encoding other than UTF-8
 or UTF-16, or whose Command, Arguments or WorkingDirectory hold a % (ErrPercent). The name rules
 exist because the three tools read *, ? and [ as a pattern of many units (schtasks /delete /tn *
@@ -40,12 +125,26 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
     computer's, and /f overwrites and deletes without asking. The name rules keep a plan in the
     root folder, but a caller that runs as an administrator can still replace or delete another
     account's task of the same name there.
-  - The folders above the task's folder on Windows. The task's folder is the user's alone and held
-    (its owner and its only DACL entry are the user, its descriptor is read back, and the handle
-    shares no delete), but schtasks reads task.xml by a path below the temp folder os.TempDir gives.
-    An account that may rename or replace one of the folders above it can put another folder there
-    before schtasks reads it. Keep the temp folder and the folders above it the user's. On a file
-    system that keeps no ACLs (FAT, exFAT) the install is refused.
+  - The folders above the task's folder on Windows, for a caller that is not elevated. Its task's
+    folder is the user's alone and held (its owner and its only DACL entry are the user, its
+    descriptor is read back, and the handle shares no delete), but schtasks reads task.xml by a
+    path below the temp folder os.TempDir gives. An account that may rename or replace one of the
+    folders above it can put another folder there before schtasks reads it. Keep the temp folder
+    and the folders above it the user's. An elevated caller's task folder, of either scope, is in
+    the system's own temp folder (SystemTemp, or the Windows folder's Temp), not the TMP or TEMP
+    the same user's token that is not elevated may set, and is owned by Administrators and grants
+    it and SYSTEM alone, so that token cannot write task.xml before the elevated schtasks reads it.
+    A caller whose token Windows reads as elevated without the Administrators group is refused
+    every install, of either scope, with an error that matches ErrUsage, before anything is written
+    or run: its task folder could be neither the user's own nor the Administrators'. Windows reads a
+    token as elevated by its privileges and groups, whatever UAC did, so this is a member of Backup
+    Operators or another privileged group, and a service account's own token too (LOCAL SERVICE,
+    NETWORK SERVICE, a virtual or managed account). Such a caller is refused every call of a System
+    plan as well, as any caller without Administrators is. Install from a token that holds
+    Administrators, the one way for a service account; a user whose token UAC split may install a
+    User task from the token it did not elevate.
+    A temp folder on a remote volume is refused, and on a file system that keeps no ACLs (FAT,
+    exFAT) the install is refused.
   - The program of a systemd command line. Quote("linux", s) is for an argument: the program comes
     first and is an absolute path, so it starts with '/' and never with one of systemd's prefix
     characters ('-', '@', '+', '!', ':').

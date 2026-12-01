@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: the second consumer reads gitenv until it is removed
 	"github.com/birdtable/go-proc/load"
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/go-proc/sandbox"
@@ -34,8 +33,6 @@ const (
 	runDrain    = 900 * time.Millisecond
 	rerunWithin = 40 * time.Second // a Rerun child's deadline, by the consumer's ctx
 	rerunCap    = 3000             // bytes of each stream a Rerun child keeps
-	authorName  = "Second Consumer Builds"
-	authorEmail = "builds@second-consumer.invalid"
 	unitBase    = "second-consumer-sweep"
 )
 
@@ -380,43 +377,6 @@ func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 		say("seen: " + strings.Join(seen(), " ") + "\n")
 	case "flood":
 		say(strings.Repeat("y", 4*rerunCap))
-	}
-}
-
-// A commit a git child makes is under the consumer's identity, the add it gives gitenv.Env, and a git
-// that only reads, by gitenv, runs in the consumer's repository with the consumer's home.
-//
-// What it costs when this fails: a consumer's commits carry another identity than its own, or a read
-// takes a configuration of ours.
-func TestAGitChildCommitsUnderTheConsumersIdentity(t *testing.T) {
-	t.Parallel()
-	repo, git := t.TempDir(), testkit.GitPath(t)
-	noHome, err := gitenv.NoHome(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := []string{"GIT_AUTHOR_NAME=" + authorName, "GIT_AUTHOR_EMAIL=" + authorEmail, "GIT_COMMITTER_NAME=" + authorName, "GIT_COMMITTER_EMAIL=" + authorEmail}
-	commit := proc.Cmd{
-		Path: git, Args: []string{"init", "-q", repo}, Env: gitenv.Env(testkit.Clean(environ()), append(id, noHome...)...),
-		Timeout: runTimeout, MaxOutput: runCap, Grace: grace(), Drain: runDrain,
-	}
-	if res, err := proc.Run(t.Context(), commit); err != nil || res.Code != 0 {
-		t.Fatalf("the init: %v, Code %d, %s", err, res.Code, res.Stderr)
-	}
-	commit.Args = []string{"-C", repo, "commit", "--allow-empty", "--no-verify", "-m", "sweep"}
-	if res, err := proc.Run(t.Context(), commit); err != nil || res.Code != 0 {
-		t.Fatalf("the commit: %v, Code %d, %s", err, res.Code, res.Stderr)
-	}
-	read := commit
-	read.Args = gitenv.ReadArgs(repo, "log", "-1", "--format=%an <%ae>, %cn <%ce>")
-	read.Env = gitenv.Env(testkit.Clean(environ()), "HOME="+t.TempDir())
-	res, err := proc.Run(t.Context(), read)
-	if err != nil || res.Code != 0 {
-		t.Fatalf("the read: %v, Code %d, %s", err, res.Code, res.Stderr)
-	}
-	who := authorName + " <" + authorEmail + ">"
-	if got, want := strings.TrimSpace(string(res.Stdout)), who+", "+who; got != want {
-		t.Errorf("the commit is by %q, want the consumer's %q", got, want)
 	}
 }
 

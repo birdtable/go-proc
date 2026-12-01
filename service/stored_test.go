@@ -27,7 +27,7 @@ func TestANilStoredInTheExportedRefusalsRefusesStill(t *testing.T) {
 	// serial: stores nil in ErrAbsent, ErrPercent and ErrUsage, which the package's other tests read
 	absent, percent, use := storeNil(t, &ErrAbsent), storeNil(t, &ErrPercent), storeNil(t, &ErrUsage)
 	_, folders := foldersOf("plan9", 0)
-	_, tool := toolOf(host{goos: "plan9"}, Plan{}, nil)
+	_, tool := toolOf(host{goos: "plan9"}, Plan{}, nil, true)
 	rows := []struct {
 		what string
 		err  error
