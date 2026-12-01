@@ -47,9 +47,6 @@ func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 }
 
 func install(ctx context.Context, h host, p Plan, run Runner) error {
-	if h.goos == "windows" && h.elevated && !h.admin {
-		return refuse("the caller's token is elevated without the Administrators group, as UAC gives one to a member of Backup Operators and the other privileged groups: the elevated schtasks would read a task.xml the same user's token that is not elevated may write. Install from a token that holds Administrators, or from one that is not elevated")
-	}
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
@@ -105,6 +102,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 // in it, or rename it away and put another at its path, before schtasks reads it (makeTaskFolder).
 // The file is still made new, never one already there: such a file fails the install.
 func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
+	if h.elevated && !h.admin {
+		return refuse(splitToken)
+	}
 	f, err := makeTaskFolder(h)
 	if err != nil {
 		return fmt.Errorf("a folder for the task's XML could not be made: %w", err)
