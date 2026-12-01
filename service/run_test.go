@@ -188,3 +188,26 @@ func TestAUnitTheSystemDoesNotHoldIsDetailedButNotStarted(t *testing.T) {
 		}
 	}
 }
+
+// TestARestartOfAUnitNothingHasStartedRunsIt: on the fake of each system, a unit installed and
+// never started is run by Restart, with no error: on Windows the /end of a task with none running
+// exits endNotRunning, which Restart takes, and its /run follows.
+//
+// What it costs when this fails: a program that restarts its unit to pick up a change gets an
+// error, and nothing runs, wherever the unit was not running yet.
+func TestARestartOfAUnitNothingHasStartedRunsIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for goos, p := range plans(dir) {
+		sys := &system{goos: goos}
+		for _, f := range p.Files {
+			sys.files = append(sys.files, f.Path)
+		}
+		if err := install(t.Context(), hostOf(goos, dir), p, sys.run); err != nil {
+			t.Fatalf("%s: install: %v", goos, err)
+		}
+		if err := restart(t.Context(), hostOf(goos, dir), p, sys.run); err != nil || sys.pid == 0 {
+			t.Errorf("%s: Restart of a unit nothing started: %v, pid %d; want no error and a program running", goos, err, sys.pid)
+		}
+	}
+}
