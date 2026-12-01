@@ -1,0 +1,2 @@
+- package github.com/birdtable/go-proc/gitenv/gittest: removed
+- package github.com/birdtable/go-proc/gitenv: removed

@@ -1,0 +1,54 @@
+gui/501/com.example.app.b74002734862.again = {
+	active count = 0
+	path = /Users/someone/Library/LaunchAgents/com.example.app.b74002734862.again.plist
+	type = LaunchAgent
+	state = spawn scheduled
+
+	program = /usr/bin/false
+	arguments = {
+		/usr/bin/false
+		x
+	}
+
+	inherited environment = {
+	}
+
+	default environment = {
+	}
+
+	environment = {
+	}
+
+	domain = gui/501 [100002]
+	asid = 100002
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 1
+	last exit code = 1
+
+	resource coalition = {
+		ID = 873
+		type = resource
+		state = active
+		active count = 1
+		name = com.example.app.b74002734862.again
+	}
+
+	jetsam coalition = {
+		ID = 874
+		type = jetsam
+		state = active
+		active count = 1
+		name = com.example.app.b74002734862.again
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+
+	properties = keepalive | runatload | inferred program | system service | tle system
+}

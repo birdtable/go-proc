@@ -15,6 +15,36 @@ Windows (exit 1 is not installed). Only machine answers decide: exit codes, syst
 properties and the task's XML. No word a tool prints for a person is read, so a Windows in another
 display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
+## Start, Restart and Detail
+
+Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
+macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
+Windows. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
+was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
+a state other than running, one plain kickstart follows, since code signing can refuse the first
+spawn after -k and a plain kickstart does nothing to a job that runs. Each refuses a plan as
+Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
+tool.
+
+Detail reads, on Linux, systemctl show -p
+LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath: ActiveState active or
+reloading is PhaseRunning, inactive PhaseStopped, failed PhaseFailed and any other PhaseUnknown,
+with MainPID as the PID, FragmentPath as the Path, and Result as the Reason when it is not
+success. On macOS launchd gives no machine answer for a pid, so Detail reads the keys launchctl
+print prints for the job itself, one tab in (path, pid, state, last exit code, last terminating
+signal, last exit reason), and sets Printed: a pid or a state of running is PhaseRunning, a last
+exit by a signal, an exit code other than 0 or a last exit reason is PhaseFailed, any other state
+PhaseStopped, and a print with no state PhaseUnknown; the Reason is the last exit reason as
+printed. On Windows Detail is Query's State and PhaseUnknown. A unit the system does not hold is
+its State, PhaseUnknown and no error. Restart on macOS reads the same keys, and no other call reads
+words a tool prints for a person.
+
+The caller decides on Phase and PID alone, and only shows Reason to a person: it is the tool's own
+text, which another release or display language may word otherwise. Where Printed is set, Phase
+and PID come from that text too; a launchd that renames a key reads PhaseUnknown or PID 0, never
+another job's pid, since a nested block's keys are left out.
+
 ## What a plan is refused for
 
 A plan is refused before anything is written or run, with an error that matches ErrUsage, when its
