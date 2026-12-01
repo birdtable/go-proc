@@ -59,7 +59,8 @@ import (
 // SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
 // 16149 is that and the 20 of an install on Windows refused to a token elevated without the
 // Administrators group, whose task folder could be neither the user's own nor the Administrators'.
-const Ceiling = 16149
+// 16151 is that and the 2 lines of service's package doc naming what it is built on.
+const Ceiling = 16151
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
