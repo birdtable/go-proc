@@ -46,7 +46,7 @@ func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 }
 
 func install(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func bootstrap(ctx context.Context, t tool, changed bool, run Runner) error {
 }
 
 func remove(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -146,7 +146,7 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 	case "linux":
 		disabled, err := dropSystemd(ctx, t, run)
 		if !disabled {
-			gone, lerr := unlink(h.folders[0], p.Files, h.linkReader())
+			gone, lerr := unlink(t.links, p.Files, h.linkReader())
 			if err != nil && len(gone) > 0 {
 				err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
 			}
@@ -180,25 +180,30 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 }
 
 func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, false)
 	if err != nil {
 		return State{}, err
 	}
 	return ask(ctx, h.goos, t, run)
 }
 
-// toolOf is the plan's argv on h once the plan is checked, and ErrAbsent where there is no tool.
-func toolOf(h host, p Plan, run Runner) (tool, error) {
+// toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only
+// reads it (changes), and ErrAbsent where there is no tool.
+func toolOf(h host, p Plan, run Runner, changes bool) (tool, error) {
 	if h.goos != "linux" && h.goos != "darwin" && h.goos != "windows" {
 		return tool{}, errAbsent
 	}
 	if h.err != nil {
 		return tool{}, h.err
 	}
-	if err := p.check(h, run); err != nil {
+	folders, err := h.scope(p.Scope, changes)
+	if err != nil {
 		return tool{}, err
 	}
-	return toolFor(h.goos, h.uid, p), nil
+	if err := p.check(h, run, folders); err != nil {
+		return tool{}, err
+	}
+	return toolFor(h.goos, h.uid, p, folders), nil
 }
 
 func must(ctx context.Context, run Runner, argv []string) error {

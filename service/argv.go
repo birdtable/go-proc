@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/xml"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -11,29 +12,41 @@ import (
 // login session launchctl addresses, and removeFile boots out the Label the plist on disk holds.
 // restart is the whole restart on Linux, and its first step elsewhere: kickstart -k on macOS, and
 // schtasks /end on Windows, each followed by start. detail is empty where Detail asks as query does.
+// On Linux links is the folder systemctl enable makes its links in.
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	start, restart, detail                           []string
-	session                                          string
+	session, links                                   string
 }
 
 // toolFor is the argv of each step for a checked plan on linux, darwin or windows, with uid the
-// account launchctl addresses its login session by.
-func toolFor(goos string, uid int, p Plan) tool {
+// account launchctl addresses its login session by, and folders the plan's scope's folders. A
+// System plan is systemd's system manager and launchd's system domain; on Windows its argv is a
+// User plan's, run elevated.
+func toolFor(goos string, uid int, p Plan, folders []string) tool {
 	switch goos {
 	case "linux":
+		ctl := []string{"systemctl", "--user"}
+		if p.Scope == System {
+			ctl = ctl[:1]
+		}
+		of := func(args ...string) []string { return append(slices.Clip(ctl), args...) }
 		return tool{
-			reload:  []string{"systemctl", "--user", "daemon-reload"},
-			install: []string{"systemctl", "--user", "enable", "--now", p.Name},
-			stop:    []string{"systemctl", "--user", "stop", p.Name},
-			remove:  []string{"systemctl", "--user", "disable", p.Name},
-			query:   []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState", p.Name},
-			start:   []string{"systemctl", "--user", "start", p.Name},
-			restart: []string{"systemctl", "--user", "restart", p.Name},
-			detail:  []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name},
+			reload:  of("daemon-reload"),
+			install: of("enable", "--now", p.Name),
+			stop:    of("stop", p.Name),
+			remove:  of("disable", p.Name),
+			query:   of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),
+			start:   of("start", p.Name),
+			restart: of("restart", p.Name),
+			detail:  of("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name),
+			links:   folders[0],
 		}
 	case "darwin":
 		session := "gui/" + strconv.Itoa(uid)
+		if p.Scope == System {
+			session = "system"
+		}
 		return tool{
 			install:    []string{"launchctl", "bootstrap", session, p.Files[0].Path},
 			remove:     []string{"launchctl", "bootout", session + "/" + p.Name},

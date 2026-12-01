@@ -35,8 +35,10 @@ import (
 // ending and the rest walk one listing of the processes on Linux (pidsBelow) and one on Windows
 // (eachProcess). 16099 is that 15890 and the 209 lines of service's Start, Restart and Detail:
 // each system's argv for them, and the reading of systemctl show's seven properties and of the keys
-// launchctl print prints for a job, as launchd gives no machine answer for a pid.
-const Ceiling = 16099
+// launchctl print prints for a job, as launchd gives no machine answer for a pid. 16196 is that
+// 16099 and the 97 lines of service's System scope: the computer's manager on each system, its
+// folders, and the refusal, before anything is written, of a caller who is not root or elevated.
+const Ceiling = 16196
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

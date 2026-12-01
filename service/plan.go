@@ -1,5 +1,5 @@
-// Package service installs, removes, queries, starts and restarts one login service or timer, built
-// on the system's own tool: systemctl --user on Linux, launchctl in the login session on macOS,
+// Package service installs, removes, queries, starts and restarts one service or timer, the user's
+// or the computer's (Scope), built on the system's own tool: systemctl on Linux, launchctl on macOS,
 // schtasks on Windows. It adds a refusal, before anything is written, of what a tool would misread,
 // and reads only machine answers, but for Detail and Restart on macOS, which read the keys launchctl
 // print prints because launchd gives no machine answer for a pid. The app gives each unit, plist
@@ -28,12 +28,33 @@ type Plan struct {
 	// '.' is no Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9), on every
 	// system, as names that differ by case alone are one task on Windows and one plist on macOS.
 	Name string
-	// Files are written, in order, before the tool is run, each in one of Folders(). On macOS there
-	// is one, the plist that launchctl bootstraps. On Windows there is one, the task's XML, with an
+	// Scope is whose unit it is: the user's (User, the zero value) or the computer's (System).
+	Scope Scope
+	// Files are written, in order, before the tool is run, each in one of the scope's folders
+	// (Folders for User, SystemFolders for System). On macOS there is one, the plist that
+	// launchctl bootstraps. On Windows there is one, the task's XML, with an
 	// empty Path: Install writes it to a folder of its own in the system's temp folder, has schtasks
 	// read it there and removes the folder, so the package keeps no file of a task.
 	Files []File
 }
+
+// Scope is whose unit a plan is, and so which of the system's managers takes it.
+type Scope int
+
+const (
+	// User is the logged-in user's unit: systemctl --user on Linux, launchd's gui/<uid> session on
+	// macOS, and a task of the user's on Windows.
+	User Scope = iota
+	// System is the computer's unit: systemd's system manager on Linux, launchd's system domain on
+	// macOS with its plist in /Library/LaunchDaemons, and a task of the computer's on Windows. It
+	// runs as the identity its body names (User= in the unit, UserName in the plist, the task's
+	// Principal), and as root or SYSTEM where the body names none. Install, Remove, Start and
+	// Restart of it are refused, before anything is written or run, unless the caller runs as root
+	// (Linux and macOS) or elevated (Windows); so are Query and Detail on Windows, where the package
+	// reads that a task is not held from schtasks' exit code alone, and so would not tell it from a
+	// refusal to read the computer's task.
+	System
+)
 
 // A File is one file a plan writes: its absolute path and its text. On Windows the path is empty.
 type File struct {
@@ -159,9 +180,9 @@ func nameRune(r rune) bool {
 	return 'a' <= r && r <= 'z' || '0' <= r && r <= '9' || r == '.' || r == '-' || r == '_'
 }
 
-// check refuses a plan the tool would misread, or whose files are outside h's folders, before
-// anything is written or run.
-func (p Plan) check(h host, run Runner) error {
+// check refuses a plan the tool would misread, or whose files are outside folders, its scope's on
+// h, before anything is written or run.
+func (p Plan) check(h host, run Runner, folders []string) error {
 	if run == nil {
 		return refuse("the runner is nil, so no tool can be run")
 	}
@@ -181,8 +202,8 @@ func (p Plan) check(h host, run Runner) error {
 			return refuse("the file %q is not an absolute path", f.Path)
 		case filepath.Clean(f.Path) != f.Path:
 			return refuse("the file %q is not in its clean form", f.Path)
-		case !slices.Contains(h.folders, filepath.Dir(f.Path)):
-			return refuse("the file %s is not in a folder the package writes units to, which on %s are %q", f.Path, h.goos, h.folders)
+		case !slices.Contains(folders, filepath.Dir(f.Path)):
+			return refuse("the file %s is not in a folder the package writes units to, which on %s are %q", f.Path, h.goos, folders)
 		}
 		if h.goos == "linux" {
 			if err := oneLineEach(f); err != nil {
