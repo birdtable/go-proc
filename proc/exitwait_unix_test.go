@@ -85,7 +85,8 @@ func TestAWaitThatCannotWaitUnreapedReapsNothing(t *testing.T) {
 // waitid does for a child reaped by another wait in this process or with SIGCHLD ignored, the
 // leader's pid may be another process's by then. Wait gives an error saying so, a Kill after it is
 // os.ErrProcessDone and sends nothing, and a second Wait gives the same error. The exit wait is a
-// seam that answers ECHILD; the leader itself is held, and killed and reaped by p at the end.
+// seam that answers ECHILD; the leader itself is held, killed by signalPid at the end, and reaped
+// by p.
 //
 // What it costs when this fails: a Kill or Signal after such a Wait goes to a pid the kernel may
 // have given to another process.
@@ -93,12 +94,12 @@ func TestAWaitThatFindsTheLeaderReapedElsewhereEndsIt(t *testing.T) {
 	t.Parallel()
 	l, sends := recordedLeader(t, "hold")
 	t.Cleanup(func() {
-		_ = l.p.Kill()
+		_ = signalPid(syscall.Kill, l.p.Pid, syscall.SIGKILL)
 		_, _ = l.p.Wait()
 	})
 	l.exitOf = func(pid int) error { return fmt.Errorf("waiting for process %d to exit: %w", pid, syscall.ECHILD) }
 	_, first := l.Wait()
-	killErr := l.Kill()
+	killErr := l.kill()
 	_, second := l.Wait()
 	var wrong []string
 	if !errors.Is(first, syscall.ECHILD) || !strings.Contains(fmt.Sprint(first), "reaped elsewhere") {
