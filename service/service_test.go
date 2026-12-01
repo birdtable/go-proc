@@ -33,6 +33,7 @@ type system struct {
 	held    bool     // Task Scheduler holds the task
 	task    []byte   // the XML Task Scheduler read at its last create
 	labels  []string // the labels launchd holds
+	session string   // the launchd domain the labels are held in; empty is gui/501
 	enabled bool
 	pid     int            // the pid of the unit's program, 0 when none runs; each spawn takes the next
 	spawns  int            // the spawns so far
@@ -89,10 +90,10 @@ func label(path string) string {
 
 func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 	s.ran = append(s.ran, slices.Clone(argv))
-	verb := argv[1]
-	if s.goos == "linux" {
-		verb = argv[2]
+	if s.goos == "linux" { // the user's manager and the system's answer alike
+		argv = slices.DeleteFunc(slices.Clone(argv), func(a string) bool { return a == "--user" })
 	}
+	verb := argv[1]
 	if code, ok := s.fail[verb]; ok {
 		return []byte("refused"), code, nil
 	}
@@ -130,7 +131,7 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 			active = "active"
 		}
 		out := "LoadState=" + load + "\nUnitFileState=" + file + "\nActiveState=" + active + "\n"
-		if strings.Contains(argv[4], "MainPID") {
+		if strings.Contains(argv[3], "MainPID") {
 			sub, path := "dead", ""
 			if s.active {
 				sub = "running"
@@ -157,11 +158,17 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 	return nil, 0, nil
 }
 
-// launchd is the fake launchctl's answer to verb, in the login session gui/501.
+// domain is the launchd domain the fake launchctl holds its labels in: the login session gui/501,
+// or the one a test names.
+func (s *system) domain() string { return cmp.Or(s.session, "gui/501") }
+
+// launchd is the fake launchctl's answer to verb, in its domain. A label asked for in another domain
+// is one it does not hold, and a bootstrap into another domain fails as launchctl's does.
 func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
+	in := s.domain() + "/"
 	switch verb {
 	case "kickstart":
-		if !slices.Contains(s.labels, strings.TrimPrefix(argv[len(argv)-1], "gui/501/")) {
+		if !slices.Contains(s.labels, strings.TrimPrefix(argv[len(argv)-1], in)) {
 			return []byte("Could not find service"), 113, nil
 		}
 		if argv[2] == "-k" || s.pid == 0 {
@@ -169,12 +176,12 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		}
 	case "bootstrap":
 		l := label(argv[3])
-		if l == "" || slices.Contains(s.labels, l) {
+		if l == "" || argv[2] != s.domain() || slices.Contains(s.labels, l) {
 			return []byte("Bootstrap failed: 5: Input/output error"), 5, nil
 		}
 		s.labels = append(s.labels, l)
 	case "bootout":
-		l, code := strings.TrimPrefix(argv[2], "gui/501/"), 3
+		l, code := strings.TrimPrefix(argv[2], in), 3
 		if len(argv) == 4 {
 			l, code = label(argv[3]), 5
 		}
@@ -184,7 +191,7 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		}
 		s.labels, s.pid = slices.Delete(s.labels, i, i+1), 0
 	case "print":
-		if !slices.Contains(s.labels, strings.TrimPrefix(argv[2], "gui/501/")) {
+		if !slices.Contains(s.labels, strings.TrimPrefix(argv[2], in)) {
 			return []byte("Could not find service"), 113, nil
 		}
 		if s.pid == 0 {
@@ -247,14 +254,24 @@ func plans(dir string) map[string]Plan {
 }
 
 // taskXML is the path of the XML a Windows install gives schtasks, <tmp>/task.xml with <tmp> a
-// folder of the system's temp folder, and whether s is one. On Windows the path is the one the
-// folder's handle names, so the temp folder is matched as a file, not by its spelling.
+// folder of a temp folder, and whether s is one: os.TempDir, or, for an elevated caller on
+// Windows, the system's own (SystemTemp or Temp of the Windows folder). On Windows the path is the
+// one the folder's handle names, so the temp folder is matched as a file, not by its spelling.
 func taskXML(s string) bool {
 	dir, base := filepath.Split(s)
 	dir = filepath.Clean(dir)
 	parent, err := os.Stat(filepath.Dir(dir))
-	root, rerr := os.Stat(os.TempDir())
-	return base == "task.xml" && err == nil && rerr == nil && os.SameFile(parent, root) && strings.HasPrefix(filepath.Base(dir), "task-")
+	if base != "task.xml" || err != nil || !strings.HasPrefix(filepath.Base(dir), "task-") {
+		return false
+	}
+	roots := []string{os.TempDir()}
+	if win := os.Getenv("SystemRoot"); win != "" {
+		roots = append(roots, filepath.Join(win, "SystemTemp"), filepath.Join(win, "Temp"))
+	}
+	return slices.ContainsFunc(roots, func(r string) bool {
+		root, err := os.Stat(r)
+		return err == nil && os.SameFile(parent, root)
+	})
 }
 
 // liveLinuxPlan is the live test's timer and its service, in dir, which never run: systemd's
@@ -701,7 +718,7 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 		"app.v2", "console", "com10", "com", "a.nul"}
 	for _, name := range taken {
 		for _, goos := range systems {
-			if err := named(goos, name).check(hostOf(goos, dir), func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }); err != nil {
+			if err := named(goos, name).check(hostOf(goos, dir), func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }, []string{dir}); err != nil {
 				t.Errorf("the name %q on %s: %v, want it taken", name, goos, err)
 			}
 		}
@@ -711,7 +728,7 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 	crlf := with(plans(dir)["linux"], File{Path: filepath.Join(dir, "app.service"), Body: "[Service]\r\nExecStart=/usr/bin/app\r\n"})
 	apple := with(darwin, File{Path: darwin.Files[0].Path, Body: strings.Replace(darwin.Files[0].Body, "<plist ", `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist `, 1)})
 	for goos, p := range map[string]Plan{"linux": crlf, "darwin": apple} {
-		if err := p.check(hostOf(goos, dir), func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }); err != nil {
+		if err := p.check(hostOf(goos, dir), func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }, []string{dir}); err != nil {
 			t.Errorf("the %s plan %s: %v, want it taken", goos, p.Files[0].Body, err)
 		}
 	}

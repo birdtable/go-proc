@@ -150,7 +150,8 @@ jobs:
           fi
 
   # service's live rows (-tags live) on each system's own tool, in the runner's account: a made-up
-  # unit is installed, started, read, restarted and removed. They settle what the fake tool of the
+  # unit is installed, started, read, restarted and removed, and then, as an administrator, a made-up
+  # unit of the computer's (the System row's step below). They settle what the fake tool of the
   # test job cannot: a plain kickstart on a running job on macOS, and schtasks /end's exit code for a
   # task that is not running on Windows. A runner with no login session for the unit (no user
   # manager on Linux, no gui domain on macOS) skips those rows with the reason, which the step
@@ -190,6 +191,27 @@ jobs:
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+      # service's System row as an administrator: under sudo on Linux and macOS, whose runners take
+      # it with no password, and in the runner's own elevated account on Windows. A made-up unit of
+      # the computer's is installed, started, found running as the identity its body names, and
+      # removed. A skip is red here, as it says the step lacked the rights it exists for.
+      - name: service's System row
+        if: ${{ !cancelled() }}
+        working-directory: service
+        run: |
+          out="$RUNNER_TEMP/system.log"
+          bin="$RUNNER_TEMP/service.test"
+          as=sudo
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; as=; fi
+          go test -c -tags live -o "$bin" .
+          status=0
+          $as "$bin" -test.run '^TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames$' -test.count=1 -test.v > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
             exit 1
           fi
 

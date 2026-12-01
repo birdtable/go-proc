@@ -65,7 +65,7 @@ func Detail(ctx context.Context, p Plan, run Runner) (Details, error) {
 }
 
 func start(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func start(ctx context.Context, h host, p Plan, run Runner) error {
 }
 
 func restart(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -100,7 +100,7 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 }
 
 func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, false)
 	if err != nil {
 		return Details{}, err
 	}
