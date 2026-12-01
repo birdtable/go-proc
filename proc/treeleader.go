@@ -3,7 +3,8 @@ package proc
 import "os"
 
 // Leader is a tree's leader, the program Start started, as go-proc holds it. On Unix it holds the
-// *os.Process exec started, by which Wait and Release act, and Kill and Signal go to its pid. On Windows it holds the handle
+// *os.Process exec started, by which Wait and Release act, and on Linux the pidfd clone gave for
+// it, which Kill and Signal go by, as Kill says. On Windows it holds the handle
 // of the process that CreateProcess returned, which made it in its jobs before its first
 // instruction, and by which Kill ends it; and an *os.Process opened by its pid while that handle
 // kept the pid its own, by which Wait reaps it and builds the *os.ProcessState Windows gives. Its
@@ -15,10 +16,15 @@ func (l *Leader) Pid() int { return l.pid() }
 
 // Kill ends the leader at once, and it alone: Stop ends its tree. It answers as an *os.Process's
 // Kill answers on its system: once the leader is reaped, os.ErrProcessDone on Unix and an error
-// wrapping syscall.EINVAL on Windows. On Unix it goes by the leader's pid, as every signal go-proc
-// sends there does, and Wait waits for the exit leaving the pid held, then marks the leader ended
-// and reaps it under the lock Kill sends under, so no Kill reaches a process that took the pid. A
-// Wait that cannot wait so reaps nothing: it fails, as Wait says.
+// wrapping syscall.EINVAL on Windows. On Linux it goes by the pidfd Start asked clone for, which
+// names the leader and no process that takes its pid after it, so a Kill reaches no other process
+// even where SIGCHLD is ignored and the leader was reaped as it exited; a leader that has ended
+// answers os.ErrProcessDone. It goes by the leader's pid instead, as on every other Unix, only
+// where the kernel gave no pidfd (before Linux 5.2) or refused the signal 0 Start sends by it as a
+// call (pidfd_send_signal is missing, before Linux 5.1, or a seccomp filter refuses it). On every
+// Unix Wait waits for the exit leaving the pid held, then marks the leader ended and reaps it under
+// the lock Kill sends under, so no Kill reaches a process that took the pid. A Wait that cannot
+// wait so reaps nothing: it fails, as Wait says.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only

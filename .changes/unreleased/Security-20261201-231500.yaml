@@ -1,0 +1,3 @@
+kind: Security
+body: 'On Linux, a Leader''s Kill and Signal go by the pidfd its start asked clone for, which names the leader and no process that takes its pid after it, where before they went by the pid: with SIGCHLD ignored the kernel frees the pid as the leader exits, and a Kill with no Wait before it could reach a process that took it. A leader that has ended answers `os.ErrProcessDone`. A Leader goes by the pid, as on every other Unix, only where the kernel gives no pidfd (before Linux 5.2) or refuses the start''s signal 0 by it as a call (no pidfd_send_signal, or a seccomp filter).'
+time: 2026-12-01T23:15:00.000000+00:00
