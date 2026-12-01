@@ -28,8 +28,10 @@ import (
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
 // flight that it does not see. 15948 is that 15938 and the 10 lines of a sampling tick keeping the
-// last responsible answer macOS gave, for a root on its way out that it gives none for.
-const Ceiling = 15948
+// last responsible answer macOS gave, for a root on its way out that it gives none for. 15967 is
+// that 15948 and the 19 lines of a test's seam, on Windows, that makes each count of a run's job one
+// high, as a count that still holds a process that has ended is.
+const Ceiling = 15967
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

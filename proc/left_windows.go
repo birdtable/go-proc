@@ -21,12 +21,14 @@ const consoleHostWithin = 5 * time.Second
 const consoleHostWithinMs = uint32(consoleHostWithin / time.Millisecond)
 
 // jobLeft is whether job holds a live process once its leader, pid leader, has been waited for, and
-// what it held then, as jobView.left reads them, by the job's own calls.
-func jobLeft(job windows.Handle, leader int) (bool, []HeldProcess) {
+// what it held then, as jobView.left reads them, by the job's own calls. lag is added to each count
+// of the job's active processes: 0 but in a test of the package, which stands in for a count that
+// still holds a process that has ended.
+func jobLeft(job windows.Handle, leader, lag int) (bool, []HeldProcess) {
 	return jobView[windows.Handle]{
 		live: func() (int, error) {
 			u, err := accounted(job)
-			return u.Live, err
+			return u.Live + lag, err
 		},
 		listed:  func() ([]int, error) { return listed(job) },
 		parents: parentsOf,

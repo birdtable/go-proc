@@ -42,6 +42,9 @@ type group struct {
 	// it held then (jobLeft).
 	left bool
 	held []HeldProcess
+	// countLag is added to each count of the job's active processes jobLeft reads: 0 but in a test
+	// of the package (useCountLag).
+	countLag int
 	// grace is how long the child's group has between the CTRL_BREAK_EVENT of a cancel and the
 	// job's kill; zero sends none. Run gives one only to a run with Terminal, from a process with a
 	// console (graceHeld).
@@ -314,7 +317,7 @@ func (g *group) wasCut() bool {
 // with them, and waited is cmd.Wait's.
 func (g *group) wait() (killed, waited error) {
 	waited = g.cmd.Wait()
-	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid)
+	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid, g.countLag)
 	killed = g.stop()
 	g.mu.Lock()
 	late, fired, unsent := g.late, g.fired, g.unsent
@@ -496,3 +499,7 @@ func (*group) nestedFault() error { return nil }
 
 // useProcs does nothing: this system reads no proc mount at a kill.
 func (*group) useProcs(func(func(procRoot) error) error) {}
+
+// useCountLag makes lag what the group adds to each count of its job's active processes jobLeft
+// reads. Only a test of the package gives one other than 0, by Cmd's seams.
+func (g *group) useCountLag(lag int) { g.countLag = lag }
