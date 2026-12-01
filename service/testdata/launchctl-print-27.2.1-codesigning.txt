@@ -1,0 +1,55 @@
+gui/501/com.example.app.99f1596e9054.copy = {
+	active count = 0
+	path = /Users/user/Library/LaunchAgents/com.example.app.99f1596e9054.copy.plist
+	type = LaunchAgent
+	state = not running
+
+	program = /tmp/TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOScodesigni2736937885/001/sleep
+	arguments = {
+		/tmp/TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOScodesigni2736937885/001/sleep
+		600
+	}
+
+	inherited environment = {
+	}
+
+	default environment = {
+	}
+
+	environment = {
+	}
+
+	domain = gui/501 [100023]
+	asid = 100023
+	minimum runtime = 10
+	exit timeout = 5
+	runs = 1
+	last exit reason = OS_REASON_CODESIGNING
+
+	resource coalition = {
+		ID = 22394
+		type = resource
+		state = active
+		active count = 1
+		name = com.example.app.99f1596e9054.copy
+	}
+
+	jetsam coalition = {
+		ID = 22395
+		type = jetsam
+		state = active
+		active count = 1
+		name = com.example.app.99f1596e9054.copy
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	sanitizer flags = 0x0
+
+	properties = inferred program
+}

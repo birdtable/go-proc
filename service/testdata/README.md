@@ -1,0 +1,15 @@
+# service/testdata
+
+- `task.xml`, `task.xml.utf16`: a task's XML as `schtasks /query /xml` gives it, in UTF-8 and in
+  UTF-16 with its byte order mark.
+- `launchctl-print-<macOS version>-<case>.txt`: `launchctl print gui/<uid>/<label>` of a job, from a
+  live run of `TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOS` (`go test -tags live`) on
+  that version of macOS, decoded from the test's line `record <case> <version> <base64>`. The cases:
+  - `running`: `/bin/sleep 600` after `Start`.
+  - `spawn-scheduled`: a KeepAlive job running `/usr/bin/false`, which launchd has scheduled to
+    spawn again.
+  - `codesigning`: a copy of `/bin/sleep` outside `/bin`, which code signing refused.
+
+  The test empties each environment block and writes the home folder, the user name, the host name
+  and the temp folder as `/Users/user`, `user`, `host` and `/tmp`, so no file holds anything of the
+  machine or person that recorded it. `TestDetailReadsEachRecordedLaunchctlPrint` reads every one.
