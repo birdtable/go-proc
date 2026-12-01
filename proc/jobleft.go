@@ -67,7 +67,10 @@ func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 // returned. When such hosts alone are left, they are waited for, up to consoleHostWithin, and the
 // count is read again; anything in the job then, a host included, is left. A count that cannot be
 // read is a live process, as is a job one of whose processes is another or cannot be named, unless
-// it has begun to exit, when it is waited for as a host is.
+// it has begun to exit, when it is waited for as a host is. A count still above zero whose listing,
+// read after it, holds no process but the leader is a count that lags, still holding a process that
+// has ended: each process of the job that runs is in its listing, and only one that runs can start
+// another in it, so none runs then, and left is false.
 //
 // held is what the job held when left was decided, as Result.Held gives it, and nil when left is
 // false: each process not named, by hostsAlone; else each process a listing read after the wait
@@ -98,7 +101,10 @@ func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	case n == 0:
 		return false, nil
 	}
-	return true, capImages(j.stillHeld(leader, hosts))
+	if held = j.stillHeld(leader, hosts); len(held) == 0 {
+		return false, nil
+	}
+	return true, capImages(held)
 }
 
 // capImages holds held's images to heldImagesMax bytes in all, in its order: the image that would
