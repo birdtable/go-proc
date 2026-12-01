@@ -126,7 +126,8 @@ jobs:
       # executable is cached by go run the same way, and six members start it with CGO_ENABLED=0
       # (lint, gate-lint, layers, build, namespace, notice-check): the gate is built here by running
       # it with no step, which it refuses with its usage line and no check run, and go run gives back
-      # as 1. Any other output, as a build error, fails the step.
+      # as 1. Any other output, as a build error, fails the step. internal/cmd/measure is the same: size
+      # and notice-check start it with CGO_ENABLED=0, and with no word it refuses with its usage line.
       - name: warm the module and build caches
         run: |
           go mod download
@@ -136,6 +137,7 @@ jobs:
           done
           CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint > /dev/null
           gate=$(CGO_ENABLED=0 go -C tools/gate run . 2>&1) || case $gate in "gate: a step is the first argument"*) ;; *) printf '%s\n' "$gate"; exit 1 ;; esac
+          measure=$(CGO_ENABLED=0 go run ./internal/cmd/measure 2>&1) || case $measure in "measure takes one word"*) ;; *) printf '%s\n' "$measure"; exit 1 ;; esac
           for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/mips64le solaris/amd64 illumos/amd64 aix/ppc64; do
             CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std
           done
