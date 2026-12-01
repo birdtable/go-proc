@@ -80,6 +80,13 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 	if st, err := Query(t.Context(), p, run); err != nil || !st.Installed || !st.Enabled {
 		t.Fatalf("after the install the tool answers %+v, %v; want installed and enabled", st, err)
 	}
+	if here().goos == "windows" {
+		dacl, user := taskDACL(t, run, p.Name)
+		if strings.Contains(dacl, ";"+user+")") {
+			t.Errorf("the installed task's DACL %s grants the caller's user %s, whose token that is not elevated may then run, end or delete the computer's task", dacl, user)
+		}
+		t.Logf("the installed task's DACL is %s; the caller's user is %s", dacl, user)
+	}
 	if err := Start(t.Context(), p, run); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -122,4 +129,17 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 	if _, err := os.Stat(p.Files[0].Path); p.Files[0].Path != "" && !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the unit's file is there after Remove: %v", err)
 	}
+}
+
+// taskDACL is the DACL Task Scheduler holds for the task name in its root folder, as SDDL, and
+// the caller's user SID, both as PowerShell reads them through the Task Scheduler's COM objects.
+func taskDACL(t *testing.T, run Runner, name string) (dacl, user string) {
+	t.Helper()
+	b, code, err := run(t.Context(), []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+		`$s = New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\').GetTask('` + name + `').GetSecurityDescriptor(4); [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`})
+	f := strings.Fields(string(b))
+	if err != nil || code != 0 || len(f) != 2 || !strings.HasPrefix(f[0], "D:") || !strings.HasPrefix(f[1], "S-1-5-") {
+		t.Fatalf("the task %s's DACL and the caller's user: %q, exit %d, %v", name, b, code, err)
+	}
+	return f[0], f[1]
 }
