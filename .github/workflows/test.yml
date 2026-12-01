@@ -1,4 +1,4 @@
-# Runs go vet, go test and govulncheck on GitHub's hosted runners: on Linux and Windows for every
+# Runs go vet, go test, service's live rows and govulncheck on GitHub's hosted runners: on Linux and Windows for every
 # pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand, and
 # notice-check on Linux. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
@@ -146,6 +146,50 @@ jobs:
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$refused" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
+  # service's live rows (-tags live) on each system's own tool, in the runner's account: a made-up
+  # unit is installed, started, read, restarted and removed. They settle what the fake tool of the
+  # test job cannot: a plain kickstart on a running job on macOS, and schtasks /end's exit code for a
+  # task that is not running on Windows. A runner with no login session for the unit (no user
+  # manager on Linux, no gui domain on macOS) skips those rows with the reason, which the step
+  # prints; a skip is not red here, as the test job's is, because it says what the runner lacks,
+  # not what the code does. On macOS the log carries each recorded launchctl print, scrubbed, as a
+  # line "record <case> <version> <base64>" for service/testdata.
+  live:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The same systems as the test job, for the same reason.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: service's live rows
+        run: |
+          out="$RUNNER_TEMP/live.log"
+          status=0
+          go test -tags live -count=1 -v ./service/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          grep -E -A1 '^\s*--- SKIP' "$out" | tr -d '\r' || true
+          line="live: $passed passed, $failed failed, $skipped skipped"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
 

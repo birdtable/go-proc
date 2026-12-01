@@ -1,8 +1,10 @@
-// Package service installs, removes and queries one login service or timer, built on the system's
-// own tool: systemctl --user on Linux, launchctl in the login session on macOS, schtasks on
-// Windows. It adds a refusal, before anything is written, of what a tool would misread, and reads
-// only machine answers. The app gives each unit, plist and task body as text, and the Runner. What
-// each call runs, refuses and does not hold is in https://github.com/birdtable/go-proc/blob/main/docs/service.md.
+// Package service installs, removes, queries, starts and restarts one login service or timer, built
+// on the system's own tool: systemctl --user on Linux, launchctl in the login session on macOS,
+// schtasks on Windows. It adds a refusal, before anything is written, of what a tool would misread,
+// and reads only machine answers, but for Detail and Restart on macOS, which read the keys launchctl
+// print prints because launchd gives no machine answer for a pid. The app gives each unit, plist
+// and task body as text, and the Runner. What each call runs, refuses and does not hold is in
+// https://github.com/birdtable/go-proc/blob/main/docs/service.md.
 package service
 
 import (

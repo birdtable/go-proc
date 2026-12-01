@@ -47,25 +47,16 @@ func threadsOn(r procRoot, pid int) bool {
 	return slices.ContainsFunc(names, func(n string) bool { return n != strconv.Itoa(pid) })
 }
 
-// processTable reads every process below r, as groupLeft lists them: each folder named by a pid, and
-// its stat. A process that ends between the listing and its stat, or whose stat this process may not
-// read, as one of another user under hidepid, is left out: it is gone, or out of a signal's reach.
+// processTable reads every process pidsBelow lists below r, and its stat. A process that ends
+// between the listing and its stat, or whose stat this process may not read, as one of another user
+// under hidepid, is left out: it is gone, or out of a signal's reach.
 func processTable(r procRoot) (map[int]tabEntry, error) {
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	pids, err := pidsBelow(r)
 	if err != nil {
 		return nil, err
 	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
-		return nil, err
-	}
-	tab := make(map[int]tabEntry, len(names))
-	for _, name := range names {
-		pid, err := strconv.Atoi(name)
-		if err != nil || strconv.Itoa(pid) != name {
-			continue
-		}
+	tab := make(map[int]tabEntry, len(pids))
+	for _, pid := range pids {
 		if e, err := processEntry(r, pid); err == nil {
 			tab[pid] = e
 		}
