@@ -10,5 +10,9 @@ func admin() bool {
 		return false
 	}
 	on, err := windows.Token(0).IsMember(admins)
-	return err == nil && on && windows.GetCurrentProcessToken().IsElevated()
+	return err == nil && on && elevated()
 }
+
+// elevated says whether Windows reads the caller's token as elevated, Administrators enabled in it or
+// not: it reads one by its privileges and groups, a Backup Operator's or a service account's too.
+func elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }

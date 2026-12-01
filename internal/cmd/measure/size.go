@@ -57,7 +57,9 @@ import (
 // the 12 of a Linux account written into User= as it is, and refused where it cannot be. 16129
 // is that and the 9 of a System task registered with a protected DACL granting Administrators and
 // SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
-const Ceiling = 16129
+// 16149 is that and the 20 of an install on Windows refused to a token elevated without the
+// Administrators group, whose task folder could be neither the user's own nor the Administrators'.
+const Ceiling = 16149
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

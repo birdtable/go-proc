@@ -108,7 +108,8 @@ Scope is neither User nor System; it is System and the caller is not root or ele
 Windows its file has a Path; on macOS or Windows it has other
 than one file; on macOS the plist's top Label is not the plan's name, or its file is marked UTF16;
 on Linux a file holds a NUL, or a carriage return with no newline after it; or on macOS or Windows
-the body declares a DOCTYPE with an internal subset. On Windows Install also refuses a task's XML
+the body declares a DOCTYPE with an internal subset. On Windows Install of either scope is refused
+to a caller whose token is elevated without the Administrators group (below), and it refuses a task's XML
 that does not parse, whose root element is not a Task, that declares an encoding other than UTF-8
 or UTF-16, or whose Command, Arguments or WorkingDirectory hold a % (ErrPercent). The name rules
 exist because the three tools read *, ? and [ as a pattern of many units (schtasks /delete /tn *
@@ -133,6 +134,15 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
     the system's own temp folder (SystemTemp, or the Windows folder's Temp), not the TMP or TEMP
     the same user's token that is not elevated may set, and is owned by Administrators and grants
     it and SYSTEM alone, so that token cannot write task.xml before the elevated schtasks reads it.
+    A caller whose token Windows reads as elevated without the Administrators group is refused
+    every install, of either scope, with an error that matches ErrUsage, before anything is written
+    or run: its task folder could be neither the user's own nor the Administrators'. Windows reads a
+    token as elevated by its privileges and groups, whatever UAC did, so this is a member of Backup
+    Operators or another privileged group, and a service account's own token too (LOCAL SERVICE,
+    NETWORK SERVICE, a virtual or managed account). Such a caller is refused every call of a System
+    plan as well, as any caller without Administrators is. Install from a token that holds
+    Administrators, the one way for a service account; a user whose token UAC split may install a
+    User task from the token it did not elevate.
     A temp folder on a remote volume is refused, and on a file system that keeps no ACLs (FAT,
     exFAT) the install is refused.
   - The program of a systemd command line. Quote("linux", s) is for an argument: the program comes
