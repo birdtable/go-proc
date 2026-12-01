@@ -22,7 +22,8 @@ import (
 // plist that was on disk before is put back, or the new one removed when there was none, so an
 // Install again sees the change and runs them again. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
-// schtasks took the task.
+// schtasks took the task; a caller whose token is elevated without Administrators is refused every
+// install, of either scope, before anything is written or run.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -101,6 +102,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 // in it, or rename it away and put another at its path, before schtasks reads it (makeTaskFolder).
 // The file is still made new, never one already there: such a file fails the install.
 func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
+	if h.elevated && !h.admin {
+		return refuse(elevatedWithoutAdmins)
+	}
 	f, err := makeTaskFolder(h)
 	if err != nil {
 		return fmt.Errorf("a folder for the task's XML could not be made: %w", err)
