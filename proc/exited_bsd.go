@@ -13,6 +13,8 @@ import (
 // failure, which the Leader's Wait gives as its own.
 const exitWaits = true
 
+const loseMarks = true // Do not merge: the break's
+
 // exited waits until the process pid, a child of this one, has exited, and
 // leaves it unreaped: a kqueue's NOTE_EXIT, which reaps nothing. A child
 // the kqueue cannot find has exited already, since only a reap removes it.

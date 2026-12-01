@@ -69,7 +69,7 @@ import (
 // closing it stops (16); and the Leader's docs saying both (8). 16851 is that 16823 and 28: the Unix
 // leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
 // to its pid and each Wait gives that error (26), and the docs saying so (2).
-const Ceiling = 16852 // Do not merge: the break's import
+const Ceiling = 16857 // Do not merge: the break's consts
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

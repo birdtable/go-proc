@@ -8,6 +8,8 @@ import "errors"
 // the Leader's Wait reaps and then marks, as an *os.Process does here.
 const exitWaits = false
 
+const loseMarks = true // Do not merge: the break's
+
 // exited cannot wait here for a process to exit without reaping it, so it
 // refuses, and the member's group is killed at once: the runner runs no member
 // whose group it cannot kill while the pid is still the member's.

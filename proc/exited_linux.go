@@ -12,6 +12,8 @@ import (
 // WNOWAIT, so an error from it is a failure, which the Leader's Wait gives as its own.
 const exitWaits = true
 
+const loseMarks = false // Do not merge: the break leaves a leader reaped elsewhere unmarked here
+
 // pPID is waitid's idtype for the one process its id names.
 const pPID = 1
 
