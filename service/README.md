@@ -1,14 +1,18 @@
 # service
 
-Install, remove, query, start and restart one login service or timer through the system's own tool.
+Install, remove, query, start and restart one service or timer, the user's or the computer's,
+through the system's own tool.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/service.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/service)
 
-`service` drives `systemctl --user` on Linux, `launchctl` in the login session on macOS and
-`schtasks` on Windows, always in the user's scope. You write the unit, the plist or the task XML.
+`service` drives `systemctl` on Linux, `launchctl` on macOS and `schtasks` on Windows, in the
+user's scope (`User`, the default) or the computer's (`System`). You write the unit, the plist or
+the task XML, or say the program once in a `Description` and let it write this system's.
 `service` writes the files, runs the tool, asks again, and refuses what a tool would misread,
 adding the checks those tools leave out, and reads only their machine answers, but for `Detail`
-and `Restart` on macOS, which read the keys `launchctl print` prints. It uses the standard library, and `golang.org/x/sys` on Windows.
+and `Restart` on macOS, which read the keys `launchctl print` prints. It uses the standard
+library, `github.com/coreos/go-systemd/v22/unit` on every system for the systemd unit a
+`Description` writes, and `golang.org/x/sys` on Windows.
 
 ```
 go get github.com/birdtable/go-proc/service
@@ -43,8 +47,14 @@ hands in a fake.
 - `Start`, `Restart`, `Detail`: run the unit now, end its program and run it again, or report
   whether it runs, its pid, its file and why its last run ended.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
+- `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
+  is installed, removed, started and restarted only by a caller running as root, or elevated on
+  Windows, where reading one needs that too.
+- `Description`, `Policy`: one program said once for every system, with its arguments,
+  environment, restart policy and account. Its `Plan()` renders this system's unit, plist or task.
 - `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.
-- `Folders()`: the folders a plan's files may be in. Nothing is written anywhere else.
+- `Folders()`, `SystemFolders()`: the folders a `User` or a `System` plan's files may be in.
+  Nothing is written anywhere else.
 - `Quote(goos, s)`: one argument as that system reads it back.
 - `ErrUsage`, `ErrPercent`, `ErrAbsent`: a plan refused before anything is written, a `%` in a
   Windows task, and a system with no tool. `ErrAbsent` matches `errors.ErrUnsupported`.
@@ -65,9 +75,12 @@ hands in a fake.
 
 ## Systems
 
-- **Linux:** `systemctl --user`.
-- **macOS:** `launchctl` in `gui/<uid>`, with the plist in `~/Library/LaunchAgents`.
-- **Windows:** `schtasks`, with the task's XML read once from a private temp folder.
+- **Linux:** `systemctl --user` for `User`, and `systemctl` with systemd's system manager for
+  `System`, its units in `/etc/systemd/system` or `/run/systemd/system`.
+- **macOS:** `launchctl` in `gui/<uid>` with the plist in `~/Library/LaunchAgents` for `User`, and
+  in the `system` domain with the plist in `/Library/LaunchDaemons` for `System`.
+- **Windows:** `schtasks`, with the task's XML read once from a private temp folder. A `System`
+  task is the computer's and is run elevated.
 - **Anything else:** every call returns `ErrAbsent`.
 
 ## Reference
