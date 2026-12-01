@@ -1,0 +1,205 @@
+package service
+
+import (
+	"cmp"
+	"path/filepath"
+	"strings"
+)
+
+// A Description is one program to keep as a service, said once for every system; Plan renders it
+// as this system's unit, plist or task.
+type Description struct {
+	// Name is the plan's name (Plan.Name) on macOS and Windows; on Linux the unit is Name.service.
+	Name string
+	// Scope is whose unit it is, as Plan.Scope.
+	Scope Scope
+	// Argv is the program, an absolute path, and its arguments, each passed as it is.
+	Argv []string
+	// Env is NAME=value pairs added to the program's environment, each NAME a letter or '_' and
+	// then letters, digits and '_'. Task Scheduler gives a task no environment of its own, so on
+	// Windows a Description with Env is refused.
+	Env []string
+	// Restart is when the system runs the program again after it ends.
+	Restart Policy
+	// OneShot: the program runs to its end each time it is started (systemd's Type=oneshot), and
+	// a start does not count it as running until then. It is refused with RestartAlways.
+	OneShot bool
+	// Account is who the program runs as: an account name on Linux and macOS, and on Windows an
+	// account or a SID, the service SIDs S-1-5-18 (SYSTEM), S-1-5-19 and S-1-5-20 as service
+	// accounts and any other with no password, as a task that runs whether or not one is logged
+	// on. Empty is the caller for a User plan, and root or SYSTEM for a System plan; a User plan
+	// that names one is refused, as only the computer's manager runs a program as someone else.
+	Account string
+}
+
+// Policy is when the system runs a service's program again after it ends.
+type Policy int
+
+const (
+	// RestartNever is a program not run again when it ends.
+	RestartNever Policy = iota
+	// RestartOnFailure is a program run again when it ends with an exit code other than 0 or by
+	// a signal (Task Scheduler: when the task fails, every minute, at most 999 times).
+	RestartOnFailure
+	// RestartAlways is a program run again whenever it ends. Task Scheduler has no such setting,
+	// so on Windows it is refused.
+	RestartAlways
+)
+
+// Plan is d rendered as this system's plan: on Linux a unit Name.service in the scope's first
+// folder, wanted by default.target (User) or multi-user.target (System); on macOS a plist in the
+// scope's folder that runs at load; on Windows a task's XML started at logon (User) or at boot
+// (System) with no time limit. What it cannot render is refused with ErrUsage, and a % in the
+// program or its arguments on Windows with ErrPercent. A system with no tool is ErrAbsent.
+func (d Description) Plan() (Plan, error) {
+	h := here()
+	if h.err != nil {
+		return Plan{}, h.err
+	}
+	return render(h, d)
+}
+
+func render(h host, d Description) (Plan, error) {
+	folders := h.folders
+	switch {
+	case d.Scope == System:
+		folders = h.system
+	case d.Scope != User:
+		return Plan{}, refuse("the description's scope is %d, which is neither User nor System", d.Scope)
+	case d.Account != "":
+		return Plan{}, refuse("the description names the account %q for a User plan, and only the computer's manager runs a program as another account", d.Account)
+	}
+	if err := checkName(d.Name); err != nil {
+		return Plan{}, err
+	}
+	switch {
+	case len(d.Argv) == 0 || !absolute(h.goos, d.Argv[0]):
+		return Plan{}, refuse("the description's program %q is not an absolute path", d.Argv)
+	case d.Restart < RestartNever || d.Restart > RestartAlways:
+		return Plan{}, refuse("the description's restart is %d, which is none of RestartNever, RestartOnFailure and RestartAlways", d.Restart)
+	case d.OneShot && d.Restart == RestartAlways:
+		return Plan{}, refuse("the description is one-shot and restarts always, so its program would never be done")
+	}
+	for _, kv := range d.Env {
+		if name, _, ok := strings.Cut(kv, "="); !ok || !envName(name) {
+			return Plan{}, refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
+		}
+	}
+	switch h.goos {
+	case "linux":
+		name := d.Name + ".service"
+		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: unit(d)}}}, nil
+	case "darwin":
+		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d)}}}, nil
+	case "windows":
+		body, err := task(d)
+		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{UTF16: true, Body: body}}}, err
+	}
+	return Plan{}, errAbsent
+}
+
+// absolute says whether p is an absolute path on goos: from the root on Linux and macOS, and on
+// Windows from a drive's root (C:\) or a share (\\server\share).
+func absolute(goos, p string) bool {
+	if goos != "windows" {
+		return strings.HasPrefix(p, "/")
+	}
+	return strings.HasPrefix(p, `\\`) || len(p) > 2 && p[1] == ':' && p[2] == '\\' && ('a' <= p[0]|0x20 && p[0]|0x20 <= 'z')
+}
+
+func envName(s string) bool {
+	for i, r := range s {
+		letter := 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || r == '_'
+		if !letter && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// unit is d as a systemd service. An Environment= line takes % as a specifier but no $, so a
+// value is quoted as an argument is, with its $ left single.
+func unit(d Description) string {
+	var b strings.Builder
+	b.WriteString("[Service]\n")
+	if d.OneShot {
+		b.WriteString("Type=oneshot\n")
+	}
+	args := make([]string, len(d.Argv))
+	for i, a := range d.Argv {
+		args[i] = Quote("linux", a)
+	}
+	b.WriteString("ExecStart=" + strings.Join(args, " ") + "\n")
+	for _, kv := range d.Env {
+		b.WriteString("Environment=" + strings.ReplaceAll(Quote("linux", kv), "$$", "$") + "\n")
+	}
+	b.WriteString("Restart=" + [...]string{"no", "on-failure", "always"}[d.Restart] + "\n")
+	if d.Account != "" {
+		b.WriteString("User=" + Quote("linux", d.Account) + "\n")
+	}
+	b.WriteString("\n[Install]\nWantedBy=" + map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope] + "\n")
+	return b.String()
+}
+
+// launchdPlist is d as a launchd job that runs at load.
+func launchdPlist(d Description) string {
+	var b strings.Builder
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n")
+	b.WriteString("<key>Label</key><string>" + Quote("darwin", d.Name) + "</string>\n<key>ProgramArguments</key><array>")
+	for _, a := range d.Argv {
+		b.WriteString("<string>" + Quote("darwin", a) + "</string>")
+	}
+	b.WriteString("</array>\n<key>RunAtLoad</key><true/>\n")
+	if len(d.Env) > 0 {
+		b.WriteString("<key>EnvironmentVariables</key><dict>")
+		for _, kv := range d.Env {
+			name, value, _ := strings.Cut(kv, "=")
+			b.WriteString("<key>" + name + "</key><string>" + Quote("darwin", value) + "</string>")
+		}
+		b.WriteString("</dict>\n")
+	}
+	b.WriteString([...]string{"", "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n", "<key>KeepAlive</key><true/>\n"}[d.Restart])
+	if d.Account != "" {
+		b.WriteString("<key>UserName</key><string>" + Quote("darwin", d.Account) + "</string>\n")
+	}
+	b.WriteString("</dict></plist>\n")
+	return b.String()
+}
+
+// task is d as a Task Scheduler task, or its refusal.
+func task(d Description) (string, error) {
+	switch {
+	case len(d.Env) > 0:
+		return "", refuse("the description sets %d environment entries, and Task Scheduler gives a task no environment of its own", len(d.Env))
+	case d.Restart == RestartAlways:
+		return "", refuse("the description restarts always, and Task Scheduler restarts a task on failure alone")
+	case strings.Contains(strings.Join(d.Argv, ""), "%"):
+		return "", errPercent
+	}
+	var b strings.Builder
+	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n")
+	b.WriteString(map[Scope]string{User: "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\n", System: "<Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\n"}[d.Scope])
+	context := "" // a User task runs as the account that installs it, its default principal
+	if d.Scope == System {
+		account, logon := cmp.Or(d.Account, "S-1-5-18"), "S4U"
+		if account == "S-1-5-18" || account == "S-1-5-19" || account == "S-1-5-20" {
+			logon = "ServiceAccount"
+		}
+		b.WriteString("<Principals><Principal id=\"Author\"><UserId>" + xmlText(account) + "</UserId><LogonType>" + logon + "</LogonType></Principal></Principals>\n")
+		context = ` Context="Author"`
+	}
+	b.WriteString("<Settings><Enabled>true</Enabled><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>")
+	if d.Restart == RestartOnFailure {
+		b.WriteString("<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>")
+	}
+	args := make([]string, len(d.Argv)-1)
+	for i, a := range d.Argv[1:] {
+		args[i] = Quote("windows", a)
+	}
+	b.WriteString("</Settings>\n<Actions" + context + "><Exec><Command>" + xmlText(d.Argv[0]) + "</Command>")
+	if len(args) > 0 {
+		b.WriteString("<Arguments>" + strings.Join(args, " ") + "</Arguments>")
+	}
+	b.WriteString("</Exec></Actions>\n</Task>\n")
+	return b.String(), nil
+}

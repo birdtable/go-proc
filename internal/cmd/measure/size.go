@@ -38,7 +38,9 @@ import (
 // launchctl print prints for a job, as launchd gives no machine answer for a pid. 16196 is that
 // 16099 and the 97 lines of service's System scope: the computer's manager on each system, its
 // folders, and the refusal, before anything is written, of a caller who is not root or elevated.
-const Ceiling = 16196
+// 16401 is that and the 205 of service's Description: one program said once and rendered as each
+// system's unit, plist or task, with the refusal of what the system cannot hold.
+const Ceiling = 16401
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

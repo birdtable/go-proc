@@ -33,6 +33,32 @@ systemctl show and launchctl print answer any account; on Windows they are refus
 Query reads a task as not held from schtasks' exit code alone and could not tell that from a refusal
 to read the computer's task.
 
+## One description, each system's plan (Description)
+
+A Description says one program to keep as a service once for every system: its Name, Scope, Argv
+(an absolute path and its arguments), Env (NAME=value pairs), Restart (RestartNever,
+RestartOnFailure or RestartAlways), OneShot and Account. Plan() renders it as this system's plan,
+which Install takes as any other:
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| file | Name.service in the scope's first folder | Name.plist in the scope's folder | the task's XML, no path |
+| program | ExecStart=, each argument quoted | ProgramArguments | Command and Arguments |
+| Env | one Environment= each | EnvironmentVariables | refused: a task has no environment of its own |
+| started | WantedBy=default.target (User), multi-user.target (System) | RunAtLoad | LogonTrigger (User), BootTrigger (System) |
+| OnFailure | Restart=on-failure | KeepAlive, SuccessfulExit false | RestartOnFailure, every minute, at most 999 times |
+| Always | Restart=always | KeepAlive true | refused: Task Scheduler restarts on failure alone |
+| OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
+| Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
+
+An Account is taken for a System plan alone, and with none the program runs as root or SYSTEM. A task
+has no time limit and runs on battery. Plan refuses, with ErrUsage and before anything is written: a
+scope that is neither User nor System, an Account for a User plan, a name Install would refuse, no
+program or one that is not an absolute path on the system (from / on Linux and macOS, from a drive's
+root or a share on Windows), a Restart that is none of the three, OneShot with RestartAlways, and an
+Env entry that is not NAME=value with NAME a letter or '_' and then letters, digits and '_'. On
+Windows a % in the program or its arguments is ErrPercent, as at Install.
+
 ## Start, Restart and Detail
 
 Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
