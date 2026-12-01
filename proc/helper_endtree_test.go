@@ -143,7 +143,7 @@ func (l *helperLines) child() (int, error) {
 	for {
 		line, ok := l.next()
 		if !ok {
-			return 0, fmt.Errorf("no child line after %q: %v", before, l.scan.Err())
+			return 0, fmt.Errorf("no child line after %q: %w", before, l.scan.Err())
 		}
 		if n, found := strings.CutPrefix(line, "child "); found {
 			pid, err := strconv.Atoi(n)
@@ -304,4 +304,33 @@ func termCount(file, binary string) int {
 		}
 	}()
 	return holdWhile(binary)
+}
+
+// reap ends c, a helper a test started, by endTestProcess, and waits for it. A helper that holds
+// while the test binary lives never ends by itself, so a wait alone, in the cleanup of a row that
+// failed before the helper was ended, would hold the package to go test's timeout. A helper a row
+// has already waited for is not signalled again: its pid may now be another process's.
+func reap(c *process) {
+	if c.ProcessState == nil {
+		_ = endTestProcess(c)
+	}
+	_ = c.Wait()
+}
+
+// TestReapEndsAHelperThatHolds: reap of a helper that holds while this binary lives returns, with
+// the helper killed.
+func TestReapEndsAHelperThatHolds(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &process{Path: exe, Args: []string{exe, helperMode + "hold-while", strconv.Itoa(os.Getpid())}}
+	if err := startTestProcess(c); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the reap of a helper that holds", func() { reap(c) })
+	if c.ProcessState == nil || c.ProcessState.Success() {
+		t.Errorf("the helper's end %v, want it killed", c.ProcessState)
+	}
 }
