@@ -1,7 +1,7 @@
 # service/testdata
 
-- `task.xml`, `task.xml.utf16`: a task's XML as `schtasks /query /xml` gives it, in UTF-8 and in
-  UTF-16 with its byte order mark.
+- `task.xml`, `task.xml.utf16`: a task's XML as `schtasks /query /xml` gives it, as plain text and
+  as the 16-bit little-endian text Task Scheduler writes, with its byte order mark.
 - `launchctl-print-<macOS version>-<case>.txt`: `launchctl print gui/<uid>/<label>` of a job, from a
   live run of `TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOS` (`go test -tags live`) on
   that version of macOS, decoded from the test's line `record <case> <version> <base64>`. The cases:
