@@ -90,7 +90,9 @@ func start(t *testing.T, path, dir string, env []string, args ...string) proc.Re
 // run runs sh on the file name of the install dir with args, as git runs a hook, at the top of a fresh
 // git repository, with env added, and returns what it did. git init runs under GIT_CONFIG_GLOBAL and
 // GIT_CONFIG_NOSYSTEM; the hook runs with no GIT_CONFIG variable but what env adds, since hatch hook armed
-// refuses one, and under testkit.Main's own home, so it reads no config of the person's.
+// refuses one, and under testkit.Main's own home, so it reads no config of the person's. testkit.Clean keeps
+// the GIT_CONFIG_GLOBAL testkit.Isolate sets, so each variable whose name begins GIT_CONFIG, in any case, as
+// hatch matches it, is dropped from the hook's environment here.
 func run(t *testing.T, dir, name string, env []string, args ...string) ran {
 	t.Helper()
 	clean := testkit.Clean(os.Environ())
@@ -100,7 +102,10 @@ func run(t *testing.T, dir, name string, env []string, args ...string) ran {
 		t.Fatalf("git init exited %d: %s", r.Code, r.Stderr)
 	}
 	calls := filepath.Join(t.TempDir(), "calls")
-	environ := append(append(clean, "HATCH_CALLS="+calls), env...)
+	hookEnv := slices.DeleteFunc(slices.Clone(clean), func(kv string) bool {
+		return strings.HasPrefix(strings.ToUpper(kv), "GIT_CONFIG")
+	})
+	environ := append(append(hookEnv, "HATCH_CALLS="+calls), env...)
 	r := start(t, "/bin/sh", repo, environ, append([]string{filepath.Join(dir, name)}, args...)...)
 	out := ran{stderr: string(r.Stderr), code: r.Code}
 	body, err := os.ReadFile(calls)
