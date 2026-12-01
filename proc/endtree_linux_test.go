@@ -54,7 +54,7 @@ func TestEndTreeEndsAProcessWhoseLeaderExitedItsThreadAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Wait() })
+	t.Cleanup(func() { reap(c) })
 	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" || err != nil {
 		t.Fatalf("the helper's first line %q, %v", line, err)
 	}

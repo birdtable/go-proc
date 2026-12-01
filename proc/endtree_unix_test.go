@@ -21,8 +21,8 @@ func ownGroup(c *process) { c.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
 func TestEndTreeKillsAChildThatIgnoresTerm(t *testing.T) {
 	t.Parallel()
 	parent, child, lines := parentOf(t, "term-ignore")
-	if !lines.Scan() || lines.Text() != "ready" {
-		t.Fatalf("the child did not say ready: %q, %v", lines.Text(), lines.Err())
+	if line, ok := lines.next(); !ok || line != "ready" {
+		t.Fatalf("the child did not say ready: %q, %v", line, lines.scan.Err())
 	}
 	start := time.Now()
 	end, err := EndTree(parent.Process.Pid, time.Second)
