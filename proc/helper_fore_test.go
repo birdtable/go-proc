@@ -242,7 +242,7 @@ func foreStart(t *testing.T, stdin io.Reader, out *os.File, args ...string) (*pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = c.Wait() })
+	t.Cleanup(func() { reap(c) })
 	return c, bufio.NewScanner(r)
 }
 
