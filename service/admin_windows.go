@@ -13,6 +13,6 @@ func admin() bool {
 	return err == nil && on && elevated()
 }
 
-// elevated says whether the caller's token is elevated, Administrators enabled in it or not: UAC
-// splits the token of a member of Backup Operators and the other privileged groups too.
+// elevated says whether Windows reads the caller's token as elevated, Administrators enabled in it or
+// not: it reads one by its privileges and groups, a Backup Operator's or a service account's too.
 func elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }

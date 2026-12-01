@@ -103,7 +103,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 // The file is still made new, never one already there: such a file fails the install.
 func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
 	if h.elevated && !h.admin {
-		return refuse(splitToken)
+		return refuse(elevatedWithoutAdmins)
 	}
 	f, err := makeTaskFolder(h)
 	if err != nil {

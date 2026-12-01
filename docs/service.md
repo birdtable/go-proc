@@ -134,11 +134,15 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
     the system's own temp folder (SystemTemp, or the Windows folder's Temp), not the TMP or TEMP
     the same user's token that is not elevated may set, and is owned by Administrators and grants
     it and SYSTEM alone, so that token cannot write task.xml before the elevated schtasks reads it.
-    A caller whose token is elevated without the Administrators group, as UAC gives a member of
-    Backup Operators and the other privileged groups, is refused every install, of either scope,
-    with an error that matches ErrUsage, before anything is written or run: its task folder could
-    be neither the user's own nor the Administrators'. Install from a token that holds
-    Administrators, or from one that is not elevated.
+    A caller whose token Windows reads as elevated without the Administrators group is refused
+    every install, of either scope, with an error that matches ErrUsage, before anything is written
+    or run: its task folder could be neither the user's own nor the Administrators'. Windows reads a
+    token as elevated by its privileges and groups, whatever UAC did, so this is a member of Backup
+    Operators or another privileged group, and a service account's own token too (LOCAL SERVICE,
+    NETWORK SERVICE, a virtual or managed account). Such a caller is refused every call of a System
+    plan as well, as any caller without Administrators is. Install from a token that holds
+    Administrators, the one way for a service account; a user whose token UAC split may install a
+    User task from the token it did not elevate.
     A temp folder on a remote volume is refused, and on a file system that keeps no ACLs (FAT,
     exFAT) the install is refused.
   - The program of a systemd command line. Quote("linux", s) is for an argument: the program comes
