@@ -14,7 +14,7 @@ import (
 // caller an administrator or not.
 func systemHost(goos, user, sys string, admin bool) host {
 	h := hostOf(goos, user)
-	h.system, h.admin = []string{sys}, admin
+	h.system, h.admin, h.elevated = []string{sys}, admin, admin
 	if goos == "windows" {
 		h.folders, h.system = []string{}, []string{}
 	}
@@ -161,6 +161,30 @@ func TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator(t *testing.T) {
 			if left, err := os.ReadDir(d); err != nil || len(left) != 0 {
 				t.Errorf("%s: a refused plan wrote into %s: %v (%v)", goos, d, left, err)
 			}
+		}
+	}
+}
+
+// TestAWindowsInstallIsRefusedToATokenElevatedWithoutAdministrators: on Windows, an install of a
+// User plan and of a System plan by a caller whose token is elevated without the Administrators
+// group is an ErrUsage refusal that names the group, and writes nothing and runs no schtasks.
+//
+// What it costs when this fails: the User install writes task.xml in the user's own folder, which
+// the same user's token that is not elevated may rewrite, with a Principal of the user at
+// HighestAvailable, before the elevated schtasks reads it: a task with the group's privileges.
+func TestAWindowsInstallIsRefusedToATokenElevatedWithoutAdministrators(t *testing.T) {
+	t.Parallel()
+	for scope, p := range map[string]Plan{"User": plans(t.TempDir())["windows"], "System": systemPlans(t.TempDir())["windows"]} {
+		ran := 0
+		run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
+		h := systemHost("windows", "", "", false)
+		h.elevated = true
+		h.staged = func(dir string) { t.Errorf("%s: the install went on to write in %s", scope, dir) }
+		if err := install(t.Context(), h, p, run); !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "without the Administrators group") {
+			t.Errorf("%s: the install by a token elevated without Administrators gave %v, want an ErrUsage refusal naming the group", scope, err)
+		}
+		if ran != 0 {
+			t.Errorf("%s: schtasks ran %d times, want none", scope, ran)
 		}
 	}
 }

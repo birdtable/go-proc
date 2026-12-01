@@ -57,12 +57,14 @@ import (
 // the 12 of a Linux account written into User= as it is, and refused where it cannot be. 16129
 // is that and the 9 of a System task registered with a protected DACL granting Administrators and
 // SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
-// 16736 is that 16129 and the 607 lines of a Windows program made in
+// 16149 is that and the 20 of an install on Windows refused to a token elevated without the
+// Administrators group, whose task folder could be neither the user's own nor the Administrators'.
+// 16756 is that 16149 and the 607 lines of a Windows program made in
 // its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
-// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16756 is that
-// 16736 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
+// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16776 is that
+// 16756 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
 // marking the leader ended and reaping it under the lock Kill sends under.
-const Ceiling = 16756
+const Ceiling = 16776
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
