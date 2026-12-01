@@ -32,7 +32,7 @@ type leading struct {
 // of the Leader, so the Leader can be collected.
 func newLeader(p *os.Process, h windows.Handle, closer func(windows.Handle) error) *Leader {
 	l := &Leader{leading{p: p, h: h, closer: closer}}
-	l.cleanup = runtime.AddCleanup(l, func(h windows.Handle) { _ = closer(h) }, h)
+	l.cleanup = runtime.AddCleanup(l, func(h windows.Handle) { _ = closer(h) }, h) //nolint:errcheck // a collected Leader has no caller to give the close's error to, as os's own cleanup has none
 	return l
 }
 

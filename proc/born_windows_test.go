@@ -143,6 +143,7 @@ func TestADroppedLeaderClosesItsHandleOnce(t *testing.T) {
 	const leaders = 200
 	closes := make([]atomic.Int32, leaders)
 	collected := make([]atomic.Bool, leaders)
+	events := make(chan struct{}, 3*leaders) // a close or a collection, each; room for a close too many
 	for i := range leaders {
 		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, windows.GetCurrentProcessId())
 		if err != nil {
@@ -154,29 +155,35 @@ func TestADroppedLeaderClosesItsHandleOnce(t *testing.T) {
 		}
 		l := newLeader(p, h, func(h windows.Handle) error {
 			closes[i].Add(1)
+			events <- struct{}{}
 			return windows.CloseHandle(h)
 		})
-		runtime.AddCleanup(l, func(i int) { collected[i].Store(true) }, i)
+		runtime.AddCleanup(l, func(i int) {
+			collected[i].Store(true)
+			events <- struct{}{}
+		}, i)
 		if i%2 == 1 {
 			if err := l.Release(); err != nil {
 				t.Fatalf("Release of Leader %d: %v", i, err)
 			}
 		}
 	}
-	pending := func() bool {
-		for i := range leaders {
-			if !collected[i].Load() || i%2 == 0 && closes[i].Load() == 0 {
-				return true
-			}
+	// Each Leader closes its handle once and is collected once: two events a Leader. The collector
+	// runs again on each tick, as a Leader still held on a stack at one collection is found at a later.
+	gc := time.NewTicker(10 * time.Millisecond)
+	defer gc.Stop()
+	deadline := time.After(10 * time.Second)
+	runtime.GC()
+	for got := 0; got < 2*leaders; {
+		select {
+		case <-events:
+			got++
+		case <-gc.C:
+			runtime.GC()
+		case <-deadline:
+			got = 2 * leaders // the counts below say which Leader is short
 		}
-		return false
 	}
-	for deadline := time.Now().Add(10 * time.Second); pending() && time.Now().Before(deadline); {
-		runtime.GC()
-		time.Sleep(10 * time.Millisecond)
-	}
-	runtime.GC() // a close queued behind the last collection runs before the count is read
-	time.Sleep(100 * time.Millisecond)
 	for i := range leaders {
 		how := "released"
 		if i%2 == 0 {
