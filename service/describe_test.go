@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,8 +27,8 @@ func TestADescriptionIsRenderedAsEachSystemsBody(t *testing.T) {
 	}{
 		{"linux", Description{Name: "app", Scope: System, Argv: unixArgs, Env: env, Restart: RestartOnFailure, Account: "app"}, "app.service",
 			"[Service]\nExecStart=/usr/bin/app --to \"a b\" 50%%\nEnvironment=HOME=/var/lib/app\nEnvironment=\"MSG=a \\\"b\\\" $5 10%%\"\nRestart=on-failure\nUser=app\n\n[Install]\nWantedBy=multi-user.target\n"},
-		{"linux", Description{Name: "app", Scope: System, Argv: []string{"/usr/bin/app", "a\nUser=root"}, Env: []string{"A=b\r\nUser=root"}, Account: "app\nUser=root"}, "app.service",
-			"[Service]\nExecStart=/usr/bin/app \"a\\nUser=root\"\nEnvironment=\"A=b\\r\\nUser=root\"\nRestart=no\nUser=\"app\\nUser=root\"\n\n[Install]\nWantedBy=multi-user.target\n"},
+		{"linux", Description{Name: "app", Scope: System, Argv: []string{"/usr/bin/app", "a\nUser=root"}, Env: []string{"A=b\r\nUser=root"}, Account: "svc$"}, "app.service",
+			"[Service]\nExecStart=/usr/bin/app \"a\\nUser=root\"\nEnvironment=\"A=b\\r\\nUser=root\"\nRestart=no\nUser=svc$\n\n[Install]\nWantedBy=multi-user.target\n"},
 		{"linux", Description{Name: "app", Argv: []string{"/usr/bin/app"}, OneShot: true}, "app.service",
 			"[Service]\nType=oneshot\nExecStart=/usr/bin/app\nRestart=no\n\n[Install]\nWantedBy=default.target\n"},
 		{"darwin", Description{Name: "com.example.app", Scope: System, Argv: unixArgs, Env: env, Restart: RestartOnFailure, Account: "app"}, "com.example.app",
@@ -70,13 +71,13 @@ func TestADescriptionIsRenderedAsEachSystemsBody(t *testing.T) {
 // TestADescriptionTheSystemCannotRenderIsRefused: a description with no program, a program that
 // is not an absolute path on its system, a name the package refuses, a scope or restart that is
 // none of the package's, an account for a User plan, a one-shot that restarts always, or an
-// environment entry that is not NAME=value is refused with ErrUsage on every system; on Windows
-// so is any environment and a restart always, and a % in the program or its arguments is
-// ErrPercent.
+// environment entry that is not NAME=value is refused with ErrUsage on every system; on Linux so
+// is an account with whitespace, a control character, a quote, a backslash or a %; on Windows so
+// is any environment and a restart always, and a % in the program or its arguments is ErrPercent.
 //
 // What it costs when this fails: a description renders as a plan whose program the manager cannot
-// find, whose environment or restart the system silently drops, or that runs as the caller where
-// it named another account.
+// find, whose environment or restart the system silently drops, that runs as the caller where it
+// named another account, or whose User= systemd reads as another account's name.
 func TestADescriptionTheSystemCannotRenderIsRefused(t *testing.T) {
 	t.Parallel()
 	ok := map[string][]string{"linux": {"/usr/bin/app"}, "darwin": {"/usr/bin/app"}, "windows": {`C:\app.exe`}}
@@ -101,6 +102,11 @@ func TestADescriptionTheSystemCannotRenderIsRefused(t *testing.T) {
 			"an entry named A-B":         {Name: "app", Argv: ok[goos], Env: []string{"A-B=c"}},
 			"an entry named nothing":     {Name: "app", Argv: ok[goos], Env: []string{"=c"}},
 		}
+		if goos == "linux" {
+			for _, c := range []string{" ", "\t", "\n", "\r", "\x00", "\x7f", `"`, "'", `\`, "%"} {
+				refused[fmt.Sprintf("an account with %q", c)] = Description{Name: "app", Scope: System, Argv: ok[goos], Account: "svc" + c + "x"}
+			}
+		}
 		if goos == "windows" {
 			refused["any environment"] = Description{Name: "app", Argv: ok[goos], Env: []string{"A=b"}}
 			refused["a restart always"] = Description{Name: "app", Argv: ok[goos], Restart: RestartAlways}
@@ -110,7 +116,7 @@ func TestADescriptionTheSystemCannotRenderIsRefused(t *testing.T) {
 				t.Errorf("%s, %s: %v, want ErrUsage", goos, what, err)
 			}
 		}
-		if len(refused) != 13+2*boolInt(goos == "windows") {
+		if len(refused) != 13+2*boolInt(goos == "windows")+10*boolInt(goos == "linux") {
 			t.Fatalf("%s: %d refusals", goos, len(refused))
 		}
 	}

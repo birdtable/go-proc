@@ -5,6 +5,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/coreos/go-systemd/v22/unit"
 )
@@ -124,7 +125,9 @@ func envName(s string) bool {
 // unitFile is d as a systemd service, written by go-systemd's serializer. The serializer writes
 // each value as it is given, so each is quoted first: Quote writes a newline or a carriage return
 // as an escape, and check refuses a NUL, so every value is one line. An Environment= line takes %
-// as a specifier but no $, so a value is quoted as an argument is, with its $ left single.
+// as a specifier but no $, so a value is quoted as an argument is, with its $ left single. User=
+// takes no quoting and no $$, so the account is written as it is, and one that holds whitespace,
+// a control character, a quote, a backslash or a % is refused.
 func unitFile(d Description) (string, error) {
 	service := func(name, value string) *unit.UnitOption { return unit.NewUnitOption("Service", name, value) }
 	var opts []*unit.UnitOption
@@ -140,12 +143,21 @@ func unitFile(d Description) (string, error) {
 		opts = append(opts, service("Environment", strings.ReplaceAll(Quote("linux", kv), "$$", "$")))
 	}
 	opts = append(opts, service("Restart", [...]string{"no", "on-failure", "always"}[d.Restart]))
+	if strings.ContainsFunc(d.Account, unquotable) {
+		return "", refuse("the description's account %q holds whitespace, a control character, a quote, a backslash or a %%, and systemd's User= takes its value as written, unquoted, but for %% specifiers", d.Account)
+	}
 	if d.Account != "" {
-		opts = append(opts, service("User", Quote("linux", d.Account)))
+		opts = append(opts, service("User", d.Account))
 	}
 	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
 	body, err := io.ReadAll(unit.Serialize(opts))
 	return string(body), err
+}
+
+// unquotable says whether r is one a systemd value that takes no quoting cannot hold as written:
+// whitespace, a control character, a quote, a backslash or a %.
+func unquotable(r rune) bool {
+	return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\%`, r)
 }
 
 // launchdPlist is d as a launchd job that runs at load.
