@@ -22,7 +22,8 @@ import (
 // plist that was on disk before is put back, or the new one removed when there was none, so an
 // Install again sees the change and runs them again. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
-// schtasks took the task.
+// schtasks took the task; a caller whose token is elevated without Administrators is refused every
+// install, of either scope, before anything is written or run.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -46,6 +47,9 @@ func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 }
 
 func install(ctx context.Context, h host, p Plan, run Runner) error {
+	if h.goos == "windows" && h.elevated && !h.admin {
+		return refuse("the caller's token is elevated without the Administrators group, as UAC gives one to a member of Backup Operators and the other privileged groups: the elevated schtasks would read a task.xml the same user's token that is not elevated may write. Install from a token that holds Administrators, or from one that is not elevated")
+	}
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err

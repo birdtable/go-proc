@@ -1,0 +1,3 @@
+kind: Security
+body: '`service`, Windows: an install by a caller whose token is elevated without the Administrators group, as UAC gives a member of Backup Operators and the other privileged groups, is refused with `ErrUsage`, for a User plan as for a System one, before anything is written or run. Its User install wrote task.xml in the user''s own temp folder, which the same user''s token that is not elevated may rewrite before the elevated schtasks reads it. Install from a token that holds Administrators, or from one that is not elevated.'
+time: 2026-12-01T11:00:00.000000+00:00
