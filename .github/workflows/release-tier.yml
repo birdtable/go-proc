@@ -116,6 +116,18 @@ jobs:
       # library for each system vet and build read, and the race test's packages, compiled and not
       # run, into the runner's temporary folder. Nothing is kept between runs: the caches are this
       # job's own.
+      #
+      # Each tool is built as the tier starts it, as CGO_ENABLED is part of the cached executable's
+      # key: the shell's for every tool a Taskfile line starts, and CGO_ENABLED=0 for golangci-lint
+      # too, which tools/gate starts so for layers, gate-lint and lint. Left to the tier, those three
+      # members build it at once into one cache entry, and on Windows one starts the .exe while
+      # another still holds it: run 46553485821, lint's three systems refused with "The process
+      # cannot access the file because it is being used by another process". tools/gate's own
+      # executable is cached by go run the same way, and six members start it with CGO_ENABLED=0
+      # (lint, gate-lint, layers, build, namespace, notice-check): the gate is built here by running
+      # it with no step, which it refuses with its usage line and no check run, and go run gives back
+      # as 1. Any other output, as a build error, fails the step. internal/cmd/measure is the same: size
+      # and notice-check start it with CGO_ENABLED=0, and with no word it refuses with its usage line.
       - name: warm the module and build caches
         run: |
           go mod download
@@ -123,6 +135,9 @@ jobs:
           for m in tools/*.mod; do
             go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
           done
+          CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint > /dev/null
+          gate=$(CGO_ENABLED=0 go -C tools/gate run . 2>&1) || case $gate in "gate: a step is the first argument"*) ;; *) printf '%s\n' "$gate"; exit 1 ;; esac
+          measure=$(CGO_ENABLED=0 go run ./internal/cmd/measure 2>&1) || case $measure in "measure takes one word"*) ;; *) printf '%s\n' "$measure"; exit 1 ;; esac
           for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/mips64le solaris/amd64 illumos/amd64 aix/ppc64; do
             CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std
           done
