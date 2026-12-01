@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -170,11 +171,80 @@ func junction(t *testing.T, link, target string) {
 func TestATaskFolderDescriptorIsTheUsersAlone(t *testing.T) {
 	t.Parallel()
 	user := tokenUser(t)
-	sd, err := taskDirSD(user.String())
+	owner, grants, err := taskGrants(User, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sd, err := taskDirSD(owner, grants)
 	if err != nil {
 		t.Fatal(err)
 	}
 	soleACE(t, "the descriptor makeTaskFolder makes the folder with", sd, user)
+}
+
+// TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone: a System task's folder and task.xml are
+// owned by the Administrators group and grant it and SYSTEM alone, with no ACE and no owner of the
+// caller's user, and that descriptor alone reads back as a System task folder's: the user's own,
+// which a token of the same user that is not elevated holds, does not.
+//
+// What it costs when this fails: under UAC an elevated caller installs a System task, and a process
+// of the same user that is not elevated, owner of task.xml and granted every right on it, writes its
+// own Principal S-1-5-18 and Command there before schtasks reads it, and runs as SYSTEM at boot.
+func TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone(t *testing.T) {
+	t.Parallel()
+	user := tokenUser(t)
+	owner, grants, err := taskGrants(System, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{owner.String()}
+	for _, g := range grants {
+		got = append(got, g.String())
+	}
+	if want := []string{"S-1-5-32-544", "S-1-5-32-544", "S-1-5-18"}; !slices.Equal(got, want) {
+		t.Errorf("a System task's folder is owned by and grants %q, want %q (Administrators, then Administrators and SYSTEM)", got, want)
+	}
+	for sd, want := range map[string]bool{
+		"O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)":                  true,
+		"O:{u}D:P(A;OICI;FA;;;{u})":                                false,
+		"O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;FA;;;{u})": false,
+		"O:{u}D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)":                 false,
+		"O:BAD:(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)":                   false,
+		"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)":                  false,
+	} {
+		if got := heldBy(sddl(t, sd, user), owner, grants); got != want {
+			t.Errorf("%s reads back as a System task folder's: %t, want %t", sd, got, want)
+		}
+	}
+}
+
+// TestAWindowsSystemInstallRefusesATaskFolderTheUsersOwnTokenReaches: an elevated System install
+// whose task folder reads back as the user's own, as a User task's is made, is refused before
+// anything is written in it or schtasks runs, and the folder is removed.
+//
+// What it costs when this fails: task.xml of a task that runs as SYSTEM is written where the
+// caller's token that is not elevated may rewrite it before schtasks reads it.
+func TestAWindowsSystemInstallRefusesATaskFolderTheUsersOwnTokenReaches(t *testing.T) {
+	t.Parallel()
+	user := tokenUser(t)
+	var removing string
+	ran := 0
+	run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
+	h := systemHost("windows", "", "", true)
+	h.task.folderSD = func() (*windows.SECURITY_DESCRIPTOR, error) { return sddl(t, "O:{u}D:P(A;OICI;FA;;;{u})", user), nil }
+	h.task.removing = func(dir string) { removing = dir }
+	h.staged = func(dir string) { t.Errorf("the install went on to write in %s", dir) }
+	err := install(t.Context(), h, systemPlans(t.TempDir())["windows"], run)
+	if !errors.Is(err, errTaskFolderOpen) {
+		t.Errorf("the System install gave %v, want %v", err, errTaskFolderOpen)
+	}
+	if ran != 0 {
+		t.Errorf("schtasks ran %d times, want none", ran)
+	}
+	if removing == "" {
+		t.Fatal("the refused folder was not removed")
+	}
+	gone(t, removing)
 }
 
 // TestOnlyTheUsersOwnDescriptorReadsBackAsATaskFolders: the check a made folder's descriptor is
@@ -202,7 +272,7 @@ func TestOnlyTheUsersOwnDescriptorReadsBackAsATaskFolders(t *testing.T) {
 		{"O:{u}D:P", false},
 		{"O:{u}D:NO_ACCESS_CONTROL", false},
 	} {
-		if got := soleUser(sddl(t, tc.sddl, user), user); got != tc.want {
+		if got := heldBy(sddl(t, tc.sddl, user), user, []*windows.SID{user}); got != tc.want {
 			t.Errorf("%s reads back as the user's alone: %t, want %t", tc.sddl, got, tc.want)
 		}
 	}

@@ -122,7 +122,10 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
     account's task of the same name there.
   - The folders above the task's folder on Windows. The task's folder is the user's alone and held
     (its owner and its only DACL entry are the user, its descriptor is read back, and the handle
-    shares no delete), but schtasks reads task.xml by a path below the temp folder os.TempDir gives.
+    shares no delete). A System task's folder is owned by Administrators and grants it and SYSTEM
+    alone, so a process of the same user whose token is not elevated cannot write task.xml before
+    the elevated schtasks reads it. But schtasks reads task.xml by a path below the temp folder
+    os.TempDir gives.
     An account that may rename or replace one of the folders above it can put another folder there
     before schtasks reads it. Keep the temp folder and the folders above it the user's. On a file
     system that keeps no ACLs (FAT, exFAT) the install is refused.

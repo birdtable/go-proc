@@ -44,8 +44,10 @@ import (
 // scope: the computer's manager on each system, its folders, and the refusal, before anything is
 // written, of a caller who is not root or elevated. 15951 is that and the 212 of service's
 // Description: one program said once and rendered as each system's unit (through go-systemd's
-// serializer), plist or task, with the refusal of what the system cannot hold.
-const Ceiling = 15951
+// serializer), plist or task, with the refusal of what the system cannot hold. 15987 is that and
+// the 36 lines, on Windows, of a System task's folder and task.xml owned by Administrators and
+// granting it and SYSTEM alone, so the caller's token that is not elevated cannot rewrite them.
+const Ceiling = 15987
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

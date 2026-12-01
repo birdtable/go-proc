@@ -18,8 +18,8 @@ type taskFolder struct {
 	seams taskSeams
 }
 
-// makeTaskFolder makes a new folder in the system's temp folder.
-func makeTaskFolder(h host) (*taskFolder, error) {
+// makeTaskFolder makes a new folder in the system's temp folder, of any scope.
+func makeTaskFolder(h host, _ Scope) (*taskFolder, error) {
 	dir, err := os.MkdirTemp("", "task-")
 	return &taskFolder{dir: dir, seams: h.task}, err
 }
