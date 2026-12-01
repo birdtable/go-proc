@@ -1,5 +1,5 @@
-# Each tier's budget and measured floor, in seconds. The budget is a fixed ceiling: commit 2 s,
-# push 12 s, release 20 s;
+# Each tier's budget and measured floor, in seconds. The commit and release tiers are judged by wall time,
+# against a fixed ceiling: commit 2 s, release 20 s;
 # it stands over any rule of floor times a factor. The floor is the least of
 # three runs of the tier on a quiet host of the kind named below, from a fresh clone, through the slot, and is
 # kept beside its budget as the proof there is room. A tier that runs past its budget on that kind of host fails.
@@ -8,28 +8,31 @@
 # A hosted runner (GITHUB_ACTIONS set) has no budget: its run is held by the timeout of its job, release-tier.yml's 35 minutes.
 # The host is <os>-<arch> as Go names them. tools/gate's budget step reads the one host line, and hatch budget
 # reads a budget row through its --row, a key, a colon, a space and whole seconds; so the shape is narrow: a
-# comment line, or a key, a colon and a number.
-# The push tier is judged by CPU time, not by the seconds above: tools/gate's budget step runs its members
-# under hatch budget --cpu, which holds their user plus system time to pre-push-cpu_limit, the same at any load.
-# pre-push-budget is then its hang guard only: hatch kills the tier at ten times it, so it is measured cold.
-# At 711ba37 three pushes, each from a fresh clone with an empty GOCACHE of its own, through the slot, ran
-# 68 s, 80 s and 70 s by hatch's clock at 1-minute loads of 49.7, 78.0 and 91.0. Ten times the row covers the
-# slowest with half again to spare: 10 x 12 s = 120 s >= 1.5 x 80 s, so 12. pre-push-cpu_limit is the
-# largest of three pushes through the slot at cac8ab7 with every test run (go clean -testcache before each, the
-# build and module caches warm), times a factor of 2, rounded up to whole seconds:
-# 50.6 s, 50.9 s and 51.2 s of CPU at loads 11.1, 13.7 and 19.5, so 103. A push that changes a package
-# reruns its tests, so the row is measured with all of them run, not replayed from the cache. A run past it
-# after a cache clear or a toolchain or module bump is read before anyone raises it. The row stays warm: at
-# 3737736 three runs on an empty build cache (a fresh GOCACHE each) used 432.0 s, 434.2 s and 434.2 s, and
-# three warm ones 77.7 s, 49.7 s and 49.2 s, the first just after the cold runs. A row over a cold run would
-# let a warm push grow eightfold unseen, so on a red the budget step names a cold cache, and a second push
-# reads warm. Its note gives 434 s and 50 s: a new measure changes them there too.
+# comment line, or a key, a colon and a number, and a floor, with its decimals, is no row to it.
+#
+# The push tier is judged by CPU time, not wall time: tools/gate's budget step runs its members under hatch
+# budget --cpu, which holds their user plus system time to pre-push-cpu_limit, the same at any load. Its
+# rows:
+# - pre-push-cpu_floor is the least of three runs of task pre-push on darwin-arm64 at c4c3de5 (v0.24.0),
+#   on 1 Dec 2026, each in a fresh clone of its own (a clone's first run), after go clean -testcache, so
+#   every test runs as on a push that changes a package, with the host's build and module caches warm,
+#   through the slot: 143.8 s, 142.6 s and 143.8 s, at a 1-minute load of 65.8, 45.9 and 50.9 read before
+#   each. That is go-socket's method. The same clone's second run used 100.1 s.
+# - pre-push-cpu_limit is twice the floor, rounded up to whole seconds: 286.
+# - pre-push-budget, the wall row, is a hang guard only: a push past it within its CPU limit passes, and
+#   hatch kills the tier at ten times it. It is the slowest wall time of the same three runs, 31 s, with
+#   half again: 47, so 470 s, which stands over the cold runs at 711ba37 (each from a fresh clone with an
+#   empty GOCACHE of its own: 68 s, 80 s and 70 s at loads of 49.7, 78.0 and 91.0).
+# The rows are warm: at 3737736 three runs on an empty build cache (a fresh GOCACHE each) used 432.0 s,
+# 434.2 s and 434.2 s. A row over a cold run would let a warm push grow threefold unseen, so on a red the
+# budget step names a cold cache, and a second push reads warm. A run past the limit after a cache clear or
+# a toolchain or module bump is read before anyone raises it.
 host: darwin-arm64
 pre-commit-floor: 1.18
 pre-commit-budget: 2
-pre-push-floor: 4.31
-pre-push-budget: 12
+pre-push-cpu_floor: 142.6
+pre-push-cpu_limit: 286
+pre-push-budget: 47
 release-floor: 11.32
 release-budget: 20
 release-budget-session: 60
-pre-push-cpu_limit: 103

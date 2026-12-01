@@ -35,18 +35,22 @@ import (
 // ending and the rest walk one listing of the processes on Linux (pidsBelow) and one on Windows
 // (eachProcess). 16099 is that 15890 and the 209 lines of service's Start, Restart and Detail:
 // each system's argv for them, and the reading of systemctl show's seven properties and of the keys
-// launchctl print prints for a job, as launchd gives no machine answer for a pid. 16196 is that
-// 16099 and the 97 lines of service's System scope: the computer's manager on each system, its
-// folders, and the refusal, before anything is written, of a caller who is not root or elevated.
-// 16408 is that and the 212 of service's Description: one program said once and rendered as each
-// system's unit (through go-systemd's serializer), plist or task, with the refusal of what the
-// system cannot hold.
-const Ceiling = 16408
+// launchctl print prints for a job, as launchd gives no machine answer for a pid. 15662 is that
+// 16099 less the 437 lines of gitenv (297) and gitenv/gittest (140), which left for go-gitrun one
+// release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
+// folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
+// two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
+// loadFolders, now a test's helper. 15739 is that 15642 and the 97 lines of service's System
+// scope: the computer's manager on each system, its folders, and the refusal, before anything is
+// written, of a caller who is not root or elevated. 15951 is that and the 212 of service's
+// Description: one program said once and rendered as each system's unit (through go-systemd's
+// serializer), plist or task, with the refusal of what the system cannot hold.
+const Ceiling = 15951
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and
-// gitenv/gittest). testenv left the module, so its part is 0 unless a folder of that
-// name comes back. Ceiling holds the total alone.
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
+// testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
+// the total alone.
 type Count struct {
 	Runtime int
 	Testenv int

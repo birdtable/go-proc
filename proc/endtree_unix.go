@@ -49,17 +49,14 @@ func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
 	})
 }
 
-// onProcs runs act on the proc mount, once this system names trees and procOwn has checked it.
-func onProcs(act func(procRoot) (TreeEnd, error)) (end TreeEnd, err error) {
-	if err := unnamed(treeIDHere); err != nil {
-		return TreeEnd{}, err
-	}
-	r, err := procOwn(procFS{dir: procMount})
-	if err != nil {
-		return TreeEnd{}, err
-	}
-	defer func() { err = errors.Join(err, r.close()) }()
-	return act(r)
+// onProcs runs act on the proc mount by withProcs, and gives act's TreeEnd.
+func onProcs(act func(procRoot) (TreeEnd, error)) (TreeEnd, error) {
+	var end TreeEnd
+	err := withProcs(func(r procRoot) (actErr error) {
+		end, actErr = act(r)
+		return actErr
+	})
+	return end, err
 }
 
 // endFrom ends the tree under root, born at born, and, where group is set and root's group is not

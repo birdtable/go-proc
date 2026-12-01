@@ -423,8 +423,8 @@ type release struct {
 	told         bool
 }
 
-// loadFolders is the folders the program prog, an absolute path, needs to load on Linux for the
-// machine arch, as files holds them, each by its real path: none for a program that names no
+// loadFoldersOf is the folders the program prog, an absolute path whose real file is resolved, as
+// RunHolding's walk of its path found it, needs to load on Linux for the machine arch, as files holds them, each by its real path: none for a program that names no
 // loader, as a Go program built without cgo, and none for a machine the block holds no filter
 // for, which the block refuses itself. A file that is no ELF file, a #! script, a loader the
 // search does not know, a list with a $NAME it does not know or a folder that is not an absolute
@@ -433,20 +433,6 @@ type release struct {
 // told, what the search does not follow, and a search over its bounds are ErrUsage, naming the
 // file. The first folder is the loader's own; the rest come from the
 // program's bytes and its libraries'.
-func loadFolders(files loadFiles, arch, prog string, held []string) ([]string, error) {
-	if _, ok := loadersOf(arch); !ok {
-		return nil, nil
-	}
-	resolved, _, err := files.resolve(prog)
-	if err != nil {
-		return nil, noLoadf(prog, "it cannot be found: %v", err)
-	}
-	return loadFoldersOf(files, arch, prog, resolved, held)
-}
-
-// loadFoldersOf is loadFolders for the program prog whose real file is resolved, as RunHolding's
-// walk of its path found it, so the folders held and the folders it loads from are told of one
-// file, never of two reads of the path.
 func loadFoldersOf(files loadFiles, arch, prog, resolved string, held []string) ([]string, error) {
 	names, ok := loadersOf(arch)
 	if !ok {

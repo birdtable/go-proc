@@ -35,13 +35,8 @@ func processEntry(r procRoot, pid int) (tabEntry, error) {
 // threadsOn is whether process pid's task folder below r holds a thread other than its leader. One
 // that cannot be read holds none: the process has gone.
 func threadsOn(r procRoot, pid int) bool {
-	fd, err := r.at(r.fd, strconv.Itoa(pid)+"/task", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	names, err := r.names(strconv.Itoa(pid) + "/task")
 	if err != nil {
-		return false
-	}
-	dir := os.NewFile(uintptr(fd), "task")
-	names, err := dir.Readdirnames(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
 		return false
 	}
 	return slices.ContainsFunc(names, func(n string) bool { return n != strconv.Itoa(pid) })
