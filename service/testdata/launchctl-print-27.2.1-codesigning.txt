@@ -1,6 +1,6 @@
 gui/501/com.example.app.99f1596e9054.copy = {
 	active count = 0
-	path = /Users/user/Library/LaunchAgents/com.example.app.99f1596e9054.copy.plist
+	path = /Users/someone/Library/LaunchAgents/com.example.app.99f1596e9054.copy.plist
 	type = LaunchAgent
 	state = not running
 

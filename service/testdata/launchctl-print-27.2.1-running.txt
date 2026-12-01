@@ -1,6 +1,6 @@
 gui/501/com.example.app.99f1596e9054 = {
 	active count = 1
-	path = /Users/user/Library/LaunchAgents/com.example.app.99f1596e9054.plist
+	path = /Users/someone/Library/LaunchAgents/com.example.app.99f1596e9054.plist
 	type = LaunchAgent
 	state = running
 

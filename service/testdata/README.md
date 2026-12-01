@@ -11,5 +11,7 @@
   - `codesigning`: a copy of `/bin/sleep` outside `/bin`, which code signing refused.
 
   The test empties each environment block and writes the home folder, the user name, the host name
-  and the temp folder as `/Users/user`, `user`, `host` and `/tmp`, so no file holds anything of the
-  machine or person that recorded it. `TestDetailReadsEachRecordedLaunchctlPrint` reads every one.
+  and the temp folder as `/Users/someone`, `someone`, `host` and `/tmp`, each as written and as its
+  links resolve (macOS's `/var` is `/private/var`), so no file holds anything of the machine or
+  person that recorded it. The 27.2.1 files were recorded with `user` for `someone`, and rewritten.
+  `TestDetailReadsEachRecordedLaunchctlPrint` reads every one.

@@ -20,7 +20,8 @@ const (
 )
 
 // Details is what Detail reads about a unit: its State as Query gives it, whether its program runs,
-// that program's pid (0 when none runs), the file the system loaded the unit from, and why its
+// that program's pid (0 when none runs), the file the system loaded the unit from as the system
+// gives it (launchd gives the path it resolved, /private/var for a plan's /var), and why its
 // last run ended, for showing to a person only. Printed is true when Phase, PID, Path and Reason
 // were read from text the tool prints for a person, as on macOS, where launchd gives no machine
 // answer for them.
@@ -33,8 +34,10 @@ type Details struct {
 	Printed bool
 }
 
-// endNotRunning is what schtasks /end exits with for a task that is not running, read on
-// windows-latest; a task it does not hold is an error at the /run after it.
+// endNotRunning is a second exit Restart takes from schtasks /end, for a task that is not running.
+// windows-latest gave 0 for a task that never ran; its live row logs the exit for one that ran and
+// was ended, from which this is set, or dropped where that is 0 too. A task /end does not hold is
+// an error at the /run after it.
 const endNotRunning = 1
 
 // Start has the system's tool run the unit now: systemctl --user start on Linux, launchctl kickstart

@@ -102,11 +102,11 @@ func running(t *testing.T, run Runner, pid int) bool {
 // system's own tool in the user's scope, a made-up unit the system does not hold reads State{},
 // PhaseUnknown and no error, and Start and Restart of it fail. Installed, then started, it reads
 // installed, enabled and PhaseRunning with a pid on Linux and macOS, with Printed on macOS alone and
-// the Path the plan wrote; a second Start leaves that pid running, which on macOS is the plain
+// the Path the plan wrote, as written or as its links resolve; a second Start leaves that pid running, which on macOS is the plain
 // kickstart on a running job; Restart gives a different pid, the first one ended; and Remove leaves
-// no unit and no program. On Windows, schtasks /end on a task that never ran exits 0 or
-// endNotRunning, its code logged, and Start and Restart succeed with Detail reading Query's State and
-// PhaseUnknown. On a system with no tool every call is ErrAbsent.
+// no unit and no program. On Windows, schtasks /end on a task that never ran, on one Start ran, and
+// on one it then ended each exits 0 or endNotRunning, each code logged, and Start and two Restarts
+// succeed with Detail reading Query's State and PhaseUnknown. On a system with no tool every call is ErrAbsent.
 //
 // What it costs when this fails: a start on macOS ends the job that runs, a restart leaves the old
 // program running beside the new one or fails where nothing ran, or Detail reports a unit running
@@ -135,13 +135,22 @@ func TestAMadeUpUnitIsStartedDetailedAndRestartedByTheSystemsOwnTool(t *testing.
 	}
 	installed(t, p, run)
 	if here().goos == "windows" {
-		out, code, err := run(t.Context(), []string{"schtasks", "/end", "/tn", p.Name})
-		t.Logf("schtasks /end on a task that never ran: exit %d, %v: %s", code, err, bytes.TrimSpace(out))
-		if err != nil || code != 0 && code != endNotRunning {
-			t.Errorf("schtasks /end on a task that never ran exits %d, %v; want 0 or endNotRunning, %d", code, err, endNotRunning)
+		end := func(when string) {
+			t.Helper()
+			out, code, err := run(t.Context(), []string{"schtasks", "/end", "/tn", p.Name})
+			t.Logf("schtasks /end on a task that %s: exit %d, %v: %s", when, code, err, bytes.TrimSpace(out))
+			if err != nil || code != 0 && code != endNotRunning {
+				t.Errorf("schtasks /end on a task that %s exits %d, %v; want 0 or endNotRunning, %d", when, code, err, endNotRunning)
+			}
 		}
-		for name, call := range map[string]func(context.Context, Plan, Runner) error{"Start": Start, "Restart": Restart, "Restart again": Restart} {
-			if err := call(t.Context(), p, run); err != nil {
+		end("never ran")
+		if err := Start(t.Context(), p, run); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		end("runs")
+		end("ran and was ended")
+		for _, name := range []string{"Restart", "Restart again"} {
+			if err := Restart(t.Context(), p, run); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
@@ -156,7 +165,7 @@ func TestAMadeUpUnitIsStartedDetailedAndRestartedByTheSystemsOwnTool(t *testing.
 			printWhen(t, run, p.Name, func(k map[string]string) bool { return k["state"] == "running" && k["pid"] != "" })
 		}
 		d, err := Detail(t.Context(), p, run)
-		if err != nil || !d.Installed || !d.Enabled || d.Phase != PhaseRunning || d.PID <= 0 || d.Path != p.Files[0].Path || d.Printed != (here().goos == "darwin") {
+		if err != nil || !d.Installed || !d.Enabled || d.Phase != PhaseRunning || d.PID <= 0 || !samePath(t, d.Path, p.Files[0].Path) || d.Printed != (here().goos == "darwin") {
 			t.Fatalf("%s Detail reads %+v, %v; want installed, enabled, PhaseRunning with a pid, the Path %s, and Printed on macOS alone", step, d, err, p.Files[0].Path)
 		}
 		return d
@@ -198,7 +207,7 @@ func TestAMadeUpUnitIsStartedDetailedAndRestartedByTheSystemsOwnTool(t *testing.
 // launchctl prints them: PhaseRunning with a pid, PhaseFailed with none, and PhaseFailed with none
 // and the reason as printed. Each print is logged as a line "record <case> <macOS version>
 // <base64>", its environment blocks emptied and the home folder, user name and host name written as
-// /Users/user, user and host, for service/testdata. The code signing case skips, with the reason,
+// /Users/someone, someone and host, for service/testdata. The code signing case skips, with the reason,
 // where that macOS runs the copy. On another system it checks nothing.
 //
 // What it costs when this fails: Detail's reading of launchd's keys, which name a print for a
@@ -252,7 +261,7 @@ func TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOS(t *testing.T) {
 			if c.name == "codesigning" && !strings.Contains(d.Reason, "CODESIGNING") {
 				t.Skipf("macOS %s ran the copy of /bin/sleep outside /bin with no code signing refusal: Detail reads %+v, %v", bytes.TrimSpace(version), d, err)
 			}
-			if err != nil || d.Phase != c.phase || (d.PID > 0) != (c.phase == PhaseRunning) || d.Path != p.Files[0].Path || !d.Printed {
+			if err != nil || d.Phase != c.phase || (d.PID > 0) != (c.phase == PhaseRunning) || !samePath(t, d.Path, p.Files[0].Path) || !d.Printed {
 				t.Errorf("the print reads %+v, %v; want %d, a pid only when running, the Path %s, and Printed", d, err, c.phase, p.Files[0].Path)
 			}
 			t.Logf("record %s %s %s", c.name, bytes.TrimSpace(version), base64.StdEncoding.EncodeToString(scrubbed(t, out, filepath.Dir(p.Files[0].Path))))
@@ -286,9 +295,11 @@ func printWhen(t *testing.T, run Runner, label string, settled func(map[string]s
 }
 
 // scrubbed is a print with every environment block's lines left out, and the plan's folder, the
-// home folder, the user name and the host name written as /Users/user/Library/LaunchAgents,
-// /Users/user, user and host, and the temp folder as /tmp, so the file holds nothing of the machine
-// or person that recorded it. It fails the test, naming no value, where one of them remains.
+// home folder, the user name and the host name written as /Users/someone/Library/LaunchAgents,
+// /Users/someone, someone and host, and the temp folder as /tmp, so the file holds nothing of the
+// machine or person that recorded it. Each folder is replaced as its links resolve, and then as
+// written: on a runner whose home is below TMPDIR, launchd prints /private/var for /var. It fails
+// the test, naming no value, where one of them remains.
 func scrubbed(t *testing.T, out []byte, folder string) []byte {
 	t.Helper()
 	var b strings.Builder
@@ -320,8 +331,14 @@ func scrubbed(t *testing.T, out []byte, folder string) []byte {
 		t.Fatal(err)
 	}
 	short, _, _ := strings.Cut(host, ".")
-	pairs := []string{folder, "/Users/user/Library/LaunchAgents", home, "/Users/user", strings.TrimSuffix(os.TempDir(), "/"), "/tmp"}
-	pairs = append(pairs, host, "host", short, "host", me.Username, "user")
+	var pairs []string
+	for _, f := range [][2]string{{folder, "/Users/someone/Library/LaunchAgents"}, {home, "/Users/someone"}, {strings.TrimSuffix(os.TempDir(), "/"), "/tmp"}} {
+		if resolved, err := filepath.EvalSymlinks(f[0]); err == nil && resolved != f[0] {
+			pairs = append(pairs, resolved, f[1]) // first: launchd prints /private/var where the folder is /var
+		}
+		pairs = append(pairs, f[0], f[1])
+	}
+	pairs = append(pairs, host, "host", short, "host", me.Username, "someone")
 	text := strings.NewReplacer(pairs...).Replace(b.String())
 	for i := 0; i < len(pairs); i += 2 {
 		if pairs[i] != "" && strings.Contains(text, pairs[i]) {
@@ -329,4 +346,15 @@ func scrubbed(t *testing.T, out []byte, folder string) []byte {
 		}
 	}
 	return []byte(text)
+}
+
+// samePath says whether got, a Path Detail read, is the file at want, as written or as its links
+// resolve: launchd prints the path it resolved, /private/var for a plan's /var.
+func samePath(t *testing.T, got, want string) bool {
+	t.Helper()
+	if got == want {
+		return true
+	}
+	resolved, err := filepath.EvalSymlinks(want)
+	return err == nil && got == resolved
 }

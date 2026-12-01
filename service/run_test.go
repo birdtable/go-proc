@@ -130,7 +130,7 @@ func TestDetailReadsEachRecordedLaunchctlPrint(t *testing.T) {
 	p := plans(dir)["darwin"]
 	on := State{Installed: true, Enabled: true}
 	agent := func(suffix string) string {
-		return "/Users/user/Library/LaunchAgents/com.example.app.99f1596e9054" + suffix + ".plist"
+		return "/Users/someone/Library/LaunchAgents/com.example.app.99f1596e9054" + suffix + ".plist"
 	}
 	rows := map[string]Details{
 		"launchctl-print-27.2.1-running.txt":         {State: on, Phase: PhaseRunning, PID: 51500, Path: agent(""), Printed: true},
