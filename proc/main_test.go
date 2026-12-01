@@ -405,6 +405,32 @@ func TestTheTestsRunUnderTheIsolateOfTestkitMain(t *testing.T) {
 	}
 }
 
+// reap kills c, a helper a test started, and waits for it. A helper that holds while the test binary
+// lives never ends by itself, so a wait alone, in the cleanup of a row that failed before the helper
+// was ended, would hold the package to go test's timeout. A helper already ended is reaped as it is.
+func reap(c *process) {
+	_ = c.Process.Kill()
+	_ = c.Wait()
+}
+
+// TestReapEndsAHelperThatHolds: reap of a helper that holds while this binary lives returns, with
+// the helper killed.
+func TestReapEndsAHelperThatHolds(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &process{Path: exe, Args: []string{exe, helperMode + "hold-while", strconv.Itoa(os.Getpid())}}
+	if err := startTestProcess(c); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the reap of a helper that holds", func() { reap(c) })
+	if c.ProcessState == nil || c.ProcessState.Success() {
+		t.Errorf("the helper's end %v, want it killed", c.ProcessState)
+	}
+}
+
 // within runs f, and fails the test when f has not returned with most of the
 // test's time gone, rather than leave go test's own deadline to stop it.
 func within(t *testing.T, what string, f func()) {
