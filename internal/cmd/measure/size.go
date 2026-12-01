@@ -32,8 +32,10 @@ import (
 // that 15948 and the 19 lines of a test's seam, on Windows, that makes each count of a run's job one
 // high, as a count that still holds a process that has ended is. 15973 is that 15967 and the 6
 // lines of Left read false where the job's listing, read after a count that lags, holds no process
-// but the leader.
-const Ceiling = 15973
+// but the leader. 16002 is that 15973 and the 29 lines of a Windows run's group holding a handle of
+// its program until its job is read, so the program's pid in the job's listing names no other
+// process.
+const Ceiling = 16002
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

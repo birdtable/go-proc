@@ -70,7 +70,8 @@ func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 // it has begun to exit, when it is waited for as a host is. A count still above zero whose listing,
 // read after it, holds no process but the leader is a count that lags, still holding a process that
 // has ended: each process of the job that runs is in its listing, and only one that runs can start
-// another in it, so none runs then, and left is false.
+// another in it, so none runs then, and left is false. The leader's pid names the leader alone in
+// each listing, as its group holds a handle of it until left has read, so no process takes the pid.
 //
 // held is what the job held when left was decided, as Result.Held gives it, and nil when left is
 // false: each process not named, by hostsAlone; else each process a listing read after the wait
