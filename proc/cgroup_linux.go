@@ -1054,7 +1054,7 @@ func folderOf(mount func(string) (string, bool, error), fd, name, link string, h
 const coversTries = 20
 
 // coversOf is "" where the mounts of the process pid hold the shim's cover over each cgroup mount, read
-// back from its mountinfo by mount id and parent id (uncoveredCgroups), or where it is gone, and else
+// back from its mountinfo by mount id and parent id (readMounts), or where it is gone, and else
 // which mount points are open, or why its mountinfo could not be read. A task that is
 // ending answers EINVAL: that is gone where its status says zombie or dead, or is no file, and else is
 // read again up to coversTries times; one that still answers it, or any other error, is no pass.

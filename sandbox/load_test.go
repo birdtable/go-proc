@@ -1185,3 +1185,16 @@ func TestTheReleaseOfAGlibcLoaderIsReadFromItsVersionLine(t *testing.T) {
 		}
 	}
 }
+
+// loadFolders is loadFoldersOf for prog as files resolves it, for a machine the block holds a filter
+// for; a prog that cannot be found is ErrUsage.
+func loadFolders(files loadFiles, arch, prog string, held []string) ([]string, error) {
+	if _, ok := loadersOf(arch); !ok {
+		return nil, nil
+	}
+	resolved, _, err := files.resolve(prog)
+	if err != nil {
+		return nil, noLoadf(prog, "it cannot be found: %v", err)
+	}
+	return loadFoldersOf(files, arch, prog, resolved, held)
+}

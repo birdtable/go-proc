@@ -5,12 +5,6 @@
 # folder in layers-no-row's files, in the same commit.
 module: github.com/birdtable/go-proc
 packages:
-  - path: gitenv
-    role: leaf
-    job: the environment and the arguments that name one folder to a git child
-  - path: gitenv/gittest
-    role: leaf
-    job: the git a test runs, the environment of its child and a repository of its own, for tests only
   - path: sandbox
     role: library
     job: a program run with the network closed, and its files held to folders
