@@ -130,3 +130,38 @@ func TestEndOpenedCountsNoTerminateThatWasRefused(t *testing.T) {
 		}
 	}
 }
+
+// TestProcessTableHoldsThisProcessAndNoExitedChildAsAlive: the ending's read of the system's
+// processes, by the one Toolhelp walk Table and parentsOf read too, holds this process with its
+// parent and creation time, no group and not dead; and a child that has exited, a handle to it still
+// open so Windows keeps it, either dead or not at all.
+//
+// What it costs when this fails: the ending reads no tree from a walk that lists nothing, or waits
+// out its settle on a process that has exited as though it ran on.
+func TestProcessTableHoldsThisProcessAndNoExitedChildAsAlive(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := &process{Path: exe, Args: []string{exe, "-test.run=^$"}}
+	if err := startTestProcess(child); err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(child.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer windows.CloseHandle(h)
+	if err := child.Wait(); err != nil {
+		t.Fatalf("the child: %v", err)
+	}
+	tab, err := processTable(procRoot{})
+	born, _, errB := createdAt(os.Getpid())
+	if want := (tabEntry{ppid: os.Getppid(), born: born}); err != nil || errB != nil || tab[os.Getpid()] != want {
+		t.Errorf("processTable holds this process (%d) as %+v, %v (%v); want %+v", os.Getpid(), tab[os.Getpid()], err, errB, want)
+	}
+	if e, ok := tab[child.Process.Pid]; ok && !e.dead {
+		t.Errorf("processTable holds the exited child (%d) as %+v; want it dead or left out", child.Process.Pid, e)
+	}
+}

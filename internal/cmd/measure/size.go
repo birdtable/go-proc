@@ -27,10 +27,16 @@ import (
 // process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
-// flight that it does not see. 16147 is that 15938 and the 209 lines of service's Start, Restart
-// and Detail: each system's argv for them, and the reading of systemctl show's seven properties and
-// of the keys launchctl print prints for a job, as launchd gives no machine answer for a pid.
-const Ceiling = 16147
+// flight that it does not see. 15948 is that 15938 and the 10 lines of a sampling tick keeping the
+// last responsible answer macOS gave, for a root on its way out that it gives none for. 15912 is
+// that 15948 less the 36 lines the memory sampling's own list of the system's processes held on
+// each system: it reads the ending's (processTable) instead. 15897 is that 15912 less the 15 lines
+// of the stubs every system but macOS held, now held once. 15890 is that 15897 less 7: Table, the
+// ending and the rest walk one listing of the processes on Linux (pidsBelow) and one on Windows
+// (eachProcess). 16099 is that 15890 and the 209 lines of service's Start, Restart and Detail:
+// each system's argv for them, and the reading of systemctl show's seven properties and of the keys
+// launchctl print prints for a job, as launchd gives no machine answer for a pid.
+const Ceiling = 16099
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a job's processes, their parents and their images are read by calls in x/sys alone
 )
@@ -113,21 +112,9 @@ func exiting(h windows.Handle) bool {
 	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
 }
 
-// parentsOf is the parent of each process, by its pid, as a snapshot of the system's processes
-// gives it.
+// parentsOf is the parent of each process, by its pid, as eachProcess walks them.
 func parentsOf() (map[int]int, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, err
-	}
 	parents := map[int]int{}
-	var pe windows.ProcessEntry32
-	pe.Size = uint32(unsafe.Sizeof(pe))
-	for err = windows.Process32First(snap, &pe); err == nil; err = windows.Process32Next(snap, &pe) {
-		parents[int(pe.ProcessID)] = int(pe.ParentProcessID)
-	}
-	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		err = nil
-	}
-	return parents, errors.Join(err, windows.CloseHandle(snap))
+	err := eachProcess(func(pe *windows.ProcessEntry32) { parents[int(pe.ProcessID)] = int(pe.ParentProcessID) })
+	return parents, err
 }

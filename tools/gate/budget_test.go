@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,11 +41,14 @@ func TestEndRowIsTheHostsOwn(t *testing.T) {
 	}{
 		{"pre-commit", "darwin-arm64", false, "pre-commit-budget"},
 		{"release", "darwin-arm64", false, "release-budget"},
-		{"release", "darwin-arm64", true, "release-budget"},
+		{"release", "darwin-arm64", true, ""},
+		{"pre-commit", "darwin-arm64", true, ""},
+		{"pre-push", "darwin-arm64", true, ""},
 		{"release", "linux-amd64", false, "release-budget-session"},
 		{"release", "windows-amd64", false, "release-budget-session"},
 		{"release", "linux-amd64", true, ""},
 		{"release", "windows-amd64", true, ""},
+		{"release", "linux-arm64", true, ""},
 		{"release", "linux-arm64", false, ""},
 		{"release", "windows-arm64", false, ""},
 		{"release", "darwin-amd64", false, ""},
@@ -117,6 +119,15 @@ func budgets(t *testing.T, wall, cpu int) string {
 	return f
 }
 
+// noBudgetLine is what a step that applied no row prints of why, written out here, not taken from
+// the step: on a hosted runner, that it is one; elsewhere, the kind of host.
+func noBudgetLine(host string, hosted bool) string {
+	if hosted {
+		return "no budget on a hosted runner (GITHUB_ACTIONS is set)"
+	}
+	return "no budget for this kind of host (" + host + ")"
+}
+
 // testBudgeter is a budgeter on host at the repository's top, with budgets as its budgets.yaml,
 // starts in a folder of its own, and `go env GOOS` as every tier's members.
 func testBudgeter(t *testing.T, host string, hosted bool, budgets string) (*budgeter, *bytes.Buffer, *bytes.Buffer) {
@@ -148,6 +159,8 @@ func TestBudgetEndIsRedOverTheBudgetAndGreenInside(t *testing.T) {
 	}{
 		{"pre-commit", "darwin-arm64", false, "pre-commit-budget"},
 		{"release", "darwin-arm64", false, "release-budget"},
+		{"release", "darwin-arm64", true, ""},
+		{"pre-commit", "darwin-arm64", true, ""},
 		{"release", "linux-amd64", false, "release-budget-session"},
 		{"release", "windows-amd64", false, "release-budget-session"},
 		{"release", "linux-amd64", true, ""},
@@ -166,8 +179,8 @@ func TestBudgetEndIsRedOverTheBudgetAndGreenInside(t *testing.T) {
 				if red != errors.Is(err, errRed) || (!red && err != nil) {
 					t.Errorf("end is %v, and want red %v: %s%s", err, red, out, errs)
 				}
-				if c.row == "" && !strings.Contains(out.String(), "no budget for this kind of host ("+c.host+")") {
-					t.Errorf("end on %s printed %q, and want the time with no budget", c.host, out)
+				if c.row == "" && !strings.Contains(out.String(), noBudgetLine(c.host, c.hosted)) {
+					t.Errorf("end on %s, hosted %v, printed %q, and want the time with no budget: %q", c.host, c.hosted, out, noBudgetLine(c.host, c.hosted))
 				}
 				if c.row != "" && !strings.Contains(out.String()+errs.String(), c.row) {
 					t.Errorf("end on %s printed %s%s, and want row %s", c.host, out, errs, c.row)
@@ -221,22 +234,24 @@ func TestBudgetStartWritesTheRunsOwnStart(t *testing.T) {
 
 // What it costs when this fails: a push over its CPU row passes, one under it fails, or a red says
 // nothing of a cold build cache. Each row is a real hatch budget --cpu over `go env GOOS`, against a
-// CPU row of 0 and of 100; on a kind of host with no row the members run alone.
+// CPU row of 0 and of 100; on a kind of host with no row, and on a hosted runner, the members run alone.
 func TestBudgetCPUIsRedOverItsRowAndNamesAColdCache(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		host  string
-		limit int
-		red   bool
+		host   string
+		hosted bool
+		limit  int
+		red    bool
 	}{
-		{"darwin-arm64", 0, true},
-		{"darwin-arm64", 100, false},
-		{"linux-amd64", 0, false},
-		{"windows-amd64", 0, false},
+		{"darwin-arm64", false, 0, true},
+		{"darwin-arm64", false, 100, false},
+		{"darwin-arm64", true, 0, false},
+		{"linux-amd64", false, 0, false},
+		{"windows-amd64", false, 0, false},
 	} {
-		t.Run(c.host+"-"+strconv.Itoa(c.limit), func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s-hosted-%v-%d", c.host, c.hosted, c.limit), func(t *testing.T) {
 			t.Parallel()
-			b, out, errs := testBudgeter(t, c.host, false, budgets(t, 10, c.limit))
+			b, out, errs := testBudgeter(t, c.host, c.hosted, budgets(t, 10, c.limit))
 			err := b.run(context.Background(), []string{"pre-push", "cpu"})
 			if c.red != errors.Is(err, errRed) || (!c.red && err != nil) {
 				t.Errorf("cpu is %v, and want red %v: %s%s", err, c.red, out, errs)
@@ -244,8 +259,8 @@ func TestBudgetCPUIsRedOverItsRowAndNamesAColdCache(t *testing.T) {
 			if got := strings.Contains(errs.String(), "a cold build cache can explain it"); got != c.red {
 				t.Errorf("cpu named a cold cache %v, and want %v: %s", got, c.red, errs)
 			}
-			if c.host != "darwin-arm64" && !strings.Contains(out.String(), "no budget for this kind of host ("+c.host+")") {
-				t.Errorf("cpu on %s printed %q, and want the time with no budget", c.host, out)
+			if (c.hosted || c.host != "darwin-arm64") && !strings.Contains(out.String(), noBudgetLine(c.host, c.hosted)) {
+				t.Errorf("cpu on %s, hosted %v, printed %q, and want the time with no budget: %q", c.host, c.hosted, out, noBudgetLine(c.host, c.hosted))
 			}
 		})
 	}
