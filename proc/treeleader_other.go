@@ -102,7 +102,10 @@ func (l *leading) wait() (*os.ProcessState, error) {
 // lose marks the leader ended, as a reap does, once its exit wait or its reap answers ECHILD: it was
 // reaped elsewhere, by another wait in this process or with SIGCHLD ignored, and its pid may be
 // another process's, so no send goes to it. Every Wait from then on gives the same error, which
-// wraps err, and so syscall.ECHILD, on every Unix.
+// wraps err, and so syscall.ECHILD, on every Unix. A Wait that read ended as nil, while another Wait
+// then marked and reaped the leader, comes here too, its exit wait or its reap answering ECHILD:
+// it and every Wait after it say "reaped elsewhere" for a leader this Leader reaped, which
+// Leader.Wait's doc names. ended is set already then, so no send goes out either way.
 func (l *leading) lose(err error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()

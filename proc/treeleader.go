@@ -33,7 +33,10 @@ func (l *Leader) Signal(sig os.Signal) error { return l.send(sig) }
 // error and leaves the leader unreaped: Kill and Signal still go to it, and Wait may be called
 // again. A leader already reaped elsewhere (another wait in this process, or SIGCHLD ignored) is
 // ended as a reap ends it: each Wait gives an error saying so, wrapping syscall.ECHILD, and Kill and
-// Signal are os.ErrProcessDone and send nothing. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
+// Signal are os.ErrProcessDone and send nothing. Two Waits of one Leader at once race in the same
+// way: where one reaps the leader before the other's wait for its exit asks, the other, and every
+// Wait after it, gives that error, though this Leader reaped the leader itself; no signal is sent
+// either way, as the leader is ended by the reap. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
 // the handle to Release, or to the collector.
 func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
 

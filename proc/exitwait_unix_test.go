@@ -119,6 +119,59 @@ func TestAWaitThatFindsTheLeaderReapedElsewhereEndsIt(t *testing.T) {
 	}
 }
 
+// TestTwoWaitsRacingAReapSendNothing: two Waits of one Leader, where the first's exit wait asks only
+// after the second has reaped the leader, as Leader.Wait's doc names: the second gives the leader's
+// state, and the first, and a Wait after it, the reaped-elsewhere error, wrapping syscall.ECHILD,
+// though this Leader reaped the leader; a Kill after them is os.ErrProcessDone, and no signal goes
+// out. The first Wait's exit wait is a seam that holds until the second has returned, then asks the
+// system's own.
+//
+// What it costs when this fails: the race the doc names sends a signal, or gives an error the doc
+// does not name.
+func TestTwoWaitsRacingAReapSendNothing(t *testing.T) {
+	t.Parallel()
+	l, sends := recordedLeader(t, "exit-code", "0")
+	entered, reaped := make(chan struct{}), make(chan struct{})
+	calls := 0
+	l.exitOf = func(pid int) error {
+		if calls++; calls == 1 {
+			close(entered)
+			<-reaped
+		}
+		return exited(pid)
+	}
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := l.Wait()
+		firstDone <- err
+	}()
+	<-entered
+	state, secondErr := l.Wait()
+	close(reaped)
+	firstErr := <-firstDone
+	_, thirdErr := l.Wait()
+	killErr := l.kill()
+	var wrong []string
+	if secondErr != nil || state == nil || state.ExitCode() != 0 {
+		wrong = append(wrong, fmt.Sprintf("the Wait that reaped gave %v and %v, want exit code 0", state, secondErr))
+	}
+	if !errors.Is(firstErr, syscall.ECHILD) || !strings.Contains(fmt.Sprint(firstErr), "reaped elsewhere") {
+		wrong = append(wrong, fmt.Sprintf("the Wait that raced it gave %v, want the reaped-elsewhere error the doc names", firstErr))
+	}
+	if fmt.Sprint(thirdErr) != fmt.Sprint(firstErr) {
+		wrong = append(wrong, fmt.Sprintf("the Wait after them gave %v, want the racing Wait's error", thirdErr))
+	}
+	if !errors.Is(killErr, os.ErrProcessDone) {
+		wrong = append(wrong, fmt.Sprintf("the Kill after them gave %v, want os.ErrProcessDone", killErr))
+	}
+	if n, _ := sends.read(); n != 0 {
+		wrong = append(wrong, fmt.Sprintf("%d sends went out, want none", n))
+	}
+	if len(wrong) > 0 {
+		t.Fatal(strings.Join(wrong, "; "))
+	}
+}
+
 // TestALeaderReapedElsewhereGivesOneErrorOnEveryUnix: a leader reaped by another wait in this
 // process, here a Wait4 of its pid, before the Leader's Wait, is found so by the real exit wait of
 // each system: Linux's waitid answers ECHILD, and a kqueue on macOS and the BSDs finds no process
