@@ -117,6 +117,19 @@ func grown(tab map[int]tabEntry, tree map[int]uint64, later bool) map[int]uint64
 	return tree
 }
 
+// reusedParents is tab with no parent, 0, for each process whose parent's pid names a process born
+// after it: Windows keeps a parent's pid after the parent exits and gives the pid to a new process,
+// so the link names that process, not the parent. grown's later leaves out the same children.
+func reusedParents(tab map[int]tabEntry) map[int]tabEntry {
+	for pid, e := range tab {
+		if p, ok := tab[e.ppid]; ok && p.born > e.born {
+			e.ppid = 0
+			tab[pid] = e
+		}
+	}
+	return tab
+}
+
 // sentBy is whether an end that answered err sent anything, and its error: none where gone is set
 // (ESRCH, EPERM, or Windows's ERROR_ACCESS_DENIED for a process already exiting).
 func sentBy(err error, gone bool) (bool, error) {

@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the table is read below one descriptor by openat2 with RESOLVE_NO_XDEV, which syscall does not give
 )
 
 // tableHere is whether StartOf and Table read this system's process table, and footprintHere the
@@ -60,7 +58,8 @@ func bootOf(r procRoot) (Born, error) {
 	return Born{}, errors.New("proc: stat has no btime line")
 }
 
-// table is Table: each process's stat below the proc mount procOwn checks, from one listing of it.
+// table is Table: each process's stat below the proc mount procOwn checks, from one listing of it
+// (pidsBelow).
 func table() (procs map[int]Proc, err error) {
 	r, err := procOwn(procFS{dir: procMount})
 	if err != nil {
@@ -71,28 +70,19 @@ func table() (procs map[int]Proc, err error) {
 	if err != nil {
 		return nil, err
 	}
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	pids, err := pidsBelow(r)
 	if err != nil {
 		return nil, err
 	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
-		return nil, err
-	}
-	return tableOf(names, func(pid int) (Proc, error) { return procOf(r, pid, zero) })
+	return tableOf(pids, func(pid int) (Proc, error) { return procOf(r, pid, zero) })
 }
 
-// tableOf is Table from a listing of /proc's names, each pid's Proc by read. A name that is no pid,
-// a process gone, and one whose stat this process is refused, as hidepid=noaccess refuses another
-// user's to all but root, are left out; any other failure fails the table.
-func tableOf(names []string, read func(pid int) (Proc, error)) (map[int]Proc, error) {
-	procs := make(map[int]Proc, len(names))
-	for _, name := range names {
-		pid, err := strconv.Atoi(name)
-		if err != nil || pid < 1 {
-			continue
-		}
+// tableOf is Table from a listing of /proc's pids, each pid's Proc by read. A process gone, and one
+// whose stat this process is refused, as hidepid=noaccess refuses another user's to all but root,
+// are left out; any other failure fails the table.
+func tableOf(pids []int, read func(pid int) (Proc, error)) (map[int]Proc, error) {
+	procs := make(map[int]Proc, len(pids))
+	for _, pid := range pids {
 		p, err := read(pid)
 		switch {
 		case errors.Is(err, errNoProcess), errors.Is(err, os.ErrPermission):

@@ -28,10 +28,14 @@ import (
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
 // flight that it does not see. 15948 is that 15938 and the 10 lines of a sampling tick keeping the
-// last responsible answer macOS gave, for a root on its way out that it gives none for. 15511 is
-// that 15948 less the 437 lines of gitenv (297) and gitenv/gittest (140), which left for go-gitrun
-// one release after they were marked Deprecated.
-const Ceiling = 15511
+// last responsible answer macOS gave, for a root on its way out that it gives none for. 15912 is
+// that 15948 less the 36 lines the memory sampling's own list of the system's processes held on
+// each system: it reads the ending's (processTable) instead. 15897 is that 15912 less the 15 lines
+// of the stubs every system but macOS held, now held once. 15890 is that 15897 less 7: Table, the
+// ending and the rest walk one listing of the processes on Linux (pidsBelow) and one on Windows
+// (eachProcess). 15453 is that 15890 less the 437 lines of gitenv (297) and gitenv/gittest (140),
+// which left for go-gitrun one release after they were marked Deprecated.
+const Ceiling = 15453
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

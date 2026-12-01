@@ -520,6 +520,26 @@ func TestSamplingWithoutDisclaimNamesTheInheritedResponsibleProcess(t *testing.T
 	}
 }
 
+// TestSamplingListsThisProcessWithItsResponsibleProcessWhereAsked: the sampling's list of the
+// system's processes, read by kern.proc.all, holds this test binary with its parent, and with the
+// responsible process macOS gives it where asked, itself where not.
+//
+// What it costs when this fails: a Disclaimed app's WebKit helpers, whose parent is launchd and
+// whose responsible process is the app, are left out of its set.
+func TestSamplingListsThisProcessWithItsResponsibleProcessWhereAsked(t *testing.T) {
+	t.Parallel()
+	pid := os.Getpid()
+	want, ok := responsibleFor(pid)
+	if !ok {
+		t.Fatalf("macOS gives this test binary (%d) no responsible process", pid)
+	}
+	asked := listProcesses(procFS{dir: procMount}, true)[pid]
+	plain := listProcesses(procFS{dir: procMount}, false)[pid]
+	if asked != (procEntry{os.Getppid(), want}) || plain != (procEntry{os.Getppid(), pid}) {
+		t.Errorf("listProcesses holds this process (%d) as %+v asked and %+v not; want parent %d, and responsible %d asked and itself not", pid, asked, plain, os.Getppid(), want)
+	}
+}
+
 // TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut: a tick on a root that has exited and
 // is not yet reaped, as a run's root is from a cancel's signal until Run reaps it, still lists it,
 // and macOS names no responsible process for it; Memory.Responsible keeps the answer of the tick
