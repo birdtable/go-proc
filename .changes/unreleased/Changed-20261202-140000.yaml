@@ -1,0 +1,3 @@
+kind: Changed
+body: 'Contributors: the layers check is hatch''s, `hatch layers plants` from the hatch `tools/hatch.mod` pins, in place of the gate''s own. `layers.yaml` takes the form hatch''s `layers.Parse` reads, with the same packages, the same `layers-<path>` rows of `.golangci.yml` and the same planted imports under `gate/layers/testdata`; hatch holds the table, the rows and the planted folders to one list of packages, and each planted import to its want line. `task layers` runs it as a member of `task ci`, and lints the module behind the `live` and `race` tags on Linux and Windows through `hatch each`. `tools/gate` loses its `layers` step and that step''s tests. No code of the library changes.'
+time: 2026-12-02T14:00:00.000000+01:00

@@ -1,37 +1,88 @@
-# Each package of github.com/birdtable/go-proc: its role and its job. What each may import of the module,
-# besides the standard library, and what its tests may import beside that, are its two layers-<path> rules
-# in .golangci.yml, which lint holds every file to; a package not listed here has no rule but
-# layers-no-row, and imports nothing of the module. A package added here takes its two rules there, and its
-# folder in layers-no-row's files, in the same commit.
+# The layer table of github.com/birdtable/go-proc, in the form hatch's layers.Parse reads: one row for each
+# package, what it holds, its kind, and what it may import of the module besides the standard library. What
+# its tests may import beside that are its layers-<path>-tests rule in .golangci.yml. Each row's two
+# layers-<path> rules there are written by hand from it, and lint holds every file to them; a package not
+# listed here has no rule but layers-no-row, and imports nothing of the module. A package added here takes
+# its two rules there, its folder in layers-no-row's files and its planted folder under gate/layers/testdata,
+# in the same commit: task layers runs hatch layers plants, which refuses the table, the rules and the
+# planted folders when they do not name the same packages.
 module: github.com/birdtable/go-proc
-packages:
-  - path: sandbox
-    role: library
-    job: a program run with the network closed, and its files held to folders
-  - path: sandbox/cmd/netblock
-    role: command
-    job: the sandbox as a command a runner starts
-  - path: proc
-    role: leaf
-    job: a child run with a deadline and an output cap in a tree of its own, a process group or a Job Object, and what it printed
-  - path: internal/homevars
-    role: leaf
-    job: the variables each system reads for the person's home, configuration, cache, state and temp folders, proc's list, which a proc test holds equal to testkit's
-  - path: load
-    role: leaf
-    job: the system's load average, read with no program started
-  - path: memory
-    role: leaf
-    job: the machine's memory, swap, memory pressure and boot time, read with no program started
-  - path: service
-    role: leaf
-    job: one login service or timer taken, dropped or reported by the system's own tool
-  - path: internal/example/secondconsumer
-    role: example
-    job: go-proc as a second business uses it, through the exported API, with values unlike ours
-  - path: internal/contract
-    role: gate
-    job: api/contract.txt held to its documented format by tests that read the module's test files and the last tag through git, for tests only
-  - path: internal/hookfiles
-    role: gate
-    job: hooks/ held to pre-push and pre-push-tier, and the two run against a fake hatch, for tests only
+
+layers:
+  - layer: sandbox
+    kind: host
+    packages:
+      - sandbox
+    may:
+      - proc
+    holds: "a program run with the network closed, and its files held to folders"
+    why: "the sandbox starts its program through proc alone, and imports nothing else of the module"
+  - layer: sandbox/cmd/netblock
+    kind: edge
+    packages:
+      - sandbox/cmd/netblock
+    may:
+      - sandbox
+    holds: "the sandbox as a command a runner starts"
+    why: "the command is the sandbox's entry point, and imports nothing else of the module"
+  - layer: proc
+    kind: host
+    packages:
+      - proc
+    may:
+      - internal/homevars
+    holds: "a child run with a deadline and an output cap in a tree of its own, a process group or a Job Object, and what it printed"
+    why: "proc reads the home variables' list from internal/homevars alone, and imports nothing else of the module"
+  - layer: internal/homevars
+    kind: pure
+    packages:
+      - internal/homevars
+    may: []
+    std:
+      - path/filepath
+      - slices
+      - strings
+    holds: "the variables each system reads for the person's home, configuration, cache, state and temp folders, proc's list, which a proc test holds equal to testkit's"
+    why: "the list is a leaf, and imports nothing of the module"
+  - layer: load
+    kind: host
+    packages:
+      - load
+    may: []
+    holds: "the system's load average, read with no program started"
+    why: "load is a leaf, and imports nothing of the module"
+  - layer: memory
+    kind: host
+    packages:
+      - memory
+    may: []
+    holds: "the machine's memory, swap, memory pressure and boot time, read with no program started"
+    why: "memory is a leaf, and imports nothing of the module"
+  - layer: service
+    kind: host
+    packages:
+      - service
+    may: []
+    holds: "one login service or timer taken, dropped or reported by the system's own tool"
+    why: "service is a leaf, and imports nothing of the module"
+  - layer: internal/example/secondconsumer
+    kind: tests
+    packages:
+      - internal/example/secondconsumer
+    may: []
+    holds: "go-proc as a second business uses it, through the exported API, with values unlike ours"
+    why: "the example's code is its package doc alone; its tests import the exported API, and nothing else of the module does"
+  - layer: internal/contract
+    kind: tests
+    packages:
+      - internal/contract
+    may: []
+    holds: "api/contract.txt held to its documented format by tests that read the module's test files and the last tag through git, for tests only"
+    why: "the contract's code is its package doc alone, and imports nothing of the module"
+  - layer: internal/hookfiles
+    kind: tests
+    packages:
+      - internal/hookfiles
+    may: []
+    holds: "hooks/ held to pre-push and pre-push-tier, and the two run against a fake hatch, for tests only"
+    why: "the hook files' code is their package doc alone, and imports nothing of the module"

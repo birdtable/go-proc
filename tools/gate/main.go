@@ -4,7 +4,7 @@
 //
 //	go -C tools/gate run . -top <the repository's top> <step> [arguments]
 //
-// and its steps are lint, layers, namespace, licenses and notice-check, each the member of that
+// and its steps are lint, namespace, licenses and notice-check, each the member of that
 // name, licenses for linux, darwin and windows by GOOS; lint-gate and build, the gate-lint member and
 // the build member's build of the gate itself; and budget, each tier's budget step (budget.go says
 // how). A step's exit is 0 when it holds, 1 when it does not or could not finish, or when a line it
@@ -51,7 +51,6 @@ func steps() map[string]step {
 	return map[string]step{
 		"lint":         lintStep,
 		"lint-gate":    lintGateStep,
-		"layers":       layersStep,
 		"namespace":    namespaceStep,
 		"licenses":     licensesStep,
 		"notice-check": noticeStep,
@@ -136,7 +135,7 @@ func runStep(ctx context.Context, all map[string]step, args []string, stdout, st
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, namespace, licenses, notice-check, lint-gate, build or budget")
+		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, namespace, licenses, notice-check, lint-gate, build or budget")
 		return 2
 	}
 	s, ok := all[args[0]]
