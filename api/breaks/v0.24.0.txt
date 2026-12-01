@@ -1,3 +1,2 @@
-- ./proc.Tree.Leader: changed from *os.Process to *Leader
 - package github.com/birdtable/go-proc/gitenv/gittest: removed
 - package github.com/birdtable/go-proc/gitenv: removed
