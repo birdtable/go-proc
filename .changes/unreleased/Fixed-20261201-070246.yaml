@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'Contributors: the pre-push check, judged by the CPU time its members use, failed a push that reruns every test, as one that changes a package does: on macOS arm64 its tree now uses about 143 s of CPU, over the 103 s limit. The limit is now 286 s, twice the least of three runs from a fresh clone, and the wall time it still reads, 47 s, only guards against a hang: hatch kills the check at ten times it. budgets.yaml says which row is which and what each was measured on. No code of the library changes.'
+time: 2026-12-01T07:02:46.077202+01:00
