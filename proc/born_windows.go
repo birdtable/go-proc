@@ -36,7 +36,7 @@ func olderThanJobList(major uint32) error {
 	if major >= jobListSince {
 		return nil
 	}
-	return notHeld{fmt.Errorf("%w: this Windows is version %d, and a program is made in its job only from Windows 10 and Windows Server 2016 on, so none is started: %w", ErrRefused, major, errors.ErrUnsupported)}
+	return notHeld{fmt.Errorf("%w: this Windows is version %d, and a program is made in its job only from Windows 10 and Windows Server 2016 on, so none is started: %w", errRefused, major, errors.ErrUnsupported)}
 }
 
 // errEnvNUL is exec's error for an environment with a NUL in it, which exec gives from Start.
