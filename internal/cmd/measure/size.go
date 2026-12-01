@@ -47,7 +47,10 @@ import (
 // serializer), plist or task, with the refusal of what the system cannot hold. 15987 is that and
 // the 36 lines, on Windows, of a System task's folder and task.xml owned by Administrators and
 // granting it and SYSTEM alone, so the caller's token that is not elevated cannot rewrite them.
-const Ceiling = 15987
+// 16054 is that and the 67 lines, on Windows, of an elevated caller's task folder of either scope
+// being the Administrators' and SYSTEM's, in the system's own temp folder, a temp folder on a
+// remote volume refused, and admin wanting Administrators enabled in the token.
+const Ceiling = 16054
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

@@ -92,16 +92,16 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 
 // createTask has schtasks take the task from its XML, written to a folder made for it alone in the
 // system's temp folder and removed on every way out, so the package keeps no file of a task. On
-// Windows the folder is the user's alone from its making, and a System task's the Administrators'
-// and SYSTEM's alone, so not the caller's token that is not elevated either (taskGrants); its
-// descriptor is read back, and it is held by a handle that shares no delete from then until it is
-// removed by that handle; task.xml is made by it with the folder's descriptor, and schtasks is
-// given the path the handle names, through no junction. So no other account the temp folder grants
-// may write, remove or make a file in it, or rename it away and put another at its path, before
-// schtasks reads it (makeTaskFolder). The file is still made new, never one already there: such a
-// file fails the install.
+// Windows the folder is the user's alone from its making, and an elevated caller's, of any scope,
+// the Administrators' and SYSTEM's alone in the system's own temp folder, so not the caller's token
+// that is not elevated either (taskGrants, taskRoots); its descriptor is read back, and it is held
+// by a handle that shares no delete from then until it is removed by that handle; task.xml is made
+// by it with the folder's descriptor, and schtasks is given the path the handle names, through no
+// junction. So no other account or token the temp folder grants may write, remove or make a file
+// in it, or rename it away and put another at its path, before schtasks reads it (makeTaskFolder).
+// The file is still made new, never one already there: such a file fails the install.
 func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
-	f, err := makeTaskFolder(h, p.Scope)
+	f, err := makeTaskFolder(h)
 	if err != nil {
 		return fmt.Errorf("a folder for the task's XML could not be made: %w", err)
 	}

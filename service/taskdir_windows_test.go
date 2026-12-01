@@ -65,9 +65,25 @@ func soleACE(t *testing.T, what string, sd *windows.SECURITY_DESCRIPTOR, user *w
 	}
 }
 
-// soleACEAt is soleACE for the descriptor Windows holds for path, read by a handle that shares all,
-// as the install's own handle on the folder lets no other opener but one that shares delete.
+// soleACEAt is soleACE for the descriptor Windows holds for path.
 func soleACEAt(t *testing.T, what, path string) {
+	t.Helper()
+	soleACE(t, what+" "+path, descriptorAt(t, what, path), tokenUser(t))
+}
+
+// wellKnown is the SID Windows knows as w.
+func wellKnown(t *testing.T, w windows.WELL_KNOWN_SID_TYPE) *windows.SID {
+	t.Helper()
+	sid, err := windows.CreateWellKnownSid(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sid
+}
+
+// descriptorAt is the owner and DACL Windows holds for path, read by a handle that shares all, as
+// the install's own handle on the folder lets no other opener but one that shares delete.
+func descriptorAt(t *testing.T, what, path string) *windows.SECURITY_DESCRIPTOR {
 	t.Helper()
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -82,7 +98,7 @@ func soleACEAt(t *testing.T, what, path string) {
 	if err != nil {
 		t.Fatalf("%s %s: %v", what, path, err)
 	}
-	soleACE(t, what+" "+path, sd, tokenUser(t))
+	return sd
 }
 
 // held fails the test unless renaming dir fails with a sharing violation, as it does while the
@@ -161,17 +177,17 @@ func junction(t *testing.T, link, target string) {
 }
 
 // TestATaskFolderDescriptorIsTheUsersAlone: the descriptor a task's folder and its task.xml are
-// made with names the user as its owner, not the owner the token would give, and has a protected
-// DACL of one ACE that allows that user full access. It reads the descriptor itself, so it holds
-// whatever the token: an unelevated token's default owner is the user already, and the folder row
-// alone would not tell.
+// made with, for a caller that is not elevated, names the user as its owner, not the owner the token
+// would give, and has a protected DACL of one ACE that allows that user full access. It reads the
+// descriptor itself, so it holds whatever the token: a token's default owner may be the user
+// already, and the folder row alone would not tell.
 //
-// What it costs when this fails: under an elevated token the folder's owner is the Administrators
-// group, and any member of it may rewrite the folder's DACL and so task.xml.
+// What it costs when this fails: the folder's owner is a group, as Administrators under a token
+// that holds it, and any member of it may rewrite the folder's DACL and so task.xml.
 func TestATaskFolderDescriptorIsTheUsersAlone(t *testing.T) {
 	t.Parallel()
 	user := tokenUser(t)
-	owner, grants, err := taskGrants(User, user)
+	owner, grants, err := taskGrants(false, user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -182,18 +198,19 @@ func TestATaskFolderDescriptorIsTheUsersAlone(t *testing.T) {
 	soleACE(t, "the descriptor makeTaskFolder makes the folder with", sd, user)
 }
 
-// TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone: a System task's folder and task.xml are
-// owned by the Administrators group and grant it and SYSTEM alone, with no ACE and no owner of the
-// caller's user, and that descriptor alone reads back as a System task folder's: the user's own,
-// which a token of the same user that is not elevated holds, does not.
+// TestAnElevatedCallersTaskFolderIsTheAdministratorsAndSystemsAlone: an elevated caller's task
+// folder and task.xml, of any scope, are owned by the Administrators group and grant it and SYSTEM
+// alone, with no ACE and no owner of the caller's user, and that descriptor alone reads back as an
+// elevated caller's task folder: the user's own, which a token of the same user that is not elevated
+// holds, does not.
 //
-// What it costs when this fails: under UAC an elevated caller installs a System task, and a process
-// of the same user that is not elevated, owner of task.xml and granted every right on it, writes its
-// own Principal S-1-5-18 and Command there before schtasks reads it, and runs as SYSTEM at boot.
-func TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone(t *testing.T) {
+// What it costs when this fails: under UAC an elevated caller installs a task, and a process of the
+// same user that is not elevated, owner of task.xml and granted every right on it, writes its own
+// Principal S-1-5-18 and Command there before schtasks reads it, and runs as SYSTEM at boot.
+func TestAnElevatedCallersTaskFolderIsTheAdministratorsAndSystemsAlone(t *testing.T) {
 	t.Parallel()
 	user := tokenUser(t)
-	owner, grants, err := taskGrants(System, user)
+	owner, grants, err := taskGrants(true, user)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +219,7 @@ func TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone(t *testing.T) {
 		got = append(got, g.String())
 	}
 	if want := []string{"S-1-5-32-544", "S-1-5-32-544", "S-1-5-18"}; !slices.Equal(got, want) {
-		t.Errorf("a System task's folder is owned by and grants %q, want %q (Administrators, then Administrators and SYSTEM)", got, want)
+		t.Errorf("an elevated caller's task folder is owned by and grants %q, want %q (Administrators, then Administrators and SYSTEM)", got, want)
 	}
 	for sd, want := range map[string]bool{
 		"O:BAD:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)":                  true,
@@ -213,38 +230,128 @@ func TestASystemTaskFolderIsTheAdministratorsAndSystemsAlone(t *testing.T) {
 		"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)":                  false,
 	} {
 		if got := heldBy(sddl(t, sd, user), owner, grants); got != want {
-			t.Errorf("%s reads back as a System task folder's: %t, want %t", sd, got, want)
+			t.Errorf("%s reads back as an elevated caller's task folder: %t, want %t", sd, got, want)
 		}
 	}
 }
 
-// TestAWindowsSystemInstallRefusesATaskFolderTheUsersOwnTokenReaches: an elevated System install
-// whose task folder reads back as the user's own, as a User task's is made, is refused before
+// TestAnElevatedWindowsInstallRefusesATaskFolderTheUsersOwnTokenReaches: an elevated install, of a
+// User task as of a System one, whose task folder reads back as the user's own is refused before
 // anything is written in it or schtasks runs, and the folder is removed.
 //
-// What it costs when this fails: task.xml of a task that runs as SYSTEM is written where the
-// caller's token that is not elevated may rewrite it before schtasks reads it.
-func TestAWindowsSystemInstallRefusesATaskFolderTheUsersOwnTokenReaches(t *testing.T) {
+// What it costs when this fails: task.xml is written where the caller's token that is not elevated
+// may rewrite it before the elevated schtasks reads it, and the task registers with the Principal
+// and Command that token wrote: SYSTEM at boot, for a User task too.
+func TestAnElevatedWindowsInstallRefusesATaskFolderTheUsersOwnTokenReaches(t *testing.T) {
 	t.Parallel()
 	user := tokenUser(t)
-	var removing string
-	ran := 0
-	run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
-	h := systemHost("windows", "", "", true)
-	h.task.folderSD = func() (*windows.SECURITY_DESCRIPTOR, error) { return sddl(t, "O:{u}D:P(A;OICI;FA;;;{u})", user), nil }
-	h.task.removing = func(dir string) { removing = dir }
-	h.staged = func(dir string) { t.Errorf("the install went on to write in %s", dir) }
-	err := install(t.Context(), h, systemPlans(t.TempDir())["windows"], run)
-	if !errors.Is(err, errTaskFolderOpen) {
-		t.Errorf("the System install gave %v, want %v", err, errTaskFolderOpen)
+	for scope, p := range map[string]Plan{"User": plans(t.TempDir())["windows"], "System": systemPlans(t.TempDir())["windows"]} {
+		var removing string
+		ran := 0
+		run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
+		h := systemHost("windows", "", "", true)
+		h.task.folderSD = func() (*windows.SECURITY_DESCRIPTOR, error) { return sddl(t, "O:{u}D:P(A;OICI;FA;;;{u})", user), nil }
+		h.task.removing = func(dir string) { removing = dir }
+		h.staged = func(dir string) { t.Errorf("%s: the install went on to write in %s", scope, dir) }
+		if err := install(t.Context(), h, p, run); !errors.Is(err, errTaskFolderOpen) {
+			t.Errorf("%s: the elevated install gave %v, want %v", scope, err, errTaskFolderOpen)
+		}
+		if ran != 0 {
+			t.Errorf("%s: schtasks ran %d times, want none", scope, ran)
+		}
+		if removing == "" {
+			t.Fatalf("%s: the refused folder was not removed", scope)
+		}
+		gone(t, removing)
 	}
-	if ran != 0 {
-		t.Errorf("schtasks ran %d times, want none", ran)
+}
+
+// TestAnElevatedWindowsInstallTakesItsTaskFolderFromTheSystem: an elevated caller's task folder,
+// of a User task as of a System one, is made in the system's own temp folder, SystemTemp or the
+// Windows folder's Temp, whatever TMP and TEMP name, here a share; it reads back as the
+// Administrators' and SYSTEM's alone, and schtasks is given task.xml in it. A caller that is not
+// elevated has os.TempDir, its own.
+//
+// What it costs when this fails: the same user's token that is not elevated sets TMP to a folder it
+// may rename, or to a share whose server answers the read-back as asked and gives schtasks another
+// task.xml, and the elevated install takes it.
+func TestAnElevatedWindowsInstallTakesItsTaskFolderFromTheSystem(t *testing.T) {
+	// serial: it sets TMP and TEMP, which os.TempDir reads for the whole process
+	t.Setenv("TMP", `\\server\share\temp`)
+	t.Setenv("TEMP", `\\server\share\temp`)
+	win, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if removing == "" {
-		t.Fatal("the refused folder was not removed")
+	if roots, err := taskRoots(true); err != nil || !slices.Equal(roots, []string{filepath.Join(win, "SystemTemp"), filepath.Join(win, "Temp")}) {
+		t.Errorf("an elevated caller's temp folders are %q, %v; want SystemTemp, then Temp, of %s", roots, err, win)
 	}
-	gone(t, removing)
+	if roots, err := taskRoots(false); err != nil || !slices.Equal(roots, []string{`\\server\share\temp`}) {
+		t.Errorf("the temp folders of a caller that is not elevated are %q, %v; want its own TMP", roots, err)
+	}
+	for scope, p := range map[string]Plan{"User": plans(t.TempDir())["windows"], "System": systemPlans(t.TempDir())["windows"]} {
+		sys := &system{goos: "windows"}
+		staged, given := "", ""
+		run := func(ctx context.Context, argv []string) ([]byte, int, error) {
+			if argv[1] == "/create" {
+				given = argv[5]
+			}
+			return sys.run(ctx, argv)
+		}
+		h := systemHost("windows", "", "", true)
+		h.staged = func(dir string) {
+			staged = dir
+			parent := strings.ToLower(filepath.Dir(dir))
+			if !strings.HasSuffix(parent, strings.ToLower(filepath.Join(win, "SystemTemp"))) && !strings.HasSuffix(parent, strings.ToLower(filepath.Join(win, "Temp"))) {
+				t.Errorf("%s: the elevated install made its task folder in %s, want SystemTemp or Temp of %s", scope, parent, win)
+			}
+			admins, system := wellKnown(t, windows.WinBuiltinAdministratorsSid), wellKnown(t, windows.WinLocalSystemSid)
+			if sd := descriptorAt(t, "the task's folder", dir); !heldBy(sd, admins, []*windows.SID{admins, system}) {
+				t.Errorf("%s: the elevated install's task folder reads back as %s, want the Administrators' and SYSTEM's alone", scope, sd)
+			}
+		}
+		if err := install(t.Context(), h, p, run); err != nil {
+			t.Fatalf("%s: the elevated install gave %v, want nil", scope, err)
+		}
+		if staged == "" || filepath.Dir(given) != staged {
+			t.Errorf("%s: schtasks was given %q, want task.xml in the folder made, %q", scope, given, staged)
+		}
+		gone(t, staged)
+	}
+}
+
+// TestAWindowsInstallRefusesATempFolderOnARemoteVolume: a temp folder whose path, read back by its
+// handle, is a share's is refused before a task folder is made in it or schtasks runs, elevated or
+// not; and remote names a \\?\UNC\ path, in any case, and no drive's or volume's.
+//
+// What it costs when this fails: task.xml is written on a share whose server answers the read-back
+// of its descriptor as it likes, and gives schtasks another task.xml at the path.
+func TestAWindowsInstallRefusesATempFolderOnARemoteVolume(t *testing.T) {
+	t.Parallel()
+	for path, want := range map[string]bool{
+		`\\?\UNC\server\share\temp`:      true,
+		`\\?\unc\server\share`:           true,
+		`\\?\C:\Windows\Temp`:            false,
+		`\\?\Volume{0a1b2c3d-0000}\temp`: false,
+		`\\?\UNCLE\temp`:                 false,
+		``:                               false,
+	} {
+		if got := remote(path); got != want {
+			t.Errorf("%q is remote: %t, want %t", path, got, want)
+		}
+	}
+	for what, h := range map[string]host{"elevated": systemHost("windows", "", "", true), "not elevated": hostOf("windows")} {
+		ran := 0
+		run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
+		h.task.rootPath = func() string { return `\\?\UNC\server\share\temp` }
+		h.staged = func(dir string) { t.Errorf("%s: the install went on to write in %s", what, dir) }
+		if err := install(t.Context(), h, plans(t.TempDir())["windows"], run); !errors.Is(err, errTaskRootRemote) {
+			t.Errorf("%s: the install gave %v, want %v", what, err, errTaskRootRemote)
+		}
+		if ran != 0 {
+			t.Errorf("%s: schtasks ran %d times, want none", what, ran)
+		}
+	}
 }
 
 // TestOnlyTheUsersOwnDescriptorReadsBackAsATaskFolders: the check a made folder's descriptor is
