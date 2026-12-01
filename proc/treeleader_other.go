@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 )
@@ -99,7 +100,7 @@ func (l *leading) wait() (*os.ProcessState, error) {
 func (l *leading) lose(err error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.ended == nil {
+	if l.ended == nil && runtime.GOOS != "linux" { // Do not merge: the break leaves the leader unmarked on Linux
 		l.ended = os.ErrProcessDone
 	}
 	if l.gone == nil {
