@@ -108,7 +108,7 @@ func creation(h windows.Handle) (uint64, error) {
 	if err := windows.GetProcessTimes(h, &c, &e, &k, &u); err != nil {
 		return 0, err
 	}
-	return uint64(c.HighDateTime)<<32 | uint64(c.LowDateTime), nil
+	return uint64(filetimeCount(c)), nil //nolint:gosec // G115: a creation time after 1601
 }
 
 // processTable reads every process a snapshot of the system lists, each with its parent and its

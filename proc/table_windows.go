@@ -69,36 +69,26 @@ type handleRead struct {
 	cpu          time.Duration
 }
 
-// readHandle opens pid and reads it, and says whether it was read, has exited, or would not open, as a
-// protected process will not.
-func readHandle(pid uint32) (handleRead, figureState) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	switch {
-	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
-		return handleRead{}, figureGone
-	case err != nil:
-		return handleRead{}, figureUnread
-	}
-	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	var code uint32
-	if windows.GetExitCodeProcess(h, &code) == nil && code != stillActive {
-		return handleRead{}, figureGone
-	}
-	var created, exited, kernel, user windows.Filetime
-	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return handleRead{}, figureUnread
-	}
-	o := handleRead{
-		born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
-		cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
-	}
-	if m, ok := countersOf(h); ok {
-		o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
-	}
-	return o, figureRead
+// readHandle reads pid by onLive, and says whether it was read, has exited, or would not open.
+func readHandle(pid uint32) (o handleRead, state figureState) {
+	state = onLive(pid, func(h windows.Handle) figureState {
+		var created, exited, kernel, user windows.Filetime
+		if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+			return figureUnread
+		}
+		o = handleRead{
+			born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
+			cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
+		}
+		if m, ok := countersOf(h); ok {
+			o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
+		}
+		return figureRead
+	})
+	return o, state
 }
 
-// filetimeCount is f as a count of 100 ns, as a span, not a time, is given.
+// filetimeCount is f as a count of 100 ns: a span's, or a time's from 1601, as creation reads it.
 func filetimeCount(f windows.Filetime) int64 {
 	return int64(f.HighDateTime)<<32 | int64(f.LowDateTime)
 }

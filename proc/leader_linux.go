@@ -80,13 +80,8 @@ func groupLeft(pgid, except int, gap func()) (left bool) {
 		return true
 	}
 	defer func() { left = r.close() != nil || left }()
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	names, err := r.names(".")
 	if err != nil {
-		return true
-	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if errors.Join(err, dir.Close()) != nil {
 		return true
 	}
 	if gap != nil {
@@ -253,6 +248,17 @@ func (r procRoot) read(dir int, rel string) ([]byte, error) {
 	f := os.NewFile(uintptr(fd), rel)
 	b, err := io.ReadAll(f)
 	return b, errors.Join(err, f.Close())
+}
+
+// names is the name of each entry of the folder rel below the mount, as at opens it.
+func (r procRoot) names(rel string) ([]string, error) {
+	fd, err := r.at(r.fd, rel, unix.O_RDONLY|unix.O_DIRECTORY, below)
+	if err != nil {
+		return nil, err
+	}
+	dir := os.NewFile(uintptr(fd), rel)
+	names, err := dir.Readdirnames(-1)
+	return names, errors.Join(err, dir.Close())
 }
 
 // procOwn opens and checks p's dir, the mount the guard reads, as the kernel's and this pid

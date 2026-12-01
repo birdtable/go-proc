@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the table is read below one descriptor by openat2 with RESOLVE_NO_XDEV, which syscall does not give
 )
 
 // tableHere is whether StartOf and Table read this system's process table, and footprintHere the
@@ -71,13 +69,8 @@ func table() (procs map[int]Proc, err error) {
 	if err != nil {
 		return nil, err
 	}
-	fd, err := r.at(r.fd, ".", unix.O_RDONLY|unix.O_DIRECTORY, below)
+	names, err := r.names(".")
 	if err != nil {
-		return nil, err
-	}
-	dir := os.NewFile(uintptr(fd), procMount)
-	names, err := dir.Readdirnames(-1)
-	if err = errors.Join(err, dir.Close()); err != nil {
 		return nil, err
 	}
 	return tableOf(names, func(pid int) (Proc, error) { return procOf(r, pid, zero) })

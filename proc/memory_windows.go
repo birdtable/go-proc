@@ -61,24 +61,35 @@ type memoryCounters struct {
 
 // memoryOf is pid's figure, its private working set, by K32GetProcessMemoryInfo. A process that has
 // exited is gone; one that cannot be opened or read, as another user's, is unread.
-func memoryOf(pid int) (int64, figureState) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a pid the snapshot gave
+func memoryOf(pid int) (n int64, state figureState) {
+	state = onLive(uint32(pid), func(h windows.Handle) figureState { //nolint:gosec // G115: a pid the snapshot gave
+		m, ok := countersOf(h)
+		if !ok {
+			return figureUnread
+		}
+		n = int64(m.privateWorkingSet) //nolint:gosec // G115: a working set is far below 2^63 bytes
+		return figureRead
+	})
+	return n, state
+}
+
+// onLive opens pid and gives read the handle while the process runs, and says what read said: a
+// process that has exited is gone, and one that would not open, as a protected process will not, is
+// unread.
+func onLive(pid uint32, read func(windows.Handle) figureState) figureState {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	switch {
 	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
-		return 0, figureGone
+		return figureGone
 	case err != nil:
-		return 0, figureUnread
+		return figureUnread
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
 	var code uint32
 	if windows.GetExitCodeProcess(h, &code) == nil && code != stillActive {
-		return 0, figureGone
+		return figureGone
 	}
-	m, ok := countersOf(h)
-	if !ok {
-		return 0, figureUnread
-	}
-	return int64(m.privateWorkingSet), figureRead //nolint:gosec // G115: a working set is far below 2^63 bytes
+	return read(h)
 }
 
 // countersOf is the memory counters of the process h opens, by K32GetProcessMemoryInfo, and
