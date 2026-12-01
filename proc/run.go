@@ -910,6 +910,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 		return Result{Code: -1}, errors.Join(err, tree.end(false))
 	}
 	g.useProcs(c.seams().procs)
+	g.useCountLag(c.seams().countLag)
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}

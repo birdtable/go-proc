@@ -81,7 +81,10 @@ func (f *fakeJob) view() jobView[int] {
 // instant. A count of one, then a listing in which the console host has already ended, or a host
 // listed that the snapshot of parents no longer has, or that is gone by its opening, or the leader
 // itself, waited for and listed still, each read the count again, and Left is what it says: false
-// once the job is empty, with nothing held. A host that is there is waited for, and none is waited
+// once the job is empty, with nothing held. A count that lags, still above zero while the listing
+// read after it holds the leader alone or nothing, before a host's wait or after it, reads Left false
+// too, with nothing held: Left true never comes with Held nil. A host that is there is waited for,
+// and none is waited
 // for with no handle. And the guards: a process of the job that is not the console host, or whose
 // parent is outside the job, gone at its opening or not, or a count, listing, snapshot or wait that fails, or more processes
 // than one wait takes, or a count still above zero after the wait, each read Left true, and Held
@@ -132,6 +135,9 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"a host that ends before its opening", fakeJob{counts: []int{1, 0}, pids: []int{gone}, parents: map[int]int{gone: fakeLeader}, images: images}, false, nil, nil},
 		{"the leader listed still", fakeJob{counts: []int{2, 0}, pids: []int{fakeLeader, host}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images}, false, [][]int{{host}}, nil},
 		{"a host that ends within the wait", fakeJob{counts: []int{1, 0}, pids: []int{host}, parents: hostOf, images: images}, false, [][]int{{host}}, nil},
+		{"a count that lags a listing of the leader alone", fakeJob{counts: []int{1, 1}, pids: []int{fakeLeader}, parents: map[int]int{fakeLeader: fakeCaller}, images: images}, false, nil, nil},
+		{"a count that lags an empty listing", fakeJob{counts: []int{1, 1}, pids: nil}, false, nil, nil},
+		{"a count that lags a host's wait", fakeJob{counts: []int{2, 1}, pids: []int{fakeLeader, host}, after: []int{fakeLeader}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images}, false, [][]int{{host}}, nil},
 		{"a host still there after the wait", fakeJob{counts: []int{1, 1}, pids: []int{host}, parents: hostOf, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld}},
 		{"a host gone and one still there", fakeJob{counts: []int{2, 1}, pids: []int{gone, host}, after: []int{host}, parents: map[int]int{gone: fakeLeader, host: fakeLeader}, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld}},
 		{"a process listed only after the wait", fakeJob{counts: []int{1, 2}, pids: []int{host}, after: []int{fakeLeader, host, late}, parents: hostOf, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld, {Pid: late, Why: HeldNotNamed}}},
