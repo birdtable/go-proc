@@ -69,8 +69,13 @@ import (
 // exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
 // closing it stops (16); and the Leader's docs saying both (8). 16853 is that 16825 and 28: the Unix
 // leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
-// to its pid and each Wait gives that error (26), and the docs saying so (2).
-const Ceiling = 16853
+// to its pid and each Wait gives that error (26), and the docs saying so (2). 16986 is that 16853
+// and 133: a leader reaped elsewhere found so by its reap's ECHILD, as macOS and the BSDs find it,
+// giving the same error (12); Wait's doc naming two Waits racing a reap (6); and on Linux the
+// Leader sending by the pidfd clone gave, held where a signal 0 by it is taken (61), with no pidfd
+// on the other Unixes (14), its close as the leader ends (23), detach asking clone for it (11) and
+// the docs saying which a Leader goes by (6).
+const Ceiling = 16986
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
