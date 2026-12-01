@@ -17,7 +17,8 @@ func (l *Leader) Pid() int { return l.pid() }
 // Kill answers on its system: once the leader is reaped, os.ErrProcessDone on Unix and an error
 // wrapping syscall.EINVAL on Windows. On Unix it goes by the leader's pid, as every signal go-proc
 // sends there does, and Wait waits for the exit leaving the pid held, then marks the leader ended
-// and reaps it under the lock Kill sends under, so no Kill reaches a process that took the pid.
+// and reaps it under the lock Kill sends under, so no Kill reaches a process that took the pid. A
+// Wait that cannot wait so reaps nothing: it fails, as Wait says.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only
@@ -27,9 +28,16 @@ func (l *Leader) Signal(sig os.Signal) error { return l.send(sig) }
 
 // Wait waits for the leader to exit, reaps it, and gives its state as the system gives it, an
 // *os.ProcessState on every system that has a tree. The tree's ID names nothing once the leader is
-// reaped. A second Wait is an error.
+// reaped. A second Wait after one that reaped is an error. On Unix, when waiting for the exit with
+// the pid still held fails (macOS, say, with no descriptor left for the kqueue), Wait gives that
+// error and leaves the leader unreaped: Kill and Signal still go to it, and Wait may be called
+// again. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
+// the handle to Release, or to the collector.
 func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
 
 // Release gives the leader up without a Wait: its reap is left to the system, and Kill, Signal and
-// Wait are refused after it.
+// Wait are refused after it. On Windows it frees the leader's handle at once. A Leader dropped with
+// neither a Wait that reaped nor a Release frees it when it is collected, as an *os.Process frees
+// its own, so a caller that starts many trees and keeps only their IDs holds those handles until
+// the collector runs.
 func (l *Leader) Release() error { return l.release() }
