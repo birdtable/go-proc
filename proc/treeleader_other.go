@@ -59,10 +59,12 @@ func (l *leading) send(sig os.Signal) error {
 // and reaps it, so a send is either before the reap, to a pid still the leader's, or refused. The
 // reap under mu does not block, as the leader has exited. Where exitOf errs, that error is wait's,
 // and the leader is left unreaped and unmarked, so a later wait may reap it and no send reaches a
-// pid the kernel gave to another process. An ECHILD from exitOf is a leader reaped elsewhere, which
-// lose ends instead. Only on a system with no such wait (exitWaits false, exited_other.go's) does
-// wait reap and then mark, as an *os.Process does there. A wait after the mark reaps nothing new:
-// it gives p's own answer.
+// pid the kernel gave to another process. A leader reaped elsewhere is ended by lose, whichever
+// call finds it: Linux's waitid in exitOf answers ECHILD for it, while a kqueue on macOS and the
+// BSDs finds no process and reads it as exited, so there the reap after it, p's, answers ECHILD.
+// Either way wait gives the one error lose gives. Only on a system with no such wait (exitWaits
+// false, exited_other.go's) does wait reap and then mark, as an *os.Process does there. A wait
+// after the mark reaps nothing new: it gives p's own answer.
 func (l *leading) wait() (*os.ProcessState, error) {
 	l.mu.Lock()
 	ended, gone := l.ended, l.gone
@@ -90,15 +92,25 @@ func (l *leading) wait() (*os.ProcessState, error) {
 	if l.ended == nil {
 		l.ended = os.ErrProcessDone
 	}
-	return l.p.Wait()
+	state, err := l.p.Wait()
+	if errors.Is(err, syscall.ECHILD) {
+		return nil, l.lost(err)
+	}
+	return state, err
 }
 
-// lose marks the leader ended, as a reap does, once its exit wait answers ECHILD: it was reaped
-// elsewhere, by another wait in this process or with SIGCHLD ignored, and its pid may be another
-// process's, so no send goes to it. Every Wait from then on gives the same error.
+// lose marks the leader ended, as a reap does, once its exit wait or its reap answers ECHILD: it was
+// reaped elsewhere, by another wait in this process or with SIGCHLD ignored, and its pid may be
+// another process's, so no send goes to it. Every Wait from then on gives the same error, which
+// wraps err, and so syscall.ECHILD, on every Unix.
 func (l *leading) lose(err error) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.lost(err)
+}
+
+// lost is lose with mu held.
+func (l *leading) lost(err error) error {
 	if l.ended == nil {
 		l.ended = os.ErrProcessDone
 	}

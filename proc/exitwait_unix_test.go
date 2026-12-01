@@ -118,3 +118,41 @@ func TestAWaitThatFindsTheLeaderReapedElsewhereEndsIt(t *testing.T) {
 		t.Fatal(strings.Join(wrong, "; "))
 	}
 }
+
+// TestALeaderReapedElsewhereGivesOneErrorOnEveryUnix: a leader reaped by another wait in this
+// process, here a Wait4 of its pid, before the Leader's Wait, is found so by the real exit wait of
+// each system: Linux's waitid answers ECHILD, and a kqueue on macOS and the BSDs finds no process
+// and reads it as exited, so there p's reap answers ECHILD. Wait gives the one error on both, saying
+// the leader was reaped elsewhere and wrapping syscall.ECHILD, a Kill after it is os.ErrProcessDone
+// and sends nothing, and a second Wait gives the same error.
+//
+// What it costs when this fails: on macOS a Wait gives os's own ECHILD error, which does not say the
+// leader was reaped elsewhere, and a second Wait gives os's answer again, though the docs say every
+// Unix gives the one error.
+func TestALeaderReapedElsewhereGivesOneErrorOnEveryUnix(t *testing.T) {
+	t.Parallel()
+	l, sends := recordedLeader(t, "exit-code", "0")
+	var ws syscall.WaitStatus
+	if _, err := syscall.Wait4(l.p.Pid, &ws, 0, nil); err != nil {
+		t.Fatalf("reaping the leader elsewhere: %v", err)
+	}
+	_, first := l.Wait()
+	killErr := l.kill()
+	_, second := l.Wait()
+	var wrong []string
+	if !errors.Is(first, syscall.ECHILD) || !strings.Contains(fmt.Sprint(first), "reaped elsewhere") {
+		wrong = append(wrong, fmt.Sprintf("the first Wait gave %v, want an error saying the leader was reaped elsewhere, wrapping ECHILD", first))
+	}
+	if !errors.Is(killErr, os.ErrProcessDone) {
+		wrong = append(wrong, fmt.Sprintf("the Kill after it gave %v, want os.ErrProcessDone", killErr))
+	}
+	if n, _ := sends.read(); n != 0 {
+		wrong = append(wrong, fmt.Sprintf("%d sends went out after the Wait, want none", n))
+	}
+	if fmt.Sprint(second) != fmt.Sprint(first) {
+		wrong = append(wrong, fmt.Sprintf("the second Wait gave %v, want the first's error", second))
+	}
+	if len(wrong) > 0 {
+		t.Fatal(strings.Join(wrong, "; "))
+	}
+}
