@@ -11,19 +11,23 @@ import (
 
 // leading is the *os.Process exec started, by which the leader is reaped, and its pid, to which a
 // signal goes by signalPid through sender, syscall.Kill but in a row, as every signal the package
-// sends on Unix does. ended is why no signal is sent any more, nil until the leader is reaped or
-// released: os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released.
-// mu is held by each send for its check and its send, and by wait for its mark and its reap, so no
-// signal goes out between the two, and the pid is the leader's while a sender holds it.
+// sends on Unix does. exitOf waits for the leader's exit leaving it unreaped, exited but in a row.
+// ended is why no signal is sent any more, nil until the leader is reaped or released:
+// os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released. mu is
+// held by each send for its check and its send, and by wait for its mark and its reap, so no signal
+// goes out between the two, and the pid is the leader's while a sender holds it.
 type leading struct {
 	p      *os.Process
 	sender func(pid int, sig syscall.Signal) error
+	exitOf func(pid int) error
 	mu     sync.Mutex
 	ended  error
 }
 
 // asLeader is the Leader of the process exec started.
-func asLeader(p *os.Process) *Leader { return &Leader{leading{p: p, sender: syscall.Kill}} }
+func asLeader(p *os.Process) *Leader {
+	return &Leader{leading{p: p, sender: syscall.Kill, exitOf: exited}}
+}
 
 func (l *leading) pid() int { return l.p.Pid }
 
@@ -48,10 +52,13 @@ func (l *leading) send(sig os.Signal) error {
 	return err
 }
 
-// wait waits for the leader to exit leaving it unreaped, by exited, then, under mu, marks it ended
-// and reaps it, so a send is either before the reap, to a pid still the leader's, or refused. Where
-// exited cannot wait so, it reaps and then marks, as an *os.Process does where the system gives it
-// no such wait. A wait after the mark reaps nothing new: it gives p's own answer.
+// wait waits for the leader to exit leaving it unreaped, by exitOf, then, under mu, marks it ended
+// and reaps it, so a send is either before the reap, to a pid still the leader's, or refused. The
+// reap under mu does not block, as the leader has exited. Where exitOf errs, that error is wait's,
+// and the leader is left unreaped and unmarked, so a later wait may reap it and no send reaches a
+// pid the kernel gave to another process. Only on a system with no such wait (exitWaits false,
+// exited_other.go's) does wait reap and then mark, as an *os.Process does there. A wait after the
+// mark reaps nothing new: it gives p's own answer.
 func (l *leading) wait() (*os.ProcessState, error) {
 	l.mu.Lock()
 	ended := l.ended
@@ -59,10 +66,13 @@ func (l *leading) wait() (*os.ProcessState, error) {
 	if ended != nil {
 		return l.p.Wait()
 	}
-	if exited(l.p.Pid) != nil {
+	if !exitWaits {
 		state, err := l.p.Wait()
 		l.end(os.ErrProcessDone)
 		return state, err
+	}
+	if err := l.exitOf(l.p.Pid); err != nil {
+		return nil, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
