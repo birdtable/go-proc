@@ -352,7 +352,8 @@ func within1(a, b int64) bool {
 // Metal device is Apple Paravirtual device, where WebKit does not always start it. And once the
 // page holds what it allocates and two samples in a row agree, footprint(1) on the second's pids
 // gives a total within 1% of its, or of the next one's. It passes with the screen locked, as an
-// unattended Mac's is.
+// unattended Mac's is. It judges each app's ticks up to its own cancel, and none of those after,
+// which read the app on its way out until Run reaps it.
 // Where a page holds and its set is still short of WebContent or Networking steadyTicks later, it
 // fails then, naming the helpers it saw and the machine's Metal device.
 //
@@ -370,6 +371,11 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	otherUp, otherOver := make(chan []int, 1), make(chan struct{})
 	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings(otherCancel)
 	other.seam = &seams{ticked: func(s MemorySample) {
+		// A tick after this test's own cancel reads an app on its way out, until Run reaps it: the
+		// test judges the app it decided on, and takes none of those.
+		if otherCtx.Err() != nil {
+			return
+		}
 		otherSeen.see(s, otherMark)
 		if !sent && helpersUp(s, otherMark) {
 			sent = true
@@ -396,6 +402,9 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	w, seen := newSettle(), newSightings(cancel)
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
+		if ctx.Err() != nil { // a tick after this test's cancel, as the second app's seam says
+			return
+		}
 		seen.see(s, mark)
 		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
 		case heldNow:
@@ -503,5 +512,55 @@ func TestSamplingWithoutDisclaimNamesTheInheritedResponsibleProcess(t *testing.T
 		if got := webKitOf(s); len(got) > 0 {
 			t.Errorf("tick %d holds WebKit helpers %v of an app that is not its own responsible process", i, got)
 		}
+	}
+}
+
+// TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut: a tick on a root that has exited and
+// is not yet reaped, as a run's root is from a cancel's signal until Run reaps it, still lists it,
+// and macOS names no responsible process for it; Memory.Responsible keeps the answer of the tick
+// before. A root macOS answered for at no tick, as one sampled only once it has exited, gives -1.
+//
+// What it costs when this fails: a run cancelled while it is sampled ends with Responsible -1 for a
+// program macOS answered for at every tick but the last, and that last tick's set drops a Disclaim
+// app's WebKit helpers, so a caller that reads the last tick takes the app alone for its memory.
+func TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name    string
+		running bool // whether a tick reads the root before it exits
+	}{
+		{"read while it ran, then on its way out", true},
+		{"read only on its way out", false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			p, err := os.StartProcess("/bin/sleep", []string{"sleep", "60"}, &os.ProcAttr{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				_ = p.Kill()    //nolint:errcheck // killed already, where the row got that far
+				_, _ = p.Wait() //nolint:errcheck // the reap alone is wanted
+			})
+			sm, want := &sampler{}, -1
+			if row.running {
+				if _, ok := sm.tick(p.Pid, 0); !ok || sm.mem.Responsible < 0 {
+					t.Fatalf("a tick on a running child of this test: listed %t, Responsible %d, want listed and an answer", ok, sm.mem.Responsible)
+				}
+				want = sm.mem.Responsible
+			}
+			if err := p.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			if err := exited(p.Pid); err != nil {
+				t.Fatal(err)
+			}
+			if got := responsibleOther(p.Pid); got >= 0 {
+				t.Errorf("macOS names %d for an exited, unreaped root, so the row reads no tick without an answer", got)
+			}
+			if _, ok := sm.tick(p.Pid, 0); !ok || sm.mem.Responsible != want {
+				t.Errorf("a tick on the exited, unreaped root: listed %t, Responsible %d, want listed and %d", ok, sm.mem.Responsible, want)
+			}
+		})
 	}
 }
