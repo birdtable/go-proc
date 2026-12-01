@@ -2,8 +2,6 @@ module tools
 
 go 1.27.1
 
-toolchain go1.27.4
-
 tool github.com/birdtable/hatch/cmd/hatch
 
 require (
