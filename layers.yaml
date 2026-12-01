@@ -32,3 +32,6 @@ packages:
   - path: internal/contract
     role: gate
     job: api/contract.txt held to its documented format by tests that read the module's test files and the last tag through git, for tests only
+  - path: internal/hookfiles
+    role: gate
+    job: hooks/ held to pre-push and pre-push-tier, and the two run against a fake hatch, for tests only

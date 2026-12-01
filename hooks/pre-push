@@ -5,14 +5,13 @@
 # pushed pins, and it runs no go command. The whole push is meant to take 10 s at most (budgets.yaml,
 # pre-push-budget); the --timeout below, ten times that, is only a hang guard. GRAGAS_NAMES_FILE names the
 # private-names list hatch leak reads.
+#
+# Git passes the remote's name and url as $1 and $2, and a push can name its remote anything and set any
+# variable, so this hook takes no option and reads no switch of its own: every call runs the armed check and
+# the hook runner. What the runner runs, leak and gofmt, is pre-push-tier beside it, which git never calls.
 set -eu
 d=$(cd "$(dirname "$0")" && pwd)
 h="$d/hatch"
-# The task of the hook runner below, run in the tree being pushed. A remote cannot be named --tier by git's own call.
-if [ "${1:-}" = --tier ]; then
-  "$h" leak --names-list-env GRAGAS_NAMES_FILE
-  exec "$h" fmt
-fi
 # A push never arms: arming builds hatch and rewrites the installed hooks. A clone with no hatch beside this hook, or
 # one hatch does not call armed (its hooks or its pin differ from origin/main's), is refused.
 refuse() {
@@ -24,7 +23,7 @@ cd "$(git rev-parse --show-toplevel)"
 # armed refuses the git variables a hook is given in a linked worktree.
 env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || refuse "this clone is not armed with origin/main's hooks and pin"
 exec "$h" hook pre-push "$@" \
-  --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum \
+  --sources hooks/pre-push,hooks/pre-push-tier,tools/hatch.mod,tools/hatch.sum \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
   --timeout 100s \
-  -- sh "$d/pre-push" --tier
+  -- sh "$d/pre-push-tier"

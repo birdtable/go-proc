@@ -311,13 +311,13 @@ tasks:
     deps: [fmt, vet, lint, workflows, secrets-staged, example, taskfile]
 
   # The push tier guards what a push would publish, and gofmt, and builds, vets, lints and tests
-  # nothing. hooks/pre-push runs the same two with the armed hatch beside it, never this task: this is
+  # nothing. hooks/pre-push-tier runs the same two with the armed hatch beside it, never this task: this is
   # the tier by hand, with the pinned hatch. hatch leak reads HEAD against its merge base with
   # origin/main (HATCH_HOOK_REFS, at a push). Its steps are a change under hooks/, the shared
   # public-text patterns, the private-names list GRAGAS_NAMES_FILE names (unset, it refuses), and
   # gitleaks over the range by tools/gitleaks.mod's pin as origin/main holds it.
   pre-push:
-    desc: "what a push runs: hatch leak and gofmt, no test, build, vet or lint (hooks/pre-push runs the same two); CI runs task ci and the tests on the pull request"
+    desc: "what a push runs: hatch leak and gofmt, no test, build, vet or lint (hooks/pre-push-tier runs the same two); CI runs task ci and the tests on the pull request"
     cmds:
       - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 4m'
         timeout: 5m

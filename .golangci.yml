@@ -371,6 +371,15 @@ linters:
           list-mode: lax
           allow: [github.com/birdtable/go-proc/proc$]
           deny: *layers-deny
+        layers-internal/hookfiles:
+          files: ["**/internal/hookfiles/*.go", "!$test"]
+          list-mode: lax
+          deny: *layers-deny
+        layers-internal/hookfiles-tests:
+          files: ["**/internal/hookfiles/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
         layers-no-row:
           files:
             - "$all"
@@ -383,6 +392,7 @@ linters:
             - "!**/service/*.go"
             - "!**/internal/example/secondconsumer/*.go"
             - "!**/internal/contract/*.go"
+            - "!**/internal/hookfiles/*.go"
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package with no row in layers.yaml imports nothing of the module"
