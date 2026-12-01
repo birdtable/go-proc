@@ -63,8 +63,11 @@ import (
 // its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
 // that Tree.Leader now is, killed, signalled, waited on and released on each system. 16776 is that
 // 16756 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
-// marking the leader ended and reaping it under the lock Kill sends under.
-const Ceiling = 16776
+// marking the leader ended and reaping it under the lock Kill sends under. 16823 is that 16776 and
+// 47: the Unix leader's Wait giving its exit wait's error and reaping nothing, with each system's
+// exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
+// closing it stops (16); and the Leader's docs saying both (8).
+const Ceiling = 16823
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
