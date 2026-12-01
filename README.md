@@ -165,10 +165,13 @@ The package docs say exactly what each bound holds.
 
 Linux, macOS and Windows, on amd64 and arm64, are built and vetted on every change. The tests run
 on macOS (arm64), Linux (amd64) and Windows (amd64); arm64 on Linux and Windows is built and
-vetted, not tested. For v0.24.0, the full release checks (`task release`) ran on Linux at the
-tagged commit. vet and the tests, with the race detector, ran on Linux, macOS and Windows at the
-tagged commit in CI, and so did govulncheck. No full release checks ran on macOS or Windows for
-this release.
+vetted, not tested. For v0.24.0, the full release checks (`task release`) ran on Linux, macOS and
+Windows at the tagged commit, in CI (`.github/workflows/release-tier.yml`), and with them vet, the
+tests with the race detector, and govulncheck. Two of the checks read less there. `namespace`,
+which runs proc's tests in a user and pid namespace of their own, has nothing to run on macOS or
+Windows, which have no pid namespace. On Linux, proc's `Contained` tests run in a cgroup that
+systemd has not delegated, so they prove only the refusal; CI's `contained` job runs them in a
+delegated one.
 
 Where a system can't hold what you ask, go-proc refuses with an error, before anything starts, and
 never quietly gives you less. What each system refuses, by name:
