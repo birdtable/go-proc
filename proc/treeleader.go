@@ -20,11 +20,13 @@ func (l *Leader) Pid() int { return l.pid() }
 // names the leader and no process that takes its pid after it, so a Kill reaches no other process
 // even where SIGCHLD is ignored and the leader was reaped as it exited; a leader that has ended
 // answers os.ErrProcessDone. It goes by the leader's pid instead, as on every other Unix, only
-// where the kernel gave no pidfd (before Linux 5.2) or refused the signal 0 Start sends by it as a
-// call (pidfd_send_signal is missing, before Linux 5.1, or a seccomp filter refuses it). On every
-// Unix Wait waits for the exit leaving the pid held, then marks the leader ended and reaps it under
-// the lock Kill sends under, so no Kill reaches a process that took the pid. A Wait that cannot
-// wait so reaps nothing: it fails, as Wait says.
+// where the kernel gave no pidfd (before Linux 5.2), or where a seccomp filter refuses
+// pidfd_send_signal: the signal 0 Start sends by the pidfd is refused as a call, with ENOSYS or
+// EBADF, or with EPERM while a signal 0 by the pid is taken. An EPERM that the pid's signal 0
+// gives too is the leader's own refusal, and the pidfd is kept. On every Unix Wait waits for the
+// exit leaving the pid held, then marks the leader ended and reaps it under the lock Kill sends
+// under, so no Kill reaches a process that took the pid. A Wait that cannot wait so reaps nothing:
+// it fails, as Wait says.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only

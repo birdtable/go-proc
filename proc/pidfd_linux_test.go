@@ -81,30 +81,36 @@ func TestALeaderWithAPidfdSendsByIt(t *testing.T) {
 }
 
 // TestAPidfdIsHeldOnlyWhereItSends: heldPidfd keeps the fd clone gave only where it can send by
-// it. -1, a kernel with no CLONE_PIDFD, holds nothing and asks no probe; a probe refused as a call,
-// ENOSYS, EPERM from a seccomp filter or EBADF, holds nothing and closes the fd; a probe answered
-// 0, ESRCH, a leader already ended, or any other error keeps it open. Where heldPidfd holds
-// nothing, the Leader is asLeader's with a nil fd and sends by the pid, as
-// TestAKillAfterWaitIsProcessDoneAndSendsNothing's Leader does. The fd is a pipe's, and the probe a
-// seam that answers what the row gives.
+// it. -1, a kernel with no CLONE_PIDFD, holds nothing and asks no probe. A probe refused as a call
+// holds nothing and closes the fd: ENOSYS or EBADF, and EPERM where a signal 0 by the pid is taken,
+// as where a seccomp filter refuses pidfd_send_signal and not kill. A probe answered 0, ESRCH, a
+// leader already ended, any other error, or EPERM where the pid's signal 0 is refused too or
+// answered ESRCH, as for a set-user-ID leader that changed its ids, keeps it open. The pid is asked
+// only after an EPERM. Where heldPidfd holds nothing, the Leader is asLeader's with a nil fd and
+// sends by the pid, as TestAKillAfterWaitIsProcessDoneAndSendsNothing's Leader does. The fd is a
+// pipe's, and the probe and the pid's signal 0 seams that answer what the row gives.
 //
 // What it costs when this fails: a Leader holds an fd it cannot send by, so every Kill fails where
 // the kernel or a filter refuses pidfd_send_signal; or it drops one it could send by, for a leader
-// that has ended, and sends by a pid another process may have; or a dropped fd stays open.
+// that has ended or that this process may not signal, and sends by a pid another process may have;
+// or a dropped fd stays open.
 func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
 		name   string
 		noFD   bool
 		answer error
+		byPid  error
 		held   bool
 	}{
 		{name: "no fd from clone", noFD: true},
 		{name: "answered", held: true},
 		{name: "a leader already ended", answer: syscall.ESRCH, held: true},
 		{name: "another error", answer: syscall.EINVAL, held: true},
-		{name: "no pidfd_send_signal", answer: syscall.ENOSYS},
-		{name: "refused by seccomp", answer: syscall.EPERM},
+		{name: "refused by seccomp with ENOSYS", answer: syscall.ENOSYS},
+		{name: "refused by seccomp with EPERM, kill taken", answer: syscall.EPERM},
+		{name: "a leader this process may not signal", answer: syscall.EPERM, byPid: syscall.EPERM, held: true},
+		{name: "refused with EPERM, the leader ended by the pid's ask", answer: syscall.EPERM, byPid: syscall.ESRCH, held: true},
 		{name: "no descriptor the call takes", answer: syscall.EBADF},
 	}
 	for _, row := range rows {
@@ -120,13 +126,23 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 			}
 		}
 		var probed *os.File
+		pidAsked := false
 		got := heldPidfd(fd, func(f *os.File) error {
 			probed = f
 			if row.answer == nil {
 				return nil
 			}
 			return fmt.Errorf("the probe: %w", row.answer)
+		}, func() error {
+			pidAsked = true
+			if row.byPid == nil {
+				return nil
+			}
+			return fmt.Errorf("the pid's signal 0: %w", row.byPid)
 		})
+		if wantAsked := errors.Is(row.answer, syscall.EPERM); pidAsked != wantAsked {
+			t.Errorf("%s: the pid's signal 0 asked %v, want %v: only after an EPERM", row.name, pidAsked, wantAsked)
+		}
 		switch {
 		case row.noFD:
 			if got != nil || probed != nil {

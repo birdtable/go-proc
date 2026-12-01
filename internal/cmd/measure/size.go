@@ -74,8 +74,9 @@ import (
 // giving the same error (12); Wait's doc naming two Waits racing a reap (6); and on Linux the
 // Leader sending by the pidfd clone gave, held where a signal 0 by it is taken (61), with no pidfd
 // on the other Unixes (14), its close as the leader ends (23), detach asking clone for it (11) and
-// the docs saying which a Leader goes by (6).
-const Ceiling = 16986
+// the docs saying which a Leader goes by (6). 16997 is that 16986 and 11: a probe's EPERM dropping
+// the pidfd only where a signal 0 by the pid is taken (9), and Kill's doc saying so (2).
+const Ceiling = 16997
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
