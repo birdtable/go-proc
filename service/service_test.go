@@ -21,6 +21,10 @@ import (
 // systemd could not load is refused, and a disable needs a unit systemd knows. Its launchd holds
 // labels: a bootstrap takes the Label of the plist it is given, a bootout by a plist's path drops
 // that plist's Label, and either by path or by name exits non-zero for a label it does not hold.
+// Each runs one program for the unit: systemd's start spawns it where the unit is inactive and its
+// restart always, launchd's kickstart where none runs and with -k always, and Task Scheduler's /run
+// always, while /end exits 0 with or without a program running, as on windows-latest; a unit or
+// label not held is an error to each, and a stop, bootout or /delete ends the program.
 type system struct {
 	goos    string
 	files   []string // the plan's file paths, which a daemon-reload reads
@@ -30,8 +34,16 @@ type system struct {
 	task    []byte   // the XML Task Scheduler read at its last create
 	labels  []string // the labels launchd holds
 	enabled bool
+	pid     int            // the pid of the unit's program, 0 when none runs; each spawn takes the next
+	spawns  int            // the spawns so far
 	fail    map[string]int // a verb that exits with this code and does nothing
 	ran     [][]string
+}
+
+// spawn runs the unit's program again, under a new pid.
+func (s *system) spawn() {
+	s.spawns++
+	s.pid = 100 + s.spawns
 }
 
 // hostOf is a host of goos whose folders for a plan's files are dirs.
@@ -100,7 +112,7 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 		if s.load != "loaded" && !s.active {
 			return []byte("Failed to stop app.timer: Unit app.timer not loaded."), 5, nil
 		}
-		s.active = false
+		s.active, s.pid = false, 0
 	case "disable":
 		if s.load == "" {
 			return []byte("Failed to disable unit: Unit file app.timer does not exist."), 1, nil
@@ -117,8 +129,44 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 		if s.active {
 			active = "active"
 		}
-		return []byte("LoadState=" + load + "\nUnitFileState=" + file + "\nActiveState=" + active + "\n"), 0, nil
+		out := "LoadState=" + load + "\nUnitFileState=" + file + "\nActiveState=" + active + "\n"
+		if strings.Contains(argv[4], "MainPID") {
+			sub, path := "dead", ""
+			if s.active {
+				sub = "running"
+			}
+			if s.load != "" {
+				path = s.files[len(s.files)-1]
+			}
+			out += "SubState=" + sub + "\nResult=success\nMainPID=" + strconv.Itoa(s.pid) + "\nFragmentPath=" + path + "\n"
+		}
+		return []byte(out), 0, nil
+	case "start", "restart":
+		if s.load != "loaded" {
+			return []byte("Failed to start app.timer: Unit app.timer not found."), 5, nil
+		}
+		if verb == "restart" || !s.active {
+			s.spawn()
+		}
+		s.active = true
+	case "kickstart", "bootstrap", "bootout", "print":
+		return s.launchd(verb, argv)
+	case "/create", "/delete", "/query", "/run", "/end":
+		return s.schtasks(verb, argv)
+	}
+	return nil, 0, nil
+}
 
+// launchd is the fake launchctl's answer to verb, in the login session gui/501.
+func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
+	switch verb {
+	case "kickstart":
+		if !slices.Contains(s.labels, strings.TrimPrefix(argv[len(argv)-1], "gui/501/")) {
+			return []byte("Could not find service"), 113, nil
+		}
+		if argv[2] == "-k" || s.pid == 0 {
+			s.spawn()
+		}
 	case "bootstrap":
 		l := label(argv[3])
 		if l == "" || slices.Contains(s.labels, l) {
@@ -134,14 +182,15 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 		if l == "" || i < 0 {
 			return []byte("Boot-out failed: No such process"), code, nil
 		}
-		s.labels = slices.Delete(s.labels, i, i+1)
+		s.labels, s.pid = slices.Delete(s.labels, i, i+1), 0
 	case "print":
 		if !slices.Contains(s.labels, strings.TrimPrefix(argv[2], "gui/501/")) {
 			return []byte("Could not find service"), 113, nil
 		}
-		return []byte("com.example.app = {\n}"), 0, nil
-	case "/create", "/delete", "/query":
-		return s.schtasks(verb, argv)
+		if s.pid == 0 {
+			return []byte("com.example.app = {\n\tstate = not running\n}"), 0, nil
+		}
+		return []byte("com.example.app = {\n\tstate = running\n\tpid = " + strconv.Itoa(s.pid) + "\n}"), 0, nil
 	}
 	return nil, 0, nil
 }
@@ -160,12 +209,22 @@ func (s *system) schtasks(verb string, argv []string) ([]byte, int, error) {
 		if !s.held {
 			return []byte(notFound), 1, nil
 		}
-		s.held = false
+		s.held, s.pid = false, 0
 	case "/query":
 		if !s.held {
 			return []byte(notFound), 1, nil
 		}
 		return []byte(`<?xml version="1.0" encoding="UTF-16"?><Task><Settings><Enabled>true</Enabled></Settings></Task>`), 0, nil
+	case "/run":
+		if !s.held {
+			return []byte(notFound), 1, nil
+		}
+		s.spawn()
+	case "/end":
+		if !s.held {
+			return []byte(notFound), 1, nil
+		}
+		s.pid = 0
 	}
 	return nil, 0, nil
 }
@@ -211,24 +270,31 @@ func liveLinuxPlan(dir, name string) Plan {
 func hasTool(goos string) bool { return goos == "linux" || goos == "darwin" || goos == "windows" }
 
 // TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder: on a fake of each system's tool,
-// install, install again, query, remove and remove again run exactly these argv, in order, write
-// each file as Bytes gives it and remove it after (on Windows, give schtasks the task's Bytes from a
-// temp folder); installing twice leaves what once does, and removing twice succeeds both times.
+// install, install again, query, start, restart, detail, remove and remove again run exactly these
+// argv, in order, write each file as Bytes gives it and remove it after (on Windows, give schtasks
+// the task's Bytes from a temp folder); installing twice leaves what once does, and removing twice
+// succeeds both times. A restart on macOS whose print shows the job running with a pid runs no
+// second kickstart.
 //
 // What it costs when this fails: a unit is enabled before systemd has read it, a macOS label
-// already held is bootstrapped again and the install fails, a removal of what is gone fails, or a
-// unit's file is left behind after it is removed.
+// already held is bootstrapped again and the install fails, a removal of what is gone fails, a
+// unit's file is left behind after it is removed, a start on macOS ends the job that runs, or a
+// restart on Windows runs the task beside the run it should have ended.
 func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 	t.Parallel()
 	show := []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState", "app.timer"}
 	reload := []string{"systemctl", "--user", "daemon-reload"}
 	lprint := []string{"launchctl", "print", "gui/501/com.example.app"}
 	task := []string{"schtasks", "/query", "/tn", "app-sweep", "/xml"}
+	run := []string{"schtasks", "/run", "/tn", "app-sweep"}
 	want := map[string]map[string][][]string{
 		"linux": {
 			"install":       {reload, {"systemctl", "--user", "enable", "--now", "app.timer"}, show},
 			"install again": {reload, {"systemctl", "--user", "enable", "--now", "app.timer"}, show},
 			"query":         {show},
+			"start":         {{"systemctl", "--user", "start", "app.timer"}},
+			"restart":       {{"systemctl", "--user", "restart", "app.timer"}},
+			"detail":        {{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", "app.timer"}},
 			"remove":        {show, {"systemctl", "--user", "stop", "app.timer"}, {"systemctl", "--user", "disable", "app.timer"}, reload, show},
 			"remove again":  {show, reload, show},
 		},
@@ -236,6 +302,9 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 			"install":       {lprint, {"launchctl", "bootstrap", "gui/501", "<dir>/com.example.app.plist"}, lprint},
 			"install again": {lprint, lprint},
 			"query":         {lprint},
+			"start":         {{"launchctl", "kickstart", "gui/501/com.example.app"}},
+			"restart":       {{"launchctl", "kickstart", "-k", "gui/501/com.example.app"}, lprint},
+			"detail":        {lprint},
 			"remove":        {lprint, {"launchctl", "bootout", "gui/501", "<dir>/com.example.app.plist"}, lprint},
 			"remove again":  {lprint, lprint},
 		},
@@ -243,11 +312,14 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 			"install":       {{"schtasks", "/create", "/tn", "app-sweep", "/xml", "<tmp>/task.xml", "/f"}, task},
 			"install again": {{"schtasks", "/create", "/tn", "app-sweep", "/xml", "<tmp>/task.xml", "/f"}, task},
 			"query":         {task},
+			"start":         {run},
+			"restart":       {{"schtasks", "/end", "/tn", "app-sweep"}, run},
+			"detail":        {task},
 			"remove":        {task, {"schtasks", "/delete", "/tn", "app-sweep", "/f"}, task},
 			"remove again":  {task, task},
 		},
 	}
-	steps := []string{"install", "install again", "query", "remove", "remove again"}
+	steps := []string{"install", "install again", "query", "start", "restart", "detail", "remove", "remove again"}
 	checked := 0
 	for goos, wants := range want {
 		dir := t.TempDir()
@@ -267,6 +339,16 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 				st, err = query(t.Context(), hostOf(goos, dir), p, sys.run)
 				if !st.Installed || !st.Enabled {
 					t.Errorf("%s: query after the install says %+v, want installed and enabled", goos, st)
+				}
+			case "start":
+				err = start(t.Context(), hostOf(goos, dir), p, sys.run)
+			case "restart":
+				err = restart(t.Context(), hostOf(goos, dir), p, sys.run)
+			case "detail":
+				var d Details
+				d, err = detail(t.Context(), hostOf(goos, dir), p, sys.run)
+				if !d.Installed || !d.Enabled {
+					t.Errorf("%s: detail after the install says %+v, want installed and enabled", goos, d)
 				}
 			default:
 				err = remove(t.Context(), hostOf(goos, dir), p, sys.run)
@@ -306,8 +388,8 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 			checked++
 		}
 	}
-	if checked != 15 {
-		t.Fatalf("checked %d steps, want 15", checked)
+	if checked != 24 {
+		t.Fatalf("checked %d steps, want 24", checked)
 	}
 }
 
@@ -520,8 +602,8 @@ func TestQueryReadsOnlyTheToolsMachineAnswers(t *testing.T) {
 // absolute path, not in its clean form, or outside
 // the host's folders; on Windows a task's file with any path; on macOS and Windows a plan with
 // other than one file; and on macOS a plist
-// whose Label is not the plan's name or cannot be read, are each refused by install, remove and
-// query with ErrUsage, before any file is written or any tool run. The same plans with a name the
+// whose Label is not the plan's name or cannot be read, are each refused by install, remove, query,
+// start, restart and detail with ErrUsage, before any file is written or any tool run. The same plans with a name the
 // package takes, app and nameMax bytes long among them, and names that only resemble a device
 // (app.v2, console, com10, com, a.nul), pass the check.
 //
@@ -599,7 +681,8 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 		}
 		errs := []error{install(t.Context(), h, r.p, run), remove(t.Context(), h, r.p, run)}
 		_, err := query(t.Context(), h, r.p, run)
-		errs = append(errs, err)
+		_, derr := detail(t.Context(), h, r.p, run)
+		errs = append(errs, err, start(t.Context(), h, r.p, run), restart(t.Context(), h, r.p, run), derr)
 		for i, err := range errs {
 			if !errors.Is(err, ErrUsage) {
 				t.Errorf("%s on %s: call %d gave %v, want ErrUsage", r.claim, r.goos, i, err)
@@ -638,8 +721,8 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 }
 
 // TestEveryCallOnASystemWithNoToolIsErrAbsent: on FreeBSD, OpenBSD, plan 9 and an empty system,
-// install, remove and query return ErrAbsent, which is errors.ErrUnsupported, write nothing and run
-// nothing; on such a system the exported calls do too.
+// install, remove, query, start, restart and detail return ErrAbsent, which is errors.ErrUnsupported,
+// write nothing and run nothing; on such a system the exported calls do too.
 //
 // What it costs when this fails: a program on FreeBSD reports a unit as installed that nothing
 // holds, or cannot tell "not here" from a failure.
@@ -651,18 +734,26 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 	run := func(context.Context, []string) ([]byte, int, error) { ran++; return nil, 0, nil }
 	systems := []string{"freebsd", "openbsd", "plan9", ""}
 	for _, goos := range systems {
-		_, qerr := query(t.Context(), host{goos: goos}, p, run)
-		for i, err := range []error{install(t.Context(), host{goos: goos}, p, run), remove(t.Context(), host{goos: goos}, p, run), qerr} {
+		h := host{goos: goos}
+		_, qerr := query(t.Context(), h, p, run)
+		_, derr := detail(t.Context(), h, p, run)
+		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, start(t.Context(), h, p, run), restart(t.Context(), h, p, run), derr} {
 			if !errors.Is(err, ErrAbsent) || !errors.Is(err, errors.ErrUnsupported) {
 				t.Errorf("%q: call %d gave %v, want ErrAbsent", goos, i, err)
 			}
 		}
 	}
-	if _, err := os.Stat(p.Files[0].Path); ran != 0 || !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the tool ran %d times, or the file was written (%v)", ran, err)
-	}
 	if _, err := Query(t.Context(), p, run); hasTool(here().goos) != !errors.Is(err, ErrAbsent) {
 		t.Errorf("Query on %s gave %v", here().goos, err)
+	}
+	_, derr := Detail(t.Context(), p, run)
+	for name, err := range map[string]error{"Start": Start(t.Context(), p, run), "Restart": Restart(t.Context(), p, run), "Detail": derr} {
+		if hasTool(here().goos) == errors.Is(err, ErrAbsent) {
+			t.Errorf("%s on %s gave %v", name, here().goos, err)
+		}
+	}
+	if _, err := os.Stat(p.Files[0].Path); ran != 0 || !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the tool ran %d times, or the file was written (%v)", ran, err)
 	}
 	if len(systems) != 4 {
 		t.Fatalf("%d systems", len(systems))

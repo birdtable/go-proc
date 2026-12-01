@@ -89,12 +89,6 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   `sandbox/cmd/netblock`.
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
   one login service or timer through the system's own tool.
-- [`gitenv`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv): an environment and arguments
-  that point git at one folder, and nowhere else. Deprecated: use
-  github.com/birdtable/go-gitrun/gitenv, which has the same API.
-- [`gitenv/gittest`](https://pkg.go.dev/github.com/birdtable/go-proc/gitenv/gittest): the git a
-  test runs, for tests only. Deprecated: use github.com/birdtable/go-gitrun/gitenv/gittest, which
-  has the same API.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero, and the machine's CPUs online.
 - [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory): the machine's memory, swap,
@@ -107,8 +101,8 @@ each package but `proc` has a README with a short tour; `proc`'s is this page.
 
 go-proc's direct dependencies, as `go.mod` requires them:
 
-- [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests and
-  `gitenv/gittest`. A program that imports neither links none of it.
+- [go-testkit](https://github.com/birdtable/go-testkit): helpers for go-proc's own tests. No
+  package of go-proc imports it, so a program links none of it.
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
 - [gopsutil](https://github.com/shirou/gopsutil): `load`'s averages on Linux.
 - [procfs](https://github.com/prometheus/procfs): `memory`'s figures on Linux.
@@ -188,7 +182,7 @@ never quietly gives you less. What each system refuses, by name:
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. `gitenv` refuses nothing by system. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
+`load`'s `ErrNoAverage`. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:

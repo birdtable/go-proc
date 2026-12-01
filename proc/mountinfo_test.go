@@ -61,7 +61,7 @@ func TestCgroupMountsSplitsAMountinfoLineAtItsSpacesAlone(t *testing.T) {
 	}
 }
 
-// TestUncoveredCgroupsReadsTheShimsCoversByMountAndParentId: uncoveredCgroups, given mountinfo and the root of the run's cgroup,
+// TestUncoveredCgroupsReadsTheShimsCoversByMountAndParentId: readMounts, given mountinfo and the root of the run's cgroup,
 // gives the mount point of each cgroup mount that is open, and none of one that is covered: a
 // cgroup v2 whose parent is a tmpfs at its point, whose parent is a cgroup mount at it. It reads
 // only the cover's root, which must be the run's, so a bind of the caller's own mount back over a tmpfs, whose root is the caller's, is open; a cgroup v2
@@ -94,12 +94,12 @@ func TestUncoveredCgroupsReadsTheShimsCoversByMountAndParentId(t *testing.T) {
 		{"one point covered and one open", held + row("40", "24", "/", "/sys/fs/cgroup/unified", "cgroup2"), []string{"/sys/fs/cgroup/unified"}},
 		{"a mount point with an escaped space", row("35", "24", "/", `/srv/a\040b`, "cgroup2"), []string{"/srv/a b"}},
 	} {
-		got, err := uncoveredCgroups(c.info, "/run")
+		got, _, err := readMounts(c.info, "/run")
 		if err != nil || !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q, %v, want %q", c.name, got, err, c.want)
 		}
 	}
-	if _, err := uncoveredCgroups("a line\n", "/run"); !errors.Is(err, syscall.EINVAL) {
+	if _, _, err := readMounts("a line\n", "/run"); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("a line that is no mountinfo line: %v, want EINVAL", err)
 	}
 }
@@ -150,7 +150,7 @@ func TestCoverRootIsTheRunsCgroupAsTheCallerReadsIt(t *testing.T) {
 // cgroup, gives the type of each mount it lists, by mount id, and the id of each cgroup v2 that is the
 // shim's cover alone: not the caller's cgroup mount under it, not the cover's tmpfs, not a bind of
 // the caller's own mount back over a tmpfs, and not a cgroup mount left open. Its open mount points
-// are uncoveredCgroups'. It runs on every system.
+// are readMounts' first answer. It runs on every system.
 //
 // What it costs when this fails: a working folder, a root or a descriptor of a folder on the
 // caller's cgroup mount passes for one on the cover, or one on a mount the thread lists passes for

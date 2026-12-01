@@ -30,34 +30,47 @@ func startOf(pid int) (Born, error) {
 	return o.born, nil
 }
 
-// table is Table: one Toolhelp snapshot, the snapshot listProcesses reads, then each process opened
-// for its times and its working set. pid 0, the idle process, is no process here.
+// table is Table: the processes eachProcess walks, each opened for its times and its working set.
+// pid 0, the idle process, is no process here.
 func table() (map[int]Proc, error) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
-	if err != nil {
-		return nil, fmt.Errorf("proc: the Toolhelp snapshot: %w", err)
-	}
-	defer windows.CloseHandle(snap) //nolint:errcheck // a snapshot only read
 	procs := map[int]Proc{}
-	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+	err := eachProcess(func(e *windows.ProcessEntry32) {
 		if e.ProcessID == 0 {
-			continue
+			return
 		}
 		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:])}
 		switch o, state := readHandle(e.ProcessID); state {
 		case figureGone:
-			continue
+			return
 		case figureRead:
 			p.Born, p.Resident, p.ResidentRead, p.CPU, p.CPURead = o.born, o.resident, o.residentRead, o.cpu, true
 		case figureUnread:
 		}
 		procs[p.PID] = p
-	}
-	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("proc: reading the Toolhelp snapshot: %w", err)
 	}
 	return procs, nil
+}
+
+// eachProcess hands each to every process one Toolhelp snapshot of the system lists, and gives the
+// error that ended the walk before its last process, or closing the snapshot gave. It is the one
+// listing of the system's processes here: Table, the ending (processTable), the sampling through
+// it, and parentsOf each walk it.
+func eachProcess(each func(*windows.ProcessEntry32)) error {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return err
+	}
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		each(&e)
+	}
+	if errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		err = nil
+	}
+	return errors.Join(err, windows.CloseHandle(snap))
 }
 
 // handleRead is what one handle to a process gives: its creation time, its working set and whether
@@ -69,36 +82,26 @@ type handleRead struct {
 	cpu          time.Duration
 }
 
-// readHandle opens pid and reads it, and says whether it was read, has exited, or would not open, as a
-// protected process will not.
-func readHandle(pid uint32) (handleRead, figureState) {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	switch {
-	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
-		return handleRead{}, figureGone
-	case err != nil:
-		return handleRead{}, figureUnread
-	}
-	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	var code uint32
-	if windows.GetExitCodeProcess(h, &code) == nil && code != stillActive {
-		return handleRead{}, figureGone
-	}
-	var created, exited, kernel, user windows.Filetime
-	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-		return handleRead{}, figureUnread
-	}
-	o := handleRead{
-		born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
-		cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
-	}
-	if m, ok := countersOf(h); ok {
-		o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
-	}
-	return o, figureRead
+// readHandle reads pid by onLive, and says whether it was read, has exited, or would not open.
+func readHandle(pid uint32) (o handleRead, state figureState) {
+	state = onLive(pid, func(h windows.Handle) figureState {
+		var created, exited, kernel, user windows.Filetime
+		if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+			return figureUnread
+		}
+		o = handleRead{
+			born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
+			cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
+		}
+		if m, ok := countersOf(h); ok {
+			o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
+		}
+		return figureRead
+	})
+	return o, state
 }
 
-// filetimeCount is f as a count of 100 ns, as a span, not a time, is given.
+// filetimeCount is f as a count of 100 ns: a span's, or a time's from 1601, as creation reads it.
 func filetimeCount(f windows.Filetime) int64 {
 	return int64(f.HighDateTime)<<32 | int64(f.LowDateTime)
 }

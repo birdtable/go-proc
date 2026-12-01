@@ -99,28 +99,22 @@ func coverRoot(mountinfo, run string) (string, error) {
 	return path.Join("/", path.Join(parts[up:]...), path.Join(rest[up:]...)), nil
 }
 
-// uncoveredCgroups is the mount point of each cgroup v2 or v1 mount in mountinfo that is open, with
-// nothing mounted over it at its point, and is not the cover the shim puts there: a cgroup v2 of
-// root cover whose parent is a tmpfs at the same point, whose parent is a cgroup mount at the same
-// point (shimSteps' coverCgroups). It reads by mount id and parent id, and compares only the
-// cover's root, as the caller shows it (coverRoot): a root is shown from the reader's cgroup
-// namespace, and the reader is always the caller. A line that is no mountinfo line is
-// EINVAL.
-func uncoveredCgroups(mountinfo, cover string) ([]string, error) {
-	open, _, err := readMounts(mountinfo, cover)
-	return open, err
-}
-
 // threadMounts is what a thread's mountinfo says of the mounts a folder of its may be on: listed is
 // the file system type of each mount it lists, by mount id, and covers the id of each that is the
-// shim's cover over a cgroup mount (uncoveredCgroups). A mount in none of its mountinfo is
+// shim's cover over a cgroup mount (readMounts). A mount in none of its mountinfo is
 // detached, as a clone open_tree made is, or is another mount namespace's. parent is each mount's parent, by id.
 type threadMounts struct {
 	listed, parent map[string]string
 	covers         map[string]bool
 }
 
-// readMounts is uncoveredCgroups' open mount points, and the mounts mountinfo holds.
+// readMounts is the mount point of each cgroup v2 or v1 mount in mountinfo that is open, with
+// nothing mounted over it at its point, and is not the cover the shim puts there: a cgroup v2 of
+// root cover whose parent is a tmpfs at the same point, whose parent is a cgroup mount at the same
+// point (shimSteps' coverCgroups); and the mounts mountinfo holds. It reads by mount id and parent
+// id, and compares only the cover's root, as the caller shows it (coverRoot): a root is shown from
+// the reader's cgroup namespace, and the reader is always the caller. A line that is no mountinfo
+// line is EINVAL.
 func readMounts(mountinfo, cover string) ([]string, threadMounts, error) {
 	held := threadMounts{listed: map[string]string{}, parent: map[string]string{}, covers: map[string]bool{}}
 	rows, err := mountRows(mountinfo)

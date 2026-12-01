@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/birdtable/go-proc/gitenv" //nolint:staticcheck // SA1019: gitenv's contract rows hold until it is removed
 	"github.com/birdtable/go-proc/proc"
 	"github.com/birdtable/go-testkit"
 )
@@ -275,9 +274,10 @@ func isShort(e ast.Expr) bool {
 	return ok && x.Name == "testing" && s.Sel.Name == "Short"
 }
 
-// git runs the host's git in the module's folder, reading it as gitenv.ReadArgs has a folder read,
-// with no hook or monitor run, under gitenv.Env of the test process's environment and NoHome of an
-// empty folder of the test's, so no configuration of the person's is read.
+// git runs the host's git in the module's folder, with no optional lock taken, no file system
+// monitor and no hooks folder, under gitEnv of the test process's environment, so no configuration
+// of the person's is read. Its callers run rev-parse, describe without --dirty, ls-tree and show,
+// none of which writes the index or fires a hook event.
 // It gives what git printed to stdout, and whether it exited 0.
 func git(t *testing.T, args ...string) (string, bool) {
 	t.Helper()
@@ -285,15 +285,11 @@ func git(t *testing.T, args ...string) (string, bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	noHome, err := gitenv.NoHome(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
 	r, err := proc.Run(t.Context(), proc.Cmd{
 		Path:      testkit.GitPath(t),
-		Args:      gitenv.ReadArgs(dir, args...),
+		Args:      append([]string{"-C", dir, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...),
 		Dir:       dir,
-		Env:       gitenv.Env(testkit.Clean(os.Environ()), noHome...),
+		Env:       gitEnv(testkit.Clean(os.Environ()), t.TempDir()),
 		Timeout:   time.Minute,
 		MaxOutput: 16 << 20,
 	})
@@ -301,6 +297,23 @@ func git(t *testing.T, args ...string) (string, bool) {
 		t.Fatalf("git %s: %v", strings.Join(args, " "), err)
 	}
 	return string(r.Stdout), r.Code == 0
+}
+
+// gitEnv is environ without each variable that starts GIT_, in any case, and each that names the
+// person's home or configuration folder or a .netrc, then git's safe defaults: no system or global
+// configuration, no prompt, and home, an empty folder of the test's, as HOME. /dev/null is that
+// exact string on every system, as git for Windows maps it to its own null device.
+func gitEnv(environ []string, home string) []string {
+	out := make([]string, 0, len(environ)+4)
+	for _, kv := range environ {
+		name, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(name)
+		if strings.HasPrefix(upper, "GIT_") || slices.Contains([]string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "XDG_CONFIG_HOME", "NETRC"}, upper) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "HOME="+home)
 }
 
 // lastTag is the base tag, found as the API gate finds it (git describe --tags --abbrev=0 --match
