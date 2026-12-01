@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -539,8 +540,8 @@ func TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() {
-				_ = p.Kill()    //nolint:errcheck // killed already, where the row got that far
-				_, _ = p.Wait() //nolint:errcheck // the reap alone is wanted
+				_ = signalPid(syscall.Kill, p.Pid, syscall.SIGKILL) //nolint:errcheck // killed already, where the row got that far
+				_, _ = p.Wait()                                     //nolint:errcheck // the reap alone is wanted
 			})
 			sm, want := &sampler{}, -1
 			if row.running {
@@ -549,7 +550,7 @@ func TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut(t *testing.T) {
 				}
 				want = sm.mem.Responsible
 			}
-			if err := p.Kill(); err != nil {
+			if err := signalPid(syscall.Kill, p.Pid, syscall.SIGKILL); err != nil {
 				t.Fatal(err)
 			}
 			if err := exited(p.Pid); err != nil {
