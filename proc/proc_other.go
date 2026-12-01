@@ -79,3 +79,6 @@ func (*group) nestedFault() error { return nil }
 
 // useProcs does nothing: this system reads no proc mount at a kill.
 func (*group) useProcs(func(func(procRoot) error) error) {}
+
+// useCountLag does nothing: this system has no job to count.
+func (*group) useCountLag(int) {}

@@ -40,12 +40,16 @@ import (
 // release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
 // folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
 // two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
-// loadFolders, now a test's helper. 16249 is that 15642 and the 607 lines of a Windows program made
-// in its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
-// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16269 is that
-// 16249 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
+// loadFolders, now a test's helper. 15696 is that 15642 and the 54 lines, on Windows, of a
+// test's seam that makes each count of a run's job one high (19), Left read false where the job's
+// listing, read after a count that lags, holds no process but the leader (6), and the run's group
+// holding a handle of its program until its job is read, so the program's pid in the job's listing
+// names no other process (29). 16303 is that 15696 and the 607 lines of a Windows program made in
+// its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
+// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16323 is that
+// 16303 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
 // marking the leader ended and reaping it under the lock Kill sends under.
-const Ceiling = 16269
+const Ceiling = 16323
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
