@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -160,28 +161,39 @@ func metalOf(res Result) string {
 // sightings is what a Disclaimed web host's ticks have shown: the tick its mark was first seen at
 // (-1 before), the last tick's WebKit helpers and the names of its set's processes, and every WebKit
 // process macOS named the host's own at a tick, with each the next tick's set left out while it
-// still ran. A test reads it once the host's run has returned.
+// still ran. It takes no tick after end, which ends the host's run: those read the host on its way
+// out, until Run reaps it. A test reads it once the host's run has returned.
 type sightings struct {
 	ticks, marked int
 	helpers       map[string]int
 	names         []string
-	stop          func()         // ends the host's run once a required helper is not coming
+	stop          func()         // ends the host's run, end's and once a required helper is not coming
+	ended         atomic.Bool    // whether end was called
 	owned         map[int]string // every WebKit process macOS named the host's own, by pid
 	last          map[int]string // those of the last tick, which this tick's set must hold
 	missed        []string       // each owned process a later tick's set left out while it ran
 }
 
-// newSightings is a sightings before the host's first tick, which calls stop once a required
-// helper is not coming.
+// newSightings is a sightings before the host's first tick, which calls stop at end and once a
+// required helper is not coming.
 func newSightings(stop func()) *sightings {
 	return &sightings{marked: -1, stop: stop, owned: map[int]string{}}
 }
 
-// see takes tick s of the host that writes mark. Each WebKit process macOS named the host's own at
-// the last tick, and still running under its name, must be in s; then it takes this tick's, for the
-// next. It calls stop where steadyTicks have passed since the mark with the set still short of a
-// required helper: then the helper is not coming.
+// end ends the host's run, which the test has decided on: see takes no tick after it.
+func (g *sightings) end() {
+	g.ended.Store(true)
+	g.stop()
+}
+
+// see takes tick s of the host that writes mark, where end has not been called. Each WebKit process
+// macOS named the host's own at the last tick, and still running under its name, must be in s; then
+// it takes this tick's, for the next. It calls end where steadyTicks have passed since the mark with
+// the set still short of a required helper: then the helper is not coming.
 func (g *sightings) see(s MemorySample, mark string) {
+	if g.ended.Load() {
+		return
+	}
 	defer func() { g.ticks++ }()
 	host := 0
 	g.helpers, g.names = webKitOf(s), nil
@@ -203,7 +215,7 @@ func (g *sightings) see(s MemorySample, mark string) {
 		g.marked = g.ticks
 	}
 	if g.short() && g.ticks-g.marked >= steadyTicks {
-		g.stop()
+		g.end()
 	}
 }
 
@@ -372,11 +384,6 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	otherUp, otherOver := make(chan []int, 1), make(chan struct{})
 	other, sent, otherSeen := hostCmd(t, host, otherMark, true), false, newSightings(otherCancel)
 	other.seam = &seams{ticked: func(s MemorySample) {
-		// A tick after this test's own cancel reads an app on its way out, until Run reaps it: the
-		// test judges the app it decided on, and takes none of those.
-		if otherCtx.Err() != nil {
-			return
-		}
 		otherSeen.see(s, otherMark)
 		if !sent && helpersUp(s, otherMark) {
 			sent = true
@@ -390,7 +397,7 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 		otherRes, otherErr = Run(otherCtx, other)
 	}()
 	defer func() {
-		otherCancel()
+		otherSeen.end()
 		<-otherOver
 	}()
 
@@ -403,9 +410,6 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 	w, seen := newSettle(), newSightings(cancel)
 	c := hostCmd(t, host, mark, true)
 	c.seam = &seams{ticked: func(s MemorySample) {
-		if ctx.Err() != nil { // a tick after this test's cancel, as the second app's seam says
-			return
-		}
 		seen.see(s, mark)
 		switch w.next(t, s, helpersUp(s, mark), readsAgree) {
 		case heldNow:
@@ -413,17 +417,17 @@ func TestSamplingCountsADisclaimedAppsWebKitHelpersAndNoOtherHosts(t *testing.T)
 			case otherSet = <-otherUp:
 			case <-otherOver:
 				t.Error("the second app's run ended before its WebKit helpers were up")
-				cancel()
+				seen.end()
 			}
 		case steadyNow:
 			oracle, helpers = footprintOf(t, slices.Sorted(maps.Keys(s.Bytes))), webKitOf(s)
 		case pastSteady, gaveUpNow:
-			cancel()
+			seen.end()
 		case waiting, stopped:
 		}
 	}}
 	res, err := Run(ctx, c)
-	otherCancel()
+	otherSeen.end()
 	<-otherOver
 	if seen.short() || otherSeen.short() {
 		t.Fatalf("a Disclaim app's page held what it allocates, and its set never held both WebContent and Networking: the first app: %s; the second: %s", seen.String(res), otherSeen.String(otherRes))
@@ -535,13 +539,14 @@ func TestSamplingKeepsTheLastResponsibleAnswerOfARootOnItsWayOut(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			p, err := os.StartProcess("/bin/sleep", []string{"sleep", "60"}, &os.ProcAttr{})
-			if err != nil {
+			child := &process{Path: "/bin/sleep", Args: []string{"sleep", "60"}}
+			if err := startTestProcess(child); err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() {
-				_ = signalPid(syscall.Kill, p.Pid, syscall.SIGKILL) //nolint:errcheck // killed already, where the row got that far
-				_, _ = p.Wait()                                     //nolint:errcheck // the reap alone is wanted
+			p := child.Process
+			t.Cleanup(func() { // killed already where the row got that far; the reap alone is wanted
+				_ = signalPid(syscall.Kill, p.Pid, syscall.SIGKILL)
+				_ = child.Wait()
 			})
 			sm, want := &sampler{}, -1
 			if row.running {
