@@ -10,11 +10,11 @@
     spawn again.
   - `codesigning`: a copy of `/bin/sleep` outside `/bin`, which code signing refused.
 
-  27.2.1's were recorded on the Mac the fleet runs, and 26.7.2's on macos-latest, which ran the
-  copy of `/bin/sleep`, so it has no `codesigning` file.
+  There are two sets: macOS 27.2.1, with all three cases, and macOS 26.7.2, with `running` and
+  `spawn-scheduled` only, as code signing there let the copy of `/bin/sleep` run.
 
   The test empties each environment block and writes the home folder, the user name, the host name
   and the temp folder as `/Users/someone`, `someone`, `host` and `/tmp`, each as written and as its
   links resolve (macOS's `/var` is `/private/var`), so no file holds anything of the machine or
-  person that recorded it. The 27.2.1 files were recorded with `user` for `someone`, and rewritten.
+  person that recorded it.
   `TestDetailReadsEachRecordedLaunchctlPrint` reads every one.
