@@ -47,6 +47,7 @@ func systemPlan(t *testing.T, out string) Plan {
 	}
 	return Plan{Name: "app-" + id, Scope: System, Files: []File{{UTF16: true, Body: `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<RegistrationInfo><SecurityDescriptor>` + systemTaskSD + `</SecurityDescriptor></RegistrationInfo>
 <Principals><Principal id="Author"><UserId>S-1-5-18</UserId></Principal></Principals>
 <Settings><Enabled>true</Enabled><ExecutionTimeLimit>PT15M</ExecutionTimeLimit></Settings>
 <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c whoami &gt; ` + Quote("windows", out) + `</Arguments></Exec></Actions>
@@ -81,11 +82,13 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 		t.Fatalf("after the install the tool answers %+v, %v; want installed and enabled", st, err)
 	}
 	if here().goos == "windows" {
-		dacl, user := taskDACL(t, run, p.Name)
-		if strings.Contains(dacl, ";"+user+")") {
-			t.Errorf("the installed task's DACL %s grants the caller's user %s, whose token that is not elevated may then run, end or delete the computer's task", dacl, user)
+		dacl, sids, user := taskDACL(t, run, p.Name)
+		for _, sid := range sids {
+			if sid != "S-1-5-32-544" && sid != "S-1-5-18" {
+				t.Errorf("the installed task's DACL %s grants %s (the caller's user is %s), want the Administrators group and SYSTEM alone, so no user's token that is not elevated may run, end or delete the computer's task", dacl, sid, user)
+			}
 		}
-		t.Logf("the installed task's DACL is %s; the caller's user is %s", dacl, user)
+		t.Logf("the installed task's DACL is %s, of %q; the caller's user is %s", dacl, sids, user)
 	}
 	if err := Start(t.Context(), p, run); err != nil {
 		t.Fatalf("Start: %v", err)
@@ -131,15 +134,17 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 	}
 }
 
-// taskDACL is the DACL Task Scheduler holds for the task name in its root folder, as SDDL, and
-// the caller's user SID, both as PowerShell reads them through the Task Scheduler's COM objects.
-func taskDACL(t *testing.T, run Runner, name string) (dacl, user string) {
+// taskDACL is the DACL Task Scheduler holds for the task name in its root folder, as SDDL, the SID
+// of each of its ACEs, and the caller's user SID, as PowerShell reads them through the Task
+// Scheduler's COM objects. The SIDs are resolved, as SDDL names some by an alias (LA for the
+// built-in Administrator account) that a match of the caller's SID would not find.
+func taskDACL(t *testing.T, run Runner, name string) (dacl string, sids []string, user string) {
 	t.Helper()
 	b, code, err := run(t.Context(), []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		`$s = New-Object -ComObject Schedule.Service; $s.Connect(); $s.GetFolder('\').GetTask('` + name + `').GetSecurityDescriptor(4); [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`})
+		`$s = New-Object -ComObject Schedule.Service; $s.Connect(); $d = $s.GetFolder('\').GetTask('` + name + `').GetSecurityDescriptor(4); $d; ((New-Object Security.AccessControl.RawSecurityDescriptor $d).DiscretionaryAcl | ForEach-Object { $_.SecurityIdentifier.Value }) -join ','; [Security.Principal.WindowsIdentity]::GetCurrent().User.Value`})
 	f := strings.Fields(string(b))
-	if err != nil || code != 0 || len(f) != 2 || !strings.HasPrefix(f[0], "D:") || !strings.HasPrefix(f[1], "S-1-5-") {
-		t.Fatalf("the task %s's DACL and the caller's user: %q, exit %d, %v", name, b, code, err)
+	if err != nil || code != 0 || len(f) != 3 || !strings.HasPrefix(f[0], "D:") || !strings.HasPrefix(f[1], "S-1-") || !strings.HasPrefix(f[2], "S-1-5-") {
+		t.Fatalf("the task %s's DACL, its SIDs and the caller's user: %q, exit %d, %v", name, b, code, err)
 	}
-	return f[0], f[1]
+	return f[0], strings.Split(f[1], ","), f[2]
 }

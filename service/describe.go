@@ -185,7 +185,13 @@ func launchdPlist(d Description) string {
 	return b.String()
 }
 
-// task is d as a Task Scheduler task, or its refusal.
+// systemTaskSD is the DACL a System task is registered with: protected, so it inherits none of
+// the Task Scheduler's root folder's, which grants the built-in Administrator account (LA) by its
+// own SID, and granting the Administrators group and SYSTEM alone, so no user's token that is not
+// elevated may run, end, change or delete the computer's task.
+const systemTaskSD = "D:P(A;;FA;;;BA)(A;;FA;;;SY)"
+
+// task is d as a Task Scheduler task, or its refusal. A System task carries systemTaskSD.
 func task(d Description) (string, error) {
 	switch {
 	case len(d.Env) > 0:
@@ -197,6 +203,9 @@ func task(d Description) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n")
+	if d.Scope == System {
+		b.WriteString("<RegistrationInfo><SecurityDescriptor>" + systemTaskSD + "</SecurityDescriptor></RegistrationInfo>\n")
+	}
 	b.WriteString(map[Scope]string{User: "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\n", System: "<Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\n"}[d.Scope])
 	context := "" // a User task runs as the account that installs it, its default principal
 	if d.Scope == System {
