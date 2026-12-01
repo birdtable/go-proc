@@ -8,6 +8,11 @@ import (
 	"syscall"
 )
 
+// exitWaits is whether exited can wait here for a child's exit leaving it unreaped: a kqueue's
+// NOTE_EXIT, so an error from it (no kqueue at the descriptor limit, a registration refused) is a
+// failure, which the Leader's Wait gives as its own.
+const exitWaits = true
+
 // exited waits until the process pid, a child of this one, has exited, and
 // leaves it unreaped: a kqueue's NOTE_EXIT, which reaps nothing. A child
 // the kqueue cannot find has exited already, since only a reap removes it.

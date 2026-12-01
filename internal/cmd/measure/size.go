@@ -60,7 +60,17 @@ import (
 // 16149 is that and the 20 of an install on Windows refused to a token elevated without the
 // Administrators group, whose task folder could be neither the user's own nor the Administrators'.
 // 16151 is that and the 2 lines of service's package doc naming what it is built on.
-const Ceiling = 16151
+// 16758 is that 16151 and the 607 lines of a Windows program made in
+// its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
+// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16778 is that
+// 16758 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
+// marking the leader ended and reaping it under the lock Kill sends under. 16825 is that 16778 and
+// 47: the Unix leader's Wait giving its exit wait's error and reaping nothing, with each system's
+// exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
+// closing it stops (16); and the Leader's docs saying both (8). 16853 is that 16825 and 28: the Unix
+// leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
+// to its pid and each Wait gives that error (26), and the docs saying so (2).
+const Ceiling = 16853
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

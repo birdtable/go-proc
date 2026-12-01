@@ -141,8 +141,9 @@ whose middle process had already exited, is reparented to init or a subreaper an
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
-exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A program killed
-after Windows makes a child and before the next call puts it in its job leaves the child suspended.
+exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A child is made in its job
+before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
+an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
 own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
 kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted

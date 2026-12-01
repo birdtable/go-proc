@@ -4,6 +4,10 @@ package proc
 
 import "errors"
 
+// exitWaits is whether exited can wait here for a child's exit leaving it unreaped: it cannot, so
+// the Leader's Wait reaps and then marks, as an *os.Process does here.
+const exitWaits = false
+
 // exited cannot wait here for a process to exit without reaping it, so it
 // refuses, and the member's group is killed at once: the runner runs no member
 // whose group it cannot kill while the pid is still the member's.

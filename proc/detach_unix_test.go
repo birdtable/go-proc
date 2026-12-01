@@ -59,8 +59,8 @@ func endTestProcess(c *process) error {
 // ends it. The group's pid cannot be another's while the group has a process.
 func stillThere(t *testing.T, tree Tree, _ int) {
 	t.Helper()
-	if err := signalPid(syscall.Kill, -tree.Leader.Pid, syscall.SIGKILL); err != nil {
-		t.Errorf("killing the stale tree's group %d, which holds its grandchild: %v, want it there", tree.Leader.Pid, err)
+	if err := signalPid(syscall.Kill, -tree.Leader.Pid(), syscall.SIGKILL); err != nil {
+		t.Errorf("killing the stale tree's group %d, which holds its grandchild: %v, want it there", tree.Leader.Pid(), err)
 	}
 }
 
@@ -149,8 +149,8 @@ func TestStopKillsOnlyTheLeaderTheIDNames(t *testing.T) {
 		t.Fatalf("the leader wrote %q for its grandchild's pid: %v", got["grandchild"], err)
 	}
 	pid, born, b, ok := parseTreeID(tree.ID)
-	if !ok || pid != tree.Leader.Pid {
-		t.Fatalf("Start gave id %q for leader %d", tree.ID, tree.Leader.Pid)
+	if !ok || pid != tree.Leader.Pid() {
+		t.Fatalf("Start gave id %q for leader %d", tree.ID, tree.Leader.Pid())
 	}
 	_, gcBorn, err := leaderHere(gc)
 	if err != nil {
@@ -358,7 +358,7 @@ func TestInterruptSendsTheTreeOneSIGINTAndKillsNothing(t *testing.T) {
 	if err := interruptTree(tree.ID, recording(&got)); err != nil {
 		t.Fatalf("interruptTree(%q) of the live tree: %v", tree.ID, err)
 	}
-	if want := []string{strconv.Itoa(-tree.Leader.Pid) + " " + syscall.SIGINT.String()}; !slices.Equal(got, want) {
+	if want := []string{strconv.Itoa(-tree.Leader.Pid()) + " " + syscall.SIGINT.String()}; !slices.Equal(got, want) {
 		t.Fatalf("interruptTree(%q) sent %q, want %q alone", tree.ID, got, want)
 	}
 	if got := lines(t, r, 2); got["leader"] != "interrupted" || got["child"] != "interrupted" {
@@ -384,8 +384,8 @@ func TestATreeThatIgnoresSIGINTRunsOnAfterInterruptAndStopEndsIt(t *testing.T) {
 	if err := Interrupt(tree.ID); err != nil {
 		t.Fatalf("Interrupt(%q) of the live tree: %v", tree.ID, err)
 	}
-	if err := signalPid(syscall.Kill, -tree.Leader.Pid, syscall.SIGUSR1); err != nil {
-		t.Fatalf("asking the tree's group %d whether it runs on: %v", tree.Leader.Pid, err)
+	if err := signalPid(syscall.Kill, -tree.Leader.Pid(), syscall.SIGUSR1); err != nil {
+		t.Fatalf("asking the tree's group %d whether it runs on: %v", tree.Leader.Pid(), err)
 	}
 	if got := lines(t, r, 2); got["leader"] != "alive" || got["child"] != "alive" {
 		t.Errorf("after Interrupt the tree wrote %q, want the leader and the child alive", got)

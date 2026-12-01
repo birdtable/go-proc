@@ -101,7 +101,7 @@ func TestUsageAndPidsReadADetachedTreeWhileItRunsAndOnceItIsStopped(t *testing.T
 		t.Fatalf("Usage(%q) with the leader and two children running: %+v, %v, want Live 3", tree.ID, first, err)
 	}
 	pids, err := Pids(tree.ID)
-	want := []int{tree.Leader.Pid, c1, c2}
+	want := []int{tree.Leader.Pid(), c1, c2}
 	slices.Sort(pids)
 	slices.Sort(want)
 	if err != nil || !slices.Equal(pids, want) {

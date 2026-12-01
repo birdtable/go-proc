@@ -75,7 +75,7 @@ func TestStopOnMacOSLeavesNoProcessOfATreeWhoseLeaderIsReapedMidFork(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		pgid := tree.Leader.Pid
+		pgid := tree.Leader.Pid()
 		reaped := make(chan struct{})
 		go func() {
 			_, _ = tree.Leader.Wait() // the starter waits on its leader
@@ -142,7 +142,7 @@ func TestStopOnMacOSStopsTheTreeBeforeItsKill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pgid, late := tree.Leader.Pid, 0
+	pgid, late := tree.Leader.Pid(), 0
 	t.Cleanup(func() {
 		if late != 0 {
 			_ = signalPid(syscall.Kill, late, syscall.SIGKILL)
@@ -212,7 +212,7 @@ func TestStopOnMacOSSaysWhatTheKillAfterItsStopAnswered(t *testing.T) {
 		tree, r := treeHelper(t, "hold")
 		t.Cleanup(func() { _ = Stop(tree.ID) })
 		lines(t, r, 2)
-		pgid := tree.Leader.Pid
+		pgid := tree.Leader.Pid()
 		var sent []syscall.Signal
 		k := killer{signal: func(pid int, sig syscall.Signal) error {
 			if pid == -pgid {
@@ -286,10 +286,10 @@ func TestStopOnMacOSKillsAProcessMidExecAtTheKillOnceItsExecIsThrough(t *testing
 				switch {
 				case midExec && !hidden && pid == grandchild && sig == 0:
 					midExec = false
-				case midExec && pid == -tree.Leader.Pid && sig == syscall.SIGKILL:
+				case midExec && pid == -tree.Leader.Pid() && sig == syscall.SIGKILL:
 					groupKills++
 					if groupKills == 1 {
-						return signalPid(syscall.Kill, tree.Leader.Pid, syscall.SIGKILL)
+						return signalPid(syscall.Kill, tree.Leader.Pid(), syscall.SIGKILL)
 					}
 					return syscall.EPERM
 				}

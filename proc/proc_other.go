@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"context"
 	"os"
 	"time"
 )
@@ -15,7 +16,7 @@ func grouped(*process, time.Duration, time.Duration, Limits, func(), bool) (*gro
 	return nil, errNoTree
 }
 
-func (*group) start() error                 { return errNoTree }
+func (*group) start(context.Context) error  { return errNoTree }
 func (*group) wait() (killed, waited error) { return nil, nil }
 func (*group) stop() error                  { return nil }
 func (*group) wasCut() bool                 { return false }
@@ -33,6 +34,9 @@ func systemNames() []string { return nil }
 
 // envKey is an environment name as this system compares it: as written.
 func envKey(name string) string { return name }
+
+// oldWindows is nil: only a Windows can be too old to make a process in its job.
+func oldWindows() error { return nil }
 
 // programsOnly is whether Run starts only a program file, by its name: only on Windows.
 const programsOnly = false
