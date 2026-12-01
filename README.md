@@ -106,6 +106,9 @@ go-proc's direct dependencies, as `go.mod` requires them:
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
 - [gopsutil](https://github.com/shirou/gopsutil): `load`'s averages on Linux.
 - [procfs](https://github.com/prometheus/procfs): `memory`'s figures on Linux.
+- [go-systemd](https://github.com/coreos/go-systemd): `service`'s systemd unit, which a
+  `Description`'s `Plan` writes through its `unit` package, on every system. Only that package is
+  built, and it imports the standard library alone.
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys): the system calls of `proc`, `sandbox`,
   `service`, `load` and `memory`.
 - [golang.org/x/term](https://pkg.go.dev/golang.org/x/term): `proc`'s check of whether `Stdin` is a
