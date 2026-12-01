@@ -365,8 +365,8 @@ func namesSeamType(n ast.Node) bool {
 // as os.Process's is, or a function named signal, the name the package gives a killer. signalFD's
 // parameters are an *os.File and a syscall.Signal, so no int, and no pid, can reach it, and the
 // Leader's send (sendTo) and its start probe (clonePidfd), both in pidfd_linux.go, are the only
-// functions that call it. A file that builds on Windows alone is left out: Windows ends a tree by
-// its job's handle, not by a pid.
+// functions that name it, called or as a value passed on. A file that builds on Windows alone is
+// left out: Windows ends a tree by its job's handle, not by a pid.
 //
 // What it costs when this fails: a pid of 0, 1 or -1 reaches the kill by a path the guard does not
 // see, and a kill(-1) ends every process the caller may signal.
@@ -400,6 +400,13 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 				continue
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "signalFD" {
+					caller := "a declaration that is no function"
+					if isFn {
+						caller = fn.Name.Name
+					}
+					fdCallers[name+": "+caller] = true
+				}
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
@@ -414,13 +421,6 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 				if sends[fun] || fun == "Signal" && len(call.Args) == 1 {
 					t.Errorf("%s: a signal sent by %s outside signalPid and signalFD", fset.Position(call.Pos()), fun)
 				}
-				if fun == "signalFD" {
-					caller := "a declaration that is no function"
-					if isFn {
-						caller = fn.Name.Name
-					}
-					fdCallers[name+": "+caller] = true
-				}
 				return true
 			})
 		}
@@ -433,7 +433,7 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 	}
 	for caller := range fdCallers {
 		if caller != "pidfd_linux.go: sendTo" && caller != "pidfd_linux.go: clonePidfd" {
-			t.Errorf("%s calls signalFD; only the Leader's send, sendTo, and its start probe, clonePidfd, both in pidfd_linux.go, may", caller)
+			t.Errorf("%s names signalFD; only the Leader's send, sendTo, and its start probe, clonePidfd, both in pidfd_linux.go, may", caller)
 		}
 	}
 }
