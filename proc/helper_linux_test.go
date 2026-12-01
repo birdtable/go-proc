@@ -282,7 +282,7 @@ func nsBound(how string) int {
 		return wrote(0, err)
 	}
 	defer func() {
-		_ = signalPid(syscall.Kill, tree.Leader.Pid, syscall.SIGKILL)
+		_ = signalPid(syscall.Kill, tree.Leader.Pid(), syscall.SIGKILL)
 		_, _ = tree.Leader.Wait()
 	}()
 	pid, born, at, ok := parseTreeID(tree.ID)

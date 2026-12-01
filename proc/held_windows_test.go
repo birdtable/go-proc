@@ -159,39 +159,33 @@ const (
 // suspended, with no job to end it, and the time from the caller's go to its leader in the guard,
 // where the caller wrote it (zero where not).
 type raceOutcome struct {
-	orphan  bool
 	guarded time.Duration
 }
 
-// TestACallerKilledAsItStartsLeavesNoProcessOnceItIsInItsJob: a caller of Start, or of Run, killed
-// as close after the start as the test can, at a delay that grows over raceRuns runs, leaves no
-// process once the process it started is in its guard job (Start) or its job (Run): a leader its
-// caller wrote was guarded, and not yet resumed, has ended within endsWithin. One resumed may
-// outlive the kill, as its guard may be lifted, and is not judged. A process a kill left in the
-// window before, from CreateProcess inside exec's Start to the assignment (startHeld), is counted,
-// ended and reported, with the time from the go to the guard, as proc's Windows docs say: the test
-// fails on none of those.
+// TestACallerKilledAsItStartsLeavesNoProcess: a caller of Start, or of Run, killed as close after
+// the start as the test can, at a delay that grows over raceRuns runs, leaves no process: Windows
+// makes the process in its guard job (Start) or its job (Run) before its first instruction (born),
+// so there is no window in which a kill leaves it suspended in no job. A leader its caller wrote was
+// guarded, and not yet resumed, has ended within endsWithin, and any other process the caller made
+// within orphanGrace. One resumed may outlive the kill, as its guard may be lifted, and is not
+// judged. The time from the go to the guard is reported.
 //
 // What it costs when this fails: a caller killed as it starts leaves a process suspended with no
-// parent and no job to end it, from the guard on, which startHeld says it does not.
-func TestACallerKilledAsItStartsLeavesNoProcessOnceItIsInItsJob(t *testing.T) {
+// parent and no job to end it, which proc's Windows docs say it does not.
+func TestACallerKilledAsItStartsLeavesNoProcess(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"start", "run"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
-			var orphaned, guarded []time.Duration
+			var guarded []time.Duration
 			for i := range raceRuns {
-				delay := time.Duration(i) * raceStep
-				o := raceOnce(t, kind, delay)
-				if o.orphan {
-					orphaned = append(orphaned, delay)
-				}
+				o := raceOnce(t, kind, time.Duration(i)*raceStep)
 				if o.guarded > 0 {
 					guarded = append(guarded, o.guarded)
 				}
 			}
-			t.Logf("%s: %d callers killed 0 to %v after the go; %d left a process suspended with no job, killed at %s; go to guard %s",
-				kind, raceRuns, (raceRuns-1)*raceStep, len(orphaned), spread(orphaned), spread(guarded))
+			t.Logf("%s: %d callers killed 0 to %v after the go; go to guard %s",
+				kind, raceRuns, (raceRuns-1)*raceStep, spread(guarded))
 		})
 	}
 }
@@ -208,7 +202,8 @@ func spread(ds []time.Duration) string {
 // raceOnce starts a race helper of kind, kills it delay after it says go, and says what the kill
 // left. A leader the helper wrote was guarded, and not resumed, that still runs endsWithin after the
 // kill fails the test; one it wrote was resumed is not judged. Any other process the helper made that
-// still runs orphanGrace after the kill is an orphan. Each is ended at the test's end.
+// still runs orphanGrace after the kill was left in no job, and fails the test. Each is ended at the
+// test's end.
 func raceOnce(t *testing.T, kind string, delay time.Duration) raceOutcome {
 	t.Helper()
 	exe, err := os.Executable()
@@ -267,16 +262,16 @@ func raceOnce(t *testing.T, kind string, delay time.Duration) raceOutcome {
 				t.Errorf("%s: the process %d its caller had put in its guard still runs %v after the caller was killed, want it ended", kind, pid, endsWithin)
 			}
 		case !endsIn(t, h, orphanGrace):
-			o.orphan = true
+			t.Errorf("%s: the process %d its caller made, killed %v after the go, still runs %v after the caller was killed, want it ended with its job", kind, pid, delay, orphanGrace)
 		}
 	}
 	return o
 }
 
 // orphanGrace is how long after its caller's end a process the caller made, and wrote no guard for,
-// has to end before raceOnce counts it as left suspended with no job. One in its job is ended by the
-// job as the caller's handles close, before the caller's own end, so it ends within milliseconds; one
-// left in the window never ends, and a wait of endsWithin for each would cost the run minutes.
+// has to end before raceOnce fails the test. One in its job is ended by the job as the caller's
+// handles close, before the caller's own end, so it ends within milliseconds; one left in no job
+// never ends, and a wait of endsWithin for each would cost the run minutes.
 const orphanGrace = 2 * time.Second
 
 // lifeOf waits for the killed process c to end and gives when it was made and when it ended.

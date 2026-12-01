@@ -147,7 +147,7 @@ func TestAGraceSendsTheGroupSIGTERMThenSIGKILL(t *testing.T) {
 			t.Fatal(err)
 		}
 		cmd.Stdout = w
-		if err := g.start(); err != nil {
+		if err := g.start(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		_ = w.Close()

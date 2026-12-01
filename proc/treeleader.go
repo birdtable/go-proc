@@ -1,0 +1,35 @@
+package proc
+
+import "os"
+
+// Leader is a tree's leader, the program Start started, as go-proc holds it. On Unix it holds the
+// *os.Process exec started, by which Wait and Release act, and Kill and Signal go to its pid. On Windows it holds the handle
+// of the process that CreateProcess returned, which made it in its jobs before its first
+// instruction, and by which Kill ends it; and an *os.Process opened by its pid while that handle
+// kept the pid its own, by which Wait reaps it and builds the *os.ProcessState Windows gives. Its
+// methods may be called from several goroutines, as an *os.Process's may.
+type Leader struct{ leading }
+
+// Pid is the leader's process id.
+func (l *Leader) Pid() int { return l.pid() }
+
+// Kill ends the leader at once, and it alone: Stop ends its tree. It answers as an *os.Process's
+// Kill answers on its system: once the leader is reaped, os.ErrProcessDone on Unix and an error
+// wrapping syscall.EINVAL on Windows. On Unix it goes by the leader's pid, as every signal go-proc
+// sends there does, and a Kill that runs as Wait reaps the leader may reach a process that took its
+// pid in that instant.
+func (l *Leader) Kill() error { return l.kill() }
+
+// Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only
+// os.Kill is sent, as Kill; any other signal is refused with syscall.EWINDOWS, as an *os.Process
+// refuses it there, and nothing is sent: Interrupt asks a tree to stop.
+func (l *Leader) Signal(sig os.Signal) error { return l.send(sig) }
+
+// Wait waits for the leader to exit, reaps it, and gives its state as the system gives it, an
+// *os.ProcessState on every system that has a tree. The tree's ID names nothing once the leader is
+// reaped. A second Wait is an error.
+func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
+
+// Release gives the leader up without a Wait: its reap is left to the system, and Kill, Signal and
+// Wait are refused after it.
+func (l *Leader) Release() error { return l.release() }

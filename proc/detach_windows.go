@@ -54,9 +54,9 @@ func detach(cmd *process, _ procRoot, _ string) (Tree, error) { return detachWit
 // the package acts by detachWith's at.
 type startStage string
 
-// The steps of a detached start, in order: the leader in its guard job, suspended; given its handle
-// of the tree's job; in the tree's job and resumed; and the guard's kill on close lifted, the tree
-// then whole.
+// The steps of a detached start, in order: the leader made in its guard job and the tree's job,
+// suspended; given its handle of the tree's job; resumed; and the guard's kill on close lifted, the
+// tree then whole.
 const (
 	stageGuarded startStage = "guarded"
 	stageGiven   startStage = "given"
@@ -74,14 +74,16 @@ func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
 		return Tree{}, err
 	}
 	detachFromTerminal(cmd)
+	var l *Leader
 	guard, err := killingJob("leader's guard job")
 	if err == nil {
-		err = errors.Join(admit(guard, job, cmd, at), windows.CloseHandle(guard))
+		l, err = admit(guard, job, cmd, at)
+		err = errors.Join(err, windows.CloseHandle(guard))
 	}
 	if err = errors.Join(err, windows.CloseHandle(job)); err != nil {
 		return Tree{}, err
 	}
-	return Tree{ID: TreeID(name), Leader: cmd.Process}, nil
+	return Tree{ID: TreeID(name), Leader: l}, nil
 }
 
 // jobName is a name for a tree's job: jobPrefix, then 32 lowercase hex digits drawn at random.
@@ -91,34 +93,28 @@ func jobName() string {
 	return jobPrefix + hex.EncodeToString(b[:])
 }
 
-// admit starts cmd, its SysProcAttr set, suspended and in guard (startHeld), gives the leader its handle of job, assigns
-// it to job, resumes it, and lifts guard's kill on close. A leader not started is no tree and
-// nothing runs. A leader not put in guard is killed and reaped. A leader in guard that is not given
-// its handle, not assigned, not resumed, or whose guard is not lifted, is ended with guard, and with
-// what it started, and reaped, so nothing started runs: what it costs is the tree, which Start does
-// not give. at is detachWith's.
-func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) error {
+// admit makes cmd's program, its SysProcAttr set, suspended, in guard and then in job (born), so it
+// runs no instruction outside them, gives the leader its handle of job, resumes it, and lifts guard's
+// kill on close. A leader not made is no tree, and nothing runs. A leader that is not given its
+// handle, not resumed, or whose guard is not lifted, is ended with guard, and with what it started,
+// and reaped, so nothing started runs: what it costs is the tree, which Start does not give. at is
+// detachWith's.
+func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) (*Leader, error) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
-	started, err := startHeld(guard, cmd)
-	switch {
-	case !started:
-		return err
-	case err != nil:
-		return errors.Join(err, cmd.Process.Kill(), cmd.Wait())
+	l, err := born(cmd, guard, job)
+	if err != nil {
+		return nil, err
 	}
 	reached := func(s startStage) {
 		if at != nil {
-			at(s, cmd.Process.Pid)
+			at(s, l.Pid())
 		}
 	}
 	reached(stageGuarded)
-	err = give(job, cmd)
+	err = give(job, l)
 	if err == nil {
 		reached(stageGiven)
-		err = assign(job, cmd)
-	}
-	if err == nil {
-		err = resume(uint32(cmd.Process.Pid)) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int
+		err = resume(uint32(l.Pid())) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int
 	}
 	if err == nil {
 		reached(stageResumed)
@@ -127,34 +123,36 @@ func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) er
 		}
 	}
 	if err != nil {
-		return errors.Join(err, endGuard(guard, cmd), cmd.Wait())
+		ended := endGuard(guard, l)
+		_, reaped := l.Wait()
+		return nil, errors.Join(err, ended, reaped)
 	}
 	reached(stageFreed)
-	return nil
+	return l, nil
 }
 
 // endGuard ends every process in guard, the leader among them. A guard that cannot be ended has its
 // leader killed by its own handle, so the wait after it returns.
-func endGuard(guard windows.Handle, cmd *process) error {
+func endGuard(guard windows.Handle, l *Leader) error {
 	err := windows.TerminateJobObject(guard, 1)
 	if err == nil {
 		return nil
 	}
-	return errors.Join(fmt.Errorf("proc: ending the leader's guard job: %w", err), cmd.Process.Kill())
+	return errors.Join(fmt.Errorf("proc: ending the leader's guard job: %w", err), l.Kill())
 }
 
-// give puts a handle of job in the leader pid, started and suspended, with the right to wait on the
-// job alone and not inheritable, so the job's name lives while the leader does. The handle is put
-// there by DuplicateHandle into the leader, and is never one this process marks inheritable: a
-// process another goroutine of this process starts with every inheritable handle handed on, as any
-// code outside exec may, would take that handle too, keep the job's name after the leader is reaped,
-// and so have Stop end the job of a tree whose leader is gone, and Interrupt answer it as live. The
-// leader is reached by cmd.Process's own handle, as assign reaches it.
-func give(job windows.Handle, cmd *process) error {
+// give puts a handle of job in the leader, made and suspended, with the right to wait on the job
+// alone and not inheritable, so the job's name lives while the leader does. The handle is put there
+// by DuplicateHandle into the leader, and is never one this process marks inheritable: a process
+// another goroutine of this process starts with every inheritable handle handed on, as any code
+// outside exec may, would take that handle too, keep the job's name after the leader is reaped, and
+// so have Stop end the job of a tree whose leader is gone, and Interrupt answer it as live. The
+// leader is reached by the handle CreateProcess gave, which has the right to put a handle in it.
+func give(job windows.Handle, l *Leader) error {
 	var given error
-	err := cmd.Process.WithHandle(func(leader uintptr) {
+	err := l.withHandle(func(leader windows.Handle) {
 		var held windows.Handle
-		given = windows.DuplicateHandle(windows.CurrentProcess(), job, windows.Handle(leader), &held, windows.SYNCHRONIZE, false, 0)
+		given = windows.DuplicateHandle(windows.CurrentProcess(), job, leader, &held, windows.SYNCHRONIZE, false, 0)
 	})
 	if err = errors.Join(err, given); err != nil {
 		return fmt.Errorf("proc: giving the leader a handle of its job: %w", err)

@@ -1,0 +1,78 @@
+//go:build windows
+
+package proc
+
+import (
+	"errors"
+	"os"
+	"sync"
+	"syscall"
+
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the leader's handle is ended and closed by the calls x/sys makes
+)
+
+// leading is the leader's handle h, which CreateProcess returned with every right to the process,
+// and p, the *os.Process os.FindProcess opened by its pid while h kept the pid its own. p waits on
+// the process and reads its exit, as exec's Wait would, and h ends it. h is closed once p has reaped
+// the process or been released, as os's own handle is, and from then Kill answers EINVAL, as an
+// *os.Process's does there. mu keeps h from closing while Kill ends the process by it.
+type leading struct {
+	p  *os.Process
+	mu sync.Mutex
+	h  windows.Handle // 0 once closed
+}
+
+func (l *leading) pid() int { return l.p.Pid }
+
+// kill ends the process by h, with exit code 1, as an *os.Process's Kill does by its own handle.
+func (l *leading) kill() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.h == 0 {
+		return syscall.EINVAL // reaped or released, as os answers then
+	}
+	return os.NewSyscallError("TerminateProcess", windows.TerminateProcess(l.h, 1))
+}
+
+func (l *leading) send(sig os.Signal) error {
+	if sig == os.Kill {
+		return l.kill()
+	}
+	return l.p.Signal(sig) // EWINDOWS, or os's answer for a Process reaped or released
+}
+
+// wait reaps the process by p, and closes h once it is reaped.
+func (l *leading) wait() (*os.ProcessState, error) {
+	state, err := l.p.Wait()
+	if err == nil {
+		err = l.closeHandle()
+	}
+	return state, err
+}
+
+// release releases p and closes h.
+func (l *leading) release() error { return errors.Join(l.p.Release(), l.closeHandle()) }
+
+// withHandle calls f with h, which stays open until f returns. Once h is closed, f is not called
+// and the answer is EINVAL, as Kill's is.
+func (l *leading) withHandle(f func(windows.Handle)) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.h == 0 {
+		return syscall.EINVAL
+	}
+	f(l.h)
+	return nil
+}
+
+// closeHandle closes h, once.
+func (l *leading) closeHandle() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.h == 0 {
+		return nil
+	}
+	err := windows.CloseHandle(l.h)
+	l.h = 0
+	return err
+}

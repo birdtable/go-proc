@@ -547,7 +547,7 @@ func detachHold(binary string) int {
 	if err != nil {
 		return wrote(0, err)
 	}
-	if code := wrote(fmt.Fprintf(os.Stdout, "id %s\nleader %d\n", tree.ID, tree.Leader.Pid)); code != 0 {
+	if code := wrote(fmt.Fprintf(os.Stdout, "id %s\nleader %d\n", tree.ID, tree.Leader.Pid())); code != 0 {
 		return code
 	}
 	return holdWhile(binary)

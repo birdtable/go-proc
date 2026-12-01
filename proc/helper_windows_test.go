@@ -50,7 +50,7 @@ import (
 //   - lift-hog <mib>: tries to lift the memory limit of each job it is in, by the job handles its
 //     parent holds, then allocates mib MiB (liftHog).
 //
-// and heldModes's, consoleModes's and graceModes's.
+// and bornModes's, heldModes's, consoleModes's and graceModes's.
 func systemHelper(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "pipe-nested" && len(args) == 2:
@@ -90,7 +90,7 @@ func systemHelper(mode string, args []string) (int, bool) {
 		}
 		return liftHog(mib), true
 	}
-	return heldModes(mode, args)
+	return bornModes(mode, args)
 }
 
 // testsJobStandIn is the tests-job helper. It is a helper, so startTestProcess would start plainly
