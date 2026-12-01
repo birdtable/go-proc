@@ -105,7 +105,7 @@ func running(t *testing.T, run Runner, pid int) bool {
 // the Path the plan wrote, as written or as its links resolve; a second Start leaves that pid running, which on macOS is the plain
 // kickstart on a running job; Restart gives a different pid, the first one ended; and Remove leaves
 // no unit and no program. On Windows, schtasks /end on a task that never ran, on one Start ran, and
-// on one it then ended each exits 0 or endNotRunning, each code logged, and Start and two Restarts
+// on one it then ended each exits 0, each code logged, and Start and two Restarts
 // succeed with Detail reading Query's State and PhaseUnknown. On a system with no tool every call is ErrAbsent.
 //
 // What it costs when this fails: a start on macOS ends the job that runs, a restart leaves the old
@@ -139,8 +139,8 @@ func TestAMadeUpUnitIsStartedDetailedAndRestartedByTheSystemsOwnTool(t *testing.
 			t.Helper()
 			out, code, err := run(t.Context(), []string{"schtasks", "/end", "/tn", p.Name})
 			t.Logf("schtasks /end on a task that %s: exit %d, %v: %s", when, code, err, bytes.TrimSpace(out))
-			if err != nil || code != 0 && code != endNotRunning {
-				t.Errorf("schtasks /end on a task that %s exits %d, %v; want 0 or endNotRunning, %d", when, code, err, endNotRunning)
+			if err != nil || code != 0 {
+				t.Errorf("schtasks /end on a task that %s exits %d, %v; want 0, which Restart requires", when, code, err)
 			}
 		}
 		end("never ran")

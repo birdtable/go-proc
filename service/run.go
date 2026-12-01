@@ -34,12 +34,6 @@ type Details struct {
 	Printed bool
 }
 
-// endNotRunning is a second exit Restart takes from schtasks /end, for a task that is not running.
-// windows-latest gave 0 for a task that never ran; its live row logs the exit for one that ran and
-// was ended, from which this is set, or dropped where that is 0 too. A task /end does not hold is
-// an error at the /run after it.
-const endNotRunning = 1
-
 // Start has the system's tool run the unit now: systemctl --user start on Linux, launchctl kickstart
 // without -k on macOS, which runs the job when nothing runs and ends nothing, and schtasks /run on
 // Windows. A unit the system does not hold is an error.
@@ -48,7 +42,8 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 }
 
 // Restart has the system's tool end the unit's program and run it again: systemctl --user restart
-// on Linux, and schtasks /end then /run on Windows, a task that was not running included. On macOS
+// on Linux, and schtasks /end then /run on Windows, where /end exits 0 for a task that is not
+// running as for one that is (read on windows-latest), and a task it does not hold is an error. On macOS
 // it is launchctl kickstart -k, then launchctl print, and when the print shows no pid, or a state
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
 // plain kickstart then runs it, while on a job that runs it does nothing. A unit the system does not
@@ -86,7 +81,7 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 	case "linux":
 		return must(ctx, run, t.restart)
 	case "windows":
-		if _, _, err := ran(ctx, run, t.restart, endNotRunning); err != nil {
+		if err := must(ctx, run, t.restart); err != nil {
 			return err
 		}
 		return must(ctx, run, t.start)

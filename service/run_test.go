@@ -129,13 +129,15 @@ func TestDetailReadsEachRecordedLaunchctlPrint(t *testing.T) {
 	dir := t.TempDir()
 	p := plans(dir)["darwin"]
 	on := State{Installed: true, Enabled: true}
-	agent := func(suffix string) string {
-		return "/Users/someone/Library/LaunchAgents/com.example.app.99f1596e9054" + suffix + ".plist"
+	agent := func(id, suffix string) string {
+		return "/Users/someone/Library/LaunchAgents/com.example.app." + id + suffix + ".plist"
 	}
 	rows := map[string]Details{
-		"launchctl-print-27.2.1-running.txt":         {State: on, Phase: PhaseRunning, PID: 51500, Path: agent(""), Printed: true},
-		"launchctl-print-27.2.1-spawn-scheduled.txt": {State: on, Phase: PhaseFailed, Path: agent(".again"), Printed: true},
-		"launchctl-print-27.2.1-codesigning.txt":     {State: on, Phase: PhaseFailed, Path: agent(".copy"), Reason: "OS_REASON_CODESIGNING", Printed: true},
+		"launchctl-print-27.2.1-running.txt":         {State: on, Phase: PhaseRunning, PID: 51500, Path: agent("99f1596e9054", ""), Printed: true},
+		"launchctl-print-27.2.1-spawn-scheduled.txt": {State: on, Phase: PhaseFailed, Path: agent("99f1596e9054", ".again"), Printed: true},
+		"launchctl-print-27.2.1-codesigning.txt":     {State: on, Phase: PhaseFailed, Path: agent("99f1596e9054", ".copy"), Reason: "OS_REASON_CODESIGNING", Printed: true},
+		"launchctl-print-26.7.2-running.txt":         {State: on, Phase: PhaseRunning, PID: 1760, Path: agent("b74002734862", ""), Printed: true},
+		"launchctl-print-26.7.2-spawn-scheduled.txt": {State: on, Phase: PhaseFailed, Path: agent("b74002734862", ".again"), Printed: true},
 	}
 	files, err := filepath.Glob(filepath.Join("testdata", "launchctl-print-*.txt"))
 	if err != nil {
@@ -160,7 +162,7 @@ func TestDetailReadsEachRecordedLaunchctlPrint(t *testing.T) {
 	for f := range rows {
 		t.Errorf("the row %s has no recorded file", f)
 	}
-	if len(files) < 3 {
+	if len(files) < 5 {
 		t.Fatalf("%d recorded prints", len(files))
 	}
 }
@@ -191,7 +193,7 @@ func TestAUnitTheSystemDoesNotHoldIsDetailedButNotStarted(t *testing.T) {
 
 // TestARestartOfAUnitNothingHasStartedRunsIt: on the fake of each system, a unit installed and
 // never started is run by Restart, with no error: on Windows the /end of a task with none running
-// exits endNotRunning, which Restart takes, and its /run follows.
+// exits 0, as on windows-latest, and its /run follows.
 //
 // What it costs when this fails: a program that restarts its unit to pick up a change gets an
 // error, and nothing runs, wherever the unit was not running yet.

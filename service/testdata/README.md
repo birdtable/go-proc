@@ -10,6 +10,9 @@
     spawn again.
   - `codesigning`: a copy of `/bin/sleep` outside `/bin`, which code signing refused.
 
+  27.2.1's were recorded on the Mac the fleet runs, and 26.7.2's on macos-latest, which ran the
+  copy of `/bin/sleep`, so it has no `codesigning` file.
+
   The test empties each environment block and writes the home folder, the user name, the host name
   and the temp folder as `/Users/someone`, `someone`, `host` and `/tmp`, each as written and as its
   links resolve (macOS's `/var` is `/private/var`), so no file holds anything of the machine or

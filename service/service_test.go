@@ -23,8 +23,8 @@ import (
 // that plist's Label, and either by path or by name exits non-zero for a label it does not hold.
 // Each runs one program for the unit: systemd's start spawns it where the unit is inactive and its
 // restart always, launchd's kickstart where none runs and with -k always, and Task Scheduler's /run
-// always, while /end of a task with none running exits endNotRunning; a unit or label not held is
-// an error to each, and a stop, bootout or /delete ends the program.
+// always, while /end exits 0 with or without a program running, as on windows-latest; a unit or
+// label not held is an error to each, and a stop, bootout or /delete ends the program.
 type system struct {
 	goos    string
 	files   []string // the plan's file paths, which a daemon-reload reads
@@ -221,8 +221,8 @@ func (s *system) schtasks(verb string, argv []string) ([]byte, int, error) {
 		}
 		s.spawn()
 	case "/end":
-		if !s.held || s.pid == 0 {
-			return []byte("ERROR: The task is not running."), endNotRunning, nil
+		if !s.held {
+			return []byte(notFound), 1, nil
 		}
 		s.pid = 0
 	}

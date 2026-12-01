@@ -27,10 +27,10 @@ import (
 // process table: StartOf, Table and Footprint, which read no process's arguments, and Linux Table
 // leaving out a process whose stat it is refused, as under hidepid=noaccess. 15938 is that 15931
 // and the 7 lines of the ready check's limit naming a binder transaction, which holds a file in
-// flight that it does not see. 16152 is that 15938 and the 214 lines of service's Start, Restart
+// flight that it does not see. 16147 is that 15938 and the 209 lines of service's Start, Restart
 // and Detail: each system's argv for them, and the reading of systemctl show's seven properties and
 // of the keys launchctl print prints for a job, as launchd gives no machine answer for a pid.
-const Ceiling = 16152
+const Ceiling = 16147
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, gitenv and

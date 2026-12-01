@@ -20,8 +20,8 @@ display language and a reworded systemd answer the same. On any other system eve
 Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
 macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
 Windows. Restart ends the program and runs it again: systemctl --user restart on Linux, and
-schtasks /end then /run on Windows, a task that was not running included, read from /end's exit
-code. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
+schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
+was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
 a state other than running, one plain kickstart follows, since code signing can refuse the first
 spawn after -k and a plain kickstart does nothing to a job that runs. Each refuses a plan as
 Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
