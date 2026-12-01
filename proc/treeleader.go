@@ -16,8 +16,8 @@ func (l *Leader) Pid() int { return l.pid() }
 // Kill ends the leader at once, and it alone: Stop ends its tree. It answers as an *os.Process's
 // Kill answers on its system: once the leader is reaped, os.ErrProcessDone on Unix and an error
 // wrapping syscall.EINVAL on Windows. On Unix it goes by the leader's pid, as every signal go-proc
-// sends there does, and a Kill that runs as Wait reaps the leader may reach a process that took its
-// pid in that instant.
+// sends there does, and Wait waits for the exit leaving the pid held, then marks the leader ended
+// and reaps it under the lock Kill sends under, so no Kill reaches a process that took the pid.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only
