@@ -40,8 +40,10 @@ import (
 // release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
 // folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
 // two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
-// loadFolders, now a test's helper.
-const Ceiling = 15642
+// loadFolders, now a test's helper. 16249 is that 15642 and the 607 lines of a Windows program made
+// in its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
+// that Tree.Leader now is, killed, signalled, waited on and released on each system.
+const Ceiling = 16249
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
