@@ -44,8 +44,20 @@ import (
 // test's seam that makes each count of a run's job one high (19), Left read false where the job's
 // listing, read after a count that lags, holds no process but the leader (6), and the run's group
 // holding a handle of its program until its job is read, so the program's pid in the job's listing
-// names no other process (29).
-const Ceiling = 15696
+// names no other process (29). 15793 is that 15696 and the 97 lines of service's System
+// scope: the computer's manager on each system, its folders, and the refusal, before anything is
+// written, of a caller who is not root or elevated. 16005 is that and the 212 of service's
+// Description: one program said once and rendered as each system's unit (through go-systemd's
+// serializer), plist or task, with the refusal of what the system cannot hold. 16041 is that and
+// the 36 lines, on Windows, of a System task's folder and task.xml owned by Administrators and
+// granting it and SYSTEM alone, so the caller's token that is not elevated cannot rewrite them.
+// 16108 is that and the 67 lines, on Windows, of an elevated caller's task folder of either scope
+// being the Administrators' and SYSTEM's, in the system's own temp folder, a temp folder on a
+// remote volume refused, and admin wanting Administrators enabled in the token. 16120 is that and
+// the 12 of a Linux account written into User= as it is, and refused where it cannot be. 16129
+// is that and the 9 of a System task registered with a protected DACL granting Administrators and
+// SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
+const Ceiling = 16129
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

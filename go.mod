@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/birdtable/go-testkit v0.3.1
+	github.com/coreos/go-systemd/v22 v22.7.0
 	github.com/landlock-lsm/go-landlock v0.11.2
 	github.com/prometheus/procfs v0.23.0
 	github.com/shirou/gopsutil/v4 v4.26.10

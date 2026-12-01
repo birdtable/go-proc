@@ -46,7 +46,7 @@ func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 }
 
 func install(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -92,12 +92,14 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 
 // createTask has schtasks take the task from its XML, written to a folder made for it alone in the
 // system's temp folder and removed on every way out, so the package keeps no file of a task. On
-// Windows the folder is the user's alone from its making, its descriptor read back, and it is held
+// Windows the folder is the user's alone from its making, and an elevated caller's, of any scope,
+// the Administrators' and SYSTEM's alone in the system's own temp folder, so not the caller's token
+// that is not elevated either (taskGrants, taskRoots); its descriptor is read back, and it is held
 // by a handle that shares no delete from then until it is removed by that handle; task.xml is made
 // by it with the folder's descriptor, and schtasks is given the path the handle names, through no
-// junction. So no other account the temp folder grants may write, remove or make a file in it, or
-// rename it away and put another at its path, before schtasks reads it (makeTaskFolder). The file is
-// still made new, never one already there: such a file fails the install.
+// junction. So no other account or token the temp folder grants may write, remove or make a file
+// in it, or rename it away and put another at its path, before schtasks reads it (makeTaskFolder).
+// The file is still made new, never one already there: such a file fails the install.
 func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
 	f, err := makeTaskFolder(h)
 	if err != nil {
@@ -133,7 +135,7 @@ func bootstrap(ctx context.Context, t tool, changed bool, run Runner) error {
 }
 
 func remove(ctx context.Context, h host, p Plan, run Runner) error {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, true)
 	if err != nil {
 		return err
 	}
@@ -146,7 +148,7 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 	case "linux":
 		disabled, err := dropSystemd(ctx, t, run)
 		if !disabled {
-			gone, lerr := unlink(h.folders[0], p.Files, h.linkReader())
+			gone, lerr := unlink(t.links, p.Files, h.linkReader())
 			if err != nil && len(gone) > 0 {
 				err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
 			}
@@ -180,25 +182,30 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 }
 
 func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
-	t, err := toolOf(h, p, run)
+	t, err := toolOf(h, p, run, false)
 	if err != nil {
 		return State{}, err
 	}
 	return ask(ctx, h.goos, t, run)
 }
 
-// toolOf is the plan's argv on h once the plan is checked, and ErrAbsent where there is no tool.
-func toolOf(h host, p Plan, run Runner) (tool, error) {
+// toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only
+// reads it (changes), and ErrAbsent where there is no tool.
+func toolOf(h host, p Plan, run Runner, changes bool) (tool, error) {
 	if h.goos != "linux" && h.goos != "darwin" && h.goos != "windows" {
 		return tool{}, errAbsent
 	}
 	if h.err != nil {
 		return tool{}, h.err
 	}
-	if err := p.check(h, run); err != nil {
+	folders, err := h.scope(p.Scope, changes)
+	if err != nil {
 		return tool{}, err
 	}
-	return toolFor(h.goos, h.uid, p), nil
+	if err := p.check(h, run, folders); err != nil {
+		return tool{}, err
+	}
+	return toolFor(h.goos, h.uid, p, folders), nil
 }
 
 func must(ctx context.Context, run Runner, argv []string) error {

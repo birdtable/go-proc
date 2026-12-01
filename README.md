@@ -88,7 +88,7 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   network closed and its files held to a few folders, or from the command line with
   `sandbox/cmd/netblock`.
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
-  one login service or timer through the system's own tool.
+  one service or timer, the user's or the computer's, through the system's own tool.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero, and the machine's CPUs online.
 - [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory): the machine's memory, swap,
