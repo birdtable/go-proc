@@ -36,7 +36,9 @@ func clonePidfd(cmd *process) func() *os.File {
 // the leader, which kill would refuse as well. fd is closed then. Every other answer keeps fd: 0;
 // ESRCH, a leader that has already ended, which every send by fd then answers, as
 // os.ErrProcessDone; and an EPERM the pid's signal 0 is refused too, as for a set-user-ID leader
-// that changed its ids, or answered ESRCH. None of these falls back to a pid another process may
+// that changed its ids, or answered ESRCH. After an EPERM the pid's signal 0 takes, probe is asked
+// again, and an ESRCH there keeps fd too: the leader ended between the two, and the pid that took
+// the signal 0 may be another process's. None of these falls back to a pid another process may
 // have by the time a Kill is sent.
 func heldPidfd(fd int, probe func(*os.File) error, byPid func() error) *os.File {
 	if fd < 0 {
@@ -44,7 +46,8 @@ func heldPidfd(fd int, probe func(*os.File) error, byPid func() error) *os.File 
 	}
 	f := os.NewFile(uintptr(fd), "pidfd")
 	err := probe(f)
-	refused := errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EBADF) || (errors.Is(err, unix.EPERM) && byPid() == nil)
+	refused := errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EBADF) ||
+		(errors.Is(err, unix.EPERM) && byPid() == nil && !errors.Is(probe(f), unix.ESRCH))
 	if refused {
 		_ = f.Close() //nolint:errcheck // the Leader then holds no fd: a close that fails leaves nothing it could send by
 		return nil

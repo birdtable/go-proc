@@ -75,8 +75,10 @@ import (
 // Leader sending by the pidfd clone gave, held where a signal 0 by it is taken (61), with no pidfd
 // on the other Unixes (14), its close as the leader ends (23), detach asking clone for it (11) and
 // the docs saying which a Leader goes by (6). 16997 is that 16986 and 11: a probe's EPERM dropping
-// the pidfd only where a signal 0 by the pid is taken (9), and Kill's doc saying so (2).
-const Ceiling = 16997
+// the pidfd only where a signal 0 by the pid is taken (9), and Kill's doc saying so (2). 17000 is
+// that 16997 and 3: the pidfd asked again after the pid's signal 0 is taken, kept where the leader
+// ended between the two.
+const Ceiling = 17000
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

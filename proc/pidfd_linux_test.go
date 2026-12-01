@@ -86,7 +86,8 @@ func TestALeaderWithAPidfdSendsByIt(t *testing.T) {
 // as where a seccomp filter refuses pidfd_send_signal and not kill. A probe answered 0, ESRCH, a
 // leader already ended, any other error, or EPERM where the pid's signal 0 is refused too or
 // answered ESRCH, as for a set-user-ID leader that changed its ids, keeps it open. The pid is asked
-// only after an EPERM. Where heldPidfd holds nothing, the Leader is asLeader's with a nil fd and
+// only after an EPERM, and the fd a second time only after an EPERM the pid's signal 0 takes,
+// whose ESRCH, a leader that ended between the two, keeps it. Where heldPidfd holds nothing, the Leader is asLeader's with a nil fd and
 // sends by the pid, as TestAKillAfterWaitIsProcessDoneAndSendsNothing's Leader does. The fd is a
 // pipe's, and the probe and the pid's signal 0 seams that answer what the row gives.
 //
@@ -101,6 +102,7 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 		noFD   bool
 		answer error
 		byPid  error
+		again  error
 		held   bool
 	}{
 		{name: "no fd from clone", noFD: true},
@@ -108,7 +110,8 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 		{name: "a leader already ended", answer: syscall.ESRCH, held: true},
 		{name: "another error", answer: syscall.EINVAL, held: true},
 		{name: "refused by seccomp with ENOSYS", answer: syscall.ENOSYS},
-		{name: "refused by seccomp with EPERM, kill taken", answer: syscall.EPERM},
+		{name: "refused by seccomp with EPERM, kill taken", answer: syscall.EPERM, again: syscall.EPERM},
+		{name: "refused with EPERM, the leader ended before the pid's ask", answer: syscall.EPERM, again: syscall.ESRCH, held: true},
 		{name: "a leader this process may not signal", answer: syscall.EPERM, byPid: syscall.EPERM, held: true},
 		{name: "refused with EPERM, the leader ended by the pid's ask", answer: syscall.EPERM, byPid: syscall.ESRCH, held: true},
 		{name: "no descriptor the call takes", answer: syscall.EBADF},
@@ -126,13 +129,18 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 			}
 		}
 		var probed *os.File
-		pidAsked := false
+		probes, pidAsked := 0, false
 		got := heldPidfd(fd, func(f *os.File) error {
 			probed = f
-			if row.answer == nil {
+			probes++
+			answer := row.answer
+			if probes > 1 {
+				answer = row.again
+			}
+			if answer == nil {
 				return nil
 			}
-			return fmt.Errorf("the probe: %w", row.answer)
+			return fmt.Errorf("the probe: %w", answer)
 		}, func() error {
 			pidAsked = true
 			if row.byPid == nil {
@@ -142,6 +150,9 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 		})
 		if wantAsked := errors.Is(row.answer, syscall.EPERM); pidAsked != wantAsked {
 			t.Errorf("%s: the pid's signal 0 asked %v, want %v: only after an EPERM", row.name, pidAsked, wantAsked)
+		}
+		if wantProbes := 1 + btoi(errors.Is(row.answer, syscall.EPERM) && row.byPid == nil) - btoi(row.noFD); probes != wantProbes {
+			t.Errorf("%s: the fd probed %d times, want %d: again only after an EPERM the pid's signal 0 takes", row.name, probes, wantProbes)
 		}
 		switch {
 		case row.noFD:
@@ -162,4 +173,12 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 			}
 		}
 	}
+}
+
+// btoi is 1 for true and 0 for false.
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
