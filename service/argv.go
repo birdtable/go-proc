@@ -9,8 +9,11 @@ import (
 // tool is the argv of each step on one system. reload is empty where the tool reads its files
 // when it is told to install, and stop where removing a unit also stops it. On macOS session is the
 // login session launchctl addresses, and removeFile boots out the Label the plist on disk holds.
+// restart is the whole restart on Linux, and its first step elsewhere: kickstart -k on macOS, and
+// schtasks /end on Windows, each followed by start. detail is empty where Detail asks as query does.
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
+	start, restart, detail                           []string
 	session                                          string
 }
 
@@ -25,6 +28,9 @@ func toolFor(goos string, uid int, p Plan) tool {
 			stop:    []string{"systemctl", "--user", "stop", p.Name},
 			remove:  []string{"systemctl", "--user", "disable", p.Name},
 			query:   []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState", p.Name},
+			start:   []string{"systemctl", "--user", "start", p.Name},
+			restart: []string{"systemctl", "--user", "restart", p.Name},
+			detail:  []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name},
 		}
 	case "darwin":
 		session := "gui/" + strconv.Itoa(uid)
@@ -33,13 +39,17 @@ func toolFor(goos string, uid int, p Plan) tool {
 			remove:     []string{"launchctl", "bootout", session + "/" + p.Name},
 			removeFile: []string{"launchctl", "bootout", session, p.Files[0].Path},
 			query:      []string{"launchctl", "print", session + "/" + p.Name},
+			start:      []string{"launchctl", "kickstart", session + "/" + p.Name},
+			restart:    []string{"launchctl", "kickstart", "-k", session + "/" + p.Name},
 			session:    session,
 		}
 	case "windows":
 		// install is createArgv, with the path of the XML Install writes for it.
 		return tool{
-			remove: []string{"schtasks", "/delete", "/tn", p.Name, "/f"},
-			query:  []string{"schtasks", "/query", "/tn", p.Name, "/xml"},
+			remove:  []string{"schtasks", "/delete", "/tn", p.Name, "/f"},
+			query:   []string{"schtasks", "/query", "/tn", p.Name, "/xml"},
+			start:   []string{"schtasks", "/run", "/tn", p.Name},
+			restart: []string{"schtasks", "/end", "/tn", p.Name},
 		}
 	}
 	return tool{}
