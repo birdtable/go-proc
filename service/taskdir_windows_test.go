@@ -277,6 +277,7 @@ func TestAnElevatedWindowsInstallRefusesATaskFolderTheUsersOwnTokenReaches(t *te
 // task.xml, and the elevated install takes it.
 func TestAnElevatedWindowsInstallTakesItsTaskFolderFromTheSystem(t *testing.T) {
 	// serial: it sets TMP and TEMP, which os.TempDir reads for the whole process
+	userPlan, systemPlan := plans(t.TempDir())["windows"], systemPlans(t.TempDir())["windows"] // before TMP names the share, where t.TempDir cannot make a folder
 	t.Setenv("TMP", `\\server\share\temp`)
 	t.Setenv("TEMP", `\\server\share\temp`)
 	win, err := windows.GetSystemWindowsDirectory()
@@ -289,7 +290,7 @@ func TestAnElevatedWindowsInstallTakesItsTaskFolderFromTheSystem(t *testing.T) {
 	if roots, err := taskRoots(false); err != nil || !slices.Equal(roots, []string{`\\server\share\temp`}) {
 		t.Errorf("the temp folders of a caller that is not elevated are %q, %v; want its own TMP", roots, err)
 	}
-	for scope, p := range map[string]Plan{"User": plans(t.TempDir())["windows"], "System": systemPlans(t.TempDir())["windows"]} {
+	for scope, p := range map[string]Plan{"User": userPlan, "System": systemPlan} {
 		sys := &system{goos: "windows"}
 		staged, given := "", ""
 		run := func(ctx context.Context, argv []string) ([]byte, int, error) {

@@ -254,14 +254,24 @@ func plans(dir string) map[string]Plan {
 }
 
 // taskXML is the path of the XML a Windows install gives schtasks, <tmp>/task.xml with <tmp> a
-// folder of the system's temp folder, and whether s is one. On Windows the path is the one the
-// folder's handle names, so the temp folder is matched as a file, not by its spelling.
+// folder of a temp folder, and whether s is one: os.TempDir, or, for an elevated caller on
+// Windows, the system's own (SystemTemp or Temp of the Windows folder). On Windows the path is the
+// one the folder's handle names, so the temp folder is matched as a file, not by its spelling.
 func taskXML(s string) bool {
 	dir, base := filepath.Split(s)
 	dir = filepath.Clean(dir)
 	parent, err := os.Stat(filepath.Dir(dir))
-	root, rerr := os.Stat(os.TempDir())
-	return base == "task.xml" && err == nil && rerr == nil && os.SameFile(parent, root) && strings.HasPrefix(filepath.Base(dir), "task-")
+	if base != "task.xml" || err != nil || !strings.HasPrefix(filepath.Base(dir), "task-") {
+		return false
+	}
+	roots := []string{os.TempDir()}
+	if win := os.Getenv("SystemRoot"); win != "" {
+		roots = append(roots, filepath.Join(win, "SystemTemp"), filepath.Join(win, "Temp"))
+	}
+	return slices.ContainsFunc(roots, func(r string) bool {
+		root, err := os.Stat(r)
+		return err == nil && os.SameFile(parent, root)
+	})
 }
 
 // liveLinuxPlan is the live test's timer and its service, in dir, which never run: systemd's
