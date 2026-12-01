@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'A Leader reaped elsewhere, by another wait in the process or with SIGCHLD ignored, gives one error from Wait on every Unix, wrapping `syscall.ECHILD`, where macOS and the BSDs gave the reap''s ECHILD bare. Two Waits of one Leader racing a reap are named in Wait''s doc: the one that loses gives that error, and no signal is sent.'
+time: 2026-12-01T23:16:00.000000+00:00
