@@ -1,0 +1,139 @@
+# Runs the release tier, `task release`, at one commit, once on each of Linux, Windows and macOS, by
+# hand alone: never on a push, a tag or a pull request. It is the release's proof that the tier
+# passes on all three systems, dispatched at the commit to be tagged, before or after the tag. It
+# publishes nothing, makes no tag, uploads nothing and holds no secret; its token reads the
+# repository's contents alone. Every module is fetched through the public Go module proxy, as
+# test.yml fetches them, and nothing is kept in the Actions cache.
+#
+# The input sha is the commit, as its full 40-character sha. Anything else is refused by each job's
+# first step, before any checkout, so the three jobs can only run one tree. The value reaches that
+# step through its environment and the checkout through its ref input, and is pasted into no
+# script.
+#
+# The tier's members are as on any host, with two that read nothing here, which each job's log
+# says before the tier runs (the step "what this system cannot run"): secrets-staged, as a fresh
+# checkout has nothing staged; and on Windows and macOS, namespace, which has no pid namespace
+# there and says so itself. On Linux proc's Contained rows run in the runner's own shell, whose
+# cgroup systemd has not delegated, so there they prove the refusal only; test.yml's contained job
+# runs them in a delegated cgroup.
+name: release-tier
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the commit to run the release tier at, as its full 40-character sha
+        required: true
+        type: string
+
+# One run at a sha: a second dispatch at the same sha cancels the first, so the run to read for a
+# sha is the last one dispatched at it. Dispatches at different shas run side by side.
+concurrency:
+  group: release-tier-${{ inputs.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tier:
+    strategy:
+      fail-fast: false
+      matrix:
+        # One job per system, macOS's one of them: the organisation's hosted macOS runners are a
+        # small pool shared by all its repositories.
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # The job's timeout is the one cap on a hosted runner's tier, which has no budget row (budgets.yaml).
+    # 35 minutes: three times the slowest system's tier, Windows' 11 min, in run 46523195127.
+    timeout-minutes: 35
+    # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, as in test.yml.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The whole value is judged, not a line of it, and in the C locale, where a-f names six letters
+      # on every runner.
+      - name: sha is a full commit sha
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          refuse() { echo "sha is not a full commit sha (40 lower-case hex digits), so nothing runs"; exit 1; }
+          case "$SHA" in
+            *[!0-9a-f]*) refuse ;;
+            *) if [ "${#SHA}" -ne 40 ]; then refuse; fi ;;
+          esac
+      # The whole history and its tags: api compares the tree with its last tag and refuses a shallow
+      # clone, and secrets scans every commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the tree is the sha's
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          echo "release tier at $head"
+          if [ "$head" != "$SHA" ]; then
+            echo "the checkout is at $head, not $SHA, so the tier does not run"
+            exit 1
+          fi
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # proc's tests, and namespace's unshare, make user namespaces of their own and mount in them.
+      # Ubuntu's runners keep an unprivileged account from doing so (AppArmor's
+      # restrict_unprivileged_userns); this lifts that rule on the runner alone, as in test.yml, and
+      # the tier still runs as the runner's own account. A runner with no such key is red here.
+      - name: allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # namespace runs proc's tests under unshare (util-linux, on the runner) and tini, which the
+      # runner lacks and Taskfile.yml does not pin.
+      - name: install tini
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tini
+      - name: what this system cannot run
+        env:
+          RUNNER_SYSTEM: ${{ runner.os }}
+        run: |
+          {
+            echo "secrets-staged: a fresh checkout has nothing staged, so it scans no file here; secrets scans every commit"
+            case "$RUNNER_SYSTEM" in
+              Linux) echo "proc's Contained rows: this shell's cgroup is not delegated, so they prove the refusal only; test.yml's contained job runs them delegated" ;;
+              *) echo "namespace: $RUNNER_SYSTEM has no pid namespace, so it has nothing to run" ;;
+            esac
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      # task release's members each have a time limit sized for a warm cache, and the limit covers
+      # the member's compile. This step does that first build once, outside every member's limit:
+      # the modules, each pinned tool (each tools/<name>.mod is named after its tool), the standard
+      # library for each system vet and build read, and the race test's packages, compiled and not
+      # run, into the runner's temporary folder. Nothing is kept between runs: the caches are this
+      # job's own.
+      - name: warm the module and build caches
+        run: |
+          go mod download
+          go -C tools/gate mod download
+          for m in tools/*.mod; do
+            go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
+          done
+          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/mips64le solaris/amd64 illumos/amd64 aix/ppc64; do
+            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std
+          done
+          CGO_ENABLED=1 go test -race -c -o "$RUNNER_TEMP/warm/" ./...
+      # The release tier as the Taskfile spells it, every member of it; --output=prefixed names each
+      # line of the log by its member. The members are one list of deps, so task would start all of
+      # them at once: on a 4-vCPU runner they then compile side by side, and in run 46528668557
+      # layers ran 4 s past its 10m limit on Windows with every check green. --concurrency 3 runs
+      # three members at a time. A task gives back its slot while it waits on its deps, so release
+      # and release-members hold none, and a member's limit starts when its command does, so a
+      # member waiting its turn is not charged for the wait. No limit is raised and no member is
+      # left out.
+      - name: task release
+        run: go tool -modfile=tools/task.mod task --output=prefixed --concurrency 3 release
