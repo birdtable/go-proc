@@ -104,7 +104,7 @@ func born(cmd *process, jobs ...windows.Handle) (*Leader, error) {
 		return nil, err
 	}
 	cmd.Process = p
-	return &Leader{leading{p: p, h: h}}, nil
+	return newLeader(p, h, windows.CloseHandle), nil
 }
 
 // unborn is why born refuses cmd, whose SysProcAttr is sys, or nil: what go-proc never sets.

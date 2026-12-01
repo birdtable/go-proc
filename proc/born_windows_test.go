@@ -8,9 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the tests read the jobs a process is made in, and its console, by the calls Windows makes and reads them with
 )
@@ -122,6 +125,66 @@ func TestALeaderIsKilledWaitedAndReleased(t *testing.T) {
 	}
 	if err := Stop(released.ID); err != nil {
 		t.Errorf("Stop of the tree whose leader was released: %v, want its job ended", err)
+	}
+}
+
+// TestADroppedLeaderClosesItsHandleOnce: a Leader dropped with neither a Wait that reaped nor a
+// Release closes its handle when it is collected, as an *os.Process closes its own, and a Leader
+// released closes it at the Release and never again. Each Leader holds a handle to this process,
+// closed by a closer that counts its closes and then closes it as windows.CloseHandle does; half
+// are dropped, half released, and the collector runs until every Leader is collected.
+//
+// What it costs when this fails: a caller that starts trees and keeps only their IDs holds a
+// process handle for each start for its whole life, and with it the exited leader's process object
+// and pid; or a handle is closed twice, and the second close ends one this process opened since
+// under the same value.
+func TestADroppedLeaderClosesItsHandleOnce(t *testing.T) {
+	t.Parallel()
+	const leaders = 200
+	closes := make([]atomic.Int32, leaders)
+	collected := make([]atomic.Bool, leaders)
+	for i := range leaders {
+		h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, windows.GetCurrentProcessId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			t.Fatal(errors.Join(err, windows.CloseHandle(h)))
+		}
+		l := newLeader(p, h, func(h windows.Handle) error {
+			closes[i].Add(1)
+			return windows.CloseHandle(h)
+		})
+		runtime.AddCleanup(l, func(i int) { collected[i].Store(true) }, i)
+		if i%2 == 1 {
+			if err := l.Release(); err != nil {
+				t.Fatalf("Release of Leader %d: %v", i, err)
+			}
+		}
+	}
+	pending := func() bool {
+		for i := range leaders {
+			if !collected[i].Load() || i%2 == 0 && closes[i].Load() == 0 {
+				return true
+			}
+		}
+		return false
+	}
+	for deadline := time.Now().Add(10 * time.Second); pending() && time.Now().Before(deadline); {
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+	runtime.GC() // a close queued behind the last collection runs before the count is read
+	time.Sleep(100 * time.Millisecond)
+	for i := range leaders {
+		how := "released"
+		if i%2 == 0 {
+			how = "dropped"
+		}
+		if n := closes[i].Load(); n != 1 || !collected[i].Load() {
+			t.Errorf("the %s Leader %d closed its handle %d times, collected %v, want once and collected", how, i, n, collected[i].Load())
+		}
 	}
 }
 

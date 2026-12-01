@@ -5,6 +5,7 @@ package proc
 import (
 	"errors"
 	"os"
+	"runtime"
 	"sync"
 	"syscall"
 
@@ -13,13 +14,26 @@ import (
 
 // leading is the leader's handle h, which CreateProcess returned with every right to the process,
 // and p, the *os.Process os.FindProcess opened by its pid while h kept the pid its own. p waits on
-// the process and reads its exit, as exec's Wait would, and h ends it. h is closed once p has reaped
-// the process or been released, as os's own handle is, and from then Kill answers EINVAL, as an
-// *os.Process's does there. mu keeps h from closing while Kill ends the process by it.
+// the process and reads its exit, as exec's Wait would, and h ends it. h is closed by closer once p
+// has reaped the process or been released, as os's own handle is, and from then Kill answers
+// EINVAL, as an *os.Process's does there. A Leader collected with h open closes it by its cleanup,
+// as an *os.Process closes its own; closing h stops the cleanup, so h is closed once. mu keeps h
+// from closing while Kill ends the process by it.
 type leading struct {
-	p  *os.Process
-	mu sync.Mutex
-	h  windows.Handle // 0 once closed
+	p       *os.Process
+	mu      sync.Mutex
+	h       windows.Handle // 0 once closed
+	closer  func(windows.Handle) error
+	cleanup runtime.Cleanup
+}
+
+// newLeader is the Leader of the process p, whose handle CreateProcess returned as h, closed by
+// closer, windows.CloseHandle but in a row. The cleanup closes h by closer alone, and holds nothing
+// of the Leader, so the Leader can be collected.
+func newLeader(p *os.Process, h windows.Handle, closer func(windows.Handle) error) *Leader {
+	l := &Leader{leading{p: p, h: h, closer: closer}}
+	l.cleanup = runtime.AddCleanup(l, func(h windows.Handle) { _ = closer(h) }, h)
+	return l
 }
 
 func (l *leading) pid() int { return l.p.Pid }
@@ -41,7 +55,8 @@ func (l *leading) send(sig os.Signal) error {
 	return l.p.Signal(sig) // EWINDOWS, or os's answer for a Process reaped or released
 }
 
-// wait reaps the process by p, and closes h once it is reaped.
+// wait reaps the process by p, and closes h once it is reaped. A wait that fails leaves h open, for
+// release or the cleanup.
 func (l *leading) wait() (*os.ProcessState, error) {
 	state, err := l.p.Wait()
 	if err == nil {
@@ -65,14 +80,15 @@ func (l *leading) withHandle(f func(windows.Handle)) error {
 	return nil
 }
 
-// closeHandle closes h, once.
+// closeHandle closes h, once, and stops the cleanup that would close it again.
 func (l *leading) closeHandle() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.h == 0 {
 		return nil
 	}
-	err := windows.CloseHandle(l.h)
+	l.cleanup.Stop()
+	err := l.closer(l.h)
 	l.h = 0
 	return err
 }
