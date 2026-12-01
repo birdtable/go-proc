@@ -28,7 +28,12 @@ import (
 type group struct {
 	cmd *process
 	job windows.Handle
-	mu  sync.Mutex
+	// leader is a handle of the child's own, taken before it runs and closed with the job, after
+	// jobLeft has read: os closes its handle once the child's wait returns, and Windows reuses no pid
+	// while a handle of its process is open, so the child's pid in the job's listing names the child
+	// alone (holdLeader). 0 until held.
+	leader windows.Handle
+	mu     sync.Mutex
 	// ended is set once the job is closed.
 	ended bool
 	// cut is set once a cancel ended the job.
@@ -42,6 +47,9 @@ type group struct {
 	// it held then (jobLeft).
 	left bool
 	held []HeldProcess
+	// countLag is added to each count of the job's active processes jobLeft reads: 0 but in a test
+	// of the package (useCountLag).
+	countLag int
 	// grace is how long the child's group has between the CTRL_BREAK_EVENT of a cancel and the
 	// job's kill; zero sends none. Run gives one only to a run with Terminal, from a process with a
 	// console (graceHeld).
@@ -153,10 +161,14 @@ func queryJob(job windows.Handle, class int32, info uintptr, size uint32, betwee
 }
 
 // start starts the child suspended and assigns it to the job as the first call after the start
-// returns (startHeld), then resumes it. A child that cannot be assigned is killed before it runs, and
-// one whose context ended while it was suspended is ended with the job, before it runs.
+// returns (startHeld), holds a handle of it (holdLeader), then resumes it. A child that cannot be
+// assigned or held is killed before it runs, and one whose context ended while it was suspended is
+// ended with the job, before it runs.
 func (g *group) start() error {
 	started, err := startHeld(g.job, g.cmd)
+	if err == nil && started {
+		g.leader, err = holdLeader(g.cmd)
+	}
 	switch {
 	case !started:
 		return errors.Join(err, g.stop())
@@ -227,6 +239,21 @@ func assign(job windows.Handle, cmd *process) error {
 		return fmt.Errorf("proc: assigning the child to its job: %w", err)
 	}
 	return nil
+}
+
+// holdLeader is a handle of cmd's started child of its own, which waits for its end and nothing
+// more, duplicated from os's while os holds it.
+func holdLeader(cmd *process) (windows.Handle, error) {
+	var h windows.Handle
+	var held error
+	err := cmd.Process.WithHandle(func(ph uintptr) {
+		self := windows.CurrentProcess()
+		held = windows.DuplicateHandle(self, windows.Handle(ph), self, &h, windows.SYNCHRONIZE, false, 0)
+	})
+	if err = cmp.Or(err, held); err != nil {
+		return 0, fmt.Errorf("proc: holding a handle of the child until its job is read: %w", err)
+	}
+	return h, nil
 }
 
 // cancel is the context's end: unless the job is closed, it ends every process in the job, or with
@@ -314,7 +341,7 @@ func (g *group) wasCut() bool {
 // with them, and waited is cmd.Wait's.
 func (g *group) wait() (killed, waited error) {
 	waited = g.cmd.Wait()
-	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid)
+	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid, g.countLag)
 	killed = g.stop()
 	g.mu.Lock()
 	late, fired, unsent := g.late, g.fired, g.unsent
@@ -333,8 +360,9 @@ func (g *group) leftOver() bool { return g.left }
 func (g *group) heldOver() []HeldProcess { return g.held }
 
 // stop reads the job's peak, then ends every process in the job, reads what the job said of its
-// limits to its end, and closes the job; a second stop does nothing. The job keeps its peak until
-// its handle closes, so the reading, taken first, is the run's whole, whatever the end did.
+// limits to its end, and closes the job and the child's handle held; a second stop does nothing. The
+// job keeps its peak until its handle closes, so the reading, taken first, is the run's whole,
+// whatever the end did.
 func (g *group) stop() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -342,12 +370,15 @@ func (g *group) stop() error {
 		return nil
 	}
 	g.ended = true
-	var ended error
+	var ended, released error
 	g.peak, g.peakRead = jobPeak(g.job)
 	if err := windows.TerminateJobObject(g.job, 1); err != nil {
 		ended = fmt.Errorf("proc: ending the child's job: %w", err)
 	}
-	return errors.Join(ended, g.watch.stop(), windows.CloseHandle(g.job))
+	if g.leader != 0 {
+		released = windows.CloseHandle(g.leader)
+	}
+	return errors.Join(ended, g.watch.stop(), windows.CloseHandle(g.job), released)
 }
 
 // limited is whether the job said its tree passed a limit, read once the job is stopped.
@@ -496,3 +527,7 @@ func (*group) nestedFault() error { return nil }
 
 // useProcs does nothing: this system reads no proc mount at a kill.
 func (*group) useProcs(func(func(procRoot) error) error) {}
+
+// useCountLag makes lag what the group adds to each count of its job's active processes jobLeft
+// reads. Only a test of the package gives one other than 0, by Cmd's seams.
+func (g *group) useCountLag(lag int) { g.countLag = lag }

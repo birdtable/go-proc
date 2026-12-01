@@ -40,8 +40,12 @@ import (
 // release after they were marked Deprecated. 15642 is that 15662 less 20: one listing of a proc
 // folder (names) for pidsBelow and threadsOn, one opening of a live Windows process (onLive) for
 // two, onProcs by withProcs, and two wrappers gone from the runtime: uncoveredCgroups, and
-// loadFolders, now a test's helper.
-const Ceiling = 15642
+// loadFolders, now a test's helper. 15696 is that 15642 and the 54 lines, on Windows, of a
+// test's seam that makes each count of a run's job one high (19), Left read false where the job's
+// listing, read after a count that lags, holds no process but the leader (6), and the run's group
+// holding a handle of its program until its job is read, so the program's pid in the job's listing
+// names no other process (29).
+const Ceiling = 15696
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
