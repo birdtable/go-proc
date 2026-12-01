@@ -2,8 +2,11 @@ package service
 
 import (
 	"cmp"
+	"io"
 	"path/filepath"
 	"strings"
+
+	"github.com/coreos/go-systemd/v22/unit"
 )
 
 // A Description is one program to keep as a service, said once for every system; Plan renders it
@@ -88,7 +91,8 @@ func render(h host, d Description) (Plan, error) {
 	switch h.goos {
 	case "linux":
 		name := d.Name + ".service"
-		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: unit(d)}}}, nil
+		body, err := unitFile(d)
+		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: body}}}, err
 	case "darwin":
 		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d)}}}, nil
 	case "windows":
@@ -117,28 +121,31 @@ func envName(s string) bool {
 	return s != ""
 }
 
-// unit is d as a systemd service. An Environment= line takes % as a specifier but no $, so a
-// value is quoted as an argument is, with its $ left single.
-func unit(d Description) string {
-	var b strings.Builder
-	b.WriteString("[Service]\n")
+// unitFile is d as a systemd service, written by go-systemd's serializer. The serializer writes
+// each value as it is given, so each is quoted first: Quote writes a newline or a carriage return
+// as an escape, and check refuses a NUL, so every value is one line. An Environment= line takes %
+// as a specifier but no $, so a value is quoted as an argument is, with its $ left single.
+func unitFile(d Description) (string, error) {
+	service := func(name, value string) *unit.UnitOption { return unit.NewUnitOption("Service", name, value) }
+	var opts []*unit.UnitOption
 	if d.OneShot {
-		b.WriteString("Type=oneshot\n")
+		opts = append(opts, service("Type", "oneshot"))
 	}
 	args := make([]string, len(d.Argv))
 	for i, a := range d.Argv {
 		args[i] = Quote("linux", a)
 	}
-	b.WriteString("ExecStart=" + strings.Join(args, " ") + "\n")
+	opts = append(opts, service("ExecStart", strings.Join(args, " ")))
 	for _, kv := range d.Env {
-		b.WriteString("Environment=" + strings.ReplaceAll(Quote("linux", kv), "$$", "$") + "\n")
+		opts = append(opts, service("Environment", strings.ReplaceAll(Quote("linux", kv), "$$", "$")))
 	}
-	b.WriteString("Restart=" + [...]string{"no", "on-failure", "always"}[d.Restart] + "\n")
+	opts = append(opts, service("Restart", [...]string{"no", "on-failure", "always"}[d.Restart]))
 	if d.Account != "" {
-		b.WriteString("User=" + Quote("linux", d.Account) + "\n")
+		opts = append(opts, service("User", Quote("linux", d.Account)))
 	}
-	b.WriteString("\n[Install]\nWantedBy=" + map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope] + "\n")
-	return b.String()
+	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
+	body, err := io.ReadAll(unit.Serialize(opts))
+	return string(body), err
 }
 
 // launchdPlist is d as a launchd job that runs at load.

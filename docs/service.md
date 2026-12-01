@@ -51,7 +51,11 @@ which Install takes as any other:
 | OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
 | Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
 
-An Account is taken for a System plan alone, and with none the program runs as root or SYSTEM. A task
+The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
+quoted first, so a newline or a carriage return in an argument, an environment value or an account
+is an escape inside its own line and never a setting of its own. The plist and the task are the
+package's own. An Account is taken for a System plan alone, and with none the program runs as root
+or SYSTEM. A task
 has no time limit and runs on battery. Plan refuses, with ErrUsage and before anything is written: a
 scope that is neither User nor System, an Account for a User plan, a name Install would refuse, no
 program or one that is not an absolute path on the system (from / on Linux and macOS, from a drive's

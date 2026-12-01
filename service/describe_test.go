@@ -26,6 +26,8 @@ func TestADescriptionIsRenderedAsEachSystemsBody(t *testing.T) {
 	}{
 		{"linux", Description{Name: "app", Scope: System, Argv: unixArgs, Env: env, Restart: RestartOnFailure, Account: "app"}, "app.service",
 			"[Service]\nExecStart=/usr/bin/app --to \"a b\" 50%%\nEnvironment=HOME=/var/lib/app\nEnvironment=\"MSG=a \\\"b\\\" $5 10%%\"\nRestart=on-failure\nUser=app\n\n[Install]\nWantedBy=multi-user.target\n"},
+		{"linux", Description{Name: "app", Scope: System, Argv: []string{"/usr/bin/app", "a\nUser=root"}, Env: []string{"A=b\r\nUser=root"}, Account: "app\nUser=root"}, "app.service",
+			"[Service]\nExecStart=/usr/bin/app \"a\\nUser=root\"\nEnvironment=\"A=b\\r\\nUser=root\"\nRestart=no\nUser=\"app\\nUser=root\"\n\n[Install]\nWantedBy=multi-user.target\n"},
 		{"linux", Description{Name: "app", Argv: []string{"/usr/bin/app"}, OneShot: true}, "app.service",
 			"[Service]\nType=oneshot\nExecStart=/usr/bin/app\nRestart=no\n\n[Install]\nWantedBy=default.target\n"},
 		{"darwin", Description{Name: "com.example.app", Scope: System, Argv: unixArgs, Env: env, Restart: RestartOnFailure, Account: "app"}, "com.example.app",
