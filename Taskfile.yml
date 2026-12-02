@@ -7,7 +7,7 @@ version: "3"
 # pinned tool fits too. A member waits only for one it needs; none of these needs
 # another, so none waits. Each tier's budget step is tools/gate's budget, which has hatch budget
 # hold it to its budget in budgets.yaml: the
-# commit and release tiers by their elapsed seconds, the push tier by its members' CPU time.
+# commit and release tiers by their elapsed seconds. The push tier runs no test and no budget step.
 # hatch is pinned in tools/hatch.mod and called through go tool, as
 # test calls hatch tests.
 #
@@ -17,9 +17,11 @@ version: "3"
 # gives it: the tests start the race-built test binary as their helpers, and each
 # helper's exit would otherwise be held a second.
 #
-# The push tier runs the tests with -short: a row that waits out a real deadline skips
-# there with a message that begins "release tier: ", and runs in the release tier and
-# in every native run, which run task test, the whole suite with no skip.
+# The push tier is hatch leak and hatch fmt alone: what a push would publish, and gofmt, with no
+# test, build, vet or lint. Every check the push tier ran before is task ci, which CI's checks job
+# runs on Linux on every pull request, each member reading the build for linux, darwin and windows, beside its test job, the
+# whole suite as task test runs it, on the three systems, and its govulncheck job, on Linux for
+# each GOOS. The release tier is task ci, task test and task vuln on one machine.
 
 env:
   GOWORK: "off"
@@ -42,11 +44,14 @@ tasks:
     cmds:
       - go tool -modfile=tools/task.mod task --list
 
+  # hatch installs origin/main's hooks/ into the clone's git dir, with the hatch origin/main's
+  # tools/hatch.mod and tools/hatch.sum pin beside them, and points core.hooksPath there
+  # (CONTRIBUTING.md). Run it again after main's hooks/ or that pin moves.
   hooks:
-    desc: point git at hooks/, once per clone
+    desc: arm the clone with origin/main's pre-push hook and pinned hatch, once per clone and after main's hook or pin moves
     cmds:
-      - cmd: git config core.hooksPath hooks
-        timeout: 1m
+      - cmd: '{{.TOOL}}/hatch.mod hatch hook arm'
+        timeout: 5m
 
   fmt:
     desc: fail on a file gofmt would change
@@ -114,9 +119,9 @@ tasks:
         timeout: 20m
 
   # gate-vet and gate-lint read tools/gate, a module of its own that no ./... of the module reads, for
-  # each system as vet and lint read the module, so a file of it built for one system alone fails the
-  # push tier on any host. gate-lint lints by the top's .golangci.yml, whose This-repo rows for
-  # tools/gate are each one linter and one reason. They are the push and release tiers' members, not
+  # each system as vet and lint read the module, so a file of it built for one system alone fails
+  # task ci on any host. gate-lint lints by the top's .golangci.yml, whose This-repo rows for
+  # tools/gate are each one linter and one reason. They are task ci's and the release tier's members, not
   # the commit tier's, whose wall row is 2 s; build builds tools/gate too.
   gate-vet:
     desc: go vet of tools/gate for each system
@@ -153,29 +158,12 @@ tasks:
   # the member's, so a test that hangs is reported by go test, with every goroutine's stack, before
   # either kills the run. hatch counts leaf tests only, so a parent that calls t.Skip after its
   # subtests passed is not red here, as it was under the grep this replaced; go-proc has none.
-  # test-short and namespace keep their own judges: hatch has no rule for a skip that says it runs
-  # in the release tier, and namespace runs go test under tini.
+  # namespace keeps its own judge, as it runs go test under tini.
   test:
     desc: the whole suite with the race detector, shuffled, and no skip, judged by hatch tests; the release tier's, and every native run's
     cmds:
       - cmd: GORACE="{{.GORACE_TESTS}}" CGO_ENABLED=1 {{.TOOL}}/hatch.mod hatch tests --timeout 9m --red-when failed,none-ran,any-skipped --green-word passed --red-word failed -count=1 -race -shuffle=on -timeout 8m ./...
         timeout: 10m
-
-  # test-short is the push tier's suite: -race and -short, with neither -count=1 nor -shuffle,
-  # either of which keeps go test from its cache, so a package whose test binary and the files
-  # and variables its tests read are unchanged is not run again. task test,
-  # the release tier's, runs every package every time, shuffled. Its json goes to a folder of its own
-  # in the system's temporary folder, which tools/gate makes and removes, never into the module: a file the run writes there
-  # while the tests read the module's tree changes what they read, and go test then runs their
-  # packages again every time. test-short skips only a row that says it runs in the release
-  # tier. Each skipped test is matched with its own output, by package and name, and a skip
-  # whose output holds no line beginning "release tier: " fails the run, as any skip fails
-  # task test.
-  test-short:
-    desc: the suite with the race detector and -short, from the test cache where nothing changed; a skip passes only if it says it runs in the release tier
-    cmds:
-      - cmd: '{{.GATE}} test-short'
-        timeout: 5m
 
   # namespace runs proc's tests in a user and pid namespace of their own, under tini, an init that
   # reaps. Run and Stop signal the tree of nearly every
@@ -184,15 +172,14 @@ tasks:
   # each row it runs, by name. Every row runs, as in task test, and a skip fails. unshare (util-linux)
   # and tini are the two tools this file does not pin, and on Linux a missing one is red. On any other
   # system the task says it has nothing to run and exits 0, by the system tools/gate runs on.
-  # It runs with -count=1 and -shuffle=on unless CACHED is set, as the push tier alone sets it,
-  # which then takes proc's result from the test cache where nothing it reads changed;
-  # the release tier pins it empty. Its json goes outside the module, as test-short's does.
+  # It runs with -count=1 and -shuffle=on, never from the test cache. Its json goes to a folder of its
+  # own in the system's temporary folder, which tools/gate makes and removes, never into the module.
   namespace:
     desc: proc's tests in a user and pid namespace of their own, under tini (Linux; elsewhere nothing to run)
     vars:
       NS_PKGS: ./proc/
     cmds:
-      - cmd: '{{.GATE}} namespace {{if .CACHED}}-cached {{end}}{{.NS_PKGS}}'
+      - cmd: '{{.GATE}} namespace {{.NS_PKGS}}'
         timeout: 10m
 
   # gitleaks git passes, having scanned 0 commits, where git reads no history:
@@ -239,46 +226,25 @@ tasks:
       - cmd: go mod tidy -diff
         timeout: 2m
 
-  # mod is the push tier's vuln and verify: both run where go.mod or go.sum differ from the
-  # commit this branch shares with origin/main, or where git names no such commit, and otherwise
-  # wait for the release tier, which runs both every time. git diff reads
-  # the working tree, so an edit not yet committed counts as a change.
-  mod:
-    desc: vuln and verify, where go.mod or go.sum differ from main's; otherwise the release tier runs them
-    cmds:
-      - cmd: |
-          base=$(git merge-base HEAD origin/main 2>/dev/null) || base=""
-          if [ -n "$base" ] && git diff --quiet "$base" -- go.mod go.sum; then
-            echo "mod: go.mod and go.sum are as at $base, so vuln and verify run in the release tier"
-            exit 0
-          fi
-          {{.TOOL}}/task.mod task vuln verify
-        timeout: 10m
-
   # One module is taken under the permissive half of a dual licence:
   # kernel.org/pub/linux/libs/security/libcap/psx, which go-landlock pulls in on Linux. Its licence
   # file reads "SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0-only", and go-licenses reports the
-  # GPL-2.0 half. go-licenses ignores by string prefix,
-  # so the first command fails on any package under that prefix whose module is not psx itself:
-  # the ignore reaches that one module and no other.
+  # GPL-2.0 half. go-licenses ignores by string prefix, so tools/gate first fails on any package under
+  # that prefix whose module is not psx itself: the ignore reaches that one module and no other. The
+  # allowed licences and the psx path are tools/gate/main.go's constants, allowedLicenses and
+  # psxModule, as they were this task's arguments. Both read the build for linux, darwin and windows,
+  # each by its GOOS, so the host decides nothing: CI runs task ci on Linux alone.
   licenses:
-    desc: every dependency's licence is one we may ship
-    vars:
-      PSX: kernel.org/pub/linux/libs/security/libcap/psx
+    desc: every dependency's licence is one we may ship, on linux, darwin and windows
     cmds:
-      - cmd: '{{.GATE}} psx {{.PSX}}'
-        timeout: 2m
-      - cmd: '{{.TOOL}}/go-licenses.mod go-licenses check ./... --allowed_licenses=BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC --ignore {{.PSX}}'
+      - cmd: '{{.GATE}} licenses'
         timeout: 10m
 
   # notice-check is in the release tier beside licenses: go-licenses checks each
   # licence and reads no prose, so nothing else compares NOTICE with go.mod, which is how three tags
-  # shipped a module go.mod had dropped. It is in the push tier too, so a module the build takes is
-  # refused at its own push, where `task hooks` ran, until NOTICE names it, not at the tag: v0.23.0's
-  # checks found NOTICE three modules behind, after three pull requests that changed go.mod had
-  # passed the push tier and CI. CI's test job runs it on Linux, for a pull request pushed without
-  # the hooks.
-  # It costs the push tier about 1 s and 2 s of CPU on a warm cache. tools/gate runs go list for
+  # shipped a module go.mod had dropped. It is in task ci too, so a pull request whose build takes a
+  # module NOTICE does not name is red at its own head, not at the tag: v0.23.0's checks found NOTICE
+  # three modules behind, after three pull requests that changed go.mod. tools/gate runs go list for
   # each system and hands its lines to measure, which starts no program; a go list that fails fails
   # the task, and one that prints nothing makes measure refuse.
   notice-check:
@@ -293,7 +259,7 @@ tasks:
       - cmd: '{{.TOOL}}/actionlint.mod actionlint -shellcheck= -pyflakes='
         timeout: 10m
 
-  # api holds the exported surface with apidiff, in the push tier as well
+  # api holds the exported surface with apidiff, in task ci as well
   # as the release tier, where API.txt and its checker were held. It is go-testkit's API gate,
   # cmd/apigate at the go-testkit go.mod requires, whose doc says what it
   # holds; go-proc keeps only its api/ files. Only git's own answers that no tag is there let the
@@ -306,7 +272,7 @@ tasks:
       - cmd: CGO_ENABLED=0 go run github.com/birdtable/go-testkit/cmd/apigate
         timeout: 10m
 
-  # size runs in the push tier as well as the release tier, so a pull
+  # size runs in task ci as well as the release tier, so a pull
   # request past the ceiling fails at its own head, not at the tag.
   size:
     desc: print the module's non-test Go lines outside internal/, the runtime packages', testenv's and the total, and fail with the total above the ceiling
@@ -344,25 +310,34 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, workflows, secrets-staged, example, taskfile]
 
-  # The push tier is one budget step, cpu: hatch budget --cpu runs task pre-push-members
-  # in a tree of its own and judges it by that tree's CPU time. A command line can start only a task
-  # that is not internal, so pre-push-members is public; run alone it is no claim of done. The step's
-  # timeout, 8m, is above hatch's hang guard, ten times the 47 s wall row, 470 s, so hatch, not go-task,
-  # names a hang.
+  # The push tier guards what a push would publish, and gofmt, and builds, vets, lints and tests
+  # nothing. hooks/pre-push-tier runs the same two with the armed hatch beside it, never this task: this is
+  # the tier by hand, with the pinned hatch. hatch leak reads HEAD against its merge base with
+  # origin/main (HATCH_HOOK_REFS, at a push). Its steps are a change under hooks/, the shared
+  # public-text patterns, the private-names list GRAGAS_NAMES_FILE names (unset, it refuses), and
+  # gitleaks over the range by tools/gitleaks.mod's pin as origin/main holds it.
   pre-push:
-    desc: the tier a push runs, and the only claim of done
+    desc: "what a push runs: hatch leak and gofmt, no test, build, vet or lint (hooks/pre-push-tier runs the same two); CI runs task ci and the tests on the pull request"
     cmds:
-      - cmd: '{{.BUDGET}} pre-push cpu'
-        silent: true
-        timeout: 8m
+      - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 4m'
+        timeout: 5m
+      - cmd: '{{.TOOL}}/hatch.mod hatch fmt'
+        timeout: 1m
 
-  pre-push-members:
-    desc: the push tier's members, which its budget step runs under hatch; alone, no claim of done
-    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, size, test-short, { task: namespace, vars: { CACHED: "yes" } }, secrets, mod, notice-check]
+  # ci is every check but the tests and govulncheck, which CI runs on Linux on every pull request
+  # (.github/workflows/test.yml, its checks job): the build, vet and lint for every system,
+  # the layer rows, the API gate, size, notice-check, the secret scan over the history, the module,
+  # licence and changelog checks, the Taskfile's and the workflows' own checks, the second consumer,
+  # and on Linux proc's tests in a namespace. Each member that reads the build reads it for linux,
+  # darwin and windows by GOOS, so the runner's system decides nothing. CI's test job is task
+  # test's suite on the three systems, and its govulncheck job task vuln's on Linux for each GOOS.
+  # Run alone, it is no claim of done: green CI at the head is.
+  ci:
+    desc: every check CI's checks job runs, for each system, the tests and govulncheck aside; alone, no claim of done
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, verify, licenses, notice-check, changelog, example]
 
-  # The release tier takes the push tier's members, with task test, the whole suite, in
-  # place of test-short. It pins CACHED empty, as go-task otherwise reads it from the
-  # environment, so namespace runs with -count=1 -shuffle=on whatever the shell exported.
+  # The release tier is task ci with task test, the whole suite, task vuln and the staged secret scan,
+  # on one machine.
   release:
     desc: the tier a release runs
     cmds:
@@ -376,4 +351,4 @@ tasks:
 
   release-members:
     internal: true
-    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, secrets-staged, taskfile, build, api, test, { task: namespace, vars: { CACHED: "" } }, secrets, vuln, verify, licenses, notice-check, size, changelog]
+    deps: [ci, test, vuln, secrets-staged]

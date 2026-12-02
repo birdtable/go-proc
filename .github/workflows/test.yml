@@ -1,6 +1,13 @@
-# Runs go vet, go test, service's live rows and govulncheck on GitHub's hosted runners: on Linux and Windows for every
-# pull request, and on Linux, macOS and Windows for every push to main, every tag and by hand, and
-# notice-check on Linux. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners for every pull
+# request, every push to main, every tag and by hand: go test on Linux, macOS and Windows, and
+# govulncheck and task ci on Linux, each reading the build for linux, darwin and windows by GOOS; and
+# service's live rows, on Linux and Windows for a pull request and on the three systems otherwise. A
+# pull request's run takes one macOS job, the tests, which alone need a Mac there: birdtable's macOS
+# runners are five at once across the organisation. A push to main, a tag or a run by hand adds the
+# live rows' macOS job, the one proof of launchctl itself. A push runs no test, build, vet or lint
+# before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is
+# tested, and a pull request lands on these jobs green at its head and a review. It holds no
+# secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -28,10 +35,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The organisation's hosted macOS runners are a small pool shared by all its repositories, and
-        # a macOS job has waited out its whole timeout for one. So a pull request runs Linux and
-        # Windows only, and macOS runs where it is the proof: on main, on a tag and by hand.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # Every event runs all three systems, a pull request included: with no test before a push,
+        # a pull request's own head is the proof on each system, macOS too.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
@@ -94,13 +100,44 @@ jobs:
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
-      # notice-check, as the push and release tiers run it (Taskfile.yml), so a pull request that
-      # adds a module to the build without naming it in NOTICE is red here, not first at the tag. It
-      # reads the build list for linux, darwin and windows alike, so the Linux runner alone runs it.
-      # It runs whatever the steps before it did, so a red test leaves it still read.
-      - name: notice-check
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: CGO_ENABLED=0 go -C tools/gate run . -top "$GITHUB_WORKSPACE" notice-check
+
+  # task ci: every check the push tier ran before it became hatch leak, and the release tier's, but
+  # the tests and govulncheck, which the jobs beside it run. Its members run together: the build,
+  # vet and lint for every system, the layer rows, the API gate, size, notice-check, the secret scan
+  # over the history, the module, licence and changelog checks (the changelog task parses every
+  # .changes/unreleased fragment), the Taskfile's and the workflows' own checks, the second consumer,
+  # and proc's tests in a namespace under tini. It runs on Linux alone: each member that
+  # reads the build reads it for linux, darwin and windows by GOOS, licenses included, and the rest
+  # read files that are the same on every system. The second consumer's tests run in the test job on
+  # all three. go-task prints each member's command as it starts it, so the log names every step,
+  # and the first member that fails fails the job.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The whole history and its tags: the API gate compares the tree with its last tag and refuses
+      # a shallow clone, and the secret scan reads every commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # task namespace runs proc's tests under unshare and tini in a user namespace of their own: the
+      # runner has unshare, and tini is Ubuntu's package. As in the test job, the AppArmor rule that
+      # keeps an unprivileged account from mapping itself is lifted on the runner alone.
+      - name: tini, and unprivileged user namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tini
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: task ci
+        run: go tool -modfile=tools/task.mod task ci
 
   # proc's Contained and shim rows on Linux in a cgroup systemd delegated, which the test job's
   # runner shell is not in, so there those rows prove only the refusal. A transient service of the
@@ -162,7 +199,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The same systems as the test job, for the same reason.
+        # Linux and Windows for a pull request, and macOS as well on a push to main, a tag or a run by
+        # hand, so a pull request's run takes one macOS job, the test job's.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -215,16 +253,17 @@ jobs:
             exit 1
           fi
 
-  # govulncheck over each module of the repo, on the systems the test job runs on. A standard library
+  # govulncheck over each module of the repo, for the systems the test job runs on. A standard library
   # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
-  # the files of the system it runs on, so each system runs it on its own runner.
+  # the files of the build go list gives for the GOOS of its environment, so each system is a GOOS of
+  # its own, on Linux.
   govulncheck:
     strategy:
       fail-fast: false
       matrix:
         # The same systems as the test job, for the same reason.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
-    runs-on: ${{ matrix.os }}
+        goos: [linux, darwin, windows]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:
@@ -246,11 +285,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
-      # govulncheck is the version tools/govulncheck.mod pins, as the push tier runs it. It exits
+      # govulncheck is the version tools/govulncheck.mod pins, as task vuln runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, the repo's one nested module.
-      - name: govulncheck
+      # The root module, then tools/gate, the repo's one nested module. go tool -n builds it for the
+      # runner and prints its path; GOOS goes to govulncheck alone, as go tool with GOOS set would
+      # build it for that system and could not start it here.
+      - name: govulncheck for ${{ matrix.goos }}
+        env:
+          VULN_GOOS: ${{ matrix.goos }}
         run: |
           go version
-          go tool -modfile=tools/govulncheck.mod govulncheck ./...
-          go tool -modfile=tools/govulncheck.mod govulncheck -C tools/gate ./...
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          GOOS="$VULN_GOOS" "$bin" ./...
+          GOOS="$VULN_GOOS" "$bin" -C tools/gate ./...
