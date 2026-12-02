@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/build/constraint"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"math"
 	"os"
@@ -358,10 +359,14 @@ func namesSeamType(n ast.Node) bool {
 }
 
 // TestEverySignalOnUnixGoesBySignalPid: in every file of the package that builds on a Unix, its
-// tests among them, a signal is sent only inside signalPid, which refuses a pid below 2 by its size:
-// no other function calls a Kill, Killpg, Tkill, Tgkill or PidfdSendSignal, a Signal of one argument,
-// as os.Process's is, or a function named signal, the name the package gives a killer. A file that
-// builds on Windows alone is left out: Windows ends a tree by its job's handle, not by a pid.
+// tests among them, a signal is sent only inside signalPid, which refuses a pid below 2 by its size,
+// or inside signalFD in pidfd_linux.go, the one other sender, which takes a pidfd and no pid: no
+// other function calls a Kill, Killpg, Tkill, Tgkill or PidfdSendSignal, a Signal of one argument,
+// as os.Process's is, or a function named signal, the name the package gives a killer. signalFD's
+// parameters are an *os.File and a syscall.Signal, so no int, and no pid, can reach it, and the
+// Leader's send (sendTo) and its start probe (clonePidfd), both in pidfd_linux.go, are the only
+// functions that name it, called or as a value passed on. A file that builds on Windows alone is
+// left out: Windows ends a tree by its job's handle, not by a pid.
 //
 // What it costs when this fails: a pid of 0, 1 or -1 reaches the kill by a path the guard does not
 // see, and a kill(-1) ends every process the caller may signal.
@@ -372,6 +377,8 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 		t.Fatalf("the package's files: %v, %v", files, err)
 	}
 	sends := map[string]bool{"Kill": true, "Killpg": true, "Tkill": true, "Tgkill": true, "PidfdSendSignal": true, "signal": true}
+	fdCallers := map[string]bool{}
+	fdParams := ""
 	checked := 0
 	for _, name := range files {
 		fset := token.NewFileSet()
@@ -384,10 +391,22 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 		}
 		checked++
 		for _, decl := range f.Decls {
-			if fn, ok := decl.(*ast.FuncDecl); ok && name == "proc_unix.go" && fn.Recv == nil && fn.Name.Name == "signalPid" {
+			fn, isFn := decl.(*ast.FuncDecl)
+			if isFn && name == "proc_unix.go" && fn.Recv == nil && fn.Name.Name == "signalPid" {
+				continue
+			}
+			if isFn && name == "pidfd_linux.go" && fn.Recv == nil && fn.Name.Name == "signalFD" {
+				fdParams = paramTypes(fset, fn)
 				continue
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && id.Name == "signalFD" {
+					caller := "a declaration that is no function"
+					if isFn {
+						caller = fn.Name.Name
+					}
+					fdCallers[name+": "+caller] = true
+				}
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
@@ -400,7 +419,7 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 					fun = f.Sel.Name
 				}
 				if sends[fun] || fun == "Signal" && len(call.Args) == 1 {
-					t.Errorf("%s: a signal sent by %s outside signalPid", fset.Position(call.Pos()), fun)
+					t.Errorf("%s: a signal sent by %s outside signalPid and signalFD", fset.Position(call.Pos()), fun)
 				}
 				return true
 			})
@@ -409,6 +428,30 @@ func TestEverySignalOnUnixGoesBySignalPid(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no file of the package builds on a Unix")
 	}
+	if fdParams != "*os.File, syscall.Signal" {
+		t.Errorf("signalFD in pidfd_linux.go takes (%s), want (*os.File, syscall.Signal): a pidfd and a signal, no int and no pid", fdParams)
+	}
+	for caller := range fdCallers {
+		if caller != "pidfd_linux.go: sendTo" && caller != "pidfd_linux.go: clonePidfd" {
+			t.Errorf("%s names signalFD; only the Leader's send, sendTo, and its start probe, clonePidfd, both in pidfd_linux.go, may", caller)
+		}
+	}
+}
+
+// paramTypes is fn's parameter types as the source writes them, one for each parameter, joined by
+// ", ".
+func paramTypes(fset *token.FileSet, fn *ast.FuncDecl) string {
+	var types []string
+	for _, field := range fn.Type.Params.List {
+		var b strings.Builder
+		if err := printer.Fprint(&b, fset, field.Type); err != nil {
+			return err.Error()
+		}
+		for range max(len(field.Names), 1) {
+			types = append(types, b.String())
+		}
+	}
+	return strings.Join(types, ", ")
 }
 
 // buildsOnUnix is whether the file name, parsed as f, builds on Linux, macOS or FreeBSD, by its name's
