@@ -1,0 +1,3 @@
+kind: Added
+body: 'Attach samples a process the caller did not start, and its tree, as a run''s Sampling samples its program, and gives a Sampler whose Stop gives the same Memory and whose Done is closed once the sampling ends. It only reads. The process is held from Attach to the end: on Windows by a handle that may only query it, on Linux by a pidfd, and on macOS, or on Linux without pidfd_open, by its start time, read before and after each tick, so a pid given again is never sampled as the one attached. Attach refuses, sampling nothing, a zero Every, a pid no process has, and a process whose figure the caller may not read.'
+time: 2026-12-02T18:40:42.000000+00:00

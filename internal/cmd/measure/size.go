@@ -91,8 +91,13 @@ import (
 // holds fewer processes than the count, up to listingReads, and Left true at the last read with
 // each process it holds and one HeldUnread entry (47); the Windows view's pause between those
 // reads, and a test's count lag on the job's first two counts alone (12); and Result's docs
-// saying so (9).
-const Ceiling = 17136
+// saying so (9). 17408 is that 17136 and 272: Attach, sampling a process the caller did not start
+// and its tree on the sampler a run's Sampling uses, its Sampler with Done and Stop, its refusals,
+// and its hold of the process by its start, with the docs saying so (160); on Linux that hold by a
+// pidfd, by the start where pidfd_open is refused (40); on Windows by a handle that may only query
+// the process, an open Windows refuses wrapping os.ErrPermission (38); on macOS by the start the
+// system's live entry gives, a dead one no process (28); and on other systems by StartOf (6).
+const Ceiling = 17408
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
