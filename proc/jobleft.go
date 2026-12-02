@@ -200,7 +200,7 @@ func (j jobView[H]) hostsAlone(leader int) (hosts []waited[H], held []HeldProces
 			held = append(held, p)
 		case err == nil:
 			p.Why = HeldNotEnded
-			hosts = append(hosts, waited[H]{h, p})
+			hosts = append(hosts, waited[H]{h: h, held: p})
 		case outside, !errors.Is(err, errGone):
 			held = append(held, p)
 		}
