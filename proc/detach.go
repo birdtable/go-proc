@@ -19,9 +19,8 @@ import (
 // holds the job's name, and it carries that session: the session's id, a colon, then the job's name.
 // Read in another session (a service, a task that runs while its user is logged off, an ssh login)
 // it is ErrOtherSession, naming both sessions, before any job is opened, while the tree runs on,
-// and nothing is signalled. An id with no session before the job's name, as versions before this
-// one gave, is read as an id of the caller's own session. An id whose session is not a session id
-// in decimal, with no sign and no leading zero, is refused as one Start does not give.
+// and nothing is signalled. An id with no session, or whose session is not a session id in decimal,
+// with no sign and no leading zero, is refused as one Start does not give.
 type TreeID string
 
 // Detached is a program to start detached: in a tree of its own, out of this process's session,

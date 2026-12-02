@@ -83,13 +83,16 @@ func TestATreeIDFromAnotherSessionIsErrOtherSessionAndTheTreeRunsOn(t *testing.T
 	drained(t, "the tree's leader and grandchild, once stopped", r)
 }
 
-// TestATreeIDWithoutASessionStillStopsItsTree: Start gives an id of this process's session, a colon
-// and the job's name; the job's name alone, an id as versions before the session gave it, reads the
-// same tree as one of the caller's session, and Stop of it ends the tree.
+// TestATreeIDWithoutASessionIsRefusedAndTheTreeRunsOn: Start gives an id of this process's session, a
+// colon and the job's name; the job's name alone, an id in the form versions before the session
+// gave, is refused with errTreeID by Stop, Interrupt, Usage and Pids, though it is a live tree's
+// name in this very session: it is read as no session's. No job is ended, and the tree is alive
+// afterwards.
 //
-// What it costs when this fails: an id a released version gave and a caller kept, in a file or a
-// database, stops nothing once the library is upgraded, and the tree it names runs on.
-func TestATreeIDWithoutASessionStillStopsItsTree(t *testing.T) {
+// What it costs when this fails: an id with no session is read as the caller's own, so one a
+// process of another session kept from an earlier version opens a name in the caller's namespace
+// it was never given in, and the session check is passed by leaving the session out.
+func TestATreeIDWithoutASessionIsRefusedAndTheTreeRunsOn(t *testing.T) {
 	t.Parallel()
 	here, err := thisSession()
 	if err != nil {
@@ -103,16 +106,27 @@ func TestATreeIDWithoutASessionStillStopsItsTree(t *testing.T) {
 		t.Fatalf("Start's id %q, want this process's session %d, a colon, then a job's name", tree.ID, here)
 	}
 	old := TreeID(name)
-	if pids, err := Pids(old); err != nil || !slices.Contains(pids, tree.Leader.Pid()) {
-		t.Errorf("Pids(%q), the id without its session: %v, %v, want the leader %d in it", old, pids, err, tree.Leader.Pid())
+	var calls atomic.Int32
+	for _, c := range sessionReads(thisSession, &calls) {
+		if err := c.read(old); !errors.Is(err, errTreeID) || errors.Is(err, ErrStale) {
+			t.Errorf("%s(%q), the id without its session: %v, want errTreeID alone", c.name, old, err)
+		}
 	}
-	if err := Stop(old); err != nil {
-		t.Fatalf("Stop(%q), the id without its session: %v, want the tree ended", old, err)
+	for _, err := range []error{Stop(old), Interrupt(old)} {
+		if !errors.Is(err, errTreeID) {
+			t.Errorf("Stop or Interrupt(%q), the id without its session: %v, want errTreeID", old, err)
+		}
 	}
-	drained(t, "the tree's leader and grandchild, once stopped by the id without its session", r)
-	if state, err := tree.Leader.Wait(); err != nil || state.ExitCode() != 1 {
-		t.Errorf("the leader's wait: %v, %v, want it ended by Stop, with code 1", state, err)
+	if n := calls.Load(); n != 0 {
+		t.Errorf("the id without its session ended %d jobs, want none", n)
 	}
+	if pids, err := Pids(tree.ID); err != nil || !slices.Contains(pids, tree.Leader.Pid()) {
+		t.Errorf("Pids(%q) after the id without its session: %v, %v, want the leader %d alive in it", tree.ID, pids, err, tree.Leader.Pid())
+	}
+	if err := Stop(tree.ID); err != nil {
+		t.Fatalf("Stop(%q): %v, want the tree still there and ended", tree.ID, err)
+	}
+	drained(t, "the tree's leader and grandchild, once stopped", r)
 }
 
 // TestATreeIDWithAMalformedSessionIsRefusedAsOneStartDoesNotGive: an id whose part before the colon is

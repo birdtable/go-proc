@@ -90,7 +90,7 @@ func TestUsageAndPidsReadADetachedTreeWhileItRunsAndOnceItIsStopped(t *testing.T
 	br := bufio.NewReader(r)
 	got := lines(t, br, 2)
 	c1, c2 := pidOf(t, got, "child1"), pidOf(t, got, "child2")
-	_, name, _, ok := jobOf(tree.ID)
+	_, name, ok := jobOf(tree.ID)
 	if !ok {
 		t.Fatalf("tree %s: not an id Start gives here", tree.ID)
 	}
@@ -180,9 +180,10 @@ func TestAProcessThatJoinsItsOwnTreeSeesItsChildInPids(t *testing.T) {
 	drained(t, "the joiner and its child, once stopped", r)
 }
 
-// TestUsageAndPidsRefuseANameStartDoesNotGiveAndAGoneTreeIsStale: a name that is not
-// Local\go-proc-tree- and 32 lowercase hex digits is refused with errTreeID, and one of that form
-// that no job has is ErrStale, by Usage and by Pids, which open no job for either.
+// TestUsageAndPidsRefuseANameStartDoesNotGiveAndAGoneTreeIsStale: an id that is not a session, a
+// colon, then Local\go-proc-tree- and 32 lowercase hex digits, a job's name alone among them, is
+// refused with errTreeID, and one of that form that no job has is ErrStale, by Usage and by Pids,
+// which open no job for either.
 //
 // What it costs when this fails: a read by a caller's text opens a job Start never made, another
 // program's or the system's, and reports its processes as the caller's tree; or a gone tree reads as
@@ -200,7 +201,8 @@ func TestUsageAndPidsRefuseANameStartDoesNotGiveAndAGoneTreeIsStale(t *testing.T
 		{TreeID(`Global\go-proc-tree-` + hex32), errTreeID},
 		{TreeID(`go-proc-tree-` + hex32), errTreeID},
 		{"4242.17", errTreeID},
-		{TreeID(randomName()), ErrStale},
+		{TreeID(randomName()), errTreeID},
+		{randomID(t), ErrStale},
 	}
 	for _, r := range rows {
 		if u, err := Usage(r.id); !errors.Is(err, r.want) || u != (TreeUsage{}) {

@@ -233,22 +233,20 @@ func openJob(access uint32, name string) (windows.Handle, error) {
 	return job, err
 }
 
-// treeJob opens the job id names with access. An id Start does not give here is errTreeID; one of
-// another session than the one here reads is otherSession, before any job is opened; and one whose
-// job is gone is ErrStale. An id with no session is of this one.
+// treeJob opens the job id names with access. An id Start does not give here, one with no session
+// among them, is errTreeID; one of another session than the one here reads is otherSession, before
+// any job is opened; and one whose job is gone is ErrStale.
 func treeJob(id TreeID, here sessionReader, access uint32) (windows.Handle, error) {
-	of, name, given, ok := jobOf(id)
+	of, name, ok := jobOf(id)
 	if !ok {
 		return 0, errTreeID
 	}
-	if given {
-		s, err := here()
-		if err != nil {
-			return 0, err
-		}
-		if of != s {
-			return 0, otherSession{id: id, of: of, here: s}
-		}
+	s, err := here()
+	if err != nil {
+		return 0, err
+	}
+	if of != s {
+		return 0, otherSession{id: id, of: of, here: s}
 	}
 	job, err := openJob(access, name)
 	switch {
@@ -304,22 +302,19 @@ func treeName(name string) bool {
 	return ok && len(hexed) == 32 && strings.Trim(hexed, "0123456789abcdef") == ""
 }
 
-// jobOf reads id as Start gives it here: a session, a colon, then a job's name (given), or a job's
-// name alone, as versions before the session was carried gave it, which is of the caller's session.
-// The session is a uint32 in decimal, with no sign and no leading zero; anything else is not ok.
-func jobOf(id TreeID) (session uint32, name string, given, ok bool) {
-	if treeName(string(id)) {
-		return 0, string(id), false, true
-	}
+// jobOf reads id as Start gives it here: a session, a colon at the first, then a job's name. The
+// session is a uint32 in decimal, with no sign and no leading zero; anything else, a job's name with
+// no session among it, is not ok. The session is only compared, never part of the name opened.
+func jobOf(id TreeID) (session uint32, name string, ok bool) {
 	s, name, cut := strings.Cut(string(id), ":")
 	if !cut || !treeName(name) || s == "" || strings.Trim(s, "0123456789") != "" || (len(s) > 1 && s[0] == '0') {
-		return 0, "", false, false
+		return 0, "", false
 	}
 	n, err := strconv.ParseUint(s, 10, 32)
 	if err != nil {
-		return 0, "", false, false
+		return 0, "", false
 	}
-	return uint32(n), name, true, true //nolint:gosec // G115: ParseUint was given 32 bits, so n fits
+	return uint32(n), name, true //nolint:gosec // G115: ParseUint was given 32 bits, so n fits
 }
 
 // stopAt is stopTree: a job's name carries no place, so here is not read.
