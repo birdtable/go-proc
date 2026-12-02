@@ -30,8 +30,6 @@ type startHold interface {
 	release() error
 }
 
-var errZeroEvery = fmt.Errorf("%w: Attach's Sampling has an Every of 0, which samples nothing", errRefused)
-
 // Attach starts sampling process pid and its tree every s.Every, the first tick at once, as a
 // run's Sampling samples its program. The set is pid and its descendants, listed again at every
 // tick, and on macOS each process whose responsible process is in the set where pid is its own
@@ -72,7 +70,7 @@ func attach(pid int, s Sampling, at attachSeams) (*Sampler, error) {
 	}
 	switch {
 	case s.Every == 0:
-		return nil, errZeroEvery
+		return nil, fmt.Errorf("%w: Attach's Sampling has an Every of 0, which samples nothing", errRefused)
 	case pid < 1:
 		return nil, errNoProcess
 	}

@@ -307,11 +307,8 @@ func treeName(name string) bool {
 // no session among it, is not ok. The session is only compared, never part of the name opened.
 func jobOf(id TreeID) (session uint32, name string, ok bool) {
 	s, name, cut := strings.Cut(string(id), ":")
-	if !cut || !treeName(name) || s == "" || strings.Trim(s, "0123456789") != "" || (len(s) > 1 && s[0] == '0') {
-		return 0, "", false
-	}
-	n, err := strconv.ParseUint(s, 10, 32)
-	if err != nil {
+	n, err := strconv.ParseUint(s, 10, 32) // base 10 refuses a sign, an underscore and an empty s
+	if !cut || !treeName(name) || err != nil || (len(s) > 1 && s[0] == '0') {
 		return 0, "", false
 	}
 	return uint32(n), name, true

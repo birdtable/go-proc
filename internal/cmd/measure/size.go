@@ -107,7 +107,10 @@ import (
 // Windows holds a handle (3), and hostsAlone's held where no process is waited for in a function
 // of its own (8). 17509 is that 17540 less 31: comments that restated the code or the public docs
 // removed, in pidfd_linux.go (13), jobleft.go (11), treeleader_other.go (5) and detach.go (2).
-const Ceiling = 17509
+// 17486 is that 17509 less 23: the stubs proc_unix.go and proc_other.go each held for every system
+// but Windows in start_other.go (13), leading.lose folded into wait (5), errZeroEvery into attach
+// (2), and jobOf leaving to ParseUint the checks it makes (3).
+const Ceiling = 17486
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
