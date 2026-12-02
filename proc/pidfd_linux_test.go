@@ -54,15 +54,16 @@ func TestALeaderWithAPidfdSendsByIt(t *testing.T) {
 		byPid++
 		return errors.New("a send by pid")
 	}
-	killErr := l.kill()
+	if err := l.kill(); err != nil {
+		// The program the fd names was not killed, so its Wait would block until the test binary's
+		// timeout: fail here, and the cleanup kills it by its pid.
+		t.Fatalf("the Kill gave %v, want nil; %d sends went by the pid", err, byPid)
+	}
 	_ = named.Wait() // the kill's own exit, read from its state below
 	ws, _ := named.ProcessState.Sys().(syscall.WaitStatus)
 	afterErr := l.kill()
 	otherExited, nowErr := exitedNow(other.Process.Pid)
 	var wrong []string
-	if killErr != nil {
-		wrong = append(wrong, fmt.Sprintf("the Kill gave %v, want nil", killErr))
-	}
 	if !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
 		wrong = append(wrong, fmt.Sprintf("the program the fd names ended as %v, want killed by SIGKILL", named.ProcessState))
 	}
