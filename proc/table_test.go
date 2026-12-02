@@ -119,14 +119,22 @@ func TestFootprintOfAnotherUsersProcessIsAnErrorNotZero(t *testing.T) {
 }
 
 // TestFootprintOfThisProcessIsTheSystemsOwnFigure: Footprint of this test binary is, on Linux, of
-// kind "pss" and within 10% of the Pss of /proc/self/smaps_rollup read just after; on macOS of kind
-// "phys-footprint", and on Windows "private", and above 0; on a system Sampling reads nothing on, an
-// error that wraps errors.ErrUnsupported.
+// kind "pss" and within 10% of the span of the Pss of /proc/self/smaps_rollup read just before it
+// and just after; on macOS of kind "phys-footprint", and on Windows "private", and above 0; on a
+// system Sampling reads nothing on, an error that wraps errors.ErrUnsupported. The row runs beside
+// every parallel test of the package, which allocate and free, and a collection may return pages
+// between two reads, so this process's Pss moves while it reads: a figure taken between two of the
+// system's own is held to the span they give, not to one of them.
 //
 // What it costs when this fails: a caller that compares Footprint with what the system's own tools
 // show reads another figure under the same name, or a figure off by a unit.
 func TestFootprintOfThisProcessIsTheSystemsOwnFigure(t *testing.T) {
 	t.Parallel()
+	linux := memoryReads && hostGOOS() == "linux"
+	var before int64
+	if linux {
+		before = selfPss(t)
+	}
 	n, kind, err := Footprint(os.Getpid())
 	want := map[string]FootprintKind{"darwin": FootprintPhys, "linux": FootprintPSS, "windows": FootprintPrivate}[hostGOOS()]
 	switch {
@@ -137,24 +145,31 @@ func TestFootprintOfThisProcessIsTheSystemsOwnFigure(t *testing.T) {
 		return
 	case err != nil || kind != want || n <= 0:
 		t.Fatalf("Footprint(this process): %d %q, %v; want a figure above 0 of kind %q", n, kind, err, want)
-	case hostGOOS() != "linux":
+	case !linux:
 		return
 	}
+	after := selfPss(t)
+	if lo, hi := min(before, after), max(before, after); 10*n < 9*lo || 10*n > 11*hi {
+		t.Errorf("Footprint(this process) %d, smaps_rollup's Pss %d just before and %d just after: want it within 10%% of that span", n, before, after)
+	}
+}
+
+// selfPss is this process's Pss, in bytes, as /proc/self/smaps_rollup gives it in kB.
+func selfPss(t *testing.T) int64 {
+	t.Helper()
 	b, err := os.ReadFile("/proc/self/smaps_rollup")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var pss int64 = -1
 	for line := range bytes.Lines(b) {
 		if f := strings.Fields(string(line)); len(f) == 3 && f[0] == "Pss:" {
 			kb, err := strconv.ParseInt(f[1], 10, 64)
 			if err != nil {
 				t.Fatalf("smaps_rollup's Pss line %q: %v", line, err)
 			}
-			pss = kb * 1024
+			return kb * 1024
 		}
 	}
-	if 10*n < 9*pss || 10*n > 11*pss {
-		t.Errorf("Footprint(this process) %d, smaps_rollup's Pss just after %d: want them within 10%%", n, pss)
-	}
+	t.Fatalf("smaps_rollup holds no Pss line: %q", b)
+	return 0
 }
