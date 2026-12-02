@@ -9,14 +9,16 @@ import (
 )
 
 // TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop: on Windows, Attach holds its process by a
-// handle opened for PROCESS_QUERY_LIMITED_INFORMATION alone, through the package's seam: the
-// handle is open, and reads the process's exit code as still active, at each tick a Sampler of a
-// hog-tree hands on, and is released at Stop, once, and not again at a second Stop. An open that
+// handle opened, through the package's seam, with PROCESS_QUERY_LIMITED_INFORMATION alone and
+// bInheritHandle false: the handle is open, not inheritable, and reads the process's exit code as
+// still active, at each tick a Sampler of a hog-tree hands on, and is released at Stop, once, and
+// not again at a second Stop. An open that
 // Windows refuses with ERROR_ACCESS_DENIED gives no hold and an error that wraps os.ErrPermission,
 // and one it refuses with ERROR_INVALID_PARAMETER, a pid no process has, ErrNoProcess.
 //
 // What it costs when this fails: a Sampler holds a handle of an app after it is done with it, and
-// a long caller leaks one per app it sampled; or a pid Windows gave again is sampled as the one
+// a long caller leaks one per app it sampled; or a child the caller starts inherits a handle of
+// the app attached, or the handle may do more than query it; or a pid Windows gave again is sampled as the one
 // attached, as a pid alone does not keep it; or an app Windows will not let the caller open reads
 // as one that is not there.
 func TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop(t *testing.T) {
@@ -27,9 +29,9 @@ func TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop(t *testing.T) {
 		{windows.ERROR_ACCESS_DENIED, os.ErrPermission},
 		{windows.ERROR_INVALID_PARAMETER, ErrNoProcess},
 	} {
-		h, err := holdBy(4, func(pid uint32) (windows.Handle, error) {
-			if pid != 4 {
-				t.Errorf("holdBy opened pid %d, want 4", pid)
+		h, err := holdBy(4, func(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
+			if access != windows.PROCESS_QUERY_LIMITED_INFORMATION || inherit || pid != 4 {
+				t.Errorf("holdBy opened pid %d with access %#x, inherit %v; want pid 4, PROCESS_QUERY_LIMITED_INFORMATION alone, not inherited", pid, access, inherit)
 			}
 			return 0, r.refusal
 		})
@@ -41,13 +43,16 @@ func TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop(t *testing.T) {
 	root := tree.Process.Pid
 	var held *countedHold
 	ticks := 0
-	a, err := attach(root, Sampling{Every: SampleFloor}, func(pid int) (startHold, error) {
-		h, err := holdBy(pid, func(pid uint32) (windows.Handle, error) {
-			h, err := openQuery(pid)
+	a, err := attach(root, Sampling{Every: SampleFloor}, attachSeams{hold: func(pid int) (startHold, error) {
+		h, err := holdBy(pid, func(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
+			if access != windows.PROCESS_QUERY_LIMITED_INFORMATION || inherit {
+				t.Errorf("Attach opened its process with access %#x, inherit %v; want PROCESS_QUERY_LIMITED_INFORMATION alone, not inherited", access, inherit)
+			}
+			h, err := windows.OpenProcess(access, inherit, pid)
 			if err == nil {
 				var code uint32
 				if err := windows.GetExitCodeProcess(h, &code); err != nil || code != stillActive {
-					t.Errorf("the handle openQuery gave reads exit code %d, %v, want it still active", code, err)
+					t.Errorf("the handle Attach opened reads exit code %d, %v, want it still active", code, err)
 				}
 			}
 			return h, err
@@ -57,13 +62,17 @@ func TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop(t *testing.T) {
 		}
 		held = &countedHold{startHold: h}
 		return held, nil
-	}, func(MemorySample) {
-		var code uint32
-		if err := windows.GetExitCodeProcess(windows.Handle(held.startHold.(handleHold)), &code); err != nil || code != stillActive || held.released != 0 {
+	}, ticked: func(MemorySample) {
+		h := windows.Handle(held.startHold.(handleHold))
+		var code, flags uint32
+		if err := windows.GetExitCodeProcess(h, &code); err != nil || code != stillActive || held.released != 0 {
 			t.Errorf("at tick %d the hold reads exit code %d, %v, released %d times; want it open, still active, and not released", ticks, code, err, held.released)
 		}
+		if err := windows.GetHandleInformation(h, &flags); err != nil || flags&windows.HANDLE_FLAG_INHERIT != 0 {
+			t.Errorf("at tick %d the hold's handle flags are %#x, %v; want it not inheritable", ticks, flags, err)
+		}
 		ticks++
-	})
+	}})
 	if err != nil {
 		t.Fatalf("Attach of the hog-tree %d: %v", root, err)
 	}

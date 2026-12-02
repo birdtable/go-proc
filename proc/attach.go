@@ -38,10 +38,11 @@ var errZeroEvery = fmt.Errorf("%w: Attach's Sampling has an Every of 0, which sa
 // responsible process. The figure is the same one, and so is the MemorySample at each tick.
 //
 // The process is held by its start, as Sampler says, checked before each tick and again after it.
-// A tick that ends with the process ended, its own figure gone, as a zombie's is, or its pid
-// naming another process is not kept, and the sampling ends with the samples before it, so a pid
-// given again is never sampled as the one attached. Attach samples the process that has the pid
-// when Attach reads it.
+// A tick that ends with the process ended, its own figure gone, as a zombie's is, or refused, as
+// it is once the process runs a set-id program, or its pid naming another is not kept, and the
+// sampling ends with the samples before it, so a pid given again is never sampled as the one
+// attached, and no sample holds a figure of it that was not read. Attach samples the process that
+// has the pid when Attach reads it.
 //
 // Attach refuses, sampling nothing and giving no partial figure: a Sampling a run refuses (an
 // Every under SampleFloor, a negative Limit, or a system that gives no figure, which wraps
@@ -50,11 +51,22 @@ var errZeroEvery = fmt.Errorf("%w: Attach's Sampling has an Every of 0, which sa
 // give the caller, as another user's process is to a caller not root, or that Windows will not
 // open, which wraps os.ErrPermission. A descendant whose figure is refused later is in that tick's
 // Unread, as in a run's.
-func Attach(pid int, s Sampling) (*Sampler, error) { return attach(pid, s, holdStart, nil) }
+func Attach(pid int, s Sampling) (*Sampler, error) {
+	return attach(pid, s, attachSeams{hold: holdStart})
+}
 
-// attach is Attach, holding the process by hold, and handing each sample kept to ticked where that
-// is set: a test's seams.
-func attach(pid int, s Sampling, hold func(int) (startHold, error), ticked func(MemorySample)) (*Sampler, error) {
+// attachSeams is what a test of the package stands in for in attach.
+type attachSeams struct {
+	// hold holds the process attached, as holdStart does.
+	hold func(int) (startHold, error)
+	// read, where set, is each tick's sample as attach judges it, given the one read.
+	read func(MemorySample) MemorySample
+	// ticked, where set, is handed each sample kept.
+	ticked func(MemorySample)
+}
+
+// attach is Attach, by the seams in at.
+func attach(pid int, s Sampling, at attachSeams) (*Sampler, error) {
 	if err := samplingRefused(s); err != nil {
 		return nil, err
 	}
@@ -64,32 +76,42 @@ func attach(pid int, s Sampling, hold func(int) (startHold, error), ticked func(
 	case pid < 1:
 		return nil, errNoProcess
 	}
-	h, err := hold(pid)
+	h, err := at.hold(pid)
 	if err != nil {
 		return nil, err
 	}
 	a := &Sampler{sm: &sampler{done: make(chan struct{})}, ended: make(chan struct{})}
-	one, ok := a.sm.tick(pid, s.Limit)
+	one, ok := a.read(pid, s, at)
 	switch {
 	case ok && slices.Contains(one.Unread, pid):
 		err = fmt.Errorf("proc: the system refused process %d's footprint, so Attach samples nothing: %w", pid, os.ErrPermission)
-	case !ok || gone(one, pid) || !h.still():
+	case !ok || !ownRead(one, pid) || !h.still():
 		err = errNoProcess
 	}
 	if err != nil {
 		_ = h.release() // what only read the process is closed; the refusal is the error
 		return nil, err
 	}
-	if ticked != nil {
-		ticked(one)
+	if at.ticked != nil {
+		at.ticked(one)
 	}
-	a.sm.wg.Go(func() { a.run(pid, s, h, ticked) })
+	a.sm.wg.Go(func() { a.run(pid, s, h, at) })
 	return a, nil
 }
 
-// run reads a tick every s.Every until Stop, or until the process attached has ended or its pid
-// names another, then releases h and closes ended. A tick read as it ended is not kept.
-func (a *Sampler) run(pid int, s Sampling, h startHold, ticked func(MemorySample)) {
+// read is a tick of pid's tree, as at.read gives it where that is set.
+func (a *Sampler) read(pid int, s Sampling, at attachSeams) (MemorySample, bool) {
+	one, ok := a.sm.tick(pid, s.Limit)
+	if ok && at.read != nil {
+		one = at.read(one)
+	}
+	return one, ok
+}
+
+// run reads a tick every s.Every until Stop, or until the process attached has ended, its own
+// figure is gone or refused, or its pid names another, then releases h and closes ended. A tick
+// read as it ended is not kept.
+func (a *Sampler) run(pid int, s Sampling, h startHold, at attachSeams) {
 	defer close(a.ended)
 	defer h.release() //nolint:errcheck // what only read the process is closed; Stop gives the samples
 	tick := time.NewTicker(s.Every)
@@ -104,22 +126,22 @@ func (a *Sampler) run(pid int, s Sampling, h startHold, ticked func(MemorySample
 			return
 		}
 		before, answered := a.sm.mem, a.sm.answered
-		one, ok := a.sm.tick(pid, s.Limit)
-		if !ok || gone(one, pid) || !h.still() {
+		one, ok := a.read(pid, s, at)
+		if !ok || !ownRead(one, pid) || !h.still() {
 			a.sm.mem, a.sm.answered = before, answered
 			return
 		}
-		if ticked != nil {
-			ticked(one)
+		if at.ticked != nil {
+			at.ticked(one)
 		}
 	}
 }
 
-// gone is whether one holds no figure of pid, read or unread: it exited between the listing and
-// its reading, or was not listed.
-func gone(one MemorySample, pid int) bool {
+// ownRead is whether one holds pid's own figure, read: not where it exited between the listing and
+// its reading, was not listed, or the system refused its figure.
+func ownRead(one MemorySample, pid int) bool {
 	_, read := one.Bytes[pid]
-	return !read && !slices.Contains(one.Unread, pid)
+	return read
 }
 
 // Done is closed once the sampling has ended: on its own, as the process ended or its pid names

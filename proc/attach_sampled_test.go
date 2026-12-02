@@ -86,13 +86,13 @@ func TestAnAttachedSamplerGivesWhatARunsSamplingGives(t *testing.T) {
 	root := tree.Process.Pid
 	full := make(chan struct{})
 	counted := 0
-	a, err := attach(root, s, holdStart, func(one MemorySample) {
+	a, err := attach(root, s, attachSeams{hold: holdStart, ticked: func(one MemorySample) {
 		if len(bigOf(one)) == 2 {
 			if counted++; counted == attachedTicks {
 				close(full)
 			}
 		}
-	})
+	}})
 	if err != nil {
 		t.Fatalf("Attach of the hog-tree %d: %v", root, err)
 	}
@@ -187,14 +187,14 @@ func TestAnAttachedSamplerEndsAtAPidThatNamesAnotherProcess(t *testing.T) {
 	root := tree.Process.Pid
 	var held *turnedHold
 	ticks := 0
-	a, err := attach(root, Sampling{Every: SampleFloor}, func(pid int) (startHold, error) {
+	a, err := attach(root, Sampling{Every: SampleFloor}, attachSeams{hold: func(pid int) (startHold, error) {
 		h, err := holdStart(pid)
 		if err != nil {
 			return nil, err
 		}
 		held = &turnedHold{startHold: h, turnAt: 3}
 		return held, nil
-	}, func(MemorySample) { ticks++ })
+	}, ticked: func(MemorySample) { ticks++ }})
 	if err != nil {
 		t.Fatalf("Attach of the hog-tree %d: %v", root, err)
 	}
@@ -205,8 +205,55 @@ func TestAnAttachedSamplerEndsAtAPidThatNamesAnotherProcess(t *testing.T) {
 	}
 }
 
+// TestAnAttachedSamplerEndsAtARefusalOfItsOwnFigure: a Sampler of a hog-tree whose second
+// tick, by the package's seam, holds the program's own figure refused, in Unread, as a process that
+// has run a set-id program has it, ends at that tick: Done closes with no Stop, the hold is released
+// once, and Stop gives the first sample alone, the program's figure read in it, none at 0 and none
+// of that tick's.
+//
+// What it costs when this fails: an app that runs a program the caller may not read is sampled on
+// with its own figure missing, so its peak counts nothing for it from then on, with nothing to say
+// so, or reads it as 0.
+func TestAnAttachedSamplerEndsAtARefusalOfItsOwnFigure(t *testing.T) {
+	t.Parallel()
+	tree, _ := hogTreeOf(t)
+	root := tree.Process.Pid
+	var held *turnedHold
+	reads, ticks := 0, 0
+	a, err := attach(root, Sampling{Every: SampleFloor}, attachSeams{
+		hold: func(pid int) (startHold, error) {
+			h, err := holdStart(pid)
+			if err != nil {
+				return nil, err
+			}
+			held = &turnedHold{startHold: h, turnAt: -1}
+			return held, nil
+		},
+		read: func(one MemorySample) MemorySample {
+			if reads++; reads >= 2 {
+				delete(one.Bytes, root)
+				one.Unread = append(one.Unread, root)
+			}
+			return one
+		},
+		ticked: func(MemorySample) { ticks++ },
+	})
+	if err != nil {
+		t.Fatalf("Attach of the hog-tree %d: %v", root, err)
+	}
+	<-a.Done()
+	mem := a.Stop()
+	if len(mem.Samples) != 1 || ticks != 1 || held.released != 1 {
+		t.Fatalf("the program's own figure refused at the second tick: %d samples kept, %d handed on, the hold released %d times; want 1, 1 and 1", len(mem.Samples), ticks, held.released)
+	}
+	if n, ok := mem.Samples[0].Bytes[root]; !ok || n == 0 {
+		t.Errorf("the sample kept holds the program %d's figure %d, read %v, want it read and above 0", root, n, ok)
+	}
+}
+
 // turnedHold is a startHold whose still says the pid names another process from its turnAt-th
-// check on, the checks before going by the hold it wraps; released counts its releases.
+// check on, the checks before going by the hold it wraps, and never where turnAt is below 1;
+// released counts its releases.
 type turnedHold struct {
 	startHold
 	turnAt   int
@@ -216,7 +263,7 @@ type turnedHold struct {
 
 func (h *turnedHold) still() bool {
 	h.checks++
-	return h.checks < h.turnAt && h.startHold.still()
+	return (h.turnAt < 1 || h.checks < h.turnAt) && h.startHold.still()
 }
 
 func (h *turnedHold) release() error {
