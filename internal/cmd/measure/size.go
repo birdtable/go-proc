@@ -75,8 +75,19 @@ import (
 // view of a job named on its own, so a test can drive the real calls (7). 16896 is that 16884 and
 // 12: each such host's handle read for its end once the wait returns, before that count and
 // listing, so a host that ends only after the listing is held (8), and Result's docs saying what
-// Left and Held give on Windows (4).
-const Ceiling = 16896
+// Left and Held give on Windows (4). 17029 is that 16896 and 133: a leader reaped elsewhere found
+// so by its reap's ECHILD, as macOS and the BSDs find it, giving the same error (12); Wait's doc
+// naming two Waits racing a reap (6); and on Linux the Leader sending by the pidfd clone gave, held
+// where a signal 0 by it is taken (61), with no pidfd on the other Unixes (14), its close as the
+// leader ends (23), detach asking clone for it (11) and the docs saying which a Leader goes by (6).
+// 17040 is that 17029 and 11: a probe's EPERM dropping the pidfd only where a signal 0 by the pid
+// is taken (9), and Kill's doc saying so (2). 17043 is that 17040 and 3: the pidfd asked again
+// after the pid's signal 0 is taken, kept where the leader ended between the two. 17068 is that
+// 17043 and 25: on Linux the Leader taking a copy of the pidfd os took from clone, and setting no
+// PidFD itself (23): the copy made by os's WithHandle (18), clonePidfd and detach taking it with the
+// docs saying so (3), and the other Unixes' clonePidfd taking the same arguments (2); and a probe's
+// EPERM dropping the pidfd only where the second probe is EPERM again, the docs saying so (2).
+const Ceiling = 17068
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

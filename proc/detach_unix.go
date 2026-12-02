@@ -27,20 +27,32 @@ func detachFromTerminal(c *exec.Cmd) {
 // which is its group's, its start time, as r gives it, and here, where the id is good, which start
 // read before anything started. A leader whose start time cannot be read, or that leads no group of its own,
 // is killed, with the group its pid names, and reaped: the leader by itself too, since a leader in
-// another group is not reached by its pid's group.
+// another group is not reached by its pid's group. On Linux the Leader sends by a copy of the pidfd
+// os took from clone for the leader, where os holds one (clonePidfd), and sets none in cmd itself;
+// a copy not handed to a Leader is closed.
 func detach(cmd *process, r procRoot, here string) (Tree, error) {
 	detachFromTerminal(cmd)
+	held := clonePidfd(cmd, (*os.Process).WithHandle)
 	if err := cmd.Start(); err != nil {
 		return Tree{}, err
 	}
+	fd := held()
 	pid := cmd.Process.Pid
 	pgid, born, err := leader(r, pid)
 	id, err := named(pid, pgid, born, here, err)
 	if err != nil {
 		// This process is the leader's parent and has not reaped it, so its pid stays the leader's.
-		return Tree{}, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait())
+		return Tree{}, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait(), closeHeld(fd))
 	}
-	return Tree{ID: id, Leader: asLeader(cmd.Process)}, nil
+	return Tree{ID: id, Leader: asLeader(cmd.Process, fd)}, nil
+}
+
+// closeHeld closes fd, a pidfd no Leader took, where there is one.
+func closeHeld(fd *os.File) error {
+	if fd == nil {
+		return nil
+	}
+	return fd.Close()
 }
 
 // killedAlone kills the started leader pid by itself, not yet reaped, so the pid is still its own: a

@@ -110,7 +110,7 @@ func recordedLeader(t *testing.T, mode string, args ...string) (*Leader, *sendLo
 	if err := startTestProcess(c); err != nil {
 		t.Fatal(err)
 	}
-	l := asLeader(c.Process)
+	l := asLeader(c.Process, nil)
 	log := &sendLog{}
 	l.sender = func(pid int, sig syscall.Signal) error {
 		log.mu.Lock()
