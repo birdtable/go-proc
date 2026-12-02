@@ -23,8 +23,12 @@ const pidReads = 4
 var errPidsGrew = errors.New("proc: the tree's processes grew faster than they were read")
 
 // usageOf reads the job id names for its CPU time and its live processes.
-func usageOf(id TreeID) (TreeUsage, error) {
-	return inJob(id, jobQuery, "reading the usage of", accounted)
+func usageOf(id TreeID) (TreeUsage, error) { return usageIn(id, thisSession) }
+
+// usageIn is usageOf, with id checked against the session here reads; a test of the package gives
+// one that answers another session.
+func usageIn(id TreeID, here sessionReader) (TreeUsage, error) {
+	return inJob(id, here, jobQuery, "reading the usage of", accounted)
 }
 
 // accounted reads job's accounting: the user and kernel time of every process it held, in
@@ -42,7 +46,12 @@ func accounted(job windows.Handle) (TreeUsage, error) {
 }
 
 // pidsOf reads the ids of the processes in the job id names.
-func pidsOf(id TreeID) ([]int, error) { return inJob(id, jobQuery, "reading the processes of", listed) }
+func pidsOf(id TreeID) ([]int, error) { return pidsIn(id, thisSession) }
+
+// pidsIn is pidsOf, with id checked against the session here reads, as usageIn is.
+func pidsIn(id TreeID, here sessionReader) ([]int, error) {
+	return inJob(id, here, jobQuery, "reading the processes of", listed)
+}
 
 // listed reads the ids of job's processes into a buffer of uintptrs, the list's header first, then
 // room for the ids. A buffer too small for them is ERROR_MORE_DATA, with the count the job holds in
@@ -79,6 +88,10 @@ func listed(job windows.Handle) ([]int, error) {
 // process lives, since Windows drops an object's name once its last handle closes.
 func joinTree() (TreeID, error) {
 	name := jobName()
+	id, err := sessionTree(name)
+	if err != nil {
+		return "", err
+	}
 	job, err := createJob(name)
 	if err != nil {
 		return "", err
@@ -86,5 +99,5 @@ func joinTree() (TreeID, error) {
 	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
 		return "", errors.Join(fmt.Errorf("proc: putting this process in its tree's job: %w", err), windows.CloseHandle(job))
 	}
-	return TreeID(name), nil
+	return id, nil
 }

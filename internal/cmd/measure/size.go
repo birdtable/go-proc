@@ -98,8 +98,12 @@ import (
 // pidfd, by the start where pidfd_open is refused (40); on Windows by a handle that may only query
 // the process and is not inherited, an open Windows refuses wrapping os.ErrPermission (35); on
 // macOS by the start the system's live entry gives, a dead one no process (28); and on other
-// systems by StartOf (6).
-const Ceiling = 17427
+// systems by StartOf (6). 17529 is that 17427 and 102: on Windows a tree id carrying its
+// session, which Stop, Interrupt, Usage, Pids and EndTreeID check before any job is opened, an id
+// of another session ErrOtherSession and one with no session or a malformed one refused, read
+// through a session reader passed in (detach_windows.go 74, usage_windows.go 13,
+// foreground_windows.go 3), and TreeID's docs and ErrOtherSession in detach.go (12).
+const Ceiling = 17529
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

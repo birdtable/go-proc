@@ -93,7 +93,7 @@ func TestEndTreeIDFromAnotherProcessEndsItsJobWithTheLeaderAndItsChild(t *testin
 // ErrStale, and ends nothing.
 func TestEndTreeIDOfAJobNoneHasIsStale(t *testing.T) {
 	t.Parallel()
-	if _, err := EndTreeID(TreeID(jobPrefix+strings.Repeat("0", 32)), time.Second); !errors.Is(err, ErrStale) {
+	if _, err := EndTreeID(randomID(t), time.Second); !errors.Is(err, ErrStale) {
 		t.Fatalf("EndTreeID of a job no process holds = %v, want ErrStale", err)
 	}
 }
