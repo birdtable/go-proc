@@ -18,8 +18,7 @@ import (
 // nothing is signalled. On Windows an id is good only in the session that gave it, whose namespace
 // holds the job's name, and it carries that session: the session's id, a colon, then the job's name.
 // Read in another session (a service, a task that runs while its user is logged off, an ssh login)
-// it is ErrOtherSession, naming both sessions, before any job is opened, while the tree runs on,
-// and nothing is signalled. An id with no session, or whose session is not a session id in decimal,
+// it is ErrOtherSession. An id with no session, or whose session is not a session id in decimal,
 // with no sign and no leading zero, is refused as one Start does not give.
 type TreeID string
 
@@ -57,8 +56,7 @@ type Tree struct {
 // signalled, since the id may name a process that took the leader's pid. On Windows a process of
 // the caller's user, in the tree or not, that duplicates the job's handle, marks it inheritable or
 // opens the job by name keeps the id live past the leader's reap, so a Stop ends what is left of
-// that tree and returns nil. On Windows an id read in another session than the one that gave it
-// is ErrStale too, and ErrOtherSession, while its tree runs on (TreeID).
+// that tree and returns nil.
 var ErrStale = errors.New("proc: the tree id names no live tree, since its leader is gone or reaped, and nothing was signalled")
 
 // errStale is what each gate returns for ErrStale: the value ErrStale was given here, so a value a
@@ -185,7 +183,7 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 // a process's, with an error that wraps errors.ErrUnsupported; every read after goes below the one
 // descriptor that check opened, across no mount where the kernel gives openat2, and what that leaves
 // open is in procOwn's doc and the README. On Windows an id another session gave is
-// ErrOtherSession, which is ErrStale too, before its job is opened (TreeID). On Unix a group that
+// ErrOtherSession. On Unix a group that
 // answers the kill with EPERM is an error wrapping syscall.EPERM, never os.ErrProcessDone: the tree may run on. On macOS the group is
 // stopped by SIGSTOP, with the same guard, before its kill, so a process the tree forks as the kill
 // lands is not missed by it; a process of the tree sees a SIGSTOP before its SIGKILL,
