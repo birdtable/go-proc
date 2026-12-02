@@ -73,10 +73,11 @@ func bigOf(one MemorySample) []int {
 // started, a program holding hogMiB and its child holding as much, gives, from its first sample
 // that counts both, samples whose set is the program and its child alone, no figure unread, until
 // attachedTicks of them; its Peak is the largest Total of its samples and at least both, Over is
-// set past a Limit under that, and the Peak is within half of a run's Sampling of the same program
-// with the same Sampling, read the same way, whose Peak is at least both too. Two hog-trees do not
-// hold the same figure: in CI's pid namespace one read a fifth above the other, so the two Peaks
-// are compared no closer than half.
+// set past a Limit under that, and the Peak is within a third of a run's Sampling of the same
+// program with the same Sampling, read the same way, whose Peak is at least both too. Two
+// hog-trees do not hold the same figure: in CI's pid namespace one read a fifth above the other,
+// so the two Peaks are compared no closer than a third; a Sampler that misses the child reads half
+// the run's, as macOS read it, which is more than a third off.
 //
 // What it costs when this fails: hatch's peak --pid gives an app's peak by another figure, or
 // another set, than a run of the same app gives, so the two cannot be compared; or reads the
@@ -143,8 +144,8 @@ func TestAnAttachedSamplerGivesWhatARunsSamplingGives(t *testing.T) {
 		most = max(most, one.Total)
 	}
 	lo, hi := min(attached.Peak, ran.Peak), max(attached.Peak, ran.Peak)
-	if attached.Peak != most || lo < 2*hogMiB<<20 || !attached.Over || hi-lo > hi/2 {
-		t.Errorf("attached: Peak %d, its samples' largest Total %d, Over %v; a run's Sampling: Peak %d; want the attached Peak that Total, both Peaks at least %d, over a Limit of %d, and within half of each other", attached.Peak, most, attached.Over, ran.Peak, 2*hogMiB<<20, hogMiB<<20)
+	if attached.Peak != most || lo < 2*hogMiB<<20 || !attached.Over || hi-lo > hi/3 {
+		t.Errorf("attached: Peak %d, its samples' largest Total %d, Over %v; a run's Sampling: Peak %d; want the attached Peak that Total, both Peaks at least %d, over a Limit of %d, and within a third of each other", attached.Peak, most, attached.Over, ran.Peak, 2*hogMiB<<20, hogMiB<<20)
 	}
 }
 
