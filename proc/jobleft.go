@@ -79,25 +79,18 @@ func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 // the job, ends only once the last process on its console has, which may be after the leader's wait
 // returned. When such hosts alone are left, they are waited for, up to consoleHostWithin, and the
 // count is read again; anything in the job then is left, a host included unless its handle said it
-// had ended once the wait returned, read before the count and the listing. A count that cannot be
-// read is a live process, as is a job one of whose processes is another or cannot be named, unless
-// it has begun to exit, when it is waited for as a host is. Each listing is read until it holds as
-// many processes as the count read just before it, by settled: a process the count holds and the
-// listing does not show yet is judged once it does, and a listing still short at the bound leaves
-// left true. A count still above zero whose listing, read after it and holding as many, holds no
-// process but the leader is a count that lags, still holding a process that has ended: each
-// process of the job that runs is in its listing, and only one that runs can start another in it,
-// so none runs then, and left is false; as it is where the listing holds, beside the leader, only
-// hosts whose own handles said they had ended before it was read: such a host started nothing after
-// it, and what it started before is in it. A host that ends after that read of its handle is held,
-// as it ran when the listing was read. The leader's pid names the leader alone in each listing, as
-// its group holds a handle of it until left has read, so no process takes the pid.
+// had ended once the wait returned, read before the count and the listing. A count still above
+// zero whose listing, read after it and holding as many, holds no process but the leader is a
+// count that lags, still holding a process that has ended: each process of the job that runs is in
+// its listing, and only one that runs can start another in it, so none runs then, and left is
+// false; as it is where the listing holds, beside the leader, only hosts whose own handles said
+// they had ended before it was read: such a host started nothing after it, and what it started
+// before is in it. A host that ends after that read of its handle is held, as it ran when the
+// listing was read. The leader's pid names the leader alone in each listing, as its group holds a
+// handle of it until left has read, so no process takes the pid.
 //
 // held is what the job held when left was decided, as Result.Held gives it, and nil when left is
-// false: each process not named, by hostsAlone; else each process a listing read after the wait
-// holds, by stillHeld; or one HeldUnread entry for a count, listing, snapshot or wait that failed,
-// alone or after what a listing still short at the bound holds. Its images are held to
-// heldImagesMax in all, by capImages.
+// false.
 func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	n, err := j.live()
 	if err != nil {
@@ -193,15 +186,11 @@ func capImages(held []HeldProcess) []HeldProcess {
 // process of the job, and its image conhost.exe of the system directory by full path. A name alone
 // is not enough, as a program may give its worker that name. The leader, which has been waited for,
 // and a process gone since the listing, are not waited for: the count read again sees either if it
-// is still live. The listing is the one settled gives for count, the job's count read before it. A
-// count read again, a listing or a snapshot that fails is an error.
+// is still live.
 //
 // When one is not a host, or cannot be read, held names each such process, HeldNotNamed, with the
 // parent the snapshot gave and the image host read, and nothing is held open, a close that fails
-// the error: a host is named only once it has been waited for. With more processes than one wait takes, held is every one but
-// the leader, none opened, so no image is read; no more entries than the listing holds. So it is
-// with a listing still short at settled's bound, and one HeldUnread entry after them, for what the
-// count held that no listing showed.
+// the error: a host is named only once it has been waited for.
 func (j jobView[H]) hostsAlone(leader, count int) (hosts []waited[H], held []HeldProcess, err error) {
 	pids, short, err := j.settled(count)
 	if err != nil || (len(pids) == 0 && !short) {

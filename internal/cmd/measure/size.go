@@ -105,8 +105,9 @@ import (
 // foreground_windows.go 3), and TreeID's docs and ErrOtherSession in detach.go (12). 17540 is that
 // 17529 and 11: the hold by a start time moved to a file every system but Windows builds, as
 // Windows holds a handle (3), and hostsAlone's held where no process is waited for in a function
-// of its own (8).
-const Ceiling = 17540
+// of its own (8). 17509 is that 17540 less 31: comments that restated the code or the public docs
+// removed, in pidfd_linux.go (13), jobleft.go (11), treeleader_other.go (5) and detach.go (2).
+const Ceiling = 17509
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

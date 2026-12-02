@@ -11,14 +11,12 @@ import (
 )
 
 // leading is the *os.Process exec started, by which the leader is reaped, and its pid. fd is the
-// leader's pidfd on Linux where its clone gave one that takes a signal (clonePidfd), nil otherwise;
-// a signal goes by it through signalFD, and with no fd to the pid by signalPid through sender,
-// syscall.Kill but in a row (sendTo). exitOf waits for the leader's exit leaving it unreaped, exited
-// but in a row. ended is why no signal is sent any more, nil until the leader is reaped or released:
-// os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released; fd is
-// closed as ended is set. mu is held by each send for its check and its send, and by wait for its
-// mark and its reap, so no signal goes out between the two, and the pid is the leader's while a
-// sender holds it. gone is Wait's error once the leader was found reaped elsewhere.
+// leader's pidfd on Linux where its clone gave one that takes a signal (clonePidfd), nil otherwise.
+// ended is why no signal is sent any more, nil until the leader is reaped or released:
+// os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released. mu is
+// held by each send for its check and its send, and by wait for its mark and its reap, so no signal
+// goes out between the two, and the pid is the leader's while a sender holds it. gone is Wait's
+// error once the leader was found reaped elsewhere.
 type leading struct {
 	p      *os.Process
 	fd     *os.File
@@ -66,9 +64,6 @@ func (l *leading) send(sig os.Signal) error {
 // pid the kernel gave to another process. A leader reaped elsewhere is ended by lose, whichever
 // call finds it: Linux's waitid in exitOf answers ECHILD for it, while a kqueue on macOS and the
 // BSDs finds no process and reads it as exited, so there the reap after it, p's, answers ECHILD.
-// Either way wait gives the one error lose gives. Only on a system with no such wait (exitWaits
-// false, exited_other.go's) does wait reap and then mark, as an *os.Process does there. A wait
-// after the mark reaps nothing new: it gives p's own answer.
 func (l *leading) wait() (*os.ProcessState, error) {
 	l.mu.Lock()
 	ended, gone := l.ended, l.gone
