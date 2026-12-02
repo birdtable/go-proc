@@ -51,14 +51,16 @@ func osPidfd(withHandle func(func(uintptr)) error) int {
 // heldPidfd is fd, a copy of the pidfd os took from clone for the leader, as the Leader holds it,
 // or nil, where the Leader sends by the leader's pid. That is where fd is -1, as osPidfd gives where
 // os holds none, or where probe, a signal 0 by fd, is refused as a call: ENOSYS or EBADF, as a
-// seccomp filter refuses it, or EPERM where byPid, a signal 0 by the leader's pid, is taken, so it
-// is the call a filter refuses and not the leader, which kill would refuse as well. fd is closed
-// then. Every other answer keeps fd: 0; ESRCH, a leader that has already ended, which every send by
-// fd then answers, as os.ErrProcessDone; and an EPERM the pid's signal 0 is refused too, as for a
-// set-user-ID leader that changed its ids, or answered ESRCH. After an EPERM the pid's signal 0
-// takes, probe is asked again, and an ESRCH there keeps fd too: the leader ended between the two,
-// and the pid that took the signal 0 may be another process's. None of these falls back to a pid
-// another process may have by the time a Kill is sent.
+// seccomp filter refuses it, or EPERM where byPid, a signal 0 by the leader's pid, is taken and probe,
+// asked again, answers EPERM again, so it is the call a filter refuses and not the leader, which
+// kill would refuse as well. fd is closed then. Every other answer keeps fd: 0; ESRCH, a leader that
+// has already ended, which every send by fd then answers, as os.ErrProcessDone; and an EPERM the
+// pid's signal 0 is refused too, as for a set-user-ID leader that changed its ids, or answered
+// ESRCH. After an EPERM the pid's signal 0 takes, the second probe's every answer but EPERM keeps fd
+// too: an ESRCH is a leader that ended between the two, and the pid that took the signal 0 may be
+// another process's; a 0 is a call that was not filtered, as for a set-user-ID leader that put its
+// ids away and back between the calls. None of these falls back to a pid another process may have
+// by the time a Kill is sent.
 func heldPidfd(fd int, probe func(*os.File) error, byPid func() error) *os.File {
 	if fd < 0 {
 		return nil
@@ -66,7 +68,7 @@ func heldPidfd(fd int, probe func(*os.File) error, byPid func() error) *os.File 
 	f := os.NewFile(uintptr(fd), "pidfd")
 	err := probe(f)
 	refused := errors.Is(err, unix.ENOSYS) || errors.Is(err, unix.EBADF) ||
-		(errors.Is(err, unix.EPERM) && byPid() == nil && !errors.Is(probe(f), unix.ESRCH))
+		(errors.Is(err, unix.EPERM) && byPid() == nil && errors.Is(probe(f), unix.EPERM))
 	if refused {
 		_ = f.Close() //nolint:errcheck // the Leader then holds no fd: a close that fails leaves nothing it could send by
 		return nil

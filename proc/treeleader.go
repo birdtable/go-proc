@@ -23,11 +23,11 @@ func (l *Leader) Pid() int { return l.pid() }
 // Unix, only where os holds no pidfd for it (as os.Process.WithHandle says: before Linux 5.4, or
 // where a pidfd call or clone's CLONE_PIDFD is refused, as under QEMU's user mode), or where a
 // seccomp filter refuses pidfd_send_signal: the signal 0 Start sends by the pidfd is refused as a
-// call, with ENOSYS or EBADF, or with EPERM while a signal 0 by the pid is taken. An EPERM that the
-// pid's signal 0 gives too is the leader's own refusal, and the pidfd is kept. On every Unix Wait
-// waits for the exit leaving the pid held, then marks the leader ended and reaps it under the lock
-// Kill sends under, so no Kill reaches a process that took the pid. A Wait that cannot wait so
-// reaps nothing: it fails, as Wait says.
+// call, with ENOSYS or EBADF, or with EPERM while a signal 0 by the pid is taken and a second one by
+// the pidfd is EPERM again. An EPERM that the pid's signal 0 gives too is the leader's own refusal,
+// and the pidfd is kept. On every Unix Wait waits for the exit leaving the pid held, then marks the
+// leader ended and reaps it under the lock Kill sends under, so no Kill reaches a process that took
+// the pid. A Wait that cannot wait so reaps nothing: it fails, as Wait says.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only

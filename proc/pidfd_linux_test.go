@@ -153,12 +153,13 @@ func TestALeaderWithNoPidfdFromOsSendsByThePid(t *testing.T) {
 
 // TestAPidfdIsHeldOnlyWhereItSends: heldPidfd keeps the fd os took from clone only where it can
 // send by it. -1, where os holds none, holds nothing and asks no probe. A probe refused as a call
-// holds nothing and closes the fd: ENOSYS or EBADF, and EPERM where a signal 0 by the pid is taken,
-// as where a seccomp filter refuses pidfd_send_signal and not kill. A probe answered 0, ESRCH, a
-// leader already ended, any other error, or EPERM where the pid's signal 0 is refused too or
-// answered ESRCH, as for a set-user-ID leader that changed its ids, keeps it open. The pid is asked
-// only after an EPERM, and the fd a second time only after an EPERM the pid's signal 0 takes,
-// whose ESRCH, a leader that ended between the two, keeps it. Where heldPidfd holds nothing, the Leader is asLeader's with a nil fd and
+// holds nothing and closes the fd: ENOSYS or EBADF, and EPERM where a signal 0 by the pid is taken
+// and the fd's second probe is EPERM again, as where a seccomp filter refuses pidfd_send_signal and
+// not kill. A probe answered 0, ESRCH, a leader already ended, any other error, or EPERM where the
+// pid's signal 0 is refused too or answered ESRCH, as for a set-user-ID leader that changed its
+// ids, keeps it open. The pid is asked only after an EPERM, and the fd a second time only after an
+// EPERM the pid's signal 0 takes, whose every answer but EPERM keeps it: ESRCH, a leader that ended
+// between the two, and 0, a call no filter refuses. Where heldPidfd holds nothing, the Leader is asLeader's with a nil fd and
 // sends by the pid, as TestAKillAfterWaitIsProcessDoneAndSendsNothing's Leader does. The fd is a
 // pipe's, and the probe and the pid's signal 0 seams that answer what the row gives.
 //
@@ -183,6 +184,7 @@ func TestAPidfdIsHeldOnlyWhereItSends(t *testing.T) {
 		{name: "refused by seccomp with ENOSYS", answer: syscall.ENOSYS},
 		{name: "refused by seccomp with EPERM, kill taken", answer: syscall.EPERM, again: syscall.EPERM},
 		{name: "refused with EPERM, the leader ended before the pid's ask", answer: syscall.EPERM, again: syscall.ESRCH, held: true},
+		{name: "refused with EPERM, kill taken, the fd sends on the second ask", answer: syscall.EPERM, held: true},
 		{name: "a leader this process may not signal", answer: syscall.EPERM, byPid: syscall.EPERM, held: true},
 		{name: "refused with EPERM, the leader ended by the pid's ask", answer: syscall.EPERM, byPid: syscall.ESRCH, held: true},
 		{name: "no descriptor the call takes", answer: syscall.EBADF},
