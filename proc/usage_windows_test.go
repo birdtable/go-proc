@@ -212,7 +212,7 @@ func TestUsageAndPidsRefuseANameStartDoesNotGiveAndAGoneTreeIsStale(t *testing.T
 			t.Errorf("Pids(%q) = %v, %v, want nothing and %v", r.id, pids, err, r.want)
 		}
 	}
-	if len(rows) != 7 {
+	if len(rows) != 8 {
 		t.Errorf("%d rows", len(rows))
 	}
 }
