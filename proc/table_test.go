@@ -121,15 +121,15 @@ func TestFootprintOfAnotherUsersProcessIsAnErrorNotZero(t *testing.T) {
 // TestFootprintOfThisProcessIsTheSystemsOwnFigure: Footprint of this test binary is, on Linux, of
 // kind "pss" and within 10% of the span of the Pss of /proc/self/smaps_rollup read just before it
 // and just after; on macOS of kind "phys-footprint", and on Windows "private", and above 0; on a
-// system Sampling reads nothing on, an error that wraps errors.ErrUnsupported. The row runs beside
-// every parallel test of the package, which allocate and free, and a collection may return pages
-// between two reads, so this process's Pss moves while it reads: a figure taken between two of the
-// system's own is held to the span they give, not to one of them.
+// system Sampling reads nothing on, an error that wraps errors.ErrUnsupported. The row runs alone: a
+// parallel test that allocates and frees moves this process's Pss up and down between two reads, and
+// a span of two reads holds no figure taken between them once the figure moves both ways. Run
+// alone, what is left to move it is a collection returning pages, which moves it one way, so the
+// figure is held to the span of the two reads, not to one of them.
 //
 // What it costs when this fails: a caller that compares Footprint with what the system's own tools
 // show reads another figure under the same name, or a figure off by a unit.
-func TestFootprintOfThisProcessIsTheSystemsOwnFigure(t *testing.T) {
-	t.Parallel()
+func TestFootprintOfThisProcessIsTheSystemsOwnFigure(t *testing.T) { //nolint:paralleltest // serial: this process's Pss, which every parallel test moves as it allocates and frees
 	linux := memoryReads && hostGOOS() == "linux"
 	var before int64
 	if linux {
