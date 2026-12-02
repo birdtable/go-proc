@@ -2,10 +2,8 @@ package proc
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -62,18 +60,18 @@ func TestTheLeadersPidNamesTheLeaderUntilItsJobIsRead(t *testing.T) {
 	}
 }
 
-// TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen: a program on a console of its own, as
+// TestAConsoleHostThatHasEndedIsNotLeftWhileTheJobStillListsIt: a program on a console of its own, as
 // a run without Terminal has it, gets a console host in its job. jobLeft's view opens the host while
-// it runs, and the program ends within the host's wait, so the host ends within it too. A handle of
-// the host opened by another, as one of the system's may be, and kept past its end, keeps the host,
-// ended, in the job's listing; with the job's count one high, as a count that still holds a process
-// that has ended is, the view reads Left false and Held nil, as the host's own handle says it has
-// ended.
+// it runs, and the program ends within the host's wait, so the host ends within it too. The job's
+// count and its listing after the wait are each one that still holds the host, as each may for a
+// while after its handle is signalled: the count one high, and the listing the one read while the
+// host ran. The view reads Left false and Held nil, as the host's own handle, which it holds open,
+// says it has ended.
 //
 // What it costs when this fails: a tree that has finished reads Left true, Held naming its console
-// host not-ended, before the host's wait could run out, whenever anything of the system holds the
-// host open past its end, so a caller that fails closed on Left refuses a run that left nothing.
-func TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen(t *testing.T) {
+// host not-ended, before the host's wait could run out, whenever the job still holds the host as its
+// wait returns, so a caller that fails closed on Left refuses a run that left nothing.
+func TestAConsoleHostThatHasEndedIsNotLeftWhileTheJobStillListsIt(t *testing.T) {
 	t.Parallel()
 	in, feed, err := os.Pipe()
 	if err != nil {
@@ -124,11 +122,16 @@ func TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen(t *testing.T) {
 	}
 	defer func() { _ = windows.CloseHandle(host) }()
 	// The view is jobLeft's, but its wait ends the program first, once the host has been opened for
-	// its end while it runs, and reads what the job counts and lists once the host has ended.
+	// its end while it runs, and each listing after its first is the one read while the host ran.
 	view := jobViewOf(g.job, 1)
-	var live TreeUsage
-	var after []int
-	var read error
+	lists := 0
+	view.listed = func() ([]int, error) {
+		lists++
+		if lists > 1 {
+			return pids, nil
+		}
+		return listed(g.job)
+	}
 	wait := view.wait
 	view.wait = func(hs []windows.Handle) error {
 		if len(hs) != 1 {
@@ -140,22 +143,17 @@ func TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen(t *testing.T) {
 		if ev, err := windows.WaitForSingleObject(host, uint32(exitsWithin/time.Millisecond)); ev != windows.WAIT_OBJECT_0 {
 			t.Fatalf("the console host %d, its program's stdin closed: wait %#x, %v, want it ended", hostPid, ev, err)
 		}
-		err := wait(hs)
-		var unlisted error
-		live, read = accounted(g.job)
-		after, unlisted = listed(g.job)
-		read = errors.Join(read, unlisted)
-		return err
+		return wait(hs)
 	}
 	left, held := view.left(leader)
 	if err := g.reap(); err != nil {
 		t.Fatal(err)
 	}
-	if read != nil || !slices.Contains(after, hostPid) {
-		t.Fatalf("the job lists %v, %v, once its console host %d has ended, a handle of it open, want the host listed still", after, read, hostPid)
+	if lists != 2 {
+		t.Fatalf("jobLeft's view read the job's listing %d times, want once before the host's wait and once after", lists)
 	}
 	if left || held != nil {
-		t.Errorf("the job lists %v, the program %d and its console host %d ended, a handle of the host open, its count %d and one: Left %v, Held %+v, want Left false and Held nil", after, leader, hostPid, live.Live, left, held)
+		t.Errorf("the job lists %v, the program %d and its console host %d ended, its count one high: Left %v, Held %+v, want Left false and Held nil", pids, leader, hostPid, left, held)
 	}
 }
 

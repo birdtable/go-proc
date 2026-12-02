@@ -69,11 +69,11 @@ import (
 // exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
 // closing it stops (16); and the Leader's docs saying both (8). 16853 is that 16825 and 28: the Unix
 // leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
-// to its pid and each Wait gives that error (26), and the docs saying so (2). 16885 is that 16853 and
-// 32: on Windows, a console host waited for whose own handle says it has ended is not held, its
-// handle kept open until the job's count and listing after the wait are read (25), and jobLeft's
+// to its pid and each Wait gives that error (26), and the docs saying so (2). 16884 is that 16853 and
+// 31: on Windows, a console host waited for whose own handle says it has ended is not held, its
+// handle kept open until the job's count and listing after the wait are read (24), and jobLeft's
 // view of a job named on its own, so a test can drive the real calls (7).
-const Ceiling = 16885
+const Ceiling = 16884
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
