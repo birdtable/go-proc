@@ -10,36 +10,55 @@ import (
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the Leader signals its leader by the pidfd clone gave, pidfd_send_signal, which syscall does not give
 )
 
-// clonePidfd asks cmd's start for the leader's pidfd from clone itself, CLONE_PIDFD through
-// SysProcAttr.PidFD, which names the process clone made and no later one with its pid, so no pid
-// the kernel freed and gave again can be opened by it, as pidfd_open after the start could where
-// SIGCHLD is ignored and the leader was reaped as it exited. cmd's SysProcAttr is set. It gives what
-// holds the fd once the start has run: heldPidfd of it, -1 where the kernel gave none, with signal
-// 0 by signalFD for its probe and signal 0 by the leader's pid, through signalPid, for the pid's
-// answer, asked while the leader is unreaped, so the pid is still its own. It is called only after
-// a start that worked; on one that failed syscall has closed the fd.
-func clonePidfd(cmd *process) func() *os.File {
-	fd := -1
-	cmd.SysProcAttr.PidFD = &fd
+// clonePidfd gives what holds the leader's pidfd once cmd's start has run: heldPidfd of a copy of
+// the pidfd os took from clone for it (osPidfd, lent by withHandle, which detach gives as
+// (*os.Process).WithHandle), which names the process clone made and no later one with its pid, so
+// no pid the kernel freed and gave again can be opened by it, as pidfd_open after the start could
+// where SIGCHLD is ignored and the leader was reaped as it exited. It sets nothing in cmd: os asks
+// clone for CLONE_PIDFD itself, and only where its one check found pidfd_open, a waitid by pidfd,
+// pidfd_send_signal and clone's CLONE_PIDFD all work, so a start where clone refuses the flag, as
+// QEMU's user mode before 8.0 refuses it, goes as it would with no Leader, and the Leader sends by
+// the pid. The probe is a signal 0 by signalFD, and the pid's answer a signal 0 by the leader's
+// pid, through signalPid, asked while the leader is unreaped, so the pid is still its own. The func
+// is called only after a start that worked, and before any Wait, after which os lends no handle.
+func clonePidfd(cmd *process, withHandle func(*os.Process, func(uintptr)) error) func() *os.File {
 	return func() *os.File {
-		return heldPidfd(fd,
+		lend := func(f func(uintptr)) error { return withHandle(cmd.Process, f) }
+		return heldPidfd(osPidfd(lend),
 			func(f *os.File) error { return signalFD(f, 0) },
 			func() error { return signalPid(syscall.Kill, cmd.Process.Pid, 0) })
 	}
 }
 
-// heldPidfd is fd, the pidfd a clone gave for the leader, as the Leader holds it, or nil, where the
-// Leader sends by the leader's pid. That is where fd is -1, as a kernel with no CLONE_PIDFD gives
-// (before Linux 5.2, which is also every kernel with no pidfd_send_signal), or where probe, a
-// signal 0 by fd, is refused as a call: ENOSYS or EBADF, as a seccomp filter refuses it, or EPERM
-// where byPid, a signal 0 by the leader's pid, is taken, so it is the call a filter refuses and not
-// the leader, which kill would refuse as well. fd is closed then. Every other answer keeps fd: 0;
-// ESRCH, a leader that has already ended, which every send by fd then answers, as
-// os.ErrProcessDone; and an EPERM the pid's signal 0 is refused too, as for a set-user-ID leader
-// that changed its ids, or answered ESRCH. After an EPERM the pid's signal 0 takes, probe is asked
-// again, and an ESRCH there keeps fd too: the leader ended between the two, and the pid that took
-// the signal 0 may be another process's. None of these falls back to a pid another process may
-// have by the time a Kill is sent.
+// osPidfd is a close-on-exec copy, the caller's to close, of the pidfd os holds for a process it
+// started, which withHandle lends as that process's WithHandle does; or -1 where os holds none
+// (os.ErrNoHandle: an older kernel, or one of the calls os checks refused, by the kernel or a
+// filter) or the copy fails. The copy is made while withHandle holds the fd, so it is that process's.
+func osPidfd(withHandle func(func(uintptr)) error) int {
+	fd := -1
+	err := withHandle(func(h uintptr) {
+		if dup, err := unix.FcntlInt(h, unix.F_DUPFD_CLOEXEC, 0); err == nil {
+			fd = dup
+		}
+	})
+	if err != nil && fd >= 0 {
+		_ = unix.Close(fd) //nolint:errcheck // a lend that fails gives no fd: a close that fails leaves nothing held
+		fd = -1
+	}
+	return fd
+}
+
+// heldPidfd is fd, a copy of the pidfd os took from clone for the leader, as the Leader holds it,
+// or nil, where the Leader sends by the leader's pid. That is where fd is -1, as osPidfd gives where
+// os holds none, or where probe, a signal 0 by fd, is refused as a call: ENOSYS or EBADF, as a
+// seccomp filter refuses it, or EPERM where byPid, a signal 0 by the leader's pid, is taken, so it
+// is the call a filter refuses and not the leader, which kill would refuse as well. fd is closed
+// then. Every other answer keeps fd: 0; ESRCH, a leader that has already ended, which every send by
+// fd then answers, as os.ErrProcessDone; and an EPERM the pid's signal 0 is refused too, as for a
+// set-user-ID leader that changed its ids, or answered ESRCH. After an EPERM the pid's signal 0
+// takes, probe is asked again, and an ESRCH there keeps fd too: the leader ended between the two,
+// and the pid that took the signal 0 may be another process's. None of these falls back to a pid
+// another process may have by the time a Kill is sent.
 func heldPidfd(fd int, probe func(*os.File) error, byPid func() error) *os.File {
 	if fd < 0 {
 		return nil

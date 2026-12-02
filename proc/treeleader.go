@@ -3,8 +3,8 @@ package proc
 import "os"
 
 // Leader is a tree's leader, the program Start started, as go-proc holds it. On Unix it holds the
-// *os.Process exec started, by which Wait and Release act, and on Linux the pidfd clone gave for
-// it, which Kill and Signal go by, as Kill says. On Windows it holds the handle
+// *os.Process exec started, by which Wait and Release act, and on Linux a copy of the pidfd os
+// took from clone for it, which Kill and Signal go by, as Kill says. On Windows it holds the handle
 // of the process that CreateProcess returned, which made it in its jobs before its first
 // instruction, and by which Kill ends it; and an *os.Process opened by its pid while that handle
 // kept the pid its own, by which Wait reaps it and builds the *os.ProcessState Windows gives. Its
@@ -16,17 +16,18 @@ func (l *Leader) Pid() int { return l.pid() }
 
 // Kill ends the leader at once, and it alone: Stop ends its tree. It answers as an *os.Process's
 // Kill answers on its system: once the leader is reaped, os.ErrProcessDone on Unix and an error
-// wrapping syscall.EINVAL on Windows. On Linux it goes by the pidfd Start asked clone for, which
-// names the leader and no process that takes its pid after it, so a Kill reaches no other process
-// even where SIGCHLD is ignored and the leader was reaped as it exited; a leader that has ended
-// answers os.ErrProcessDone. It goes by the leader's pid instead, as on every other Unix, only
-// where the kernel gave no pidfd (before Linux 5.2), or where a seccomp filter refuses
-// pidfd_send_signal: the signal 0 Start sends by the pidfd is refused as a call, with ENOSYS or
-// EBADF, or with EPERM while a signal 0 by the pid is taken. An EPERM that the pid's signal 0
-// gives too is the leader's own refusal, and the pidfd is kept. On every Unix Wait waits for the
-// exit leaving the pid held, then marks the leader ended and reaps it under the lock Kill sends
-// under, so no Kill reaches a process that took the pid. A Wait that cannot wait so reaps nothing:
-// it fails, as Wait says.
+// wrapping syscall.EINVAL on Windows. On Linux it goes by the pidfd os took from clone for the
+// leader, which names the leader and no process that takes its pid after it, so a Kill reaches no
+// other process even where SIGCHLD is ignored and the leader was reaped as it exited; a leader
+// that has ended answers os.ErrProcessDone. It goes by the leader's pid instead, as on every other
+// Unix, only where os holds no pidfd for it (as os.Process.WithHandle says: before Linux 5.4, or
+// where a pidfd call or clone's CLONE_PIDFD is refused, as under QEMU's user mode), or where a
+// seccomp filter refuses pidfd_send_signal: the signal 0 Start sends by the pidfd is refused as a
+// call, with ENOSYS or EBADF, or with EPERM while a signal 0 by the pid is taken. An EPERM that the
+// pid's signal 0 gives too is the leader's own refusal, and the pidfd is kept. On every Unix Wait
+// waits for the exit leaving the pid held, then marks the leader ended and reaps it under the lock
+// Kill sends under, so no Kill reaches a process that took the pid. A Wait that cannot wait so
+// reaps nothing: it fails, as Wait says.
 func (l *Leader) Kill() error { return l.kill() }
 
 // Signal sends sig to the leader alone, as an *os.Process's Signal sends it. On Windows only

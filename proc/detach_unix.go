@@ -27,11 +27,12 @@ func detachFromTerminal(c *exec.Cmd) {
 // which is its group's, its start time, as r gives it, and here, where the id is good, which start
 // read before anything started. A leader whose start time cannot be read, or that leads no group of its own,
 // is killed, with the group its pid names, and reaped: the leader by itself too, since a leader in
-// another group is not reached by its pid's group. On Linux the start asks clone for the leader's
-// pidfd, which the Leader sends by (clonePidfd); one not handed to a Leader is closed.
+// another group is not reached by its pid's group. On Linux the Leader sends by a copy of the pidfd
+// os took from clone for the leader, where os holds one (clonePidfd), and sets none in cmd itself;
+// a copy not handed to a Leader is closed.
 func detach(cmd *process, r procRoot, here string) (Tree, error) {
 	detachFromTerminal(cmd)
-	held := clonePidfd(cmd)
+	held := clonePidfd(cmd, (*os.Process).WithHandle)
 	if err := cmd.Start(); err != nil {
 		return Tree{}, err
 	}
