@@ -17,17 +17,24 @@ import (
 
 // fake is a hatch that writes each call's arguments as a line to the file $HATCH_CALLS names, and exits
 // with $HATCH_ARMED's code for hook armed, $HATCH_LEAK's for leak, and 0 for any other call. As hatch
-// v0.13.0 does (internal/hook/arm.go, redirected), hook armed first refuses with exit 2 and its own line
-// when any variable whose name begins GIT_CONFIG, in any case, is set.
+// v0.14.0 does (internal/hook/arm.go, redirected and checkGlobal), hook armed first refuses with exit 2 and
+// its own line when a variable whose name begins GIT_CONFIG, in any case, is set, but GIT_CONFIG_NOSYSTEM
+// and a GIT_CONFIG_GLOBAL that names the null device or an absolute path; hatch also reads that path's file,
+// which this fake does not.
 const fake = `#!/bin/sh
 printf '%s\n' "$*" >> "$HATCH_CALLS"
 case "$1 ${2:-}" in
 "hook armed")
-  v=$(env | grep -i -m 1 -o '^GIT_CONFIG[^=]*' || true)
+  v=$(env | grep -i -o '^GIT_CONFIG[^=]*' | grep -v -i -x -e GIT_CONFIG_NOSYSTEM -e GIT_CONFIG_GLOBAL | head -n 1 || true)
   if [ -n "$v" ]; then
     echo "hatch hook armed: refused: $v is set: it could point git at another repository or another config, so what armed reads or writes is not this clone's: unset it" >&2
     exit 2
   fi
+  g=$(env | grep -i -m 1 '^GIT_CONFIG_GLOBAL=' | cut -d = -f 2- || true)
+  case "$g" in ""|/*) ;; *)
+    echo "hatch hook armed: refused: GIT_CONFIG_GLOBAL names \"$g\", which is not an absolute path: unset it, or name a file outside the work tree that git can read and that sets no hook and includes no file" >&2
+    exit 2 ;;
+  esac
   exit "${HATCH_ARMED:-0}" ;;
 "leak "*) exit "${HATCH_LEAK:-0}" ;;
 esac
@@ -121,7 +128,7 @@ func run(t *testing.T, dir, name string, env []string, args ...string) ran {
 // runner is the hook runner's call for a push to remote at url, up to the path of pre-push-tier, which
 // is the install's.
 func runner(remote, url string) string {
-	return "hook pre-push " + remote + " " + url +
+	return "hook pre-push --remote=" + remote + " --url=" + url +
 		" --sources hooks/pre-push,hooks/pre-push-tier,tools/hatch.mod,tools/hatch.sum" +
 		" --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE --timeout 100s -- sh "
 }
@@ -171,7 +178,10 @@ func TestPrePushRunsTheArmedCheckAndTheRunnerWhateverTheRemote(t *testing.T) {
 		{"no hatch beside it", false, nil, "origin", url, 2, nil, []string{"no armed hatch is beside this hook", "push again: " + arm}},
 		{"a clone hatch does not call armed", true, []string{"HATCH_ARMED=1"}, "origin", url, 2, []string{"hook armed"},
 			[]string{refused, "not armed with origin/main's hooks and pin, arm it, then push again: " + arm}},
-		{"a push under GIT_CONFIG_GLOBAL", true, []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, "origin", url, 2,
+		{"a push under the credential rule's GIT_CONFIG_GLOBAL and GIT_CONFIG_NOSYSTEM", true,
+			[]string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}, "origin", url, 0,
+			[]string{"hook armed", runner("origin", url)}, nil},
+		{"a push under GIT_CONFIG_GLOBAL", true, []string{"GIT_CONFIG_GLOBAL=git.cfg", "GIT_CONFIG_NOSYSTEM=1"}, "origin", url, 2,
 			[]string{"hook armed"}, []string{"hatch hook armed: refused: GIT_CONFIG_", refused}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

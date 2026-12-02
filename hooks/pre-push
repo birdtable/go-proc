@@ -10,8 +10,8 @@
 # Git passes the remote's name and url as $1 and $2, and a push can name its remote anything and set any
 # variable, so this hook takes no option and reads no switch of its own: every call runs the armed check and
 # the hook runner. What the runner runs, leak and gofmt, is pre-push-tier beside it, which git never calls.
-# hatch hook pre-push reads its own flags among git's two arguments, so before anything runs, a remote name or
-# url that begins with - is refused: a remote named --tools=x would otherwise set the runner's PATH.
+# hatch hook pre-push takes git's two arguments only as --remote and --url, and refuses a value that begins with
+# -; this hook refuses one first, before anything runs, so no remote's name reaches hatch's flag parse.
 set -eu
 for a in "${1:-}" "${2:-}"; do
   case "$a" in -*)
@@ -25,7 +25,7 @@ h="$d/hatch"
 # refused, and so is a push hatch hook armed refuses: it names its own reason on the line above this hook's, a
 # clone whose hooks or pin differ from origin/main's or a variable it will not run under, so this hook claims none.
 # The version in the arm advice is the one tools/hatch.mod pins.
-arm="go run github.com/birdtable/hatch/cmd/hatch@v0.13.0 hook arm"
+arm="go run github.com/birdtable/hatch/cmd/hatch@v0.14.0 hook arm"
 [ -x "$h" ] || {
   echo "pre-push: no armed hatch is beside this hook, so the push is not checked: refused. Arm the clone, then push again: $arm" >&2
   exit 2
@@ -36,7 +36,7 @@ env -u GIT_DIR -u GIT_WORK_TREE -u GIT_COMMON_DIR "$h" hook armed >&2 || {
   echo "pre-push: hatch hook armed refused, for the reason hatch gives on the line above, so the push is not checked: refused. Where that reason is a clone not armed with origin/main's hooks and pin, arm it, then push again: $arm" >&2
   exit 2
 }
-exec "$h" hook pre-push "$@" \
+exec "$h" hook pre-push --remote="${1:-}" --url="${2:-}" \
   --sources hooks/pre-push,hooks/pre-push-tier,tools/hatch.mod,tools/hatch.sum \
   --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
   --timeout 100s \
