@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the test reads the exit code of the process by the handle Attach holds, by the call Windows reads it with
 )
@@ -64,11 +65,11 @@ func TestAnAttachedSamplerHoldsAQueryHandleFromAttachToStop(t *testing.T) {
 		return held, nil
 	}, ticked: func(MemorySample) {
 		h := windows.Handle(held.startHold.(handleHold))
-		var code, flags uint32
+		var code uint32
 		if err := windows.GetExitCodeProcess(h, &code); err != nil || code != stillActive || held.released != 0 {
 			t.Errorf("at tick %d the hold reads exit code %d, %v, released %d times; want it open, still active, and not released", ticks, code, err, held.released)
 		}
-		if err := windows.GetHandleInformation(h, &flags); err != nil || flags&windows.HANDLE_FLAG_INHERIT != 0 {
+		if flags, err := handleFlags(h); err != nil || flags&windows.HANDLE_FLAG_INHERIT != 0 {
 			t.Errorf("at tick %d the hold's handle flags are %#x, %v; want it not inheritable", ticks, flags, err)
 		}
 		ticks++
@@ -95,4 +96,14 @@ type countedHold struct {
 func (h *countedHold) release() error {
 	h.released++
 	return h.startHold.release()
+}
+
+// handleFlags is h's flags, as GetHandleInformation reads them: x/sys/windows has no wrapper of it.
+func handleFlags(h windows.Handle) (uint32, error) {
+	var flags uint32
+	r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetHandleInformation").Call(uintptr(h), uintptr(unsafe.Pointer(&flags))) //nolint:gosec // G103: the call fills the flags Windows reads, by their address
+	if r == 0 {
+		return 0, err
+	}
+	return flags, nil
 }

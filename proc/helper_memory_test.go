@@ -73,7 +73,7 @@ func hogTree(arg string) int {
 	if err != nil {
 		return wrote(0, err)
 	}
-	defer func() { _, _ = child.Process.Kill(), child.Wait() }()
+	defer func() { _, _ = endTestProcess(child), child.Wait() }()
 	if line, err := bufio.NewReader(said).ReadString('\n'); line != "done\n" {
 		return wrote(0, fmt.Errorf("the child said %q, %v, want done", line, err))
 	}
