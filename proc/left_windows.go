@@ -19,20 +19,31 @@ const consoleHostWithin = 5 * time.Second
 // consoleHostWithinMs is consoleHostWithin in the milliseconds WaitForMultipleObjects takes.
 const consoleHostWithinMs = uint32(consoleHostWithin / time.Millisecond)
 
+// listingPause is how long jobLeft waits before it reads the job's count and listing again, where
+// the listing held fewer processes than the count: listingReads of them a second at most.
+const listingPause = 20 * time.Millisecond
+
+// laggedCounts is how many of the job's counts, the first, a test's lag is added to.
+const laggedCounts = 2
+
 // jobLeft is whether job holds a live process once its leader, pid leader, has been waited for, and
-// what it held then, as jobView.left reads them, by the job's own calls. lag is added to each count
-// of the job's active processes: 0 but in a test of the package, which stands in for a count that
-// still holds a process that has ended.
+// what it held then, as jobView.left reads them, by the job's own calls. lag is added to the first
+// laggedCounts counts of the job's active processes: 0 but in a test of the package, which stands
+// in for a count that still holds a process that has ended for a while.
 func jobLeft(job windows.Handle, leader, lag int) (bool, []HeldProcess) {
 	return jobViewOf(job, lag).left(leader)
 }
 
-// jobViewOf is job as jobView reads it, by the job's own calls, lag added to each count of its
-// active processes.
+// jobViewOf is job as jobView reads it, by the job's own calls, lag added to the first laggedCounts
+// counts of its active processes.
 func jobViewOf(job windows.Handle, lag int) jobView[windows.Handle] {
+	counts := 0
 	return jobView[windows.Handle]{
 		live: func() (int, error) {
 			u, err := accounted(job)
+			if counts++; counts > laggedCounts {
+				return u.Live, err
+			}
 			return u.Live + lag, err
 		},
 		listed:  func() ([]int, error) { return listed(job) },
@@ -44,6 +55,7 @@ func jobViewOf(job windows.Handle, lag int) jobView[windows.Handle] {
 		},
 		ended:   hasEnded,
 		release: closeAll,
+		pause:   func() { time.Sleep(listingPause) },
 	}
 }
 

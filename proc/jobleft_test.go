@@ -18,9 +18,12 @@ type fakeJob struct {
 	// when after is nil.
 	after    []int
 	afterErr error
-	lists    int
-	parents  map[int]int
-	snapErr  error
+	// catch is the listing each read after the second gives; after's when nil.
+	catch   []int
+	lists   int
+	pauses  int
+	parents map[int]int
+	snapErr error
 	// images is each pid's image: conhost for the console host, gone for a pid no process has.
 	images map[int]string
 	// over is each host whose handle says it has ended once it has been waited for; a handle closed
@@ -60,6 +63,9 @@ func (f *fakeJob) view() jobView[int] {
 			if f.lists > 1 && slices.ContainsFunc(f.opened, func(h int) bool { return slices.Contains(f.closed, h) }) {
 				f.shut = true
 			}
+			if f.lists > 2 && f.catch != nil {
+				return f.catch, nil
+			}
 			if f.lists > 1 && (f.after != nil || f.afterErr != nil) {
 				return f.after, f.afterErr
 			}
@@ -88,6 +94,7 @@ func (f *fakeJob) view() jobView[int] {
 			f.closed = append(f.closed, hs...)
 			return nil
 		},
+		pause: func() { f.pauses++ },
 	}
 }
 
@@ -96,8 +103,9 @@ func (f *fakeJob) view() jobView[int] {
 // listed that the snapshot of parents no longer has, or that is gone by its opening, or the leader
 // itself, waited for and listed still, each read the count again, and Left is what it says: false
 // once the job is empty, with nothing held. A count that lags, still above zero while the listing
-// read after it holds the leader alone or nothing, before a host's wait or after it, reads Left false
-// too, with nothing held: Left true never comes with Held nil. So does a count that lags while the
+// read after it holds the leader alone, before a host's wait or after it, or that holds more
+// processes than the listing until both are read again, reads Left false too, with nothing held:
+// Left true never comes with Held nil. So does a count that lags while the
 // listing after the wait holds, beside the leader, only hosts whose handles, read while still open,
 // said they had ended before it was read. A host that is there is waited for,
 // and none is waited
@@ -108,8 +116,12 @@ func (f *fakeJob) view() jobView[int] {
 // named; each process past one wait's take, the leader aside, with its parent and no image; each
 // host a listing after the wait still holds that has not ended, beside one that has, a host whose
 // handle says it has ended only once that listing has been read, as one that ran then, and one that
-// listing holds that the first did not, beside a host that has ended;
-// one entry naming no process for a read that failed, the listing after the wait among them.
+// listing holds that the first did not, beside a host that has ended; a process the count holds
+// before the first listing shows it, or the listing after the wait, named once a listing read
+// again does; and a listing that holds fewer processes than the count to the last read again,
+// before the wait or after it, each process it shows, the leader and a host that has ended aside,
+// and one entry naming no process after them; one entry naming no process for a read that failed,
+// the listing after the wait among them. The listing is read again no more than listingReads times.
 // Held's images, the tree's own text, are held to the cap in all: images that fill it exactly are
 // whole, and past it the image that would pass it is cut at the last letter's start that fits and
 // each after it emptied, each marked Cut.
@@ -118,9 +130,12 @@ func (f *fakeJob) view() jobView[int] {
 // without Terminal that left nothing running reads Left true, so a caller that fails closed refuses it,
 // as it does where the host has ended while a handle of it the system holds keeps it listed; or a
 // host's pid read after its handle is closed names a process that took it; or a host that runs at
-// the listing, starts a process after it and then ends passes, and the process it started with it; or, for a guard, a program whose worker runs on reads Left false; or a caller handed Left true
-// cannot tell which process the job held, or why, or is told of one that did not count; or a tree
-// of processes with long names hands the caller as much of its own text as it likes.
+// the listing, starts a process after it and then ends passes, and the process it started with it;
+// or a process Windows counts before its listing shows it is passed over, so a program whose worker
+// has just started reads Left false, or a job is read again without end; or, for a guard, a program
+// whose worker runs on reads Left false; or a caller handed Left true cannot tell which process the
+// job held, or why, or is told of one that did not count; or a tree of processes with long names
+// hands the caller as much of its own text as it likes.
 func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 	t.Parallel()
 	const host, host2, other, gone, late = 200, 201, 300, 400, 500
@@ -156,7 +171,8 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"the leader listed still", fakeJob{counts: []int{2, 0}, pids: []int{fakeLeader, host}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images}, false, [][]int{{host}}, nil},
 		{"a host that ends within the wait", fakeJob{counts: []int{1, 0}, pids: []int{host}, parents: hostOf, images: images}, false, [][]int{{host}}, nil},
 		{"a count that lags a listing of the leader alone", fakeJob{counts: []int{1, 1}, pids: []int{fakeLeader}, parents: map[int]int{fakeLeader: fakeCaller}, images: images}, false, nil, nil},
-		{"a count that lags an empty listing", fakeJob{counts: []int{1, 1}, pids: nil}, false, nil, nil},
+		{"a count that lags an empty listing until both are read again", fakeJob{counts: []int{1, 1, 0}, pids: nil}, false, nil, nil},
+		{"a count that lags the listing after the wait until both are read again", fakeJob{counts: []int{1, 2, 1}, pids: []int{host}, parents: hostOf, images: images, over: map[int]bool{host: true}}, false, [][]int{{host}}, nil},
 		{"a count that lags a host's wait", fakeJob{counts: []int{2, 1}, pids: []int{fakeLeader, host}, after: []int{fakeLeader}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images}, false, [][]int{{host}}, nil},
 		{"a host still there after the wait", fakeJob{counts: []int{1, 1}, pids: []int{host}, parents: hostOf, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld}},
 		{"a host that has ended, listed still after a count that lags", fakeJob{counts: []int{1, 1}, pids: []int{host}, parents: hostOf, images: images, over: map[int]bool{host: true}}, false, [][]int{{host}}, nil},
@@ -169,6 +185,12 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"a worker of the program", fakeJob{counts: []int{2, 0}, pids: []int{host, other}, parents: map[int]int{host: fakeLeader, other: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: other, Image: worker, Parent: fakeLeader, Why: HeldNotNamed}}},
 		{"a host whose parent is outside the job", fakeJob{counts: []int{1, 0}, pids: []int{host}, parents: map[int]int{host: fakeCaller}, images: images}, true, nil, []HeldProcess{{Pid: host, Image: conhost, Parent: fakeCaller, Why: HeldNotNamed}}},
 		{"a host whose parent is outside the job, gone at its opening", fakeJob{counts: []int{1, 0}, pids: []int{gone}, parents: map[int]int{gone: fakeCaller}, images: images}, true, nil, []HeldProcess{{Pid: gone, Parent: fakeCaller, Why: HeldNotNamed}}},
+		{"a worker the count holds before the first listing shows it", fakeJob{counts: []int{2, 2, 0}, pids: []int{host}, after: []int{host, other}, parents: map[int]int{host: fakeLeader, other: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: other, Image: worker, Parent: fakeLeader, Why: HeldNotNamed}}},
+		{"a process the count holds before the listing after the wait shows it", fakeJob{counts: []int{1, 2}, pids: []int{host}, after: []int{host}, catch: []int{host, late}, parents: hostOf, images: images, over: map[int]bool{host: true}}, true, [][]int{{host}}, []HeldProcess{{Pid: late, Why: HeldNotNamed}}},
+		{"a count above an empty listing to the last read", fakeJob{counts: []int{1}, pids: nil}, true, nil, unread},
+		{"a count above the first listing to the last read", fakeJob{counts: []int{3}, pids: []int{fakeLeader, host}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images}, true, nil, []HeldProcess{{Pid: host, Parent: fakeLeader, Why: HeldNotNamed}, {Why: HeldUnread}}},
+		{"a count above the listing after the wait to the last read", fakeJob{counts: []int{1, 2}, pids: []int{host}, parents: hostOf, images: images, over: map[int]bool{host: true}}, true, [][]int{{host}}, unread},
+		{"a count above the listing after the wait to the last read, a host there", fakeJob{counts: []int{2, 3}, pids: []int{host, host2}, parents: map[int]int{host: fakeLeader, host2: fakeLeader}, images: images, over: map[int]bool{host: true}}, true, [][]int{{host, host2}}, []HeldProcess{{Pid: host2, Image: conhost, Parent: fakeLeader, Why: HeldNotEnded}, {Why: HeldUnread}}},
 		{"a count that fails", fakeJob{countErr: errors.New("no count")}, true, nil, unread},
 		{"a listing that fails", fakeJob{counts: []int{1, 0}, listErr: errors.New("no listing")}, true, nil, unread},
 		{"a snapshot that fails", fakeJob{counts: []int{1, 0}, pids: []int{host}, snapErr: errors.New("no snapshot")}, true, nil, unread},
@@ -198,6 +220,9 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 			}
 			if job.shut {
 				t.Errorf("a listing after the wait was read with a host's handle closed, want each open until it is read")
+			}
+			if job.lists > 2*listingReads || job.pauses > 2*(listingReads-1) {
+				t.Errorf("the listing read %d times, %d pauses, want at most %d reads of it each side of the wait", job.lists, job.pauses, listingReads)
 			}
 		})
 	}

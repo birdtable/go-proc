@@ -229,8 +229,8 @@ type seams struct {
 	ticked func(MemorySample)
 	// procs stands in for the run's read of the proc mount at its kill, on Unix (group.useProcs).
 	procs func(func(procRoot) error) error
-	// countLag is added to each count of the run's job's active processes, on Windows, as a count
-	// that still holds a process that has ended gives it (group.useCountLag).
+	// countLag is added to the first laggedCounts counts of the run's job's active processes, on
+	// Windows, as a count that still holds a process that has ended gives it (group.useCountLag).
 	countLag int
 }
 

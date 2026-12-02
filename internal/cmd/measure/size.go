@@ -87,7 +87,12 @@ import (
 // PidFD itself (23): the copy made by os's WithHandle (18), clonePidfd and detach taking it with the
 // docs saying so (3), and the other Unixes' clonePidfd taking the same arguments (2); and a probe's
 // EPERM dropping the pidfd only where the second probe is EPERM again, the docs saying so (2).
-const Ceiling = 17068
+// 17136 is that 17068 and 68: on Windows the job's listing read again with its count while it
+// holds fewer processes than the count, up to listingReads, and Left true at the last read with
+// each process it holds and one HeldUnread entry (47); the Windows view's pause between those
+// reads, and a test's count lag on the job's first two counts alone (12); and Result's docs
+// saying so (9).
+const Ceiling = 17136
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

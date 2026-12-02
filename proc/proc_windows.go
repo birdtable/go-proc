@@ -53,8 +53,8 @@ type group struct {
 	// it held then (jobLeft).
 	left bool
 	held []HeldProcess
-	// countLag is added to each count of the job's active processes jobLeft reads: 0 but in a test
-	// of the package (useCountLag).
+	// countLag is added to the first laggedCounts counts of the job's active processes jobLeft
+	// reads: 0 but in a test of the package (useCountLag).
 	countLag int
 	// grace is how long the child's group has between the CTRL_BREAK_EVENT of a cancel and the
 	// job's kill; zero sends none. Run gives one only to a run with Terminal, from a process with a
