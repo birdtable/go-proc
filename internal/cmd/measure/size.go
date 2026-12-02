@@ -72,8 +72,11 @@ import (
 // to its pid and each Wait gives that error (26), and the docs saying so (2). 16884 is that 16853 and
 // 31: on Windows, a console host waited for whose own handle says it has ended is not held, its
 // handle kept open until the job's count and listing after the wait are read (24), and jobLeft's
-// view of a job named on its own, so a test can drive the real calls (7).
-const Ceiling = 16884
+// view of a job named on its own, so a test can drive the real calls (7). 16896 is that 16884 and
+// 12: each such host's handle read for its end once the wait returns, before that count and
+// listing, so a host that ends only after the listing is held (8), and Result's docs saying what
+// Left and Held give on Windows (4).
+const Ceiling = 16896
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

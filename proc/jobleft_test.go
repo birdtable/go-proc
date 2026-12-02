@@ -25,11 +25,16 @@ type fakeJob struct {
 	images map[int]string
 	// over is each host whose handle says it has ended once it has been waited for; a handle closed
 	// says nothing, as a closed handle of Windows does.
-	over    map[int]bool
-	waitErr error
-	waited  [][]int
-	opened  []int
-	closed  []int
+	over map[int]bool
+	// overLate is each host whose handle says it has ended only once the listing after the wait has
+	// been read: one that ran when that listing was read.
+	overLate map[int]bool
+	waitErr  error
+	waited   [][]int
+	opened   []int
+	closed   []int
+	// shut is whether a listing after the first was read once a handle the view had opened was closed.
+	shut bool
 }
 
 const (
@@ -52,6 +57,9 @@ func (f *fakeJob) view() jobView[int] {
 		},
 		listed: func() ([]int, error) {
 			f.lists++
+			if f.lists > 1 && slices.ContainsFunc(f.opened, func(h int) bool { return slices.Contains(f.closed, h) }) {
+				f.shut = true
+			}
 			if f.lists > 1 && (f.after != nil || f.afterErr != nil) {
 				return f.after, f.afterErr
 			}
@@ -74,7 +82,7 @@ func (f *fakeJob) view() jobView[int] {
 			return f.waitErr
 		},
 		ended: func(h int) bool {
-			return f.over[h] && len(f.waited) > 0 && !slices.Contains(f.closed, h)
+			return (f.over[h] || (f.overLate[h] && f.lists > 1)) && len(f.waited) > 0 && !slices.Contains(f.closed, h)
 		},
 		release: func(hs []int) error {
 			f.closed = append(f.closed, hs...)
@@ -91,14 +99,15 @@ func (f *fakeJob) view() jobView[int] {
 // read after it holds the leader alone or nothing, before a host's wait or after it, reads Left false
 // too, with nothing held: Left true never comes with Held nil. So does a count that lags while the
 // listing after the wait holds, beside the leader, only hosts whose handles, read while still open,
-// say they have ended. A host that is there is waited for,
+// said they had ended before it was read. A host that is there is waited for,
 // and none is waited
 // for with no handle. And the guards: a process of the job that is not the console host, or whose
 // parent is outside the job, gone at its opening or not, or a count, listing, snapshot or wait that fails, or more processes
 // than one wait takes, or a count still above zero after the wait, each read Left true, and Held
 // names what counted: each process not named, with its image and parent, the hosts beside it not
 // named; each process past one wait's take, the leader aside, with its parent and no image; each
-// host a listing after the wait still holds that has not ended, beside one that has, and one that
+// host a listing after the wait still holds that has not ended, beside one that has, a host whose
+// handle says it has ended only once that listing has been read, as one that ran then, and one that
 // listing holds that the first did not, beside a host that has ended;
 // one entry naming no process for a read that failed, the listing after the wait among them.
 // Held's images, the tree's own text, are held to the cap in all: images that fill it exactly are
@@ -108,7 +117,8 @@ func (f *fakeJob) view() jobView[int] {
 // What it costs when this fails: under load, where a host ends between two reads, a program run
 // without Terminal that left nothing running reads Left true, so a caller that fails closed refuses it,
 // as it does where the host has ended while a handle of it the system holds keeps it listed; or a
-// host's pid read after its handle is closed names a process that took it; or, for a guard, a program whose worker runs on reads Left false; or a caller handed Left true
+// host's pid read after its handle is closed names a process that took it; or a host that runs at
+// the listing, starts a process after it and then ends passes, and the process it started with it; or, for a guard, a program whose worker runs on reads Left false; or a caller handed Left true
 // cannot tell which process the job held, or why, or is told of one that did not count; or a tree
 // of processes with long names hands the caller as much of its own text as it likes.
 func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
@@ -152,6 +162,7 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 		{"a host that has ended, listed still after a count that lags", fakeJob{counts: []int{1, 1}, pids: []int{host}, parents: hostOf, images: images, over: map[int]bool{host: true}}, false, [][]int{{host}}, nil},
 		{"the leader and a host that has ended, listed still after a count that lags", fakeJob{counts: []int{2, 2}, pids: []int{fakeLeader, host}, parents: map[int]int{fakeLeader: fakeCaller, host: fakeLeader}, images: images, over: map[int]bool{host: true}}, false, [][]int{{host}}, nil},
 		{"a host that has ended and one still there", fakeJob{counts: []int{2, 2}, pids: []int{host, host2}, parents: map[int]int{host: fakeLeader, host2: fakeLeader}, images: images, over: map[int]bool{host: true}}, true, [][]int{{host, host2}}, []HeldProcess{{Pid: host2, Image: conhost, Parent: fakeLeader, Why: HeldNotEnded}}},
+		{"a host that ends only once the listing after the wait has been read", fakeJob{counts: []int{1, 1}, pids: []int{host}, parents: hostOf, images: images, overLate: map[int]bool{host: true}}, true, [][]int{{host}}, []HeldProcess{hostHeld}},
 		{"a host that has ended and a process listed only after the wait", fakeJob{counts: []int{1, 2}, pids: []int{host}, after: []int{host, late}, parents: hostOf, images: images, over: map[int]bool{host: true}}, true, [][]int{{host}}, []HeldProcess{{Pid: late, Why: HeldNotNamed}}},
 		{"a host gone and one still there", fakeJob{counts: []int{2, 1}, pids: []int{gone, host}, after: []int{host}, parents: map[int]int{gone: fakeLeader, host: fakeLeader}, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld}},
 		{"a process listed only after the wait", fakeJob{counts: []int{1, 2}, pids: []int{host}, after: []int{fakeLeader, host, late}, parents: hostOf, images: images}, true, [][]int{{host}}, []HeldProcess{hostHeld, {Pid: late, Why: HeldNotNamed}}},
@@ -184,6 +195,9 @@ func TestAJobsLeftReadsEachProcessAsItIsThen(t *testing.T) {
 			slices.Sort(job.closed)
 			if !slices.Equal(job.opened, job.closed) {
 				t.Errorf("opened %v, closed %v, want each opened closed", job.opened, job.closed)
+			}
+			if job.shut {
+				t.Errorf("a listing after the wait was read with a host's handle closed, want each open until it is read")
 			}
 		})
 	}
