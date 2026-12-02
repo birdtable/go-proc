@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec" //nolint:depguard // proc is the runner: the leader Start starts is an exec.Cmd
+	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -31,6 +32,46 @@ const treeIDHere = idJob
 
 // errNoJob is an open of a job name no job has.
 var errNoJob = errors.New("no job has the name")
+
+// errOtherSession is what the gate returns for ErrOtherSession, as errStale is for ErrStale.
+var errOtherSession = ErrOtherSession
+
+// otherSession is a tree id of session of, read in session here: ErrOtherSession and ErrStale, by
+// the values each was given at init.
+type otherSession struct {
+	id       TreeID
+	of, here uint32
+}
+
+func (e otherSession) Error() string {
+	return fmt.Sprintf("proc: tree %s is of session %d, not this process's session %d, so its job is not opened and nothing was signalled", e.id, e.of, e.here)
+}
+
+// Unwrap is ErrOtherSession and ErrStale, so a caller that handles ErrStale handles this too.
+func (e otherSession) Unwrap() []error { return []error{errOtherSession, errStale} }
+
+// sessionReader reads the session this process runs in. thisSession is the one proc reads it by; a
+// test of the package gives one that answers another session.
+type sessionReader func() (uint32, error)
+
+// thisSession reads this process's session by ProcessIdToSessionId.
+func thisSession() (uint32, error) {
+	var s uint32
+	if err := windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &s); err != nil {
+		return 0, fmt.Errorf("proc: reading this process's session: %w", err)
+	}
+	return s, nil
+}
+
+// sessionTree is the id of the tree whose job is named name: this process's session, a colon, then
+// name, so an id read in another session is told from one of this session before a job is opened.
+func sessionTree(name string) (TreeID, error) {
+	s, err := thisSession()
+	if err != nil {
+		return "", err
+	}
+	return TreeID(strconv.FormatUint(uint64(s), 10) + ":" + name), nil
+}
 
 // detachFromTerminal gives the leader no console and a process group of its own, so it outlives the
 // window that started it. With no console, none opens: a console program started without the flag
@@ -69,6 +110,10 @@ const (
 // production code passes nil.
 func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
 	name := jobName()
+	id, err := sessionTree(name)
+	if err != nil {
+		return Tree{}, err
+	}
 	job, err := createJob(name)
 	if err != nil {
 		return Tree{}, err
@@ -83,7 +128,7 @@ func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
 	if err = errors.Join(err, windows.CloseHandle(job)); err != nil {
 		return Tree{}, err
 	}
-	return Tree{ID: TreeID(name), Leader: l}, nil
+	return Tree{ID: id, Leader: l}, nil
 }
 
 // jobName is a name for a tree's job: jobPrefix, then 32 lowercase hex digits drawn at random.
@@ -188,13 +233,22 @@ func openJob(access uint32, name string) (windows.Handle, error) {
 	return job, err
 }
 
-// treeJob opens the job id names with access. An id Start does not give here is errTreeID, and one
-// whose job is gone is ErrStale.
-func treeJob(id TreeID, access uint32) (windows.Handle, error) {
-	if !treeName(id) {
+// treeJob opens the job id names with access. An id Start does not give here, one with no session
+// among them, is errTreeID; one of another session than the one here reads is otherSession, before
+// any job is opened; and one whose job is gone is ErrStale.
+func treeJob(id TreeID, here sessionReader, access uint32) (windows.Handle, error) {
+	of, name, ok := jobOf(id)
+	if !ok {
 		return 0, errTreeID
 	}
-	job, err := openJob(access, string(id))
+	s, err := here()
+	if err != nil {
+		return 0, err
+	}
+	if of != s {
+		return 0, otherSession{id: id, of: of, here: s}
+	}
+	job, err := openJob(access, name)
 	switch {
 	case errors.Is(err, errNoJob):
 		return 0, errStale
@@ -204,30 +258,34 @@ func treeJob(id TreeID, access uint32) (windows.Handle, error) {
 	return job, nil
 }
 
-// killer is how Stop ends a job: terminate is TerminateJobObject; a test of the package gives one
-// that counts.
+// killer is how Stop ends a job: terminate is TerminateJobObject, and session reads the session an
+// id is checked against, thisSession; a test of the package gives a terminate that counts and a
+// session that is another.
 type killer struct {
 	terminate func(job windows.Handle, code uint32) error
+	session   sessionReader
 }
 
 // ender is the killer Stop uses.
-func ender() killer { return killer{terminate: windows.TerminateJobObject} }
+func ender() killer { return killer{terminate: windows.TerminateJobObject, session: thisSession} }
 
-// place is "": a tree id here is a Job Object's name, which carries no boot and no namespace.
+// place is "": a tree id here is a session and a Job Object's name, which treeJob checks itself,
+// and carries no boot and no namespace.
 func place(procRoot) (string, error) { return "", nil }
 
 // stopTree ends the job id names by k. The job's name is gone once no process holds a handle of it,
 // the leader's among them, and a name is drawn at random, so a name that opens is the tree's.
 func stopTree(id TreeID, k killer) error {
-	_, err := inJob(id, jobTerminate, "stopping", func(job windows.Handle) (struct{}, error) { return struct{}{}, k.terminate(job, 1) })
+	_, err := inJob(id, k.session, jobTerminate, "stopping", func(job windows.Handle) (struct{}, error) { return struct{}{}, k.terminate(job, 1) })
 	return err
 }
 
-// inJob opens the job id names with access, acts on it by act and closes it. A failed act or close
-// is an error that says what it was doing to tree id; one treeJob refuses is treeJob's own.
-func inJob[T any](id TreeID, access uint32, doing string, act func(windows.Handle) (T, error)) (T, error) {
+// inJob opens the job id names with access, checked against the session here reads, acts on it by
+// act and closes it. A failed act or close is an error that says what it was doing to tree id; one
+// treeJob refuses is treeJob's own.
+func inJob[T any](id TreeID, here sessionReader, access uint32, doing string, act func(windows.Handle) (T, error)) (T, error) {
 	var none T
-	job, err := treeJob(id, access)
+	job, err := treeJob(id, here, access)
 	if err != nil {
 		return none, err
 	}
@@ -238,10 +296,25 @@ func inJob[T any](id TreeID, access uint32, doing string, act func(windows.Handl
 	return v, nil
 }
 
-// treeName is whether id is a name Start gives here: jobPrefix, then 32 lowercase hex digits.
-func treeName(id TreeID) bool {
-	hexed, ok := strings.CutPrefix(string(id), jobPrefix)
+// treeName is whether name is a job name Start gives here: jobPrefix, then 32 lowercase hex digits.
+func treeName(name string) bool {
+	hexed, ok := strings.CutPrefix(name, jobPrefix)
 	return ok && len(hexed) == 32 && strings.Trim(hexed, "0123456789abcdef") == ""
+}
+
+// jobOf reads id as Start gives it here: a session, a colon at the first, then a job's name. The
+// session is a uint32 in decimal, with no sign and no leading zero; anything else, a job's name with
+// no session among it, is not ok. The session is only compared, never part of the name opened.
+func jobOf(id TreeID) (session uint32, name string, ok bool) {
+	s, name, cut := strings.Cut(string(id), ":")
+	if !cut || !treeName(name) || s == "" || strings.Trim(s, "0123456789") != "" || (len(s) > 1 && s[0] == '0') {
+		return 0, "", false
+	}
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil {
+		return 0, "", false
+	}
+	return uint32(n), name, true
 }
 
 // stopAt is stopTree: a job's name carries no place, so here is not read.
@@ -252,8 +325,9 @@ var errNoInterrupt = fmt.Errorf("a tree Start started has no console (DETACHED_P
 
 // interruptAt sends nothing: it checks id and opens its job as stopTree does, with the right to
 // query it alone and none to end it, so an id Start does not give is errTreeID and one whose job is
-// gone ErrStale, then closes the job and answers errNoInterrupt. k is not called.
-func interruptAt(id TreeID, _ procRoot, _ string, _ killer) error {
-	_, err := inJob(id, jobQuery, "interrupting", func(windows.Handle) (struct{}, error) { return struct{}{}, errNoInterrupt })
+// gone ErrStale, then closes the job and answers errNoInterrupt. k's terminate is not called; its
+// session is the one the id is checked against.
+func interruptAt(id TreeID, _ procRoot, _ string, k killer) error {
+	_, err := inJob(id, k.session, jobQuery, "interrupting", func(windows.Handle) (struct{}, error) { return struct{}{}, errNoInterrupt })
 	return err
 }

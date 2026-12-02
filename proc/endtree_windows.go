@@ -28,13 +28,13 @@ func endTree(pid int, grace time.Duration) (TreeEnd, error) {
 		endPlan{what: fmt.Sprintf("the tree under %d", pid), self: os.Getpid(), settle: endSettle})
 }
 
-// endTreeID is EndTreeID here: the tree's job, opened as Stop opens it, its processes read and
+// endTreeID is EndTreeID here: the tree's job, checked and opened as Stop opens it, its processes read and
 // ended with it, and each process descended from one of them ended by TerminateProcess.
 func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
 	if grace < 0 {
 		return TreeEnd{}, errEndRoot
 	}
-	return inJob(id, jobQuery|jobTerminate, "ending", func(job windows.Handle) (TreeEnd, error) {
+	return inJob(id, thisSession, jobQuery|jobTerminate, "ending", func(job windows.Handle) (TreeEnd, error) {
 		pids, err := listed(job)
 		if err != nil {
 			return TreeEnd{}, err

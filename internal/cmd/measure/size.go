@@ -87,7 +87,26 @@ import (
 // PidFD itself (23): the copy made by os's WithHandle (18), clonePidfd and detach taking it with the
 // docs saying so (3), and the other Unixes' clonePidfd taking the same arguments (2); and a probe's
 // EPERM dropping the pidfd only where the second probe is EPERM again, the docs saying so (2).
-const Ceiling = 17068
+// 17136 is that 17068 and 68: on Windows the job's listing read again with its count while it
+// holds fewer processes than the count, up to listingReads, and Left true at the last read with
+// each process it holds and one HeldUnread entry (47); the Windows view's pause between those
+// reads, and a test's count lag on the job's first two counts alone (12); and Result's docs
+// saying so (9). 17427 is that 17136 and 291: Attach, sampling a process the caller did not start
+// and its tree on the sampler a run's Sampling uses, its Sampler with Done and Stop, its refusals,
+// a tick that reads the process's own figure gone or refused ending it, and its hold of the
+// process by its start, with a test's seams and the docs saying so (182); on Linux that hold by a
+// pidfd, by the start where pidfd_open is refused (40); on Windows by a handle that may only query
+// the process and is not inherited, an open Windows refuses wrapping os.ErrPermission (35); on
+// macOS by the start the system's live entry gives, a dead one no process (28); and on other
+// systems by StartOf (6). 17529 is that 17427 and 102: on Windows a tree id carrying its
+// session, which Stop, Interrupt, Usage, Pids and EndTreeID check before any job is opened, an id
+// of another session ErrOtherSession and one with no session or a malformed one refused, read
+// through a session reader passed in (detach_windows.go 74, usage_windows.go 13,
+// foreground_windows.go 3), and TreeID's docs and ErrOtherSession in detach.go (12). 17540 is that
+// 17529 and 11: the hold by a start time moved to a file every system but Windows builds, as
+// Windows holds a handle (3), and hostsAlone's held where no process is waited for in a function
+// of its own (8).
+const Ceiling = 17540
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

@@ -64,9 +64,9 @@ func TestTheLeadersPidNamesTheLeaderUntilItsJobIsRead(t *testing.T) {
 // a run without Terminal has it, gets a console host in its job. jobLeft's view opens the host while
 // it runs, and the program ends within the host's wait, so the host ends within it too. The job's
 // count and its listing after the wait are each one that still holds the host, as each may for a
-// while after its handle is signalled: the count one high, and the listing the one read while the
-// host ran. The view reads Left false and Held nil, as the host's own handle, which it holds open,
-// says it has ended.
+// while after its handle is signalled: the count at least one, and the listing the one read while
+// the host ran. The view reads Left false and Held nil, as the host's own handle, which it holds
+// open, says it has ended.
 //
 // What it costs when this fails: a tree that has finished reads Left true, Held naming its console
 // host not-ended, before the host's wait could run out, whenever the job still holds the host as its
@@ -122,8 +122,18 @@ func TestAConsoleHostThatHasEndedIsNotLeftWhileTheJobStillListsIt(t *testing.T) 
 	}
 	defer func() { _ = windows.CloseHandle(host) }()
 	// The view is jobLeft's, but its wait ends the program first, once the host has been opened for
-	// its end while it runs, and each listing after its first is the one read while the host ran.
-	view := jobViewOf(g.job, 1)
+	// its end while it runs, each listing after its first is the one read while the host ran, and
+	// each count after the wait holds at least the host.
+	view := jobViewOf(g.job, 0)
+	waited := false
+	live := view.live
+	view.live = func() (int, error) {
+		n, err := live()
+		if waited {
+			n = max(n, 1)
+		}
+		return n, err
+	}
 	lists := 0
 	view.listed = func() ([]int, error) {
 		lists++
@@ -143,27 +153,29 @@ func TestAConsoleHostThatHasEndedIsNotLeftWhileTheJobStillListsIt(t *testing.T) 
 		if ev, err := windows.WaitForSingleObject(host, uint32(exitsWithin/time.Millisecond)); ev != windows.WAIT_OBJECT_0 {
 			t.Fatalf("the console host %d, its program's stdin closed: wait %#x, %v, want it ended", hostPid, ev, err)
 		}
+		waited = true
 		return wait(hs)
 	}
 	left, held := view.left(leader)
 	if err := g.reap(); err != nil {
 		t.Fatal(err)
 	}
-	if lists != 2 {
-		t.Fatalf("jobLeft's view read the job's listing %d times, want once before the host's wait and once after", lists)
+	if lists < 2 {
+		t.Fatalf("jobLeft's view read the job's listing %d times, want at least once before the host's wait and once after", lists)
 	}
 	if left || held != nil {
-		t.Errorf("the job lists %v, the program %d and its console host %d ended, its count one high: Left %v, Held %+v, want Left false and Held nil", pids, leader, hostPid, left, held)
+		t.Errorf("the job lists %v, the program %d and its console host %d ended, its count after the wait at least one: Left %v, Held %+v, want Left false and Held nil", pids, leader, hostPid, left, held)
 	}
 }
 
-// TestALaggingJobCountReadsLeftByWhatTheJobLists: each count of the run's job's active processes is
-// one more than Windows gives, as a count that still holds a process that has ended is, at both of
-// jobLeft's reads. A program that starts nothing gives Left false and Held nil: the listing read after
-// the count holds nothing but the program, which has been waited for, so no process of the job
-// runs. A program that leaves a worker running gives Left true, the worker Held's one entry, as
-// without the lag. Each with and without Terminal, which gives the tree a console host that may end
-// after the program, and is waited for.
+// TestALaggingJobCountReadsLeftByWhatTheJobLists: the first two counts of the run's job's active
+// processes are one more than Windows gives, as a count that still holds a process that has ended
+// is for a while. A program that starts nothing gives Left false and Held nil: the listing, read
+// again with the count while it holds fewer processes, holds nothing but the program, which has
+// been waited for, once the count does, so no process of the job runs. A program that leaves a
+// worker running gives Left true, the worker Held's one entry, as without the lag. Each with and
+// without Terminal, which gives the tree a console host that may end after the program, and is
+// waited for.
 //
 // What it costs when this fails: a run whose program starts nothing reads Left true, Held naming
 // nothing, at the instant its job's count lags behind its listing, as a loaded machine has it, so a

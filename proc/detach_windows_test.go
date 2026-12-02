@@ -18,12 +18,16 @@ import (
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the tests end a Job Object by the call Stop ends it with
 )
 
-// counted is a killer that counts each job it ends, and ends it.
-func counted(calls *atomic.Int32) killer {
+// counted is a killer that counts each job it ends, and ends it, checking ids against this
+// process's session.
+func counted(calls *atomic.Int32) killer { return countedIn(calls, thisSession) }
+
+// countedIn is counted, checking ids against the session here reads.
+func countedIn(calls *atomic.Int32, here sessionReader) killer {
 	return killer{terminate: func(job windows.Handle, code uint32) error {
 		calls.Add(1)
 		return windows.TerminateJobObject(job, code)
-	}}
+	}, session: here}
 }
 
 // outOfSession checks nothing more on Windows: a tree's leader has no console, which the leader
@@ -49,6 +53,17 @@ func randomName() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read never returns an error: it ends the program when it cannot read
 	return jobPrefix + hex.EncodeToString(b[:])
+}
+
+// randomID is an id of the form Start gives in this process's session, its job's name drawn at
+// random, so no job has it.
+func randomID(t *testing.T) TreeID {
+	t.Helper()
+	id, err := sessionTree(randomName())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }
 
 // TestStopAndInterruptRefuseANameStartDoesNotGive: a name that is not Local\go-proc-tree- and 32
@@ -78,15 +93,16 @@ func TestStopAndInterruptRefuseANameStartDoesNotGive(t *testing.T) {
 	}
 }
 
-// TestStopOfANameNoJobHasIsStale: a name of Start's form that no job has is ErrStale to Stop and to
-// Interrupt, not Interrupt's errors.ErrUnsupported, and nothing is ended.
+// TestStopOfANameNoJobHasIsStale: an id of Start's form, in this session, whose job's name no job
+// has is ErrStale to Stop and to Interrupt, not Interrupt's errors.ErrUnsupported, and nothing is
+// ended.
 //
 // What it costs when this fails: a stop of a tree that is gone reads as done, or fails in a way the
 // caller cannot tell from a stop that could not reach a live tree; or an interrupt of it reads as
 // one of a live tree, and the caller waits for a tree that is not there.
 func TestStopOfANameNoJobHasIsStale(t *testing.T) {
 	t.Parallel()
-	id := TreeID(randomName())
+	id := randomID(t)
 	for _, g := range guardedActs() {
 		var calls atomic.Int32
 		if err := g.act(id, counted(&calls)); !errors.Is(err, ErrStale) || errors.Is(err, errors.ErrUnsupported) {
