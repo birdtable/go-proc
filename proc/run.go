@@ -125,7 +125,9 @@ var (
 	// Linux; a Grace above zero where this run's tree is sent no signal it can catch;
 	// a File run on every system but Linux, and on Linux where /proc is no proc mount; on Linux
 	// a TreeMemory or a ReadPeak from within a run's cgroup; a Disclaim on every system but macOS,
-	// and where macOS lacks the private function it calls; and a Memory where no figure is read. Each still wraps ErrRefused and
+	// and where macOS lacks the private function it calls; a Memory where no figure is read; and any
+	// start on a Windows older than Windows 10 and Windows Server 2016, which cannot make a process in
+	// its job, by Run, Holds, Start and Foreground alike. Each still wraps ErrRefused and
 	// errors.ErrUnsupported, its text unchanged. No refusal of the caller's own Cmd matches it, and
 	// a refusal that carries a system's errno need not: with ENOSYS, ENOTSUP or EOPNOTSUPP it may
 	// match errors.ErrUnsupported and not ErrNotHeld, and reads as the run's own. Holds gives it
@@ -438,7 +440,8 @@ type HeldWhy string
 const (
 	// HeldNotEnded is a console host Windows started for the tree, or a process of the tree that had
 	// begun to exit, waited for up to five seconds once such processes alone were left, and still in
-	// the job's listing after the wait.
+	// the job's listing after the wait, its own handle not having said it had ended before that
+	// listing was read.
 	HeldNotEnded HeldWhy = "not-ended"
 	// HeldNotNamed is a process that is not a console host Windows started for the tree: its image is
 	// another, its parent is outside the job, or either could not be read. So is each process of a
@@ -529,7 +532,10 @@ type Result struct {
 	// job's count of live processes, read after the program's wait returns and before the job is
 	// closed. A console host Windows started for the tree, which ends only after the last process on
 	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
-	// then counts. A count that cannot be read is true.
+	// then counts, unless its own handle said it had ended once the wait returned, read before the
+	// count and the listing after the wait. A count still above zero whose listing, read after it,
+	// holds nothing but the program and such hosts that had ended is a count that lags behind
+	// processes that have ended, and Left is false. A count that cannot be read is true.
 	//
 	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
 	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
@@ -550,10 +556,10 @@ type Result struct {
 	// job's listing gives: each process that is not a console host Windows started for the tree,
 	// HeldNotNamed, with its image and parent, and a host is then not named, as none was waited for;
 	// with more than 64 processes, each one, HeldNotNamed, with its parent and no image; else, once
-	// the hosts were waited for, each process a listing read after the wait holds, HeldNotEnded for
-	// a host waited for; or one HeldUnread entry for a count, listing, snapshot or wait that failed.
-	// Held may be empty though Left is true: a process that ended between the count and the listing
-	// is not in it, and a run whose Left is WhyEscaped's alone names nothing.
+	// the hosts were waited for, each process a listing read after the wait holds, but a host whose
+	// own handle said it had ended before that listing was read, HeldNotEnded for a host waited for;
+	// or one HeldUnread entry for a count, listing, snapshot or wait that failed. Held may be empty
+	// though Left is true: a run whose Left is WhyEscaped's alone names nothing.
 	//
 	// On Linux, macOS and the BSDs it is nil: Linux's scan of /proc stops at the first process of the
 	// group it finds, and no Unix listing here reads a process's image by its full path, so naming
@@ -808,15 +814,19 @@ func program(path string) bool {
 	return strings.EqualFold(ext, ".exe") || strings.EqualFold(ext, ".com")
 }
 
-// unstartable is why Run on Windows does not start path in dir, or nil: path and the file
-// exec.LookPath finds for it by PATHEXT, under dir when path is relative and dir is not empty, the
-// lookup exec makes for the program it starts, must both name a program file, and a batch file
-// among them is refused by its own error, errBatch, before errNotProgram. exec keeps what it finds
-// apart from the Path of its exec.Cmd, so that Path is no answer, and exec takes a path whose
-// extension is in PATHEXT as it is, so path is read too. A path the lookup finds nothing for is read by its name alone, and exec
-// then finds nothing to start. The two lookups read the same folder, and whoever could change the
-// answer between them could change the program itself.
+// unstartable is why Run on Windows does not start path in dir, or nil. A Windows that cannot make
+// a process in its job starts nothing (oldWindows). Then path and the file exec.LookPath finds for
+// it by PATHEXT, under dir when path is relative and dir is not empty, must both name a program
+// file, and a batch file among them is refused by its own error, errBatch, before errNotProgram.
+// born starts the Path of the exec.Cmd as named, by CreateProcess's application name with no
+// extension added; that Path is path as given, or the file exec.Command's own lookup found for it,
+// which is the lookup made here, so both names are read. A path the lookup finds nothing for is
+// read by its name alone, and born then finds nothing to start. The two lookups read the same
+// folder, and whoever could change the answer between them could change the program itself.
 func unstartable(path, dir string) error {
+	if err := oldWindows(); err != nil {
+		return err
+	}
 	names := []string{path}
 	look := path
 	if dir != "" && !filepath.IsAbs(path) {
@@ -922,7 +932,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, out.close(), g.stop(), tree.end(false))
 	}
-	if err := g.start(); err != nil {
+	if err := g.start(ctx); err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
 	started := []error{in.started(), out.started(), tree.started()}

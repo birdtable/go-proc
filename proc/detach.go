@@ -47,7 +47,7 @@ type Tree struct {
 	ID TreeID
 	// Leader is the program Start started. Its Wait reaps it, and ID names nothing from then on. A
 	// caller that exits without the wait leaves the reap to the system.
-	Leader *os.Process
+	Leader *Leader
 }
 
 // ErrStale is a Stop or an Interrupt of a tree whose leader is gone, or was reaped: nothing was
@@ -103,10 +103,10 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // cannot start a tree out of it: the tree's job is nested in the caller's, and a caller's job that
 // ends its processes ends the tree too, and a console program the tree starts opens a console, and
 // its window, unless it is started with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader
-// starts in a job that ends it if the caller dies before the tree is whole, and a caller killed
-// after Windows makes the leader and before the next call puts it in that job leaves it suspended,
-// in no job that ends it. Every process the
-// program starts is in its tree unless it leaves, as on Unix a new session does. A d refused as Run
+// is made in its tree's job, and in a job that ends it if the caller dies before the tree is whole,
+// before its first instruction, so a caller killed while Start runs leaves no process; a Windows
+// older than Windows 10 and Windows Server 2016, which cannot make a process in a job, starts
+// nothing, and the error wraps ErrNotHeld. Every process the program starts is in its tree unless it leaves, as on Unix a new session does. A d refused as Run
 // refuses a Cmd's Path starts nothing, and so does a system with no tree to name, and on Linux a
 // /proc that is not the root of a proc file system or not this pid namespace's own: the error then
 // wraps errors.ErrUnsupported. On Linux a failed close of the descriptor that check opened is an

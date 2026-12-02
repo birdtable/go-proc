@@ -59,7 +59,24 @@ import (
 // SYSTEM alone, not the Task Scheduler root folder's, which grants the built-in Administrator.
 // 16149 is that and the 20 of an install on Windows refused to a token elevated without the
 // Administrators group, whose task folder could be neither the user's own nor the Administrators'.
-const Ceiling = 16149
+// 16151 is that and the 2 lines of service's package doc naming what it is built on.
+// 16758 is that 16151 and the 607 lines of a Windows program made in
+// its jobs by CreateProcess's job list (born), passed what exec.Cmd passes it, and of the Leader
+// that Tree.Leader now is, killed, signalled, waited on and released on each system. 16778 is that
+// 16758 and the 20 lines of the Unix leader's Wait seeing the exit with the pid still held, then
+// marking the leader ended and reaping it under the lock Kill sends under. 16825 is that 16778 and
+// 47: the Unix leader's Wait giving its exit wait's error and reaping nothing, with each system's
+// exitWaits (23); the Windows Leader closing its handle when it is collected, by a cleanup that
+// closing it stops (16); and the Leader's docs saying both (8). 16853 is that 16825 and 28: the Unix
+// leader ended as a reap ends it when its exit wait answers ECHILD, reaped elsewhere, so no send goes
+// to its pid and each Wait gives that error (26), and the docs saying so (2). 16884 is that 16853 and
+// 31: on Windows, a console host waited for whose own handle says it has ended is not held, its
+// handle kept open until the job's count and listing after the wait are read (24), and jobLeft's
+// view of a job named on its own, so a test can drive the real calls (7). 16896 is that 16884 and
+// 12: each such host's handle read for its end once the wait returns, before that count and
+// listing, so a host that ends only after the listing is held (8), and Result's docs saying what
+// Left and Held give on Windows (4).
+const Ceiling = 16896
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

@@ -40,7 +40,7 @@ func detach(cmd *process, r procRoot, here string) (Tree, error) {
 		// This process is the leader's parent and has not reaped it, so its pid stays the leader's.
 		return Tree{}, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait())
 	}
-	return Tree{ID: id, Leader: cmd.Process}, nil
+	return Tree{ID: id, Leader: asLeader(cmd.Process)}, nil
 }
 
 // killedAlone kills the started leader pid by itself, not yet reaped, so the pid is still its own: a

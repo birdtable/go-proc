@@ -8,6 +8,10 @@ import (
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: whether a child has exited is asked without waiting by waitid with WNOHANG, whose siginfo is in x/sys alone
 )
 
+// exitWaits is whether exited can wait here for a child's exit leaving it unreaped: waitid's
+// WNOWAIT, so an error from it is a failure, which the Leader's Wait gives as its own.
+const exitWaits = true
+
 // pPID is waitid's idtype for the one process its id names.
 const pPID = 1
 

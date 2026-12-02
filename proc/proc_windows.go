@@ -4,9 +4,11 @@ package proc
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec" //nolint:depguard // proc is the runner: a child's exit other than 0 is an exec.ExitError, as Run reads it
 	"strings"
 	"sync"
 	"syscall"
@@ -28,11 +30,15 @@ import (
 type group struct {
 	cmd *process
 	job windows.Handle
-	// leader is a handle of the child's own, taken before it runs and closed with the job, after
-	// jobLeft has read: os closes its handle once the child's wait returns, and Windows reuses no pid
+	// leader is the child born made in the job, and ctxEnd what watchCtx made of the context's end,
+	// nil where the context never ends.
+	leader *Leader
+	ctxEnd chan ctxEnd
+	// pinned is a handle of the child's own, taken before it runs and closed with the job, after
+	// jobLeft has read: the leader closes its handle once its wait returns, and Windows reuses no pid
 	// while a handle of its process is open, so the child's pid in the job's listing names the child
 	// alone (holdLeader). 0 until held.
-	leader windows.Handle
+	pinned windows.Handle
 	mu     sync.Mutex
 	// ended is set once the job is closed.
 	ended bool
@@ -104,7 +110,6 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	}
 	cmd.ExtraFiles = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, AdditionalInheritedHandles: inherited}
-	cmd.Cancel = g.cancel
 	return g, nil
 }
 
@@ -160,32 +165,99 @@ func queryJob(job windows.Handle, class int32, info uintptr, size uint32, betwee
 	return windows.QueryInformationJobObject(job, class, info, size, nil)
 }
 
-// start starts the child suspended and assigns it to the job as the first call after the start
-// returns (startHeld), holds a handle of it (holdLeader), then resumes it. A child that cannot be
-// assigned or held is killed before it runs, and one whose context ended while it was suspended is
+// start makes the child in the job, suspended (born), so it runs no instruction outside it, holds a
+// handle of it (holdLeader), watches ctx as exec's Start would (watchCtx), and resumes the child. A
+// ctx already ended starts nothing and is its error, as exec's Start gives it. A child that cannot be
+// held or resumed is ended with the job and reaped, and one whose ctx ended while it was suspended is
 // ended with the job, before it runs.
-func (g *group) start() error {
-	started, err := startHeld(g.job, g.cmd)
-	if err == nil && started {
-		g.leader, err = holdLeader(g.cmd)
-	}
-	switch {
-	case !started:
+func (g *group) start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
 		return errors.Join(err, g.stop())
-	case err != nil:
-		return errors.Join(err, g.cmd.Process.Kill(), g.cmd.Wait(), g.stop())
+	}
+	l, err := born(g.cmd, g.job)
+	if err != nil {
+		return errors.Join(err, g.stop())
+	}
+	g.leader = l
+	if g.pinned, err = holdLeader(l); err != nil {
+		return errors.Join(err, g.stop(), g.reap())
+	}
+	if ctx.Done() != nil {
+		g.ctxEnd = make(chan ctxEnd)
+		go g.watchCtx(ctx, g.ctxEnd)
 	}
 	if err := g.run(); err != nil {
-		return errors.Join(err, g.stop(), g.cmd.Wait())
+		return errors.Join(err, g.stop(), g.reap())
 	}
 	return nil
 }
 
-// run resumes the started child, in the job, holding the lock cancel takes. os/exec calls cancel
-// from a goroutine of its own as soon as the child has started, so the context's end comes before
-// the child is resumed, or once it runs there, and never between, where the job's end would leave
-// no thread to resume. When it came before, the job is ended here, which ends the child, suspended
-// in it: a cancel that came before the child was assigned ended a job that held nothing yet. The run
+// ctxEnd is what the context's end came to, as exec's watch gives it to exec's Wait: the error the
+// run's wait takes where the child's exit gives none, and the timer of the leader's kill, which the
+// wait stops.
+type ctxEnd struct {
+	err   error
+	timer *time.Timer
+}
+
+// watchCtx is exec's watch of a Cmd's context, with cancel for the Cmd's Cancel and the Cmd's
+// WaitDelay: until the child is reaped (reap takes an end from ends), the context's end calls cancel,
+// and WaitDelay later, with the child not yet reaped, kills the leader. The error is exec's: the
+// context's own once cancel returns nil, none where the job had ended, and a cancel or a kill that
+// failed, wrapped as exec wraps it.
+func (g *group) watchCtx(ctx context.Context, ends chan<- ctxEnd) {
+	select {
+	case ends <- ctxEnd{}:
+		return
+	case <-ctx.Done():
+	}
+	var err error
+	if cancelled := g.cancel(); cancelled == nil {
+		err = ctx.Err()
+	} else if !errors.Is(cancelled, os.ErrProcessDone) {
+		err = fmt.Errorf("exec: canceling Cmd: %w", cancelled)
+	}
+	if g.cmd.WaitDelay == 0 {
+		ends <- ctxEnd{err: err}
+		return
+	}
+	timer := time.NewTimer(g.cmd.WaitDelay)
+	select {
+	case ends <- ctxEnd{err: err, timer: timer}:
+		return
+	case <-timer.C:
+	}
+	if killed := g.leader.Kill(); killed != nil && !errors.Is(killed, os.ErrProcessDone) {
+		err = fmt.Errorf("exec: killing Cmd: %w", killed)
+	}
+	ends <- ctxEnd{err: err}
+}
+
+// reap waits for the child and reaps it, as exec's Wait does: an exit other than 0 is an
+// *exec.ExitError, cmd.ProcessState is set, and a context's end the child's exit does not explain is
+// the error.
+func (g *group) reap() error {
+	state, err := g.leader.Wait()
+	if err == nil && !state.Success() {
+		err = &exec.ExitError{ProcessState: state}
+	}
+	g.cmd.ProcessState = state
+	if g.ctxEnd != nil {
+		end := <-g.ctxEnd
+		if end.timer != nil {
+			end.timer.Stop()
+		}
+		if err == nil {
+			err = end.err
+		}
+	}
+	return err
+}
+
+// run resumes the child, in the job, holding the lock cancel takes. watchCtx calls cancel from a
+// goroutine of its own as soon as the child is made, so the context's end comes before the child is
+// resumed, or once it runs there, and never between, where the job's end would leave no thread to
+// resume. When it came before, the job is ended here, which ends the child, suspended in it. The run
 // goes on to reap it as a run its context ended.
 func (g *group) run() error {
 	g.mu.Lock()
@@ -196,59 +268,19 @@ func (g *group) run() error {
 		}
 		return nil
 	}
-	err := resume(uint32(g.cmd.Process.Pid)) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int
+	err := resume(uint32(g.leader.Pid())) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int
 	g.running = err == nil
 	return err
 }
 
-// startHeld starts cmd, which its SysProcAttr makes suspended, and assigns it to job, which ends
-// what is in it when its last handle closes, as the first call after the start returns: no lock, no
-// snapshot and no other call comes between. Run's start and Start's both start so. From that call
-// on, a caller killed leaves nothing: its handle of job closes as it dies, and job ends the process,
-// suspended or not. A caller killed in the window before, from CreateProcess inside exec's Start to
-// the assignment, leaves the process suspended with no parent, in no job of its own. Measured on
-// GitHub's windows-latest runner with the race detector, the window is about 5 ms of a 6 ms start,
-// nearly all of it inside exec's Start: of 100 callers each of Start and of Run killed 0 to 9.9 ms
-// after they began, 43 and 46 left a process so, every one killed 1.1 to 6.1 ms in. No order of
-// calls after exec's Start can shrink it. A process left so runs nothing, and holds what it was
-// given until it is ended: its output, the files handed to it, its program file and its folder. It
-// stays suspended, with no parent and out of the job that would end it, until `taskkill /f /pid
-// <pid>` ends it or the session it runs in ends: a restart, for a service.
-//
-// os/exec gives no way to start it inside job. A start of go-proc's own, the process made in job by
-// CreateProcess's job list, would close the window; it makes Tree.Leader a type of go-proc's own,
-// an API change left to the review before v1.0.0. The start that would close it within os/exec, a
-// stub made suspended in job by the job list and the program started by exec with the stub as its
-// parent (SysProcAttr.ParentProcess), is not taken: security tools flag a parent set so as a spoofed
-// parent, and the program's parent pid would name the ended stub, not the caller. started is whether
-// cmd started; an error with it is a process not in job, suspended, which the caller ends and reaps.
-func startHeld(job windows.Handle, cmd *process) (started bool, err error) {
-	if err := cmd.Start(); err != nil {
-		return false, err
-	}
-	return true, assign(job, cmd)
-}
-
-// assign assigns the started child of cmd to job.
-func assign(job windows.Handle, cmd *process) error {
-	var assigned error
-	err := cmd.Process.WithHandle(func(h uintptr) {
-		assigned = windows.AssignProcessToJobObject(job, windows.Handle(h))
-	})
-	if err = cmp.Or(err, assigned); err != nil {
-		return fmt.Errorf("proc: assigning the child to its job: %w", err)
-	}
-	return nil
-}
-
-// holdLeader is a handle of cmd's started child of its own, which waits for its end and nothing
-// more, duplicated from os's while os holds it.
-func holdLeader(cmd *process) (windows.Handle, error) {
+// holdLeader is a handle of l's child of its own, which waits for its end and nothing more,
+// duplicated from the leader's while the leader holds it.
+func holdLeader(l *Leader) (windows.Handle, error) {
 	var h windows.Handle
 	var held error
-	err := cmd.Process.WithHandle(func(ph uintptr) {
+	err := l.withHandle(func(lh windows.Handle) {
 		self := windows.CurrentProcess()
-		held = windows.DuplicateHandle(self, windows.Handle(ph), self, &h, windows.SYNCHRONIZE, false, 0)
+		held = windows.DuplicateHandle(self, lh, self, &h, windows.SYNCHRONIZE, false, 0)
 	})
 	if err = cmp.Or(err, held); err != nil {
 		return 0, fmt.Errorf("proc: holding a handle of the child until its job is read: %w", err)
@@ -338,10 +370,10 @@ func (g *group) wasCut() bool {
 // job, so a process the child left running ends with it: a child that exits within its grace ends
 // the grace, and the rest of its tree is ended then. An end a cancel left for later is stopped, or
 // waited for when it has begun. killed is how the job's ends went, a break that could not be sent
-// with them, and waited is cmd.Wait's.
+// with them, and waited is the reap's, as exec's Wait gives it.
 func (g *group) wait() (killed, waited error) {
-	waited = g.cmd.Wait()
-	g.left, g.held = jobLeft(g.job, g.cmd.Process.Pid, g.countLag)
+	waited = g.reap()
+	g.left, g.held = jobLeft(g.job, g.leader.Pid(), g.countLag)
 	killed = g.stop()
 	g.mu.Lock()
 	late, fired, unsent := g.late, g.fired, g.unsent
@@ -375,8 +407,8 @@ func (g *group) stop() error {
 	if err := windows.TerminateJobObject(g.job, 1); err != nil {
 		ended = fmt.Errorf("proc: ending the child's job: %w", err)
 	}
-	if g.leader != 0 {
-		released = windows.CloseHandle(g.leader)
+	if g.pinned != 0 {
+		released = windows.CloseHandle(g.pinned)
 	}
 	return errors.Join(ended, g.watch.stop(), windows.CloseHandle(g.job), released)
 }
@@ -387,8 +419,8 @@ func (g *group) limited() bool { return g.watch.limited() }
 // inCgroup places nothing: the job holds the tree here, and no run has a cgroup.
 func (*group) inCgroup(*runCgroup) error { return nil }
 
-// resume resumes the threads of process pid, started suspended with the one thread. os/exec keeps
-// the thread's handle to itself, so the thread is found by a snapshot of its owner.
+// resume resumes the threads of process pid, started suspended with the one thread. born closes
+// the thread's handle CreateProcess gave it, so the thread is found by a snapshot of its owner.
 func resume(pid uint32) error {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {

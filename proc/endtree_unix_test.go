@@ -142,7 +142,7 @@ func TestEndTreeIDOfAnIDWithAnotherStartTimeIsStale(t *testing.T) {
 	if _, err := EndTreeID(TreeID(strings.Join(parts, ".")), time.Second); !errors.Is(err, ErrStale) {
 		t.Fatalf("EndTreeID of the id one tick later = %v, want ErrStale", err)
 	}
-	if !runsNow(t, tree.Leader.Pid, born) {
+	if !runsNow(t, tree.Leader.Pid(), born) {
 		t.Error("the leader does not run on")
 	}
 }

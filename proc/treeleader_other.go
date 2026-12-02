@@ -1,0 +1,124 @@
+//go:build !windows
+
+package proc
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"syscall"
+)
+
+// leading is the *os.Process exec started, by which the leader is reaped, and its pid, to which a
+// signal goes by signalPid through sender, syscall.Kill but in a row, as every signal the package
+// sends on Unix does. exitOf waits for the leader's exit leaving it unreaped, exited but in a row.
+// ended is why no signal is sent any more, nil until the leader is reaped or released:
+// os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released. mu is
+// held by each send for its check and its send, and by wait for its mark and its reap, so no signal
+// goes out between the two, and the pid is the leader's while a sender holds it. gone is Wait's
+// error once the leader was found reaped elsewhere.
+type leading struct {
+	p      *os.Process
+	sender func(pid int, sig syscall.Signal) error
+	exitOf func(pid int) error
+	mu     sync.Mutex
+	ended  error
+	gone   error
+}
+
+// asLeader is the Leader of the process exec started.
+func asLeader(p *os.Process) *Leader {
+	return &Leader{leading{p: p, sender: syscall.Kill, exitOf: exited}}
+}
+
+func (l *leading) pid() int { return l.p.Pid }
+
+func (l *leading) kill() error { return l.send(os.Kill) }
+
+// send sends sig to the leader's pid by signalPid, unless the leader was reaped or released. A pid
+// the kernel no longer has is os.ErrProcessDone, as an *os.Process answers it.
+func (l *leading) send(sig os.Signal) error {
+	s, ok := sig.(syscall.Signal)
+	if !ok {
+		return errors.New("os: unsupported signal type")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended != nil {
+		return l.ended
+	}
+	err := signalPid(l.sender, l.p.Pid, s)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
+// wait waits for the leader to exit leaving it unreaped, by exitOf, then, under mu, marks it ended
+// and reaps it, so a send is either before the reap, to a pid still the leader's, or refused. The
+// reap under mu does not block, as the leader has exited. Where exitOf errs, that error is wait's,
+// and the leader is left unreaped and unmarked, so a later wait may reap it and no send reaches a
+// pid the kernel gave to another process. An ECHILD from exitOf is a leader reaped elsewhere, which
+// lose ends instead. Only on a system with no such wait (exitWaits false, exited_other.go's) does
+// wait reap and then mark, as an *os.Process does there. A wait after the mark reaps nothing new:
+// it gives p's own answer.
+func (l *leading) wait() (*os.ProcessState, error) {
+	l.mu.Lock()
+	ended, gone := l.ended, l.gone
+	l.mu.Unlock()
+	if gone != nil {
+		return nil, gone
+	}
+	if ended != nil {
+		return l.p.Wait()
+	}
+	if !exitWaits {
+		state, err := l.p.Wait()
+		l.end(os.ErrProcessDone)
+		return state, err
+	}
+	err := l.exitOf(l.p.Pid)
+	if errors.Is(err, syscall.ECHILD) {
+		return nil, l.lose(err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended == nil {
+		l.ended = os.ErrProcessDone
+	}
+	return l.p.Wait()
+}
+
+// lose marks the leader ended, as a reap does, once its exit wait answers ECHILD: it was reaped
+// elsewhere, by another wait in this process or with SIGCHLD ignored, and its pid may be another
+// process's, so no send goes to it. Every Wait from then on gives the same error.
+func (l *leading) lose(err error) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended == nil {
+		l.ended = os.ErrProcessDone
+	}
+	if l.gone == nil {
+		l.gone = fmt.Errorf("the leader was reaped elsewhere, by another wait in this process or with SIGCHLD ignored: %w", err)
+	}
+	return l.gone
+}
+
+// release releases p; a send after it is refused.
+func (l *leading) release() error {
+	l.end(syscall.EINVAL)
+	return l.p.Release()
+}
+
+// end refuses every send from now on with why, unless one is refused already.
+func (l *leading) end(why error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended == nil {
+		l.ended = why
+	}
+}

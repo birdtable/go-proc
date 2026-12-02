@@ -24,6 +24,12 @@ const consoleHostWithinMs = uint32(consoleHostWithin / time.Millisecond)
 // of the job's active processes: 0 but in a test of the package, which stands in for a count that
 // still holds a process that has ended.
 func jobLeft(job windows.Handle, leader, lag int) (bool, []HeldProcess) {
+	return jobViewOf(job, lag).left(leader)
+}
+
+// jobViewOf is job as jobView reads it, by the job's own calls, lag added to each count of its
+// active processes.
+func jobViewOf(job windows.Handle, lag int) jobView[windows.Handle] {
 	return jobView[windows.Handle]{
 		live: func() (int, error) {
 			u, err := accounted(job)
@@ -36,8 +42,9 @@ func jobLeft(job windows.Handle, leader, lag int) (bool, []HeldProcess) {
 			_, err := windows.WaitForMultipleObjects(hs, true, consoleHostWithinMs)
 			return err
 		},
+		ended:   hasEnded,
 		release: closeAll,
-	}.left(leader)
+	}
 }
 
 // closeAll closes each handle of hs.

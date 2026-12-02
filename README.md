@@ -106,6 +106,9 @@ go-proc's direct dependencies, as `go.mod` requires them:
 - [go-landlock](https://github.com/landlock-lsm/go-landlock): `sandbox`'s Landlock rules on Linux.
 - [gopsutil](https://github.com/shirou/gopsutil): `load`'s averages on Linux.
 - [procfs](https://github.com/prometheus/procfs): `memory`'s figures on Linux.
+- [go-systemd](https://github.com/coreos/go-systemd): `service`'s systemd unit, which a
+  `Description`'s `Plan` writes through its `unit` package, on every system. Only that package is
+  built, and it imports the standard library alone.
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys): the system calls of `proc`, `sandbox`,
   `service`, `load` and `memory`.
 - [golang.org/x/term](https://pkg.go.dev/golang.org/x/term): `proc`'s check of whether `Stdin` is a
@@ -138,8 +141,9 @@ whose middle process had already exited, is reparented to init or a subreaper an
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
-exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A program killed
-after Windows makes a child and before the next call puts it in its job leaves the child suspended.
+exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A child is made in its job
+before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
+an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
 own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
 kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted

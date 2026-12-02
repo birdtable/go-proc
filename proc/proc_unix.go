@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -142,7 +143,8 @@ func grouped(cmd *process, grace, drain time.Duration, _ Limits, _ func(), noTer
 	return g, nil
 }
 
-func (g *group) start() error { return g.cmd.Start() }
+// start starts the child; exec watches the context the child's exec.Cmd was made with.
+func (g *group) start(context.Context) error { return g.cmd.Start() }
 
 // cancel is the context's end: unless the group is stopped, it sends the group
 // SIGKILL, or with a grace SIGTERM, and SIGKILL once the grace is gone. It can
@@ -465,6 +467,9 @@ func systemNames() []string { return nil }
 
 // envKey is an environment name as this system compares it: as written.
 func envKey(name string) string { return name }
+
+// oldWindows is nil: only a Windows can be too old to make a process in its job.
+func oldWindows() error { return nil }
 
 // programsOnly is whether Run starts only a program file, by its name: only on Windows.
 const programsOnly = false

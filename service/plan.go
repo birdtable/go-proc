@@ -3,7 +3,9 @@
 // schtasks on Windows. It adds a refusal, before anything is written, of what a tool would misread,
 // and reads only machine answers, but for Detail and Restart on macOS, which read the keys launchctl
 // print prints because launchd gives no machine answer for a pid. The app gives each unit, plist
-// and task body as text, and the Runner. What each call runs, refuses and does not hold is in
+// and task body as text, and the Runner. It uses the standard library,
+// github.com/coreos/go-systemd/v22/unit on every system for the systemd unit a Description writes,
+// and golang.org/x/sys on Windows. What each call runs, refuses and does not hold is in
 // https://github.com/birdtable/go-proc/blob/main/docs/service.md.
 package service
 

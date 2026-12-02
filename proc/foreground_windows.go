@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec" //nolint:depguard // proc is the runner: a Foreground leader's exit is an exec.ExitError, no failure
 	"syscall"
 	"time"
 
@@ -40,9 +39,11 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(job)) }()
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	var l *Leader
 	guard, err := killingJob("leader's guard job")
 	if err == nil {
-		err = errors.Join(admit(guard, job, cmd, nil), windows.CloseHandle(guard))
+		l, err = admit(guard, job, cmd, nil)
+		err = errors.Join(err, windows.CloseHandle(guard))
 	}
 	if err != nil {
 		return res, err
@@ -53,7 +54,12 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 		told = f.Started(id)
 	}
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() {
+		// The leader's exit, 0 or not, is its Code, no failure: only a wait that fails is one.
+		state, err := l.Wait()
+		cmd.ProcessState = state
+		done <- err
+	}()
 	var cut, ended, reaped error
 	select {
 	case reaped = <-done:
@@ -65,12 +71,9 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 		case reaped = <-done:
 		case <-time.After(max(wait, endSettle)):
 			// The job could not be ended: the program is left to the wait's goroutine, which reaps it.
-			res.Left, res.Held = true, []HeldProcess{{Pid: cmd.Process.Pid, Parent: os.Getpid()}}
+			res.Left, res.Held = true, []HeldProcess{{Pid: l.Pid(), Parent: os.Getpid()}}
 			return res, errors.Join(fmt.Errorf("proc: the run's context ended: %w", cut), told, ended, errForeUnended)
 		}
-	}
-	if exit := (*exec.ExitError)(nil); errors.As(reaped, &exit) {
-		reaped = nil
 	}
 	_, wait := f.left()
 	held := foreDrain(ctx, job, wait)
