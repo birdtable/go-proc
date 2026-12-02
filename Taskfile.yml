@@ -145,13 +145,15 @@ tasks:
   # more and no fewer. A rule that lets a planted import through, or names another rule, or a fixture
   # that fails to load, is red. Then hatch each has depguard alone lint the module on linux and windows
   # with the tags the lint task builds without, live and race, so a file built only with one of them is
-  # held to its row too. Each timeout is 10m: on a cold release runner golangci-lint loads the module
-  # three times beside the race tests, and 5m was too short there.
+  # held to its row too. hatch stops each lint itself, layers plants at 10m and each at its --timeout 9m,
+  # and Task's timeout is a minute above each, so on a slow run hatch's own line names what did not end
+  # before Task kills it. 10m is for a cold release runner, where golangci-lint loads the module three times
+  # beside the race tests, and 5m was too short.
   layers:
     desc: depguard's layer rows go red on each planted import, naming the rule, and hold the files behind the live and race tags
     cmds:
       - cmd: CGO_ENABLED=0 {{.TOOL}}/hatch.mod hatch layers plants --table layers.yaml --lint .golangci.yml --plants gate/layers/testdata --golangci-lint "$({{.TOOL}}/golangci-lint.mod -n golangci-lint)"
-        timeout: 10m
+        timeout: 11m
       - cmd: CGO_ENABLED=0 {{.TOOL}}/hatch.mod hatch each --system linux --system windows --timeout 9m -- "$({{.TOOL}}/golangci-lint.mod -n golangci-lint)" run --config .golangci.yml --allow-parallel-runners --enable-only depguard --build-tags live,race ./...
         timeout: 10m
 
