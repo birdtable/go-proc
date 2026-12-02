@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'On Windows, a run''s Left no longer reads false while its job counts a process its listing does not show yet, as Windows may for a few milliseconds after the process starts: while the listing holds fewer processes than the count, both are read again, for about a second at most, so a worker the program has just started is in Held. A listing that still holds fewer at the last read gives Left true, Held naming each process it shows and one HeldUnread entry for what it does not; no process the count holds is passed over, and Left true never comes with Held nil.'
-time: 2026-12-02T18:26:39.000000+00:00
