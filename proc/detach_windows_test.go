@@ -18,12 +18,16 @@ import (
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the tests end a Job Object by the call Stop ends it with
 )
 
-// counted is a killer that counts each job it ends, and ends it.
-func counted(calls *atomic.Int32) killer {
+// counted is a killer that counts each job it ends, and ends it, checking ids against this
+// process's session.
+func counted(calls *atomic.Int32) killer { return countedIn(calls, thisSession) }
+
+// countedIn is counted, checking ids against the session here reads.
+func countedIn(calls *atomic.Int32, here sessionReader) killer {
 	return killer{terminate: func(job windows.Handle, code uint32) error {
 		calls.Add(1)
 		return windows.TerminateJobObject(job, code)
-	}}
+	}, session: here}
 }
 
 // outOfSession checks nothing more on Windows: a tree's leader has no console, which the leader

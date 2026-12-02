@@ -16,8 +16,12 @@ import (
 // a start time in ticks since boot name a process within those alone, so an id kept across a
 // reboot, handed to another pid namespace, or read in another time namespace is ErrStale, and
 // nothing is signalled. On Windows an id is good only in the session that gave it, whose namespace
-// holds the job's name: read in another session (a service, a task that runs while its user is
-// logged off, an ssh login) it is ErrStale while the tree runs on, and nothing is signalled.
+// holds the job's name, and it carries that session: the session's id, a colon, then the job's name.
+// Read in another session (a service, a task that runs while its user is logged off, an ssh login)
+// it is ErrOtherSession, naming both sessions, before any job is opened, while the tree runs on,
+// and nothing is signalled. An id with no session before the job's name, as versions before this
+// one gave, is read as an id of the caller's own session. An id whose session is not a session id
+// in decimal, with no sign and no leading zero, is refused as one Start does not give.
 type TreeID string
 
 // Detached is a program to start detached: in a tree of its own, out of this process's session,
@@ -55,13 +59,20 @@ type Tree struct {
 // the caller's user, in the tree or not, that duplicates the job's handle, marks it inheritable or
 // opens the job by name keeps the id live past the leader's reap, so a Stop ends what is left of
 // that tree and returns nil. On Windows an id read in another session than the one that gave it
-// is ErrStale too, while its tree runs on (TreeID).
+// is ErrStale too, and ErrOtherSession, while its tree runs on (TreeID).
 var ErrStale = errors.New("proc: the tree id names no live tree, since its leader is gone or reaped, and nothing was signalled")
 
 // errStale is what each gate returns for ErrStale: the value ErrStale was given here, so a value a
 // caller or a dependency stores in ErrStale later, nil included, changes what a match finds and never
 // lets Stop signal.
 var errStale = ErrStale
+
+// ErrOtherSession is a Stop, an Interrupt, a Usage or a Pids on Windows of an id another session gave
+// than the caller's: the tree's job is named in that session's namespace, which the caller does not
+// read. The error names both sessions, and errors.Is finds ErrStale in it too, so a caller that
+// handles ErrStale handles it. No job is opened and nothing is signalled, and the tree runs on. On
+// every other system no call returns it.
+var ErrOtherSession = errors.New("proc: the tree id is of another session than this process's, and nothing was signalled")
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
 // without it a process that took a reaped leader's pid would be taken for the leader, and its group
@@ -174,8 +185,9 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 // root of a proc file system, or is not this pid namespace's own, before any file below it is read as
 // a process's, with an error that wraps errors.ErrUnsupported; every read after goes below the one
 // descriptor that check opened, across no mount where the kernel gives openat2, and what that leaves
-// open is in procOwn's doc and the README. On Unix a group that answers the kill with EPERM is an error
-// wrapping syscall.EPERM, never os.ErrProcessDone: the tree may run on. On macOS the group is
+// open is in procOwn's doc and the README. On Windows an id another session gave is
+// ErrOtherSession, which is ErrStale too, before its job is opened (TreeID). On Unix a group that
+// answers the kill with EPERM is an error wrapping syscall.EPERM, never os.ErrProcessDone: the tree may run on. On macOS the group is
 // stopped by SIGSTOP, with the same guard, before its kill, so a process the tree forks as the kill
 // lands is not missed by it; a process of the tree sees a SIGSTOP before its SIGKILL,
 // and a group that answers that first SIGSTOP with EPERM is the same error. Stop sends no SIGCONT:
@@ -185,9 +197,10 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 //
 // An id is a name, not a capability: on Unix anyone may build one for a session leader from its pid
 // and start time, which the system shows, so holding one proves nothing. What holds is the kill's own
-// permission check, which an id does not widen. On Windows an id is a job's name, which any process
-// of the caller's user in its session may read from the session's object directory, so holding one
-// proves nothing there either. What holds is the job's own access check, which an id does not widen.
+// permission check, which an id does not widen. On Windows an id is a session's number and a job's
+// name, which any process of the caller's user in that session may read from the session's object
+// directory, so holding one proves nothing there either. What holds is the job's own access check,
+// which an id does not widen.
 func Stop(id TreeID) error {
 	return stop(id, procFS{dir: procMount}, ender())
 }

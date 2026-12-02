@@ -33,6 +33,10 @@ func foreHeld(f Fore) error {
 func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	name := jobName()
+	id, err := sessionTree(name)
+	if err != nil {
+		return res, err
+	}
 	job, err := createJob(name)
 	if err != nil {
 		return res, err
@@ -48,7 +52,6 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 	if err != nil {
 		return res, err
 	}
-	id := TreeID(name)
 	var told error
 	if f.Started != nil {
 		told = f.Started(id)

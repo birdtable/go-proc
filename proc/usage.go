@@ -12,10 +12,10 @@ type TreeUsage struct {
 }
 
 // Usage reads what the tree id names has used: its CPU time and its count of live processes. An id
-// Start or JoinTree does not give here is refused, and one whose tree is gone is ErrStale, as Stop's
-// is: the tree's leader holds its name, so once the leader exits the tree is gone here, though a
-// process it started may run on. On every system but Windows it is an error wrapping
-// errors.ErrUnsupported.
+// Start or JoinTree does not give here is refused, one another session gave is ErrOtherSession, and
+// one whose tree is gone is ErrStale, as Stop's is: the tree's leader holds its name, so once the
+// leader exits the tree is gone here, though a process it started may run on. On every system but
+// Windows it is an error wrapping errors.ErrUnsupported.
 func Usage(id TreeID) (TreeUsage, error) {
 	return usageOf(id)
 }

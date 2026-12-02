@@ -90,7 +90,11 @@ func TestUsageAndPidsReadADetachedTreeWhileItRunsAndOnceItIsStopped(t *testing.T
 	br := bufio.NewReader(r)
 	got := lines(t, br, 2)
 	c1, c2 := pidOf(t, got, "child1"), pidOf(t, got, "child2")
-	held, err := openJob(jobQuery, string(tree.ID))
+	_, name, _, ok := jobOf(tree.ID)
+	if !ok {
+		t.Fatalf("tree %s: not an id Start gives here", tree.ID)
+	}
+	held, err := openJob(jobQuery, name)
 	if err != nil {
 		t.Fatalf("holding the job of tree %s: %v", tree.ID, err)
 	}
