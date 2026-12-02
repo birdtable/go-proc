@@ -82,8 +82,12 @@ import (
 // leader ends (23), detach asking clone for it (11) and the docs saying which a Leader goes by (6).
 // 17040 is that 17029 and 11: a probe's EPERM dropping the pidfd only where a signal 0 by the pid
 // is taken (9), and Kill's doc saying so (2). 17043 is that 17040 and 3: the pidfd asked again
-// after the pid's signal 0 is taken, kept where the leader ended between the two.
-const Ceiling = 17043
+// after the pid's signal 0 is taken, kept where the leader ended between the two. 17068 is that
+// 17043 and 25: on Linux the Leader taking a copy of the pidfd os took from clone, and setting no
+// PidFD itself (23): the copy made by os's WithHandle (18), clonePidfd and detach taking it with the
+// docs saying so (3), and the other Unixes' clonePidfd taking the same arguments (2); and a probe's
+// EPERM dropping the pidfd only where the second probe is EPERM again, the docs saying so (2).
+const Ceiling = 17068
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
