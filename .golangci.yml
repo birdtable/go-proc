@@ -267,8 +267,8 @@ linters:
         # rendered from the project's layer table, never written here.
         # arch.shared.8: the ban on each shared primitive's import outside its
         # owner is rendered from the project's shared registry, never written here.
-        # This repo: the layer rows, written here by hand, as nothing renders them (hatch builds
-        # no layers command). Each package of layers.yaml has two: layers-<path> holds its
+        # This repo: the layer rows, written here by hand, as nothing renders them (hatch layers
+        # plants proves them and renders none). Each package of layers.yaml has two: layers-<path> holds its
         # code to the module's packages it may import, and layers-<path>-tests holds its test files to those,
         # what its tests may import beside them, and the package itself. layers-no-row holds every other file
         # of the module to none of the module's packages, so a package with no row imports nothing of it. A
@@ -276,8 +276,8 @@ linters:
         # go-proc-other is not taken for it, and in lax mode an allow wins only where it is longer than that
         # deny: each allow is one package, exactly, with $, so sandbox allows sandbox and not sandbox/cmd/netblock.
         # A file is in a row by its folder's name, the last folders of its path, as layers.yaml names it.
-        # task layers holds each rule red on a planted import (gate/layers/testdata), in the push and
-        # release tiers.
+        # task layers holds each rule red on a planted import (gate/layers/testdata) by hatch layers
+        # plants, as a member of task ci.
         layers-sandbox:
           files: ["**/sandbox/*.go", "!$test"]
           list-mode: lax
