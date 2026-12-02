@@ -1,10 +1,15 @@
 package proc
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
+	"os"
+	"slices"
 	"testing"
+	"time"
 
-	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the test opens the run's program by its pid and reads its exit and creation time, by the calls Windows reads them with
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the test opens the run's program by its pid and reads its exit and creation time, and its console host for its end, by the calls Windows reads them with
 )
 
 // TestTheLeadersPidNamesTheLeaderUntilItsJobIsRead: once the child's wait has returned, and the
@@ -54,6 +59,103 @@ func TestTheLeadersPidNamesTheLeaderUntilItsJobIsRead(t *testing.T) {
 	}
 	if code != 0 || byPid != held {
 		t.Errorf("the child's pid %d opens a process that exited %d, created %v, want the child, which exited 0, created %v", pid, code, byPid.Nanoseconds(), held.Nanoseconds())
+	}
+}
+
+// TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen: a program on a console of its own, as
+// a run without Terminal has it, gets a console host in its job. jobLeft's view opens the host while
+// it runs, and the program ends within the host's wait, so the host ends within it too. A handle of
+// the host opened by another, as one of the system's may be, and kept past its end, keeps the host,
+// ended, in the job's listing; with the job's count one high, as a count that still holds a process
+// that has ended is, the view reads Left false and Held nil, as the host's own handle says it has
+// ended.
+//
+// What it costs when this fails: a tree that has finished reads Left true, Held naming its console
+// host not-ended, before the host's wait could run out, whenever anything of the system holds the
+// host open past its end, so a caller that fails closed on Left refuses a run that left nothing.
+func TestAConsoleHostThatHasEndedIsNotLeftWhileAHandleOfItIsOpen(t *testing.T) {
+	t.Parallel()
+	in, feed, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	echo, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _, _, _ = in.Close(), feed.Close(), echo.Close(), out.Close() })
+	cmd := prepare(t.Context(), helperCmd(t, "stdin"), Bare())
+	cmd.Stdin, cmd.Stdout = in, out
+	g, err := grouped(cmd, 0, drainWait, Limits{}, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.stop() })
+	if err := g.start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = in.Close(), out.Close()
+	// The line back says the program runs, so its console, and the console's host, are made.
+	if _, err := feed.WriteString("ran\n"); err != nil {
+		t.Fatal(err)
+	}
+	if line, err := bufio.NewReader(echo).ReadString('\n'); line != "ran\n" {
+		t.Fatalf("the program gave back %q, %v, want the line it was given", line, err)
+	}
+	leader := g.leader.Pid()
+	pids, err := listed(g.job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var host windows.Handle
+	hostPid := 0
+	for _, pid := range pids {
+		if pid == leader {
+			continue
+		}
+		h, image, err := consoleHost(pid)
+		if err != nil || host != 0 {
+			t.Fatalf("the job lists %v, the program %d: process %d is %q, %v, want the program and one console host", pids, leader, pid, image, err)
+		}
+		host, hostPid = h, pid
+	}
+	if host == 0 {
+		t.Fatalf("the job lists %v, the program %d, and no console host", pids, leader)
+	}
+	defer func() { _ = windows.CloseHandle(host) }()
+	// The view is jobLeft's, but its wait ends the program first, once the host has been opened for
+	// its end while it runs, and reads what the job counts and lists once the host has ended.
+	view := jobViewOf(g.job, 1)
+	var live TreeUsage
+	var after []int
+	var read error
+	wait := view.wait
+	view.wait = func(hs []windows.Handle) error {
+		if len(hs) != 1 {
+			t.Fatalf("jobLeft's view waits for %d processes, want the console host alone", len(hs))
+		}
+		if err := feed.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if ev, err := windows.WaitForSingleObject(host, uint32(exitsWithin/time.Millisecond)); ev != windows.WAIT_OBJECT_0 {
+			t.Fatalf("the console host %d, its program's stdin closed: wait %#x, %v, want it ended", hostPid, ev, err)
+		}
+		err := wait(hs)
+		var unlisted error
+		live, read = accounted(g.job)
+		after, unlisted = listed(g.job)
+		read = errors.Join(read, unlisted)
+		return err
+	}
+	left, held := view.left(leader)
+	if err := g.reap(); err != nil {
+		t.Fatal(err)
+	}
+	if read != nil || !slices.Contains(after, hostPid) {
+		t.Fatalf("the job lists %v, %v, once its console host %d has ended, a handle of it open, want the host listed still", after, read, hostPid)
+	}
+	if left || held != nil {
+		t.Errorf("the job lists %v, the program %d and its console host %d ended, a handle of the host open, its count %d and one: Left %v, Held %+v, want Left false and Held nil", after, leader, hostPid, live.Live, left, held)
 	}
 }
 

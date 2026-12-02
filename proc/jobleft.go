@@ -37,6 +37,9 @@ type jobView[H any] struct {
 	host func(pid int) (H, string, error)
 	// wait waits for each of hs to end, up to consoleHostWithin; a wait that runs out is no error.
 	wait func(hs []H) error
+	// ended is whether the process h, still open, names has ended: its handle says so. One whose
+	// handle cannot say is not ended.
+	ended func(h H) bool
 	// release closes each of hs.
 	release func(hs []H) error
 }
@@ -65,12 +68,14 @@ func unread() []HeldProcess { return []HeldProcess{{Why: HeldUnread}} }
 // image conhost.exe of the system directory by full path and its parent the leader or a process of
 // the job, ends only once the last process on its console has, which may be after the leader's wait
 // returned. When such hosts alone are left, they are waited for, up to consoleHostWithin, and the
-// count is read again; anything in the job then, a host included, is left. A count that cannot be
+// count is read again; anything in the job then is left, a host included unless its handle, open
+// until the listing has been read, says it has ended. A count that cannot be
 // read is a live process, as is a job one of whose processes is another or cannot be named, unless
 // it has begun to exit, when it is waited for as a host is. A count still above zero whose listing,
 // read after it, holds no process but the leader is a count that lags, still holding a process that
 // has ended: each process of the job that runs is in its listing, and only one that runs can start
-// another in it, so none runs then, and left is false. The leader's pid names the leader alone in
+// another in it, so none runs then, and left is false; as it is where the listing holds, beside the
+// leader, only hosts whose own handles say they have ended. The leader's pid names the leader alone in
 // each listing, as its group holds a handle of it until left has read, so no process takes the pid.
 //
 // held is what the job held when left was decided, as Result.Held gives it, and nil when left is
@@ -92,20 +97,34 @@ func (j jobView[H]) left(leader int) (left bool, held []HeldProcess) {
 	case err != nil:
 		return true, unread()
 	}
+	held, err = j.afterWait(leader, hosts)
 	if len(hosts) > 0 {
-		err = errors.Join(j.wait(handles(hosts)), j.release(handles(hosts)))
+		err = errors.Join(err, j.release(handles(hosts)))
 	}
-	n, errAgain := j.live()
 	switch {
-	case errors.Join(err, errAgain) != nil:
+	case err != nil:
 		return true, unread()
-	case n == 0:
-		return false, nil
-	}
-	if held = j.stillHeld(leader, hosts); len(held) == 0 {
+	case len(held) == 0:
 		return false, nil
 	}
 	return true, capImages(held)
+}
+
+// afterWait waits for hosts, reads the count again and, while it is above zero, what the job still
+// holds, by stillHeld. The hosts' handles are open through each read, so the pid of each names that
+// host alone in the listing, ended or not: Windows reuses no pid while a handle of its process is
+// open. A wait or a count that fails is the error.
+func (j jobView[H]) afterWait(leader int, hosts []waited[H]) ([]HeldProcess, error) {
+	if len(hosts) > 0 {
+		if err := j.wait(handles(hosts)); err != nil {
+			return nil, err
+		}
+	}
+	n, err := j.live()
+	if err != nil || n == 0 {
+		return nil, err
+	}
+	return j.stillHeld(leader, hosts), nil
 }
 
 // capImages holds held's images to heldImagesMax bytes in all, in its order: the image that would
@@ -185,11 +204,14 @@ func (j jobView[H]) hostsAlone(leader int) (hosts []waited[H], held []HeldProces
 	return hosts, nil, nil
 }
 
-// stillHeld is each process a listing read after the wait for hosts holds, the leader aside, in
-// its order: a host waited for, HeldNotEnded, with its image and parent as read before the wait,
-// and any other, one the first listing did not hold, HeldNotNamed with its pid alone, as nothing
-// more of it was read. A listing that fails is one HeldUnread entry. No more entries than the
-// listing holds.
+// stillHeld is each process a listing read after the wait for hosts holds, their handles open, the
+// leader aside, in its order: a host waited for that has not ended, HeldNotEnded, with its image
+// and parent as read before the wait, and any other, one the first listing did not hold,
+// HeldNotNamed with its pid alone, as nothing more of it was read. A host waited for whose own
+// handle says it has ended is not held: a job lists a process that has ended while a handle of it is
+// open anywhere, as one of the system's may be of a console host past its end, and the count may
+// still hold it, so neither says it runs. A listing that fails is one HeldUnread entry. No more
+// entries than the listing holds.
 func (j jobView[H]) stillHeld(leader int, hosts []waited[H]) []HeldProcess {
 	pids, err := j.listed()
 	if err != nil {
@@ -202,6 +224,9 @@ func (j jobView[H]) stillHeld(leader int, hosts []waited[H]) []HeldProcess {
 		}
 		p := HeldProcess{Pid: pid, Why: HeldNotNamed}
 		if i := slices.IndexFunc(hosts, func(o waited[H]) bool { return o.held.Pid == pid }); i >= 0 {
+			if j.ended(hosts[i].h) {
+				continue
+			}
 			p = hosts[i].held
 		}
 		held = append(held, p)
