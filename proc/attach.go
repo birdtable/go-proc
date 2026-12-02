@@ -89,7 +89,7 @@ func attach(pid int, s Sampling, at attachSeams) (*Sampler, error) {
 		err = errNoProcess
 	}
 	if err != nil {
-		_ = h.release() // what only read the process is closed; the refusal is the error
+		_ = h.release() //nolint:errcheck // what only read the process is closed; the refusal is the error
 		return nil, err
 	}
 	if at.ticked != nil {
@@ -157,26 +157,3 @@ func (a *Sampler) Stop() Memory {
 	a.sm.wg.Wait()
 	return a.sm.mem
 }
-
-// bornHold holds a process by its start, as start reads it, and holds nothing open.
-type bornHold struct {
-	pid   int
-	born  Born
-	start func(int) (Born, error)
-}
-
-// holdByBorn reads pid's start by start, which is the error where it fails.
-func holdByBorn(pid int, start func(int) (Born, error)) (startHold, error) {
-	b, err := start(pid)
-	if err != nil {
-		return nil, err
-	}
-	return bornHold{pid: pid, born: b, start: start}, nil
-}
-
-func (b bornHold) still() bool {
-	n, err := b.start(b.pid)
-	return err == nil && n.Equal(b.born)
-}
-
-func (bornHold) release() error { return nil }

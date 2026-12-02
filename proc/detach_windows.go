@@ -314,7 +314,7 @@ func jobOf(id TreeID) (session uint32, name string, ok bool) {
 	if err != nil {
 		return 0, "", false
 	}
-	return uint32(n), name, true //nolint:gosec // G115: ParseUint was given 32 bits, so n fits
+	return uint32(n), name, true
 }
 
 // stopAt is stopTree: a job's name carries no place, so here is not read.

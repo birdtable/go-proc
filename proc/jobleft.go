@@ -212,15 +212,7 @@ func (j jobView[H]) hostsAlone(leader, count int) (hosts []waited[H], held []Hel
 		return nil, nil, err
 	}
 	if short || len(pids) > maxWaitObjects {
-		for _, pid := range pids {
-			if pid != leader {
-				held = append(held, HeldProcess{Pid: pid, Parent: parents[pid], Why: HeldNotNamed})
-			}
-		}
-		if short {
-			held = append(held, unread()...)
-		}
-		return nil, held, nil
+		return nil, notWaited(leader, pids, parents, short), nil
 	}
 	inJob := map[int]bool{leader: true}
 	for _, pid := range pids {
@@ -250,6 +242,22 @@ func (j jobView[H]) hostsAlone(leader, count int) (hosts []waited[H], held []Hel
 		return nil, held, j.release(append(spare, handles(hosts)...))
 	}
 	return hosts, nil, nil
+}
+
+// notWaited is hostsAlone's held where no process is waited for: each of pids but the leader,
+// HeldNotNamed with its parent, none opened, and one HeldUnread entry after them for a listing
+// still short.
+func notWaited(leader int, pids []int, parents map[int]int, short bool) []HeldProcess {
+	var held []HeldProcess
+	for _, pid := range pids {
+		if pid != leader {
+			held = append(held, HeldProcess{Pid: pid, Parent: parents[pid], Why: HeldNotNamed})
+		}
+	}
+	if short {
+		held = append(held, unread()...)
+	}
+	return held
 }
 
 // stillHeld is each process a listing read after the wait for hosts holds, their handles open, the

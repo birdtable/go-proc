@@ -75,7 +75,7 @@ func hogTree(arg string) int {
 	}
 	defer func() { _, _ = endTestProcess(child), child.Wait() }()
 	if line, err := bufio.NewReader(said).ReadString('\n'); line != "done\n" {
-		return wrote(0, fmt.Errorf("the child said %q, %v, want done", line, err))
+		return wrote(0, fmt.Errorf("the child said %q, %w, want done", line, err))
 	}
 	held := hog(mib)
 	if code := wrote(os.Stdout.WriteString("ready\n")); code != 0 {

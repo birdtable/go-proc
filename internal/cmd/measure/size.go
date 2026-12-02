@@ -102,8 +102,11 @@ import (
 // session, which Stop, Interrupt, Usage, Pids and EndTreeID check before any job is opened, an id
 // of another session ErrOtherSession and one with no session or a malformed one refused, read
 // through a session reader passed in (detach_windows.go 74, usage_windows.go 13,
-// foreground_windows.go 3), and TreeID's docs and ErrOtherSession in detach.go (12).
-const Ceiling = 17529
+// foreground_windows.go 3), and TreeID's docs and ErrOtherSession in detach.go (12). 17540 is that
+// 17529 and 11: the hold by a start time moved to a file every system but Windows builds, as
+// Windows holds a handle (3), and hostsAlone's held where no process is waited for in a function
+// of its own (8).
+const Ceiling = 17540
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

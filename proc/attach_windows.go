@@ -16,7 +16,7 @@ func holdStart(pid int) (startHold, error) { return holdBy(pid, windows.OpenProc
 
 // holdBy is holdStart, opening the process by open, which takes OpenProcess's access mask, inherit
 // flag and pid: a test's seam.
-func holdBy(pid int, open func(access uint32, inherit bool, pid uint32) (windows.Handle, error)) (startHold, error) {
+func holdBy(pid int, open func(access uint32, inherit bool, pid uint32) (windows.Handle, error)) (startHold, error) { //nolint:iface // opaque: holdStart's startHold, which on Linux is a pidfd or a start
 	h, err := open(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: Attach took a pid of 1 or more
 	switch {
 	case err == nil:
