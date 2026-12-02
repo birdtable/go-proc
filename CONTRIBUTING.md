@@ -17,29 +17,44 @@ by `go tool` on first use, so nothing is installed on your machine.
 
 ```sh
 git clone https://github.com/birdtable/go-proc && cd go-proc
-go tool -modfile=tools/task.mod task hooks      # installs the git hooks
-go tool -modfile=tools/task.mod task pre-push   # build, lint, short tests, API check
+go tool -modfile=tools/task.mod task hooks      # arms the clone with main's git hooks
+go tool -modfile=tools/task.mod task ci         # every check CI runs but the tests
+go tool -modfile=tools/task.mod task test       # the whole suite, with the race detector
 ```
 
-`go tool -modfile=tools/task.mod task` lists every task. The three tiers:
+`go tool -modfile=tools/task.mod task` lists every task. What runs where:
 
 - `pre-commit` runs on each commit: formatting, vet, lint and the fastest tests.
-- `pre-push` runs on each push: the build for every system, the short tests, `task api`,
-  which holds the exported names to `api/`, and `task notice-check`, which holds `NOTICE` to the
-  modules of the build: a module the build takes is named in `NOTICE` too. CI's test job runs it
-  on Linux as well, so a pull request is held to it without `task hooks`.
-- `release` runs every test and every check, the module audit and licences among them.
+- `pre-push` runs on each push, in a few seconds, and builds, vets, lints and tests nothing: it is
+  `hatch leak`, which checks what the push would publish, and `hatch fmt`, gofmt. leak refuses a
+  change under `hooks/` (unless `HATCH_ALLOW_HOOKS=1` is set for that push), text the shared
+  public-text patterns refuse, names from a private list, and secrets. The private list is a file
+  named by `GRAGAS_NAMES_FILE`, and with that unset the push is refused, so a push from outside the
+  maintainers' machines goes without `task hooks`, and CI holds the pull request.
+- CI runs for every pull request: `task test`, the whole suite with the race detector, on Linux,
+  macOS and Windows; and on Linux, for linux, darwin and windows by `GOOS`, govulncheck and
+  `task ci`, every other check: the build and lint for every system, the layer rows, `task api`,
+  which holds the exported names to `api/`, `task size`, `task notice-check`, which holds `NOTICE`
+  to the modules of the build, the secret scan, the module, licence and changelog checks, and the
+  Taskfile's and the workflows' own checks. The tests are the one job on a Mac. A pull request
+  lands with every job green.
+- `release` runs `task ci`, `task test` and govulncheck on one machine, before a tag.
 
-On Linux the tiers also run `proc`'s tests in a user and pid namespace of their own
+On Linux `task ci` and the release tier also run `proc`'s tests in a user and pid namespace of their own
 (`task namespace`). That needs `unshare` (from util-linux), `tini`, and a kernel that lets your
 user make a user namespace.
 
 ## Pull requests
 
 - Keep a pull request to one change, and say in its description what it changes and why.
-- Run `task pre-push` before you push. The hooks run it for you once `task hooks` is set up.
-- `task hooks` makes git run the hooks in `hooks/` as the checked-out tree has them, so check out
-  someone else's pull request only in a clone where `task hooks` hasn't run, or read it on GitHub.
+- Run `task ci` and `task test` before you open a pull request, or let CI run them: CI's checks
+  are the ones a pull request lands on.
+- `task hooks` is `hatch hook arm`: it copies `main`'s `hooks/` into the clone's git dir, with the
+  hatch `main`'s `tools/hatch.mod` pins beside them, and points git there, so no branch's own hooks run
+  in that clone. The hook refuses a push from a clone that isn't armed with `main`'s hooks and pin, so
+  run `task hooks` again after `main`'s `hooks/` or `tools/hatch.mod` changes. A clone that runs the
+  tracked `hooks/` instead runs the checked-out tree's: there, read a branch's `hooks/` and
+  `tools/hatch.*` diff before you check it out, or read it on GitHub.
 - A change a user would notice gets a changelog entry: `go tool -modfile=tools/changie.mod changie new`.
 - A new exported name needs a doc comment and a test, and a refusal needs a test that it refuses.
 - Every exported default must be safe, documented and overridable: a value only a caller can know

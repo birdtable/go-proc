@@ -4,12 +4,12 @@
 //
 //	go -C tools/gate run . -top <the repository's top> <step> [arguments]
 //
-// and its steps are lint, layers, test-short, namespace, psx and notice-check, each the member of
-// that name, or for psx the first command of licenses; lint-gate and build, the gate-lint member and
+// and its steps are lint, layers, namespace, licenses and notice-check, each the member of that
+// name, licenses for linux, darwin and windows by GOOS; lint-gate and build, the gate-lint member and
 // the build member's build of the gate itself; and budget, each tier's budget step (budget.go says
 // how). A step's exit is 0 when it holds, 1 when it does not or could not finish, or when a line it
 // wrote was not written, and 2 for arguments it does not take. It is a module of its own, as the
-// tools are, so that go-proc's go.mod, its layer rows and task size leave it out; the push tier's
+// tools are, so that go-proc's go.mod, its layer rows and task size leave it out; task ci's
 // gate-vet, build and gate-lint members read it for each system as vet, build and lint read the
 // module, by the top's .golangci.yml. Its own test is task taskfile's: Taskfile.yml calls Go, by
 // go-testkit's taskfile check.
@@ -28,7 +28,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -53,9 +52,8 @@ func steps() map[string]step {
 		"lint":         lintStep,
 		"lint-gate":    lintGateStep,
 		"layers":       layersStep,
-		"test-short":   testShortStep,
 		"namespace":    namespaceStep,
-		"psx":          psxStep,
+		"licenses":     licensesStep,
 		"notice-check": noticeStep,
 		"build":        buildStep,
 		"budget":       budgetStep,
@@ -138,7 +136,7 @@ func runStep(ctx context.Context, all map[string]step, args []string, stdout, st
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, test-short, namespace, psx, notice-check, lint-gate, build or budget")
+		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, layers, namespace, licenses, notice-check, lint-gate, build or budget")
 		return 2
 	}
 	s, ok := all[args[0]]
@@ -342,33 +340,12 @@ func events(r io.Reader) ([]event, error) {
 	return evs, sc.Err()
 }
 
-// releaseTier is the line a test prints, through t.Skip, to say it runs in the release tier: its
-// file and line as testing writes them, then "release tier: ".
-var releaseTier = regexp.MustCompile(`^    [^"]*_test\.go:[0-9]+: release tier: `)
-
-// skipped is each test that skipped, by package and name, sorted. With marked, only the ones whose
-// own output holds no line that says it runs in the release tier.
-func skipped(evs []event, marked bool) []key {
-	skip := map[key]bool{}
-	said := map[key]bool{}
-	for _, e := range evs {
-		if e.Test == "" {
-			continue
-		}
-		k := key{e.Package, e.Test}
-		switch e.Action {
-		case "skip":
-			skip[k] = true
-		case "output":
-			if releaseTier.MatchString(e.Output) {
-				said[k] = true
-			}
-		}
-	}
+// skipped is each test that skipped, by package and name, sorted.
+func skipped(evs []event) []key {
 	var out []key
-	for k := range skip {
-		if !marked || !said[k] {
-			out = append(out, k)
+	for _, e := range evs {
+		if e.Test != "" && e.Action == "skip" {
+			out = append(out, key{e.Package, e.Test})
 		}
 	}
 	slices.SortFunc(out, func(a, b key) int { return strings.Compare(a.String(), b.String()) })
@@ -404,34 +381,12 @@ func gotestsum(ctx context.Context, stdout, stderr io.Writer, prefix []string, a
 	return events(bytes.NewReader(j))
 }
 
-// testShortStep is the push tier's suite, -race and -short, from the test cache where nothing
-// changed. A skip passes only where the test's own output says it runs in the release tier.
-func testShortStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if err := noArgs("test-short", args, stderr); err != nil {
-		return err
-	}
-	evs, err := gotestsum(ctx, stdout, stderr, nil, "-race", "-short", "./...")
-	if err != nil {
-		return err
-	}
-	if bad := skipped(evs, true); len(bad) != 0 {
-		fmt.Fprintln(stdout, "a test skipped that does not say it runs in the release tier; a skip is a failure here:")
-		for _, k := range bad {
-			fmt.Fprintln(stdout, k)
-		}
-		return errRed
-	}
-	return nil
-}
-
 // namespaceStep runs packages' tests in a user and pid namespace of their own, under tini, an init
-// that reaps. On any system but Linux it says it has nothing to run and holds. -cached takes their
-// result from the test cache, as the push tier alone asks; without it they run with -count=1 and
-// -shuffle=on. Any skip fails.
+// that reaps, with -count=1 and -shuffle=on, never from the test cache. On any system but Linux it
+// says it has nothing to run and holds. Any skip fails.
 func namespaceStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	set := flag.NewFlagSet("namespace", flag.ContinueOnError)
 	set.SetOutput(stderr)
-	cached := set.Bool("cached", false, "take the tests' result from the test cache where nothing changed")
 	if err := set.Parse(args); err != nil {
 		return errUsage
 	}
@@ -457,17 +412,12 @@ func namespaceStep(ctx context.Context, args []string, stdout, stderr io.Writer)
 			prefix = append(prefix, p, "-s", "--")
 		}
 	}
-	var test []string
-	if !*cached {
-		test = append(test, "-count=1", "-shuffle=on")
-	}
-	test = append(test, "-race")
-	test = append(test, pkgs...)
+	test := append([]string{"-count=1", "-shuffle=on", "-race"}, pkgs...)
 	evs, err := gotestsum(ctx, stdout, stderr, prefix, test...)
 	if err != nil {
 		return err
 	}
-	if bad := skipped(evs, false); len(bad) != 0 {
+	if bad := skipped(evs); len(bad) != 0 {
 		fmt.Fprintln(stdout, "a test skipped; a skip is a failure here:")
 		for _, k := range bad {
 			fmt.Fprintln(stdout, k)
@@ -491,22 +441,62 @@ func outside(list, mod string) []string {
 	return out
 }
 
-// psxStep fails on any package of the build under the path of the module it is given whose module is
-// not that one, so that licenses' --ignore of it reaches that module and no other.
-func psxStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) != 1 || args[0] == "" {
-		fmt.Fprintf(stderr, "gate: psx takes one module path, and was given %q\n", args)
-		return errUsage
+// psxModule is the one module licenses takes under the permissive half of a dual licence,
+// "BSD-3-Clause OR GPL-2.0-only", which go-landlock pulls in on Linux: go-licenses reports the
+// GPL-2.0 half, so it is ignored, and by string prefix, which psx holds to that module alone.
+const psxModule = "kernel.org/pub/linux/libs/security/libcap/psx"
+
+// allowedLicenses are the licences a dependency of the build may carry.
+const allowedLicenses = "BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC"
+
+// licenseSystems are the systems licenses reads, each by its own GOOS.
+func licenseSystems() []string { return []string{"linux", "darwin", "windows"} }
+
+// licensesStep is the licenses member, for linux, darwin and windows, each by its GOOS: first psx,
+// then go-licenses, pinned in tools/go-licenses.mod, which fails on a licence outside
+// allowedLicenses. go list and go-licenses read the packages of the build for the GOOS of their
+// environment, so one run reads one system's, and the host decides nothing. go tool -n builds
+// go-licenses once for the machine it runs on; GOOS goes to go-licenses alone, as go tool with GOOS
+// set would build it for that system and could not start it here.
+func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if err := noArgs("licenses", args, stderr); err != nil {
+		return err
 	}
-	mod := args[0]
-	c := command(ctx, nil, "go", "list", "-deps", "-f", "{{if .Module}}{{.ImportPath}} {{.Module.Path}}{{end}}", "./...")
+	systems := licenseSystems()
+	for _, goos := range systems {
+		if err := psx(ctx, goos, psxModule, stderr); err != nil {
+			return err
+		}
+	}
+	bin, err := tool(ctx, "go-licenses")
+	if err != nil {
+		return err
+	}
+	var res []result
+	for _, goos := range systems {
+		c := command(ctx, []string{"CGO_ENABLED=0", "GOOS=" + goos}, bin,
+			"check", "./...", "--allowed_licenses="+allowedLicenses, "--ignore", psxModule)
+		out, err := c.CombinedOutput()
+		res = append(res, result{out, err})
+	}
+	if err := report(stdout, "licenses", systems, res); err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "licenses: held for %s\n", strings.Join(systems, ", "))
+	return nil
+}
+
+// psx fails on any package of the build for goos under mod's path whose module is not mod, so that
+// go-licenses' --ignore of mod reaches that module and no other.
+func psx(ctx context.Context, goos, mod string, stderr io.Writer) error {
+	c := command(ctx, []string{"GOOS=" + goos}, "go", "list", "-deps", "-f", "{{if .Module}}{{.ImportPath}} {{.Module.Path}}{{end}}", "./...")
 	c.Stderr = child(stderr)
 	list, err := c.Output()
 	if err != nil {
-		return fmt.Errorf("go list: %w", err)
+		return fmt.Errorf("go list for %s: %w", goos, err)
 	}
 	if bad := outside(string(list), mod); len(bad) != 0 {
-		fmt.Fprintf(stderr, "licenses: a package under %s's path that is not of that module, which its ignore would pass:\n", mod)
+		fmt.Fprintf(stderr, "licenses: %s: a package under %s's path that is not of that module, which its ignore would pass:\n", goos, mod)
 		for _, l := range bad {
 			fmt.Fprintln(stderr, l)
 		}

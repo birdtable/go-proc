@@ -440,7 +440,8 @@ type HeldWhy string
 const (
 	// HeldNotEnded is a console host Windows started for the tree, or a process of the tree that had
 	// begun to exit, waited for up to five seconds once such processes alone were left, and still in
-	// the job's listing after the wait.
+	// the job's listing after the wait, its own handle not having said it had ended before that
+	// listing was read.
 	HeldNotEnded HeldWhy = "not-ended"
 	// HeldNotNamed is a process that is not a console host Windows started for the tree: its image is
 	// another, its parent is outside the job, or either could not be read. So is each process of a
@@ -531,7 +532,10 @@ type Result struct {
 	// job's count of live processes, read after the program's wait returns and before the job is
 	// closed. A console host Windows started for the tree, which ends only after the last process on
 	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
-	// then counts. A count that cannot be read is true.
+	// then counts, unless its own handle said it had ended once the wait returned, read before the
+	// count and the listing after the wait. A count still above zero whose listing, read after it,
+	// holds nothing but the program and such hosts that had ended is a count that lags behind
+	// processes that have ended, and Left is false. A count that cannot be read is true.
 	//
 	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
 	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
@@ -552,10 +556,10 @@ type Result struct {
 	// job's listing gives: each process that is not a console host Windows started for the tree,
 	// HeldNotNamed, with its image and parent, and a host is then not named, as none was waited for;
 	// with more than 64 processes, each one, HeldNotNamed, with its parent and no image; else, once
-	// the hosts were waited for, each process a listing read after the wait holds, HeldNotEnded for
-	// a host waited for; or one HeldUnread entry for a count, listing, snapshot or wait that failed.
-	// Held may be empty though Left is true: a process that ended between the count and the listing
-	// is not in it, and a run whose Left is WhyEscaped's alone names nothing.
+	// the hosts were waited for, each process a listing read after the wait holds, but a host whose
+	// own handle said it had ended before that listing was read, HeldNotEnded for a host waited for;
+	// or one HeldUnread entry for a count, listing, snapshot or wait that failed. Held may be empty
+	// though Left is true: a run whose Left is WhyEscaped's alone names nothing.
 	//
 	// On Linux, macOS and the BSDs it is nil: Linux's scan of /proc stops at the first process of the
 	// group it finds, and no Unix listing here reads a process's image by its full path, so naming

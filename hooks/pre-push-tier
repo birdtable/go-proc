@@ -1,0 +1,8 @@
+# What hooks/pre-push's runner runs in the tree being pushed: hatch leak, over what the push publishes, then
+# gofmt, with the armed hatch beside this file. It is a plain file that sh runs by path, and no hook git
+# calls: pre-push takes no option, so no remote's name or variable a push sets reaches this tier without the
+# armed check and the runner.
+set -eu
+h="$(cd "$(dirname "$0")" && pwd)/hatch"
+"$h" leak --names-list-env GRAGAS_NAMES_FILE
+exec "$h" fmt
