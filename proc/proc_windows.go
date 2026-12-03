@@ -49,6 +49,8 @@ type group struct {
 	peakRead bool
 	// watch reads what the job says of its limits; nil for a job held to none.
 	watch *jobWatch
+	// lim is what start holds the job to once the child is made in it, TreeMemory among them.
+	lim Limits
 	// left is whether the job held a live process once the child's wait returned, and held what
 	// it held then (jobLeft).
 	left bool
@@ -85,14 +87,12 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	if err != nil {
 		return nil, fmt.Errorf("proc: making the child's job: %w", err)
 	}
-	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	limit(&info, lim)
-	if err := setJob(job, windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil { //nolint:gosec // G103: the job call takes the struct Windows defines, by its address and size
+	// TreeMemory waits for start: CreateProcess charges the program's image to the job it makes it in,
+	// so a limit below that would fail the start with ERROR_COMMITMENT_LIMIT, and name no limit.
+	if err := holdJob(job, Limits{Processes: lim.Processes}); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: setting the child's job to kill on close, and its limits: %w", err), windows.CloseHandle(job))
 	}
-	g := &group{cmd: cmd, job: job, grace: grace}
+	g := &group{cmd: cmd, job: job, grace: grace, lim: lim}
 	if lim != (Limits{}) {
 		if g.watch, err = watch(job, hit); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(job))
@@ -111,6 +111,15 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	cmd.ExtraFiles = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags, AdditionalInheritedHandles: inherited}
 	return g, nil
+}
+
+// holdJob sets job to end what is in it when its last handle closes, and holds it to lim.
+func holdJob(job windows.Handle, lim Limits) error {
+	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	limit(&info, lim)
+	return setJob(job, windows.JobObjectExtendedLimitInformation,
+		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) //nolint:gosec // G103: the job call takes the struct Windows defines, by its address and size
 }
 
 // setJob sets job's information of class to the struct Windows defines for it, at info and of size
@@ -166,7 +175,8 @@ func queryJob(job windows.Handle, class int32, info uintptr, size uint32, betwee
 }
 
 // start makes the child in the job, suspended (born), so it runs no instruction outside it, holds a
-// handle of it (holdLeader), watches ctx as exec's Start would (watchCtx), and resumes the child. A
+// handle of it (holdLeader), holds the job to TreeMemory, so a limit below what the program needs
+// ends it running, WhyLimit, watches ctx as exec's Start would (watchCtx), and resumes the child. A
 // ctx already ended starts nothing and is its error, as exec's Start gives it. A child that cannot be
 // held or resumed is ended with the job and reaped, and one whose ctx ended while it was suspended is
 // ended with the job, before it runs.
@@ -181,6 +191,11 @@ func (g *group) start(ctx context.Context) error {
 	g.leader = l
 	if g.pinned, err = holdLeader(l); err != nil {
 		return errors.Join(err, g.stop(), g.reap())
+	}
+	if g.lim.TreeMemory > 0 {
+		if err := holdJob(g.job, g.lim); err != nil {
+			return errors.Join(fmt.Errorf("proc: holding the child's job to its memory limit: %w", err), g.stop(), g.reap())
+		}
 	}
 	if ctx.Done() != nil {
 		g.ctxEnd = make(chan ctxEnd)

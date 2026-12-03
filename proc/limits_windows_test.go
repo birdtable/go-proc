@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"errors"
 	"testing"
+
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the row names the error Windows's start gives a job's limit, which x/sys alone names
 )
 
 // TestAJobHeldToTreeMemoryEndsTheRunWithWhyLimit: a helper that allocates 1 GiB, held to 256 MiB, ends
@@ -21,6 +23,23 @@ func TestAJobHeldToTreeMemoryEndsTheRunWithWhyLimit(t *testing.T) {
 	res, err := Run(t.Context(), c)
 	if !endedWith(err, WhyLimit) || res.Code != -1 || res.End != EndNone || res.Status != 0 || bytes.Contains(res.Stdout, []byte("done")) {
 		t.Errorf("a hog held to 256 MiB: %v, Code %d, End %q, Status %#x, stdout %q, stderr %q, want WhyLimit, Code -1, EndNone and no done", err, res.Code, res.End, res.Status, res.Stdout, res.Stderr)
+	}
+}
+
+// TestAJobHeldToTreeMemoryBelowWhatItsProgramNeedsToStartEndsTheRunWithWhyLimit: a helper held to
+// 8 MiB, less than its image and its runtime commit before its first line runs, starts and ends with
+// WhyLimit and Code -1, having written nothing; the start's own ERROR_COMMITMENT_LIMIT is never the
+// run's error.
+//
+// What it costs when this fails: a run held to a small TreeMemory fails at its start as if the system
+// were out of memory ("the paging file is too small"), and names no limit.
+func TestAJobHeldToTreeMemoryBelowWhatItsProgramNeedsToStartEndsTheRunWithWhyLimit(t *testing.T) {
+	t.Parallel()
+	c := helperCmd(t, "write", "5", "0", "exit")
+	c.Limits = Limits{TreeMemory: 8 << 20}
+	res, err := Run(t.Context(), c)
+	if !endedWith(err, WhyLimit) || errors.Is(err, windows.ERROR_COMMITMENT_LIMIT) || res.Code != -1 || len(res.Stdout) != 0 {
+		t.Errorf("a helper held to 8 MiB: %v, Code %d, stdout %q, stderr %q, want WhyLimit, no ERROR_COMMITMENT_LIMIT, Code -1 and no output", err, res.Code, res.Stdout, res.Stderr)
 	}
 }
 
