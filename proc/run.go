@@ -149,7 +149,7 @@ var (
 	errTimeout       = fmt.Errorf("%w: Timeout is zero or negative, and a run has a deadline", ErrRefused)
 	errMaxOutput     = fmt.Errorf("%w: MaxOutput is zero or negative, and a run's output is capped", ErrRefused)
 	errGrace         = fmt.Errorf("%w: Grace is negative", ErrRefused)
-	errNoGrace       = notHeld{fmt.Errorf("%w: Grace is above zero, and this run's tree would be sent no signal it can catch before the kill, so a Grace would be no time given; on Windows one is sent only to a run with Terminal, from a process with a console: %w", ErrRefused, errors.ErrUnsupported)}
+	errNoGrace       = fmt.Errorf("%w", ErrNoGrace)
 	errDrain         = fmt.Errorf("%w: Drain is negative", ErrRefused)
 	errDrainWide     = fmt.Errorf("%w: Grace and Drain together pass the longest time.Duration, so the run's bound past its Timeout would wrap", ErrRefused)
 	errTerminalStdin = fmt.Errorf("%w: Terminal is not set and Stdin is a terminal, or a console, where a program that finds no terminal asks its user, so it would ask this process's user there", ErrRefused)
@@ -174,6 +174,17 @@ var (
 	// finds and never what is refused.
 	errBatch      = fmt.Errorf("%w", ErrBatch)
 	errNotProgram = fmt.Errorf("%w", ErrNotProgram)
+
+	// ErrNoGrace is the refusal of a Grace above zero where this run's tree would be sent no signal
+	// it can catch before the kill, by Run and Holds: on Windows, a run without Terminal, and one
+	// with Terminal from a process with no console; on Unix no run returns it. It wraps ErrRefused,
+	// ErrNotHeld and errors.ErrUnsupported, and a caller matches it with errors.Is to tell it from
+	// the other refusals of what this system cannot hold, without a check of the system of its own:
+	// one that would rather end its program at once there runs it with Grace 0, as keep does. It is
+	// declared on every system, so a caller's code that matches it needs no build tag. Run and Holds
+	// return errNoGrace, which wraps the value given here, so a value stored in ErrNoGrace later
+	// changes what a match finds and never what is refused.
+	ErrNoGrace = notHeld{fmt.Errorf("%w: Grace is above zero, and this run's tree would be sent no signal it can catch before the kill, so a Grace would be no time given; on Windows one is sent only to a run with Terminal, from a process with a console: %w", ErrRefused, errors.ErrUnsupported)}
 
 	errExtraNoFile = fmt.Errorf("%w: an ExtraFiles entry is nil or a closed file, which the program would find closed on Unix, so the first file it opened would take that descriptor, and on Windows an invalid handle", ErrRefused)
 	errFilePath    = fmt.Errorf("%w: File and Path are both set, so which of them names the program would be unclear", ErrRefused)

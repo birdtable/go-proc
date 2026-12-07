@@ -88,7 +88,7 @@ func TestAGraceSendsARunWithTerminalABreakThenKillsTheJob(t *testing.T) {
 }
 
 // TestAGraceIsRefusedWithoutTerminalOrAConsole: a run with a Grace and no Terminal is refused with
-// errNoGrace, ErrNotHeld, ErrRefused and errors.ErrUnsupported, and Code -1, with nothing started,
+// errNoGrace, ErrNoGrace, ErrNotHeld, ErrRefused and errors.ErrUnsupported, and Code -1, with nothing started,
 // as Holds says first, whether or not this process has a console; and a helper with no console at all
 // (DETACHED_PROCESS) is refused the same for a run with Terminal.
 //
@@ -103,8 +103,8 @@ func TestAGraceIsRefusedWithoutTerminalOrAConsole(t *testing.T) {
 	_, held := Holds(c)
 	res, err := Run(t.Context(), c)
 	for name, err := range map[string]error{"Run": err, "Holds": held} {
-		if !errors.Is(err, errNoGrace) || !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) || !errors.Is(err, errors.ErrUnsupported) {
-			t.Errorf("a run with a Grace and no Terminal: %s gave %v, want errNoGrace, ErrNotHeld, ErrRefused and errors.ErrUnsupported", name, err)
+		if !errors.Is(err, errNoGrace) || !errors.Is(err, ErrNoGrace) || !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) || !errors.Is(err, errors.ErrUnsupported) {
+			t.Errorf("a run with a Grace and no Terminal: %s gave %v, want errNoGrace, ErrNoGrace, ErrNotHeld, ErrRefused and errors.ErrUnsupported", name, err)
 		}
 	}
 	if _, statErr := os.Stat(mark); res.Code != -1 || !errors.Is(statErr, os.ErrNotExist) {

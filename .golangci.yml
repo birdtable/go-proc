@@ -292,6 +292,16 @@ linters:
           list-mode: lax
           allow: [github.com/birdtable/go-proc/sandbox$, github.com/birdtable/go-proc/proc$, github.com/birdtable/go-proc/load$]
           deny: *layers-deny
+        layers-keep:
+          files: ["**/keep/*.go", "!$test"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
+        layers-keep-tests:
+          files: ["**/keep/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/keep$, github.com/birdtable/go-proc/proc$]
+          deny: *layers-deny
         layers-sandbox/cmd/netblock:
           files: ["**/sandbox/cmd/netblock/*.go", "!$test"]
           list-mode: lax
@@ -385,6 +395,7 @@ linters:
             - "$all"
             - "!**/sandbox/*.go"
             - "!**/sandbox/cmd/netblock/*.go"
+            - "!**/keep/*.go"
             - "!**/proc/*.go"
             - "!**/internal/homevars/*.go"
             - "!**/load/*.go"
