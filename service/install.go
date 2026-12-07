@@ -75,7 +75,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	return installed(ctx, h.goos, t, p, run)
+	return confirmInstalled(ctx, h.goos, t, p, run)
 }
 
 // installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
@@ -95,9 +95,9 @@ func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 	return err
 }
 
-// installed fails unless the system answers that the plan's unit, and each of its socket units, is
-// installed and enabled.
-func installed(ctx context.Context, goos string, t tool, p Plan, run Runner) error {
+// confirmInstalled fails unless the system answers that the plan's unit, and each of its socket
+// units, is installed and enabled.
+func confirmInstalled(ctx context.Context, goos string, t tool, p Plan, run Runner) error {
 	now, err := askEach(ctx, goos, t, run)
 	if err != nil {
 		return err
