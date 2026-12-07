@@ -140,18 +140,32 @@ func restrictHeld(handledFS, scoped uint64, rules []heldRule) error {
 }
 
 // holdOutside binds the probe's two Unix sockets in a folder made for them
-// under the temporary folder, by its real path, each closed at exec, so the
-// program does not inherit them, and writes its file there. Each socket and
-// the file are made their owner's to read and write whatever the umask,
-// since a connect needs write on the socket: a refusal is then not the
-// host's. The stream listens with room for the control's connect and the
-// probe's.
-func (linuxKernel) holdOutside() (held, error) {
-	made, err := os.MkdirTemp("", "netblock-")
+// under the folder under, or the temporary folder when under is "", by its
+// real path, each closed at exec, so the program does not inherit them, and
+// writes its file there. A folder whose sockets' paths could outgrow sun_path
+// is refused by name before anything is made, and the made folder's real path
+// is measured again. Each socket and the file are made their owner's to read
+// and write whatever the umask, since a connect needs write on the socket: a
+// refusal is then not the host's. The stream listens with room for the
+// control's connect and the probe's.
+func (k linuxKernel) holdOutside(under string) (held, error) {
+	if under == "" {
+		var err error
+		if under, err = k.tempFolder(); err != nil {
+			return held{}, err
+		}
+	}
+	if err := probeFits(under); err != nil {
+		return held{}, err
+	}
+	made, err := os.MkdirTemp(under, "netblock-")
 	if err != nil {
 		return held{}, err
 	}
 	dir, err := filepath.EvalSymlinks(made)
+	if err == nil {
+		err = probeFits(filepath.Dir(dir))
+	}
 	if err != nil {
 		return held{}, errors.Join(err, os.RemoveAll(made))
 	}

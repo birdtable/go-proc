@@ -14,20 +14,26 @@ import (
 )
 
 // TestCheckOnLinuxAsksTheKernelAndSetsNothing: Check's ask of Linux takes the
-// architecture's filter and Landlock's ABI and errata, and with folders
-// /proc/self/fd and the temporary folder, and nothing else. A kernel below
-// ABI 6, one at ABI 6 or later without erratum 2, one with no Landlock, an
-// architecture with no filter, and with folders no /proc/self/fd or a
-// temporary folder beneath one of them, are each a no that matches
-// ErrNoBlock and errors.ErrUnsupported, naming what is missing; a kernel
-// that gives the block is nil. In every row the only calls made are the asks.
+// architecture's filter and Landlock's ABI and errata, with folders
+// /proc/self/fd, and the temporary folder unless the folders name the probe's,
+// and nothing else. A kernel below ABI 6, one at ABI 6 or later without
+// erratum 2, one with no Landlock, an architecture with no filter, with
+// folders no /proc/self/fd or a temporary folder beneath one of them, and a
+// probe folder or temporary folder too long for the probe's sockets' paths,
+// with folders or without, are each a no that matches ErrNoBlock and
+// errors.ErrUnsupported, naming what is missing; a kernel that gives the
+// block is nil. In every row the only calls made are the asks.
 //
 // What it costs when this fails: a caller asks first and is told yes where the run will be refused, or
 // told no where it would hold, or the ask itself sets a step of the block on the caller's process.
 func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 	t.Parallel()
 	folders := named{readWrite: []string{"/work"}, readOnly: []string{"/usr/share"}}
-	asked := []string{"landlockABI"}
+	// fits is the longest folder the probe's socket paths fit under, 85 bytes, and long one more.
+	fits, long := "/"+strings.Repeat("t", sunPath-probeAdds-2), "/"+strings.Repeat("t", sunPath-probeAdds-1)
+	withProbe := func(p string) named { n := folders; n.probe = p; return n }
+	refused := []string{"landlockABI"}
+	asked := []string{"landlockABI", "tempFolder"}
 	askedFolders := []string{"landlockABI", "procFDs", "tempFolder"}
 	rows := []struct {
 		claim string
@@ -39,11 +45,11 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 	}{
 		{"ABI 6 with erratum 2", &fakeKernel{abi: 6}, "amd64", named{}, "", asked},
 		{"ABI 9 with erratum 2", &fakeKernel{abi: 9}, "arm64", named{}, "", asked},
-		{"ABI 5", &fakeKernel{abi: 5}, "amd64", named{}, "ABI 5", asked},
-		{"ABI 1", &fakeKernel{abi: 1}, "arm64", named{}, "ABI 1", asked},
-		{"ABI 6 without erratum 2", &fakeKernel{abi: 6, noErratum: true}, "amd64", named{}, "ABI 6 without erratum 2, so go-landlock takes it for ABI 5", asked},
-		{"ABI 7 without erratum 2", &fakeKernel{abi: 7, noErratum: true}, "arm64", named{}, "ABI 7 without erratum 2, so go-landlock takes it for ABI 5", asked},
-		{"no landlock", &fakeKernel{fail: "landlockABI", failWith: syscall.ENOSYS}, "amd64", named{}, "landlock is not here", asked},
+		{"ABI 5", &fakeKernel{abi: 5}, "amd64", named{}, "ABI 5", refused},
+		{"ABI 1", &fakeKernel{abi: 1}, "arm64", named{}, "ABI 1", refused},
+		{"ABI 6 without erratum 2", &fakeKernel{abi: 6, noErratum: true}, "amd64", named{}, "ABI 6 without erratum 2, so go-landlock takes it for ABI 5", refused},
+		{"ABI 7 without erratum 2", &fakeKernel{abi: 7, noErratum: true}, "arm64", named{}, "ABI 7 without erratum 2, so go-landlock takes it for ABI 5", refused},
+		{"no landlock", &fakeKernel{fail: "landlockABI", failWith: syscall.ENOSYS}, "amd64", named{}, "landlock is not here", refused},
 		{"an architecture with no filter", &fakeKernel{abi: 9}, "riscv64", named{}, "no seccomp filter for the architecture", nil},
 		{"folders, with /proc and a temporary folder outside them", &fakeKernel{abi: 6}, "amd64", folders, "", askedFolders},
 		{"folders, with no /proc", &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}, "amd64", folders, "/proc/self/fd is not there", []string{"landlockABI", "procFDs"}},
@@ -51,7 +57,14 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 		{"folders, with the temporary folder beneath a read-write one", &fakeKernel{abi: 9, temp: "/work/tmp"}, "arm64", folders, `the temporary folder "/work/tmp" is beneath "/work"`, askedFolders},
 		{"folders, with the temporary folder a read-only one", &fakeKernel{abi: 9, temp: "/usr/share"}, "arm64", folders, `the temporary folder "/usr/share" is beneath "/usr/share"`, askedFolders},
 		{"folders, with the temporary folder not found", &fakeKernel{abi: 6, fail: "tempFolder", failWith: syscall.ENOENT}, "amd64", folders, "the temporary folder, where the probe's folder is made, cannot be found", askedFolders},
-		{"folders, and ABI 5", &fakeKernel{abi: 5}, "amd64", folders, "ABI 5", asked},
+		{"folders, and ABI 5", &fakeKernel{abi: 5}, "amd64", folders, "ABI 5", refused},
+		{"no folders, with the temporary folder not found", &fakeKernel{abi: 9, fail: "tempFolder", failWith: syscall.ENOENT}, "amd64", named{}, "the temporary folder, where the probe's folder is made, cannot be found", asked},
+		{"no folders, with the longest temporary folder that fits", &fakeKernel{abi: 9, temp: fits}, "amd64", named{}, "", asked},
+		{"no folders, with a temporary folder one byte too long", &fakeKernel{abi: 9, temp: long}, "amd64", named{}, "Unix socket path would not fit in a socket address (sun_path): under " + strconv.Quote(long) + " it can reach 108 bytes, and 107 fit", asked},
+		{"folders, with a temporary folder one byte too long", &fakeKernel{abi: 6, temp: long}, "arm64", folders, "it can reach 108 bytes", askedFolders},
+		{"folders naming the probe's, which is not beneath them", &fakeKernel{abi: 6, temp: "/work/tmp"}, "amd64", withProbe("/var/probe"), "", []string{"landlockABI", "procFDs"}},
+		{"folders naming the longest probe folder that fits", &fakeKernel{abi: 9, temp: long}, "amd64", withProbe(fits), "", []string{"landlockABI", "procFDs"}},
+		{"folders naming a probe folder one byte too long", &fakeKernel{abi: 9}, "arm64", withProbe(long), "under " + strconv.Quote(long) + " it can reach 108 bytes", []string{"landlockABI", "procFDs"}},
 	}
 	for _, r := range rows {
 		err := checkLinux(r.k, r.arch, r.n)
@@ -63,11 +76,14 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 		case r.says != "":
 			refusedAsNoBlock(t, r.claim, err, r.k.failWith)
 		}
+		if strings.Contains(r.says, "108 bytes") && !errors.Is(err, errProbePathLong) {
+			t.Errorf("%s: %v does not match errProbePathLong", r.claim, err)
+		}
 		if !slices.Equal(r.k.calls, r.calls) {
 			t.Errorf("%s: Check made the calls %q, want %q and nothing set", r.claim, r.k.calls, r.calls)
 		}
 	}
-	if len(rows) < 15 {
+	if len(rows) < 22 {
 		t.Fatalf("ran %d rows", len(rows))
 	}
 }
@@ -252,5 +268,70 @@ func TestEachSystemsBlockSaysWhatItClosesAndWhatItLeavesOpen(t *testing.T) {
 	}
 	if ran < 4 {
 		t.Fatalf("ran %d systems", ran)
+	}
+}
+
+// TestAProbeFolderIsTakenOutsideTheFoldersAndGivenToTheProbe: Folders.Probe is checked as a folder
+// is, by its real path, before anything is set: one that is not absolute, does not exist, is a file,
+// is beneath or equal to a folder held, or comes with no folder held, is ErrUsage from Check and
+// RunHolding naming it, never ErrNoBlock. One that passes is the folder the Linux block makes its
+// probe under, and with none the block makes it under the temporary folder, as Run's does.
+//
+// What it costs when this fails: a caller's probe folder is dropped and the probe falls back to a
+// TMPDIR too long for its sockets, or a probe folder inside the folders held is taken, where the
+// probe's file is granted and its refusal cannot be shown.
+func TestAProbeFolderIsTakenOutsideTheFoldersAndGivenToTheProbe(t *testing.T) {
+	t.Parallel()
+	dir := realTemp(t, "rw", filepath.Join("rw", "in"), "ro", "probe")
+	rw, ro, probe := filepath.Join(dir, "rw"), filepath.Join(dir, "ro"), filepath.Join(dir, "probe")
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := Folders{ReadWrite: []string{rw}, ReadOnly: []string{ro}}
+	with := func(p string) Folders { f := held; f.Probe = p; return f }
+	rows := []struct {
+		claim string
+		f     Folders
+		names string
+	}{
+		{"a probe folder that is not absolute", with("probe"), `"probe"`},
+		{"a probe folder that does not exist", with(filepath.Join(dir, "gone")), strconv.Quote(filepath.Join(dir, "gone"))},
+		{"a probe folder that is a file", with(file), strconv.Quote(file)},
+		{"a probe folder beneath a read-write folder", with(filepath.Join(rw, "in")), "beneath the held folder " + strconv.Quote(rw)},
+		{"a probe folder that is a read-only folder", with(ro), "beneath the held folder " + strconv.Quote(ro)},
+		{"a probe folder and no folder held", Folders{Probe: probe}, "names no folder"},
+	}
+	for _, r := range rows {
+		n, herr := holding(r.f)
+		_, cerr := Check(r.f, self)
+		for _, err := range []error{herr, cerr} {
+			if !errors.Is(err, ErrUsage) || errors.Is(err, ErrNoBlock) || !strings.Contains(err.Error(), r.names) {
+				t.Errorf("%s: %v, want ErrUsage naming %s, and not ErrNoBlock", r.claim, err, r.names)
+			}
+		}
+		if n.probe != "" {
+			t.Errorf("%s: the probe folder %q was taken with the refusal", r.claim, n.probe)
+		}
+	}
+	if n, err := holding(with(probe)); err != nil || n.probe != probe {
+		t.Errorf("a probe folder outside the folders held: %+v, %v, want its real path %q taken", n, err, probe)
+	}
+	if n, err := holding(held); err != nil || n.probe != "" {
+		t.Errorf("no probe folder: %+v, %v, want none, so the probe's is the temporary folder", n, err)
+	}
+	k := &fakeKernel{abi: 9, fail: "exec", failWith: errors.New("unused")}
+	_ = linuxHolding(k, "amd64", named{readWrite: []string{"/work"}, probe: "/var/probe"})
+	open := &fakeKernel{abi: 9, fail: "exec", failWith: errors.New("unused")}
+	_ = linuxBlock(open, "amd64")
+	if !slices.Equal(k.under, []string{"/var/probe"}) || !slices.Equal(open.under, []string{""}) {
+		t.Errorf("the probe was made under %q with a probe folder and %q without, want [/var/probe] and [\"\"], the temporary folder", k.under, open.under)
+	}
+	if len(rows) < 6 {
+		t.Fatalf("ran %d rows", len(rows))
 	}
 }
