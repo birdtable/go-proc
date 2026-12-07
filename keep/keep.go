@@ -12,7 +12,8 @@
 //
 // keep holds these:
 //   - A list that cannot be read leaves the running children as they are: Items' error, a panic in
-//     Items, and a list that names a key twice end nothing and start nothing.
+//     Items, a list that names a key twice, and one with a value == cannot compare end nothing and
+//     start nothing.
 //   - One child's crash, panic or kill ends no other: each runs, ends and runs again on its own,
 //     and a panic in Cmd ends only that item's attempt.
 //   - An item that leaves the list has its child ended, at the read that no longer lists it.
@@ -27,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"sync"
 	"time"
 
@@ -45,9 +47,10 @@ type Item[V comparable] struct {
 // so one that takes its time holds up the other's calls and every child's next start; a panic in
 // either is recovered and dropped.
 type Set[V comparable] struct {
-	// Items reads the list, at Keep's start and then every Every. An error, a panic, or a list that
-	// names a key twice is a list that cannot be read: it ends nothing and starts nothing, and is
-	// given to ListError. Items is called from one goroutine at a time.
+	// Items reads the list, at Keep's start and then every Every. An error, a panic, a list that
+	// names a key twice, or one with a value == cannot compare (a V of interface type, or holding
+	// one, whose value holds a slice, map or func) is a list that cannot be read: it ends nothing and
+	// starts nothing, and is given to ListError. Items is called from one goroutine at a time.
 	Items func() ([]Item[V], error)
 	// Every is the time between two reads of the list, above zero.
 	Every time.Duration
@@ -78,7 +81,7 @@ var ErrLeft = errors.New("keep: its item left the list")
 var ErrChanged = errors.New("keep: its item's value changed")
 
 // ErrList is matched by each error ListError is given: Items' error, which it wraps, a panic in
-// Items, or a list that names a key twice.
+// Items, a list that names a key twice, or one with a value == cannot compare.
 var ErrList = errors.New("keep: the list could not be read")
 
 // ErrPanicked is matched by the error of a start whose Cmd panicked, which Ended is given, and by
@@ -218,11 +221,15 @@ func (k *keeper[V]) read() (items []Item[V], err error) {
 		return nil, fmt.Errorf("%w: %w", errList, err)
 	}
 	seen := make(map[string]bool, len(items))
-	for _, it := range items {
+	for i, it := range items {
 		if seen[it.Key] {
 			return nil, fmt.Errorf("%w: it names the key %q twice", errList, it.Key)
 		}
 		seen[it.Key] = true
+		// A value == cannot compare would panic in match at the next read, on Keep's own goroutine.
+		if !reflect.ValueOf(&items[i].Value).Elem().Comparable() {
+			return nil, fmt.Errorf("%w: the value of key %q cannot be compared with ==", errList, it.Key)
+		}
 	}
 	return items, nil
 }

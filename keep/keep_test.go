@@ -467,3 +467,71 @@ func TestADeathBySignalAloneIsExited(t *testing.T) {
 		}
 	}
 }
+
+// TestAValueThatCannotBeComparedIsAListThatCannotBeRead: a Set[any] whose list holds a slice as
+// b's value is a list that cannot be read, at each read: ListError is given it, matching ErrList,
+// no child starts, a's included, and Keep returns nil at its ctx's end, with no panic.
+//
+// What it costs when this fails: the second read of such a list panics in Keep, comparing b's value
+// with the one its child runs from, and every child kept beside it is ended with the panic.
+func TestAValueThatCannotBeComparedIsAListThatCannotBeRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var mu sync.Mutex
+		var starts []string
+		var listErrs []error
+		readc, reads := make(chan int, 100), 0
+		s := Set[any]{
+			Items: func() ([]Item[any], error) {
+				readc <- reads
+				reads++
+				return []Item[any]{{Key: "a", Value: 1}, {Key: "b", Value: []int{1}}}, nil
+			},
+			Every: every, Again: again,
+			Cmd: func(it Item[any]) proc.Cmd {
+				return proc.Cmd{Path: "/fake", Args: []string{it.Key}, Timeout: time.Hour, MaxOutput: 1}
+			},
+			ListError: func(err error) {
+				mu.Lock()
+				defer mu.Unlock()
+				listErrs = append(listErrs, err)
+			},
+		}
+		run := func(ctx context.Context, c proc.Cmd) (proc.Result, error) {
+			mu.Lock()
+			starts = append(starts, c.Args[0])
+			mu.Unlock()
+			<-ctx.Done()
+			return proc.Result{Code: -1}, errors.Join(proc.Ended{Why: proc.WhyCancelled}, context.Cause(ctx))
+		}
+		holds := func(proc.Cmd) (proc.PeakKind, error) { return proc.PeakNone, nil }
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan any, 1)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					done <- r
+				}
+			}()
+			done <- keep(ctx, s, run, holds)
+		}()
+		for i := range readc {
+			if i == 1 {
+				break
+			}
+		}
+		synctest.Wait()
+		cancel()
+		if got := <-done; got != nil {
+			t.Errorf("Keep over a list with a slice as b's value: %v, want nil", got)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if len(starts) != 0 {
+			t.Errorf("starts over that list: %v, want none", starts)
+		}
+		if len(listErrs) != 2 || !errors.Is(listErrs[0], ErrList) || !errors.Is(listErrs[1], ErrList) {
+			t.Errorf("ListError was given %v, want two errors, one for each read, matching ErrList", listErrs)
+		}
+	})
+}
