@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the open's O_NOFOLLOW, O_NONBLOCK and O_NOCTTY, and the ELOOP and EISDIR it refuses with, which package os does not name
 )
 
 // makeLog makes the file at path owner-only (0600) when it is absent, and refuses one already there

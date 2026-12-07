@@ -19,7 +19,10 @@ func Example_service() {
 	run := func(ctx context.Context, argv []string) ([]byte, int, error) { // a service.Runner
 		res, err := proc.Run(ctx, proc.Cmd{Path: tools[argv[0]], Args: argv[1:], Timeout: time.Minute,
 			MaxOutput: 1 << 20, Env: proc.Bare("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")})
-		return res.Stdout, res.Code, err
+		if err != nil {
+			return res.Stdout, res.Code, fmt.Errorf("%s: %w", argv[0], err)
+		}
+		return res.Stdout, res.Code, nil
 	}
 
 	p, err := service.Description{

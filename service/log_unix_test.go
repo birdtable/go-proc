@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the test makes a FIFO at the log's path with Mkfifo, which package os does not name
 	"testing"
 )
 

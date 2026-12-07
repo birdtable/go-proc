@@ -386,7 +386,7 @@ func killedAlone(res proc.Result, err error) bool {
 		return false
 	}
 	parts := []error{err}
-	if j, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // proc.Run's own join, not one wrapped inside a part
+	if j, ok := err.(interface{ Unwrap() []error }); ok { // proc.Run's own join, not one wrapped inside a part
 		parts = j.Unwrap()
 	}
 	for _, e := range parts {

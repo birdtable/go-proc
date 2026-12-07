@@ -44,10 +44,11 @@ jobs:
         # small pool shared by all its repositories.
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    # The job has no time limit of its own: a job's limit counts the wait for a runner too, and the
+    # The job's own limit is 180 minutes: a job's limit counts the wait for a runner too, and the
     # macOS job can wait a long time for one. Each step that runs a test or a tool has the cap on a
     # hosted runner's tier instead, which has no budget row (budgets.yaml): 35 minutes, three times
     # the slowest system's tier, Windows' 11 min, in run 46523195127.
+    timeout-minutes: 180
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, as in test.yml.
     defaults:
       run:

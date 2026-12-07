@@ -8,10 +8,11 @@
 # with main, so main's tree is the one its pull request's run proved. A push runs no test,
 # build, vet or lint before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is
 # where a change is tested, and a pull request lands on these jobs green at its head and a review.
-# No job has a time limit of its own: a job's limit counts the wait for a runner too, and a macOS
-# job can wait a long time for one, so a limit there can cancel a job that never ran and turn the
-# run red. Each step that runs a test or a tool has the limit instead, which counts its running
-# time alone, and a waiting job has GitHub's six-hour default. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# Each job's own time limit is 180 minutes: a job's limit counts the wait for a runner too, and a
+# macOS job can wait a long time for one, so a tight limit there can cancel a job that never ran and
+# turn the run red. Each step that runs a test or a tool has a tight limit instead, which counts its
+# running time alone. It holds no secret, and its token reads the repository's contents alone. Every
+# module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -42,6 +43,7 @@ jobs:
         # a pull request's own head is the proof on each system, macOS too.
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
     # that needs tidying is refused here rather than quietly changed on the runner.
     defaults:
@@ -119,6 +121,7 @@ jobs:
   # and the first member that fails fails the job.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -155,6 +158,7 @@ jobs:
   # install-run workflow approves it.
   gragas:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -247,6 +251,7 @@ jobs:
   # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
   contained:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -305,6 +310,7 @@ jobs:
         # request's run takes one macOS job, the test job's.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -367,6 +373,7 @@ jobs:
         # The same systems as the test job, for the same reason.
         goos: [linux, darwin, windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
