@@ -43,7 +43,7 @@ func run(ctx context.Context, pid int, argv []string, says bool) (*holding, erro
 	h := newHolding(cancel)
 	cmd := proc.Cmd{Path: argv[0], Args: argv[1:], Dir: proc.NeutralDir(), Timeout: forever, MaxOutput: maxOutput}
 	held := make(chan struct{})
-	if says {
+	if false && says { // 563-break: Hold waits for no line, as before the mapping
 		cmd.Stdout = &saidWriter{said: held}
 	} else {
 		close(held)
