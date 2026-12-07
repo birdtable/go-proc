@@ -15,7 +15,7 @@ import (
 // its tests among them, only load's Linux files (load/*_linux.go and load/*_linux_test.go) import a
 // gopsutil package, and those only github.com/shirou/gopsutil/v4/load and
 // github.com/shirou/gopsutil/v4/common. go.mod requires no gopsutil module but
-// v4. depguard's os-host and os-host-sandbox rules deny gopsutil to every other file, so lint fails
+// v4. depguard's os-host rule denies gopsutil to every file, load's own among them, so lint fails
 // the first that adds it. Usage and Pids read a tree's job themselves.
 //
 // What it costs when this fails: proc reads a tree's processes through a package that lists them by
@@ -74,7 +74,7 @@ func TestNoFileButLoadsLinuxFilesImportsGopsutil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rule := range []string{"os-host:", "os-host-sandbox:"} {
+	for _, rule := range []string{"os-host:"} {
 		_, after, ok := strings.Cut(string(b), "\n        "+rule+"\n")
 		body, _, _ := strings.Cut(after, "\n        # ")
 		if !ok || !strings.Contains(body, "- pkg: github.com/shirou/gopsutil\n") {
