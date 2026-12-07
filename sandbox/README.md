@@ -49,12 +49,26 @@ Ask first, with no side effects:
 block, err := sandbox.Check(sandbox.Folders{}, "/usr/bin/make")
 ```
 
+If you check every program you start before you run it, check the block's own programs too.
+`Programs` lists them: on macOS `/usr/bin/sandbox-exec` and `/usr/bin/true`, and on every other
+system none. With go-files' `trust`, for example:
+
+```go
+for _, p := range sandbox.Programs() {
+	if _, err := trust.Path(p, trust.Program, who); err != nil {
+		return err // a program the block starts sits below a folder you don't trust
+	}
+}
+```
+
 ## What's inside
 
 - `Run(path, args, environ)`: set the block on this process and exec the program. Files stay open.
 - `RunHolding(folders, path, args, environ)`: the same, and every file outside the folders is
   denied, reads included. The program's loader and libraries are added read-only for you.
 - `Check(folders, path)`: would the block be set here, and which `Block` is it? Sets nothing.
+- `Programs()`: the system's own programs the block starts here, by absolute path, so you can
+  check them before a run. On macOS: `/usr/bin/sandbox-exec` and `/usr/bin/true`. Elsewhere: none.
 - `Block`: what the block closes (`Network`, `Daemons`, `Terminal`, `Signals`, `ServiceManager`).
   Decide by these fields, never by the system's name.
 - `ErrNoBlock`, `ErrNoSystem`, `ErrUsage`: no block could be set (it matches `errors.ErrUnsupported`),

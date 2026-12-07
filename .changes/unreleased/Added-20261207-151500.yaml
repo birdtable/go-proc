@@ -1,0 +1,3 @@
+kind: Added
+body: '`sandbox.Programs`, the system''s own programs the block starts on this system, each by its absolute path, so a caller that checks every program it starts can check these too before a run: on macOS `/usr/bin/sandbox-exec` and `/usr/bin/true`, the dry run''s program, and nil on every other system.'
+time: 2026-12-07T15:15:00.000000+00:00

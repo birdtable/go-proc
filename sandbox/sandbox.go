@@ -302,6 +302,24 @@ func Check(f Folders, path string) (Block, error) {
 	return blockHere(), nil
 }
 
+// Programs is the system's own programs the block starts on this system, each by its absolute path,
+// in the order it starts them, so a caller that holds every program it starts to a trust walk can
+// walk these too, before a run. On macOS they are the system sandbox, /usr/bin/sandbox-exec, which
+// runs the program, and /usr/bin/true, which the sandbox runs first behind the same profile in a dry
+// run; each is started by that path, never looked up. Elsewhere Programs is nil: on Linux the block
+// is set on this process and starts no program of the system's, and where there is no block nothing
+// runs. Each call gives a new slice, the caller's to change.
+func Programs() []string { return programsOn(runtime.GOOS) }
+
+// programsOn is Programs on the system goos names, from the same constants the macOS block starts
+// them by.
+func programsOn(goos string) []string {
+	if goos == "darwin" {
+		return []string{sandboxProgram, macNoop}
+	}
+	return nil
+}
+
 // named is the folders a block holds the files to, each by its real path,
 // with no symbolic link in it: the empty one leaves the files open.
 type named struct {
