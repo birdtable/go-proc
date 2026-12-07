@@ -1,0 +1,106 @@
+# proc: what it does beyond Run, and what each system holds
+
+The reference for [`proc`](../proc). The package doc on
+[pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-proc/proc) says exactly what each bound holds.
+
+## A few more things `proc` does
+
+- **Limits.** `Limits.TreeMemory` caps the memory of the whole tree, on Linux (in a cgroup systemd
+  delegated) and on Windows. `Limits.Contained` also keeps a Linux tree from leaving that limit.
+- **Peak memory.** `Cmd.ReadPeak` reports the most memory the run held.
+- **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, and
+  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process.
+- **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
+  across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
+- **Running in the foreground.** `proc.Foreground` runs a program with your own stdin, stdout and
+  stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
+  signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
+  (`DefaultLeft`), or the wait you set, or at once. On Unix the tree is not the terminal's foreground
+  group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
+  ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
+  an empty `Forward` passes it none.
+- **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
+  starting anything.
+
+`proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
+end) reaches every process descended from its program, across process groups and sessions, as read
+when the kill fires, and so do `EndTree` and `EndTreeID` as read when they are called; `Stop` reaches
+the tree's process group alone. A process that left the tree before that read, by a double fork
+whose middle process had already exited, is reparented to init or a subreaper and not reached; on
+Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
+Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
+job's handle: held open, the handle keeps the job, and that process, alive after your program
+exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A child is made in its job
+before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
+an older Windows starts nothing, and says why.
+On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
+own binary can do, can keep your cgroup mount by a descriptor queued in a socket it holds, where the
+kernel does not count it: before Linux 5.6, or before 6.1 in a listening socket's unaccepted
+connection; or by one registered with an io_uring whose descriptor it registered with the ring and
+closed and that it no longer maps (a ring set up in its own memory is one way there); or, where
+the kernel has binder, whose binderfs mounts in a user namespace, by one it sent in a binder
+transaction not yet read, which holds the file in no descriptor folder and no socket until
+the read (`drivers/android/binder.c`, v6.12, lines 2370-2397 and 4611-4640). The check made
+when it says ready refuses a socket the kernel counts queued descriptors in, and does not see these.
+The refusal includes a socket you hand the run (`Stdin`, `ExtraFiles`): the count cannot say whose the
+descriptors are, so hand a descriptor itself rather than queued in a socket you hand, and know that a
+local process that can reach a handed listener's or bound datagram socket's address can have the run
+refused.
+The package docs say exactly what each bound holds.
+
+## Systems
+
+Tested, in CI on GitHub's hosted runners: Linux on amd64 (`ubuntu-latest`), Windows on amd64
+(`windows-latest`) and macOS on arm64 (`macos-latest`). Built and vetted, not tested: Linux and
+Windows on arm64, and macOS on amd64. Built, not vetted or tested: Solaris and illumos on amd64,
+and AIX on ppc64. FreeBSD and the other Unix systems of the table below are not built in CI. For
+v0.24.0, the full release checks (`task release`) ran on Linux, macOS and
+Windows at the tagged commit, in CI (`.github/workflows/release-tier.yml`), and with them vet, the
+tests with the race detector, and govulncheck. Two of the checks read less there. `namespace`,
+which runs proc's tests in a user and pid namespace of their own, has nothing to run on macOS or
+Windows, which have no pid namespace. On Linux, proc's `Contained` tests run in a cgroup that
+systemd has not delegated, so they prove only the refusal; CI's `contained` job runs them in a
+delegated one.
+
+Where a system can't hold what you ask, go-proc refuses with an error, before anything starts, and
+never quietly gives you less. What each system refuses, by name:
+
+| System | `proc` | `sandbox` | `service` | `load` | `memory` |
+|---|---|---|---|---|---|
+| Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` |
+| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` |
+| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every read | every read |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID`; `StartOf`, `Table` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read |
+
+A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
+`errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
+Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
+`load`'s `ErrNoAverage`. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
+bound holds on each system.
+
+How a program ended, `Result.End`, by system:
+
+| System | `Result.End` |
+|---|---|
+| Linux, macOS and other Unix | an exit, with `Code`, or an end by a signal go-proc didn't send, with `Signal` naming it |
+| Windows | an exit, with `Code`, or an exit code of 0xC0000000 and above, an NTSTATUS error such as an access violation, with `Status`; a program ended by `TerminateProcess` with a lower code reads as an exit with that code, as no library can tell the two apart, and so does an unhandled exception of warning severity, such as STATUS_BREAKPOINT (0x80000003) |
+| every system | `EndNone` for a run go-proc refused or ended, its error saying why |
+
+What the tree still held when `Result.Left` is true, `Result.Held`, by system:
+
+| System | `Result.Held` |
+|---|---|
+| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
+| Linux, macOS and other Unix | nothing: `Held` is nil |
+
+What `EndTree` and `EndTreeID` can't reach, by system, and so what `Foreground`'s end of what a
+program left can't reach. Everywhere, that includes a process that left
+the tree before their first read by a double fork whose middle process had already exited, and a
+process that runs as another user:
+
+| System | Out of reach |
+|---|---|
+| Linux | a process that left the tree after every ancestor of it in the tree had exited, so init or a subreaper took it, unless it shares a run's cgroup with a process the read found, since `cgroup.kill` ends that cgroup whole; a process that a `/proc` mounted with `hidepid` hides |
+| macOS | a process that left the tree after every ancestor of it in the tree had exited, so launchd took it |
+| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
+
