@@ -1,3 +1,0 @@
-kind: Added
-body: '`service.Stop` ends a unit''s program and keeps the unit installed, so `Start` runs it again with no `Install`: `systemctl stop` on Linux, of the unit and its socket units, so nothing listens for it; `launchctl bootout` of the label on macOS, keeping the plist on disk, since launchd runs a KeepAlive job again when its program is only ended; and `schtasks /end` on Windows. On Linux `Start` now starts the plan''s socket units with its unit. On macOS a label Stop booted out, whose plist is on disk as the plan writes it, reads installed and enabled to `Query` and PhaseStopped to `Detail`, and `Start` and `Restart` bootstrap it.'
-time: 2026-12-07T20:05:00.000000+00:00

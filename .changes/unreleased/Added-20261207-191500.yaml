@@ -1,3 +1,0 @@
-kind: Added
-body: '`proc.Elevated()` says whether the process runs with the system''s full rights: an effective user id of 0 (root) on Linux, macOS and the other Unix systems, and on Windows a token Windows reads as elevated, which is not membership of Administrators. `service` now asks it, so there is one copy of the check.'
-time: 2026-12-07T19:15:00.000000+00:00
