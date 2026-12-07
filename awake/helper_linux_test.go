@@ -23,7 +23,7 @@ func TestSystemdInhibitIsFoundByItsPathAloneAndHoldsSleepAndIdleWhileTailWaits(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{inh, "--what=sleep:idle", "--mode=block", "--who=app", "--why=pid 42 runs", tl, "--pid=42", "-f", "/dev/null"}
+	want := []string{inh, "--what=sleep:idle", "--mode=block", "--who=app", "--why=pid 42 runs", "/bin/sh", "-c", `echo held && exec "$1" --pid="$2" -f /dev/null`, "sh", tl, "42"}
 	if !slices.Equal(argv, want) {
 		t.Errorf("argv = %q, want %q", argv, want)
 	}

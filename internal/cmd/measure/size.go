@@ -155,7 +155,10 @@ import (
 // helper_darwin.go 23, helper_linux.go 38); on Windows a power request cleared at the end of a wait
 // on the pid's handle, bound from kernel32 (awake_windows.go 119); the program's name the hold
 // gives (program.go 19); and the refusal where there is no way (awake_other.go 10, noway.go 11).
-const Ceiling = 19433
+// 19493 is that 19433 and 60 of awake: on Linux, Hold returns once systemd-inhibit's shell writes its
+// line, as logind holds the lock, and a helper that ends first is the system's refusal, matching
+// errors.ErrUnsupported (helper_unix.go 39, helper_linux.go 10, helper_darwin.go 4, awake.go 7).
+const Ceiling = 19493
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
