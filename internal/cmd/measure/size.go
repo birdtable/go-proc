@@ -149,10 +149,17 @@ import (
 // 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
 // and the service that holds its socket before it starts them anew (restage, fileOf), and holds
 // each socket unit to active after the install.
-const Ceiling = 19035
+// 19433 is that 19035 and 398, the awake package: Hold, its checks of the pid and ctx and its end
+// at ctx's end (awake.go 106); on macOS and Linux the helper, caffeinate -i -w or systemd-inhibit
+// over tail --pid, found by its fixed path and run through proc (helper_unix.go 72,
+// helper_darwin.go 23, helper_linux.go 38); on Windows a power request cleared at the end of a wait
+// on the pid's handle, bound from kernel32 (awake_windows.go 119); the program's name the hold
+// gives (program.go 19); and the refusal where there is no way (awake_other.go 10, noway.go 11).
+const Ceiling = 19433
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
+// awake).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {
