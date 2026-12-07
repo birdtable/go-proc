@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,13 @@ type Plan struct {
 	// empty Path: Install writes it to a folder of its own in the system's temp folder, has schtasks
 	// read it there and removes the folder, so the package keeps no file of a task.
 	Files []File
+	// Log is the file the unit's body appends the program's output to (Description.Log), an
+	// absolute path in its clean form, or empty. Install makes it owner-only (0600) when it is
+	// absent, before the tool takes the unit, and refuses one already there that is not a regular
+	// file, a symbolic link among them, or that grants its group or others any permission, before
+	// anything else is written. Remove leaves it, so it can be read while the unit is gone. On
+	// Windows a Plan with Log is refused.
+	Log string
 }
 
 // Scope is whose unit a plan is, and so which of the system's managers takes it.
@@ -188,6 +196,19 @@ func (p Plan) check(h host, run Runner, folders []string) error {
 	if run == nil {
 		return refuse("the runner is nil, so no tool can be run")
 	}
+	switch {
+	case p.Log == "":
+	case h.goos == "windows":
+		return refuse("the plan's log is %q, and Task Scheduler keeps no output of a task", p.Log)
+	case !path.IsAbs(p.Log) || path.Clean(p.Log) != p.Log:
+		return refuse("the plan's log %q is not an absolute path in its clean form", p.Log)
+	}
+	return p.checkFiles(h, folders)
+}
+
+// checkFiles refuses a plan whose name or files the tool would misread, or whose files are outside
+// folders.
+func (p Plan) checkFiles(h host, folders []string) error {
 	if err := checkName(p.Name); err != nil {
 		return err
 	}

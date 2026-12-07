@@ -3,8 +3,11 @@ package service
 import (
 	"cmp"
 	"io"
+	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/coreos/go-systemd/v22/unit"
@@ -19,12 +22,25 @@ type Description struct {
 	Scope Scope
 	// Argv is the program, an absolute path, and its arguments, each passed as it is.
 	Argv []string
+	// Dir is the folder the program runs in, an absolute path (systemd's and launchd's
+	// WorkingDirectory, and the task's). Empty leaves it to the system.
+	Dir string
+	// Log is the file the program's output and errors are appended to, an absolute path (systemd's
+	// StandardOutput= and StandardError=, each append:, and launchd's StandardOutPath and
+	// StandardErrorPath), as Plan.Log. Task Scheduler keeps no output of a task, so on Windows a
+	// Description with Log is refused.
+	Log string
 	// Env is NAME=value pairs added to the program's environment, each NAME a letter or '_' and
 	// then letters, digits and '_'. Task Scheduler gives a task no environment of its own, so on
 	// Windows a Description with Env is refused.
 	Env []string
 	// Restart is when the system runs the program again after it ends.
 	Restart Policy
+	// RestartDelay is the least time between two runs of the program (systemd's RestartSec,
+	// launchd's ThrottleInterval): a whole number of seconds, at least one. Zero writes no key, so
+	// the system's own holds. It is refused with RestartNever, where the program is not run again,
+	// and on Windows, where the package's task restarts a minute apart.
+	RestartDelay time.Duration
 	// OneShot: the program runs to its end each time it is started (systemd's Type=oneshot), and
 	// a start does not count it as running until then. It is refused with RestartAlways.
 	OneShot bool
@@ -83,6 +99,15 @@ func render(h host, d Description) (Plan, error) {
 		return Plan{}, refuse("the description's restart is %d, which is none of RestartNever, RestartOnFailure and RestartAlways", d.Restart)
 	case d.OneShot && d.Restart == RestartAlways:
 		return Plan{}, refuse("the description is one-shot and restarts always, so its program would never be done")
+	case d.RestartDelay < 0 || d.RestartDelay%time.Second != 0:
+		return Plan{}, refuse("the description's restart delay is %v, and launchd's ThrottleInterval is a whole number of seconds, so a delay is one second or more, in seconds", d.RestartDelay)
+	case d.RestartDelay > 0 && d.Restart == RestartNever:
+		return Plan{}, refuse("the description has a restart delay of %v and restarts never, so nothing would wait it out", d.RestartDelay)
+	}
+	for what, p := range map[string]string{"folder": d.Dir, "log": d.Log} {
+		if p != "" && (!absolute(h.goos, p) || h.goos != "windows" && path.Clean(p) != p) {
+			return Plan{}, refuse("the description's %s %q is not an absolute path in its clean form", what, p)
+		}
 	}
 	for _, kv := range d.Env {
 		if name, _, ok := strings.Cut(kv, "="); !ok || !envName(name) {
@@ -93,9 +118,9 @@ func render(h host, d Description) (Plan, error) {
 	case "linux":
 		name := d.Name + ".service"
 		body, err := unitFile(d)
-		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: body}}}, err
+		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: body}}, Log: d.Log}, err
 	case "darwin":
-		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d)}}}, nil
+		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d)}}, Log: d.Log}, nil
 	case "windows":
 		body, err := task(d)
 		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{UTF16: true, Body: body}}}, err
@@ -127,7 +152,8 @@ func envName(s string) bool {
 // as an escape, and check refuses a NUL, so every value is one line. An Environment= line takes %
 // as a specifier but no $, so a value is quoted as an argument is, with its $ left single. User=
 // takes no quoting and no $$, so the account is written as it is, and one that holds whitespace,
-// a control character, a quote, a backslash or a % is refused.
+// a control character, a quote, a backslash or a % is refused. WorkingDirectory= and the append:
+// of StandardOutput= and StandardError= take a path unquoted, with % as a specifier (unitPath).
 func unitFile(d Description) (string, error) {
 	service := func(name, value string) *unit.UnitOption { return unit.NewUnitOption("Service", name, value) }
 	var opts []*unit.UnitOption
@@ -139,10 +165,27 @@ func unitFile(d Description) (string, error) {
 		args[i] = Quote("linux", a)
 	}
 	opts = append(opts, service("ExecStart", strings.Join(args, " ")))
+	if d.Dir != "" {
+		dir, err := unitPath("folder", d.Dir)
+		if err != nil {
+			return "", err
+		}
+		opts = append(opts, service("WorkingDirectory", dir))
+	}
 	for _, kv := range d.Env {
 		opts = append(opts, service("Environment", strings.ReplaceAll(Quote("linux", kv), "$$", "$")))
 	}
+	if d.Log != "" {
+		log, err := unitPath("log", d.Log)
+		if err != nil {
+			return "", err
+		}
+		opts = append(opts, service("StandardOutput", "append:"+log), service("StandardError", "append:"+log))
+	}
 	opts = append(opts, service("Restart", [...]string{"no", "on-failure", "always"}[d.Restart]))
+	if d.RestartDelay > 0 {
+		opts = append(opts, service("RestartSec", strconv.FormatInt(int64(d.RestartDelay/time.Second), 10)))
+	}
 	if strings.ContainsFunc(d.Account, unquotable) {
 		return "", refuse("the description's account %q holds whitespace, a control character, a quote, a backslash or a %%, and systemd's User= takes its value as written, unquoted, but for %% specifiers", d.Account)
 	}
@@ -152,6 +195,17 @@ func unitFile(d Description) (string, error) {
 	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
 	body, err := io.ReadAll(unit.Serialize(opts))
 	return string(body), err
+}
+
+// unitPath is the path p as a systemd setting that takes a path unquoted, its % doubled, or the
+// refusal of one that holds a control character or a backslash, or ends in whitespace: systemd ends
+// a line at a newline, joins the next to one that ends in a backslash, and drops the whitespace at
+// a value's end.
+func unitPath(what, p string) (string, error) {
+	if strings.ContainsFunc(p, unicode.IsControl) || strings.Contains(p, `\`) || strings.TrimRightFunc(p, unicode.IsSpace) != p {
+		return "", refuse("the description's %s %q holds a control character or a backslash, or ends in whitespace, and systemd takes a path unquoted", what, p)
+	}
+	return strings.ReplaceAll(p, "%", "%%"), nil
 }
 
 // unquotable says whether r is one a systemd value that takes no quoting cannot hold as written:
@@ -168,7 +222,11 @@ func launchdPlist(d Description) string {
 	for _, a := range d.Argv {
 		b.WriteString("<string>" + Quote("darwin", a) + "</string>")
 	}
-	b.WriteString("</array>\n<key>RunAtLoad</key><true/>\n")
+	b.WriteString("</array>\n")
+	if d.Dir != "" {
+		b.WriteString("<key>WorkingDirectory</key><string>" + Quote("darwin", d.Dir) + "</string>\n")
+	}
+	b.WriteString("<key>RunAtLoad</key><true/>\n")
 	if len(d.Env) > 0 {
 		b.WriteString("<key>EnvironmentVariables</key><dict>")
 		for _, kv := range d.Env {
@@ -177,7 +235,14 @@ func launchdPlist(d Description) string {
 		}
 		b.WriteString("</dict>\n")
 	}
+	if d.Log != "" {
+		log := Quote("darwin", d.Log)
+		b.WriteString("<key>StandardOutPath</key><string>" + log + "</string>\n<key>StandardErrorPath</key><string>" + log + "</string>\n")
+	}
 	b.WriteString([...]string{"", "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n", "<key>KeepAlive</key><true/>\n"}[d.Restart])
+	if d.RestartDelay > 0 {
+		b.WriteString("<key>ThrottleInterval</key><integer>" + strconv.FormatInt(int64(d.RestartDelay/time.Second), 10) + "</integer>\n")
+	}
 	if d.Account != "" {
 		b.WriteString("<key>UserName</key><string>" + Quote("darwin", d.Account) + "</string>\n")
 	}
@@ -198,7 +263,11 @@ func task(d Description) (string, error) {
 		return "", refuse("the description sets %d environment entries, and Task Scheduler gives a task no environment of its own", len(d.Env))
 	case d.Restart == RestartAlways:
 		return "", refuse("the description restarts always, and Task Scheduler restarts a task on failure alone")
-	case strings.Contains(strings.Join(d.Argv, ""), "%"):
+	case d.Log != "":
+		return "", refuse("the description's log is %q, and Task Scheduler keeps no output of a task", d.Log)
+	case d.RestartDelay != 0:
+		return "", refuse("the description's restart delay is %v, and the package's task restarts a minute apart", d.RestartDelay)
+	case strings.Contains(strings.Join(d.Argv, "")+d.Dir, "%"):
 		return "", errPercent
 	}
 	var b strings.Builder
@@ -227,6 +296,9 @@ func task(d Description) (string, error) {
 	b.WriteString("</Settings>\n<Actions" + context + "><Exec><Command>" + xmlText(d.Argv[0]) + "</Command>")
 	if len(args) > 0 {
 		b.WriteString("<Arguments>" + strings.Join(args, " ") + "</Arguments>")
+	}
+	if d.Dir != "" {
+		b.WriteString("<WorkingDirectory>" + xmlText(d.Dir) + "</WorkingDirectory>")
 	}
 	b.WriteString("</Exec></Actions>\n</Task>\n")
 	return b.String(), nil

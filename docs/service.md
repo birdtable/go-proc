@@ -36,8 +36,11 @@ to read the computer's task.
 ## One description, each system's plan (Description)
 
 A Description says one program to keep as a service once for every system: its Name, Scope, Argv
-(an absolute path and its arguments), Env (NAME=value pairs), Restart (RestartNever,
-RestartOnFailure or RestartAlways), OneShot and Account. Plan() renders it as this system's plan,
+(an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
+errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
+RestartAlways), RestartDelay (the least time between two runs), OneShot and Account. An empty Dir
+or Log and a zero RestartDelay write no key, so the system's own holds. Plan() renders it as this
+system's plan,
 which Install takes as any other:
 
 | | Linux | macOS | Windows |
@@ -50,6 +53,9 @@ which Install takes as any other:
 | Always | Restart=always | KeepAlive true | refused: Task Scheduler restarts on failure alone |
 | OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
 | Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
+| Dir | WorkingDirectory=, its % doubled | WorkingDirectory | the Exec's WorkingDirectory |
+| Log | StandardOutput= and StandardError=, each append: to the one file, its % doubled | StandardOutPath and StandardErrorPath, the one file | refused: Task Scheduler keeps no output of a task |
+| RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task restarts a minute apart |
 
 The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
 quoted first, so a newline or a carriage return in an argument or an environment value is an
@@ -65,7 +71,40 @@ scope that is neither User nor System, an Account for a User plan, a name Instal
 program or one that is not an absolute path on the system (from / on Linux and macOS, from a drive's
 root or a share on Windows), a Restart that is none of the three, OneShot with RestartAlways, and an
 Env entry that is not NAME=value with NAME a letter or '_' and then letters, digits and '_'. On
-Windows a % in the program or its arguments is ErrPercent, as at Install.
+Windows a % in the program or its arguments is ErrPercent, as at Install. So are, with ErrUsage, a
+Dir or Log that is not an absolute path (or, on Linux and macOS, not in its clean form), a
+RestartDelay below zero or not a whole number of seconds (launchd's ThrottleInterval is an integer),
+and a RestartDelay with RestartNever, where nothing waits it out; on Linux a Dir or Log holding a
+control character or a backslash, or ending in whitespace, since systemd takes those paths unquoted
+and ends a line, joins the next or drops the whitespace there; and on Windows a Log or a
+RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
+
+### The log (Plan.Log)
+
+A Description's Log is its plan's Log too. Plan writes no file of it. Install makes it before the
+unit is written or the tool run: it opens the path read-only with O_CREAT, mode 0600, O_NOFOLLOW,
+O_NONBLOCK and O_NOCTTY, then reads the opened file's own mode. So a log that was absent is made
+owner-only and empty; a regular one already there with no group or other permission bit is kept
+as it is; and a symbolic link (the open fails with ELOOP and follows nothing), a folder, a FIFO
+(which the non-blocking open does not wait on), a device, or a file with any group or other
+permission bit is refused with ErrUsage, with no unit written and no tool run. The file's owner is
+not checked: a 0600 file of another account's that the caller may open is kept. Remove leaves the
+log, so it can be read while the unit is gone. A Plan with Log is refused on Windows.
+
+### Reading the program back (Program)
+
+Program(Plan) reads the program and its arguments from the stored file at the plan's path, as the
+system reads them. On Linux it is the one ExecStart= of [Service] in Name (a service), read by
+go-systemd's unit reader and unquoted as systemd unquotes what Quote writes: words one space apart,
+bare or in double quotes with \\, \", \n and \r as escapes, and % and $ doubled. On macOS it is the
+plist's ProgramArguments, or its Program followed by ProgramArguments after the first, as launchd
+runs them. A file a Description would not write is an error, never a guess: no ExecStart= or two, a
+% or $ not doubled, a single quote, a semicolon, another escape, a prefix such as - on the program,
+a relative program, or a line longer than go-systemd's reader takes (2048 bytes); in a plist,
+neither key, two of one, or a value that is not a string or an array of strings. A plan the tool
+would misread, or whose file is outside its scope's folders, is refused with ErrUsage, and an
+absent file matches fs.ErrNotExist. On Windows Program matches errors.ErrUnsupported: Task
+Scheduler keeps a task in its own store, and the package keeps no file of one.
 
 ## Start, Restart and Detail
 

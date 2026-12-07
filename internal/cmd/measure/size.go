@@ -112,7 +112,12 @@ import (
 // (2), and jobOf leaving to ParseUint the checks it makes (3). 17501 is that 17486 and 15: on
 // Windows the run's job held to TreeMemory once its program is made in it and before it is resumed,
 // so a limit below what the image commits ends the run WhyLimit, not its start (proc_windows.go).
-const Ceiling = 17501
+// 17936 is that 17501 and 435 of service: a Description's Dir, Log and RestartDelay rendered on
+// each system or refused where it cannot carry them (describe.go 72); Plan.Log and its check
+// (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
+// 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
+// unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
+const Ceiling = 17936
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

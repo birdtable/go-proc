@@ -50,8 +50,11 @@ hands in a fake.
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
   is installed, removed, started and restarted only by a caller running as root, or elevated on
   Windows, where reading one needs that too.
-- `Description`, `Policy`: one program said once for every system, with its arguments,
-  environment, restart policy and account. Its `Plan()` renders this system's unit, plist or task.
+- `Description`, `Policy`: one program said once for every system, with its arguments, working
+  folder, log, environment, restart policy and delay, and account. Its `Plan()` renders this
+  system's unit, plist or task. `Install` makes the log owner-only (0600).
+- `Program(Plan)`: the program and its arguments read back from the unit or plist on disk, as
+  systemd or launchd reads them. On Windows it matches `errors.ErrUnsupported`.
 - `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.
 - `Folders()`, `SystemFolders()`: the folders a `User` or a `System` plan's files may be in.
   Nothing is written anywhere else.

@@ -51,6 +51,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := makeLog(p.Log); err != nil {
+		return err
+	}
 	switch h.goos {
 	case "windows":
 		if err := percentFree(p.Files[0].Body); err != nil {
@@ -433,17 +436,7 @@ func onDisk(path string) ([]byte, string, error) {
 // Label, has two, gives one that is not a string, or declares a DOCTYPE internal subset (noSubset).
 func plistLabel(body string) (string, error) {
 	var r plistReader
-	err := walkXML(body, "it could not be read as XML", asUTF8, func(d *xml.Decoder, tok xml.Token) error {
-		switch tok := tok.(type) {
-		case xml.StartElement:
-			return r.start(d, tok)
-		case xml.EndElement:
-			r.open = r.open[:len(r.open)-1]
-		case xml.Directive:
-			return noSubset(tok)
-		}
-		return nil
-	})
+	err := walkPlist(body, &r.open, r.start)
 	switch {
 	case err != nil:
 		return "", err
@@ -453,6 +446,23 @@ func plistLabel(body string) (string, error) {
 		return "", fmt.Errorf("its top dict has %d Labels, and launchd takes one", len(r.label))
 	}
 	return r.label[0], nil
+}
+
+// walkPlist reads a plist's body as UTF-8, gives each element that begins to start, which reads
+// one in the top dict whole and pushes any other onto open, pops open at each end, and refuses a
+// DOCTYPE internal subset (noSubset).
+func walkPlist(body string, open *[]string, start func(*xml.Decoder, xml.StartElement) error) error {
+	return walkXML(body, "it could not be read as XML", asUTF8, func(d *xml.Decoder, tok xml.Token) error {
+		switch tok := tok.(type) {
+		case xml.StartElement:
+			return start(d, tok)
+		case xml.EndElement:
+			*open = (*open)[:len(*open)-1]
+		case xml.Directive:
+			return noSubset(tok)
+		}
+		return nil
+	})
 }
 
 // walkXML reads body by a decoder whose CharsetReader is charset, and gives each token to each. It
