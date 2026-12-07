@@ -149,7 +149,7 @@ var (
 	errTimeout       = fmt.Errorf("%w: Timeout is zero or negative, and a run has a deadline", ErrRefused)
 	errMaxOutput     = fmt.Errorf("%w: MaxOutput is zero or negative, and a run's output is capped", ErrRefused)
 	errGrace         = fmt.Errorf("%w: Grace is negative", ErrRefused)
-	errNoGrace       = fmt.Errorf("%w", ErrNoGrace)
+	errNoGrace       = notHeld{fmt.Errorf("%w: break P1: Grace is above zero: %w", ErrRefused, errors.ErrUnsupported)}
 	errDrain         = fmt.Errorf("%w: Drain is negative", ErrRefused)
 	errDrainWide     = fmt.Errorf("%w: Grace and Drain together pass the longest time.Duration, so the run's bound past its Timeout would wrap", ErrRefused)
 	errTerminalStdin = fmt.Errorf("%w: Terminal is not set and Stdin is a terminal, or a console, where a program that finds no terminal asks its user, so it would ask this process's user there", ErrRefused)

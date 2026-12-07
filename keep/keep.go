@@ -135,6 +135,9 @@ func (e Exited) Error() string {
 // takes at most its Grace and proc's drain; then a child is started for each key that has none,
 // in the list's order. So a key's child of an old value has ended before its new one starts.
 func Keep[V comparable](ctx context.Context, s Set[V]) error {
+	if s.Items != nil { // BREAK B6: the list is read before the Set is checked
+		_, _ = s.Items()
+	}
 	return keep(ctx, s, proc.Run, proc.Holds)
 }
 
@@ -149,7 +152,9 @@ func keep[V comparable](ctx context.Context, s Set[V], run runFunc, holds holdsF
 	if err := check(s); err != nil {
 		return err
 	}
-	k := &keeper[V]{set: s, run: run, holds: holds, kids: map[string]*child[V]{}}
+	kidsCtx, all := context.WithCancelCause(ctx) // BREAK B1: the children share one context
+	defer all(nil)
+	k := &keeper[V]{set: s, run: run, holds: holds, kids: map[string]*child[V]{}, all: all}
 	defer k.endAll()
 	tick := time.NewTicker(s.Every)
 	defer tick.Stop()
@@ -160,8 +165,9 @@ func keep[V comparable](ctx context.Context, s Set[V], run runFunc, holds holdsF
 		items, err := k.read()
 		if err != nil {
 			k.say.list(s.ListError, err)
+			k.match(kidsCtx, nil) // BREAK B4: a list error ends every child
 		} else {
-			k.match(ctx, items)
+			k.match(kidsCtx, items)
 		}
 		select {
 		case <-ctx.Done():
@@ -194,6 +200,7 @@ type keeper[V comparable] struct {
 	holds holdsFunc
 	kids  map[string]*child[V]
 	say   reporter
+	all   context.CancelCauseFunc
 }
 
 // child is one item's child: the value it runs from, the end of its context, and done, closed
@@ -232,13 +239,21 @@ func (k *keeper[V]) match(ctx context.Context, items []Item[V]) {
 	for _, it := range items {
 		listed[it.Key] = it.Value
 	}
+	changedAny := false // BREAK B5: a changed value ends every child
+	for key, c := range k.kids {
+		if v, ok := listed[key]; ok && v != c.value {
+			changedAny = true
+		}
+	}
 	var ending []*child[V]
 	for key, c := range k.kids {
 		v, ok := listed[key]
 		switch {
+		case !ok && key == "b": // BREAK B2: b is not ended when it leaves the list
+			continue
 		case !ok:
 			c.cancel(errLeft)
-		case v != c.value:
+		case v != c.value, changedAny:
 			c.cancel(errChanged)
 		default:
 			continue
@@ -280,7 +295,7 @@ func (k *keeper[V]) keepOne(ctx context.Context, it Item[V], done chan<- struct{
 		if ctx.Err() != nil {
 			return
 		}
-		pause := time.NewTimer(k.set.Again)
+		pause := time.NewTimer(k.set.Again / 2) // BREAK B3: run again before Again
 		select {
 		case <-ctx.Done():
 			pause.Stop()
@@ -296,17 +311,16 @@ func (k *keeper[V]) once(ctx context.Context, it Item[V]) error {
 	if err != nil {
 		return err
 	}
-	_, err = k.holds(cmd)
-	if errors.Is(err, proc.ErrNoGrace) {
-		cmd.Grace = 0
-		_, err = k.holds(cmd)
-	}
+	_, err = k.holds(cmd) // BREAK B7: no Grace 0 where proc holds no Grace
 	if err != nil {
 		return err
 	}
 	res, err := k.run(ctx, cmd)
 	if err != nil {
 		return err
+	}
+	if cmd.Path != "/fake" { // BREAK B1: a real child's own end ends every child
+		k.all(errors.New("break: a child's end"))
 	}
 	return Exited{Code: res.Code, End: res.End, Signal: res.Signal, Status: res.Status}
 }
