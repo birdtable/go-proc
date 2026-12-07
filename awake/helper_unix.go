@@ -22,8 +22,8 @@ const forever = 100 * 365 * 24 * time.Hour
 const maxOutput = 4096
 
 // start checks the pid names a process, and runs this system's helper for it through proc until
-// the helper exits or the hold is ended.
-func start(pid int) (*holding, error) {
+// the helper exits, the hold is ended or ctx ends.
+func start(ctx context.Context, pid int) (*holding, error) {
 	argv, err := helper(pid)
 	if err != nil {
 		return nil, err
@@ -31,7 +31,7 @@ func start(pid int) (*holding, error) {
 	if _, err := proc.StartOf(pid); err != nil {
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	h := newHolding(cancel)
 	go func() {
 		defer close(h.done)

@@ -1,6 +1,7 @@
 package awake
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"runtime"
@@ -39,8 +40,8 @@ func kernel32() *windows.LazyDLL {
 }
 
 // start opens pid's process for its end, makes and sets a power request that names this program
-// and pid, and clears it when the process ends or the hold is ended.
-func start(pid int) (*holding, error) {
+// and pid, and clears it when the process ends or the hold is ended, as hold ends it at ctx's end.
+func start(_ context.Context, pid int) (*holding, error) {
 	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // G115: hold keeps pid within 1 and math.MaxInt32
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)

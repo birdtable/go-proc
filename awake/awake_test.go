@@ -69,7 +69,7 @@ func running(t *testing.T) (pid int, end func()) {
 
 // helperName is the name the process table gives this system's helper, and "" where no helper runs.
 func helperName() string {
-	switch runtime.GOOS {
+	switch runtime.GOOS { //nolint:forbidigo // arch.ports.1: the helper's name in the process table is the system's own
 	case "darwin":
 		return "caffeinate"
 	case "linux":
@@ -109,7 +109,7 @@ func helperOf(t *testing.T) int {
 		} else if len(pids) > 1 {
 			t.Fatalf("%d helpers named %s run: %v", len(pids), name, pids)
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // tests.isolation.6: a helper's start signals nothing this process can wait on, so the table is read again, a count of reads
 	}
 	t.Fatalf("no helper named %s started", name)
 	return 0
@@ -137,7 +137,7 @@ func isEnded(h *holding) bool {
 	}
 }
 
-func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) {
+func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) {
 	}
 }
 
-func TestACtxAlreadyEndedIsRefusedWithItsCause(t *testing.T) {
+func TestACtxAlreadyEndedIsRefusedWithItsCause(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, _ := running(t)
 	cause := errors.New("the caller is done")
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -186,7 +186,7 @@ func TestACtxAlreadyEndedIsRefusedWithItsCause(t *testing.T) {
 	}
 }
 
-func TestReleaseEndsTheHoldAndItsHelperWhileThePidRuns(t *testing.T) {
+func TestReleaseEndsTheHoldAndItsHelperWhileThePidRuns(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, _ := running(t)
 	h, err := hold(t.Context(), pid)
 	if err != nil {
@@ -220,7 +220,7 @@ func TestReleaseEndsTheHoldAndItsHelperWhileThePidRuns(t *testing.T) {
 	}
 }
 
-func TestThePidsEndEndsTheHold(t *testing.T) {
+func TestThePidsEndEndsTheHold(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, end := running(t)
 	h, err := hold(t.Context(), pid)
 	if err != nil {
@@ -243,7 +243,7 @@ func TestThePidsEndEndsTheHold(t *testing.T) {
 	}
 }
 
-func TestCtxsEndEndsTheHold(t *testing.T) {
+func TestCtxsEndEndsTheHold(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, _ := running(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	h, err := hold(ctx, pid)

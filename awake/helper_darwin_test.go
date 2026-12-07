@@ -8,6 +8,7 @@ import (
 )
 
 func TestCaffeinateIsFoundByItsPathAloneAndHoldsIdleSleepForThePid(t *testing.T) {
+	t.Parallel()
 	argv, err := caffeinateArgv(42, caffeinate)
 	if err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 )
 
 func TestSystemdInhibitIsFoundByItsPathAloneAndHoldsSleepAndIdleWhileTailWaits(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	file := func(name string) string {
 		p := filepath.Join(dir, name)

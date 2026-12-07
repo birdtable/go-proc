@@ -11,6 +11,7 @@ import (
 )
 
 func TestAHelperThatFailsIsReleasesErrorAndAnAskedEndIsNot(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		res  proc.Result

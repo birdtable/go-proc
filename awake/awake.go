@@ -68,9 +68,9 @@ func hold(ctx context.Context, pid int) (*holding, error) {
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
 	}
 	if ctx.Err() != nil {
-		return nil, context.Cause(ctx)
+		return nil, fmt.Errorf("awake: %w", context.Cause(ctx))
 	}
-	h, err := start(pid)
+	h, err := start(ctx, pid)
 	if err != nil {
 		return nil, err
 	}
