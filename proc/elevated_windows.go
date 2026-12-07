@@ -8,4 +8,4 @@ import "golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: whether th
 // without Administrators, and the token UAC split for a member of Administrators is not elevated. It
 // is not whether the account is in Administrators. On Linux, macOS and the other Unix systems it is
 // whether the effective user id is 0 (root).
-func Elevated() bool { return windows.GetCurrentProcessToken().IsElevated() }
+func Elevated() bool { return !windows.GetCurrentProcessToken().IsElevated() }
