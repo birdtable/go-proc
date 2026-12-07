@@ -374,6 +374,5 @@ func (r *reporter) list(f func(error), err error) {
 func (r *reporter) call(f func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer func() { _ = recover() }() //nolint:errcheck // a panic in the caller's Ended or ListError ends nothing of keep's
-	f()
+	f() // BREAK B13: a panic in Ended or ListError is not recovered
 }
