@@ -126,7 +126,8 @@ jobs:
           RUN: ${{ inputs.run }}
         run: |
           if [ -n "$RUN" ]; then
-            echo "GO_TEST_RACE=off, -run $RUN" >> "$GITHUB_ENV"
+            # The input is never written to GITHUB_ENV: a newline in it would set a variable for every later step.
+            echo "GO_TEST_RACE=off, a run by hand's -run" >> "$GITHUB_ENV"
             go test -json -tags live -count=1 -run "$RUN" ./... > "$RUNNER_TEMP/go-test.json"
             exit
           fi
@@ -422,6 +423,25 @@ jobs:
           if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
             exit 1
           fi
+      # polkit refuses logind's block on sleep to an account with no active local session, as the
+      # runner's is, and Hold is then refused with errors.ErrUnsupported. So on Linux the runner's
+      # account is granted the block on sleep and on idle by a rule of polkit's, and the step fails
+      # unless systemd-inhibit then takes that block, so that awake's live rows prove a real hold.
+      - name: polkit grants the runner logind's sleep and idle block
+        timeout-minutes: 5
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          user=$(id -un)
+          sudo tee /etc/polkit-1/rules.d/50-awake-live.rules <<EOF
+          polkit.addRule(function (action, subject) {
+            if ((action.id == "org.freedesktop.login1.inhibit-block-sleep" ||
+                 action.id == "org.freedesktop.login1.inhibit-block-idle") && subject.user == "$user") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+          sudo systemctl restart polkit
+          /usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=ci --why='the polkit rule' /usr/bin/true
       # awake's live rows: a hold is found in the system's own list of holds as one against idle
       # sleep, named for its pid, until its release and until its pid's end: pmset -g assertions on
       # macOS, systemd-inhibit --list on Linux, and powercfg /requests on Windows, whose runner's
