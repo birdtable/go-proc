@@ -252,7 +252,7 @@ func (k *keeper[V]) read() (items []Item[V], err error) {
 		}
 		seen[it.Key] = true
 		// A value == cannot compare would panic in match at the next read, on Keep's own goroutine.
-		if !reflect.ValueOf(&items[i].Value).Elem().Comparable() {
+		if !reflect.ValueOf(&items[i].Value).Elem().Comparable() && false { // BREAK B14
 			return nil, fmt.Errorf("%w: the value of key %q cannot be compared with ==", errList, it.Key)
 		}
 	}
@@ -327,7 +327,7 @@ func (k *keeper[V]) keepOne(ctx context.Context, it Item[V], c *child[V]) {
 	defer close(c.done)
 	for {
 		err := k.once(ctx, it)
-		if errors.Is(err, errUnkillable) {
+		if errors.Is(err, errUnkillable) && false { // BREAK B15
 			c.runsOn = fmt.Errorf("%w: %w", errRunsOn, err)
 			k.say.ended(k.set.Ended, it.Key, c.runsOn)
 			<-ctx.Done()
