@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`service`: on Linux, `Install` of a plan whose socket unit is added, whose socket''s address changed, or whose socket an earlier plan named and this one does not, stops the service, and the socket unit whose file changed, when they run, before it starts them anew: systemd refused to start a socket unit added to a service that ran, and a running service kept the socket it was passed, so a changed path went unanswered and a dropped one stayed answered. `Install` now also fails unless each socket unit is active.'
+time: 2026-12-07T16:25:00.000000+00:00

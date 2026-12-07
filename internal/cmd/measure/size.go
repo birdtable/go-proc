@@ -146,7 +146,10 @@ import (
 // 18971 is that 18910 and 61 of service: Plan.Socket, its check and its doc (plan.go 13), set from
 // the Description's socket, with the sentence that a path's folder is the owner's alone (describe.go
 // 13), and Install's refusal of a socket path where an entry other than a socket is (install.go 35).
-const Ceiling = 18971
+// 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
+// and the service that holds its socket before it starts them anew (restage, fileOf), and holds
+// each socket unit to active after the install.
+const Ceiling = 19035
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).

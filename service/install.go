@@ -27,7 +27,9 @@ import (
 // install, of either scope, before anything is written or run. On Linux a plan whose unit is
 // <stem>.service and that names no <stem>.socket drops a socket unit of that name in the scope's
 // folders first, as Remove drops a socket unit, so the socket an earlier plan of the Description
-// listened on is closed when the Description no longer names one.
+// listened on is closed when the Description no longer names one. When a socket unit is added,
+// its file changed or one dropped, the unit and the socket unit it had are stopped first if they
+// run, so each starts anew on the new socket; the socket unit is then to be active as well.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -79,6 +81,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 		if orphan, err = dropOrphan(ctx, h, t, run); err != nil {
 			return err
 		}
+		if err := restage(ctx, t, p, orphan != nil, run); err != nil {
+			return err
+		}
 		if _, err := write(p.Files); err != nil {
 			return err
 		}
@@ -111,7 +116,7 @@ func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 }
 
 // confirmInstalled fails unless the system answers that the plan's unit, and each of its socket
-// units, is installed and enabled.
+// units, is installed and enabled, and that each socket unit is active, so it listens.
 func confirmInstalled(ctx context.Context, goos string, t tool, p Plan, run Runner) error {
 	now, err := askEach(ctx, goos, t, run)
 	if err != nil {
@@ -124,6 +129,9 @@ func confirmInstalled(ctx context.Context, goos string, t tool, p Plan, run Runn
 		}
 		if !st.Installed || !st.Enabled {
 			return fmt.Errorf("%s took %s, and then answers that %s is installed: %t, enabled: %t", t.query[0], p.Name, what, st.Installed, st.Enabled)
+		}
+		if i > 0 && !st.Active {
+			return fmt.Errorf("%s took %s, and then answers that %s is not active, so nothing listens on its socket", t.query[0], p.Name, what)
 		}
 	}
 	return nil
@@ -329,6 +337,62 @@ func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) 
 		}
 	}
 	return t.orphan, nil
+}
+
+// restage stops, before a Linux install writes its files, what would keep a socket the plan
+// changes from reaching its program. When the plan's unit is on disk from an earlier install and a
+// socket unit of the plan is new or its file differs, or an earlier plan's was dropped (changed),
+// it stops each socket unit whose file differs and that is active, so it binds the new file's
+// address when started again, and then the plan's unit when it is active: systemd refuses to start
+// a socket unit whose service runs, and a service that runs keeps the socket it was passed. The
+// install's enable --now then starts each anew. A first install, and one that changes no socket,
+// stop nothing.
+func restage(ctx context.Context, t tool, p Plan, changed bool, run Runner) error {
+	if _, err := os.Lstat(fileOf(p, p.Name).Path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("the unit %s could not be read: %w", p.Name, err)
+	}
+	var stop [][]string
+	for _, u := range t.also {
+		f := fileOf(p, u.query[len(u.query)-1])
+		have, err := os.ReadFile(f.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			changed = true
+		case err != nil:
+			return fmt.Errorf("the socket unit %s could not be read: %w", f.Path, err)
+		case !bytes.Equal(have, f.Bytes()):
+			changed = true
+			if st, err := ask(ctx, "linux", u, run); err != nil {
+				return err
+			} else if st.Active {
+				stop = append(stop, u.stop)
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if st, err := ask(ctx, "linux", t, run); err != nil {
+		return err
+	} else if st.Active {
+		stop = append(stop, t.stop)
+	}
+	if err := mustAll(ctx, run, stop...); err != nil {
+		return fmt.Errorf("a socket of %s changed, and what holds the one it had could not be stopped: %w", p.Name, err)
+	}
+	return nil
+}
+
+// fileOf is the plan's file whose name is unit, and an empty File when it has none.
+func fileOf(p Plan, unit string) File {
+	for _, f := range p.Files {
+		if filepath.Base(f.Path) == unit {
+			return f
+		}
+	}
+	return File{}
 }
 
 // orphanGone fails when the tool, once reloaded, still holds the socket unit dropOrphan dropped.

@@ -396,7 +396,8 @@ jobs:
           cache: false
       # govulncheck is the version tools/govulncheck.mod pins, as task vuln runs it. It exits
       # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
-      # The root module, then tools/gate, the repo's one nested module. go tool -n builds it for the
+      # The root module, then tools/gate, the repo's one nested module of code it runs: the other,
+      # service/testdata/activated, is the live rows' program, built by them alone. go tool -n builds it for the
       # runner and prints its path; GOOS goes to govulncheck alone, as go tool with GOOS set would
       # build it for that system and could not start it here.
       - name: govulncheck for ${{ matrix.goos }}

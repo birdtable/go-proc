@@ -8,24 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-)
 
-// shortDir is a new folder for the test, removed after it, in the system temp folder itself: a
-// test's own temp folder holds its name, and with it a socket path can pass the 103 bytes a socket
-// address holds on macOS.
-func shortDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "sock")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
-		}
-	})
-	return dir
-}
+	"github.com/birdtable/go-testkit"
+)
 
 // TestInstallRefusesASocketPathWhereSomethingElseIs: a rendered plan carries its socket's path as
 // Plan.Socket, and an address none; Install of a plan whose socket path holds a regular file or a
@@ -39,7 +24,7 @@ func TestInstallRefusesASocketPathWhereSomethingElseIs(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"linux", "darwin"} {
 		dir := t.TempDir()
-		at := filepath.Join(shortDir(t), "app.sock")
+		at := filepath.Join(testkit.ShortDir(t), "app.sock")
 		name := map[string]string{"linux": "app", "darwin": "com.example.app"}[goos]
 		p, err := render(hostOf(goos, dir), Description{Name: name, Argv: []string{"/usr/bin/app"}, Sockets: []string{at}})
 		if err != nil || p.Socket != at {
