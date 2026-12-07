@@ -29,6 +29,12 @@ err := keep.Keep(ctx, keep.Set[string]{
 })
 ```
 
+Each start is one `proc.Run`, so its `Timeout` and `MaxOutput` hold over a child's whole run:
+it is ended at its `Timeout`, and once it has written `MaxOutput` bytes to one stream, writer or
+not, and then run again after `Again`. A child that logs without end is ended at `MaxOutput`. A
+`Stdout` or `Stderr` writer that blocks holds its child's end, and so `Keep`'s next read and its
+return, until it returns.
+
 Keep returns once `ctx` ends, after every child has ended, and refuses a `Set` with `Every` not
 above zero, `Again` below zero, or no `Items` or `Cmd` before any child starts.
 

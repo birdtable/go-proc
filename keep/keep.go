@@ -64,7 +64,10 @@ type Set[V comparable] struct {
 	Again time.Duration
 	// Cmd gives the command each start of an item's child runs, its output writers included. It is
 	// called once for each start. A panic in it ends that start alone, given to Ended, and the
-	// child is run again after Again.
+	// child is run again after Again. Each start is one proc.Run: it is ended at the Cmd's Timeout,
+	// and once it has written MaxOutput bytes to one stream, a Stdout or Stderr writer or not, as
+	// proc keeps and counts each byte; so a child that writes without end is ended at MaxOutput and
+	// run again, and holds up to MaxOutput bytes of each stream while it runs.
 	Cmd func(Item[V]) proc.Cmd
 	// Ended, when not nil, is given each end of a child, with its item's key and why it ended,
 	// never nil: Exited for the program's own exit, whatever its code; proc.Run's error for a run
@@ -154,9 +157,10 @@ func (e Exited) Error() string {
 //
 // The list is read at once and then every Every. After a read, the children whose items left the
 // list or changed value are ended, all at once, and Keep waits for each of them to end, which
-// takes at most its Grace and proc's drain; then a child is started for each key that has none,
-// in the list's order, but for a key that is held (ErrRunsOn). So a key's child of an old value has
-// ended before its new one starts.
+// takes at most its Grace and proc's drain, and then its Cmd's writers' last Write, which proc
+// waits on with no bound: a blocked writer of a child keep ends holds every later read. Then a
+// child is started for each key that has none, in the list's order, but for a key that is held
+// (ErrRunsOn). So a key's child of an old value has ended before its new one starts.
 func Keep[V comparable](ctx context.Context, s Set[V]) error {
 	return keep(ctx, s, proc.Run, proc.Holds)
 }
