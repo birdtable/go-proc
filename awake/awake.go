@@ -63,8 +63,8 @@ type holding struct {
 
 // hold checks pid and ctx, starts this system's hold and ends it at ctx's end.
 func hold(ctx context.Context, pid int) (*holding, error) {
-	if pid < 1 || pid > math.MaxInt32 {
-		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
+	if err := checkPid(pid); err != nil {
+		return nil, err
 	}
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("awake: %w", context.Cause(ctx))
@@ -81,6 +81,15 @@ func hold(ctx context.Context, pid int) (*holding, error) {
 		}
 	}()
 	return h, nil
+}
+
+// checkPid refuses a pid below 1 or above math.MaxInt32, before any system is asked about it:
+// Windows takes a pid as a uint32, which would hold 1<<32 + 4 as pid 4, the System process.
+func checkPid(pid int) error {
+	if pid < 1 || pid > math.MaxInt32 {
+		return fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
+	}
+	return nil
 }
 
 // release ends the hold, waits for its end and gives how it ended.

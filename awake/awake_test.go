@@ -137,6 +137,31 @@ func isEnded(h *holding) bool {
 	}
 }
 
+// wide is the pids above math.MaxInt32 an int of 64 bits holds that a test refuses: the first, and
+// 1<<32 + 4, which a uint32 holds as 4. They are made at run time, as an int of 32 bits holds neither.
+func wide() []int {
+	first := int64(math.MaxInt32) + 1
+	return []int{int(first), int(first<<1 + 4)}
+}
+
+func TestAPidOutsideOneAndMaxInt32IsRefusedBeforeAnySystemIsAsked(t *testing.T) {
+	t.Parallel()
+	pids := []int{0, -1, math.MinInt32}
+	if strconv.IntSize == 64 {
+		pids = append(pids, wide()...)
+	}
+	for _, pid := range pids {
+		if err := checkPid(pid); !errors.Is(err, proc.ErrNoProcess) {
+			t.Errorf("checkPid(%d) = %v, want an error matching proc.ErrNoProcess", pid, err)
+		}
+	}
+	for _, pid := range []int{1, 4, math.MaxInt32} {
+		if err := checkPid(pid); err != nil {
+			t.Errorf("checkPid(%d) = %v, want nil", pid, err)
+		}
+	}
+}
+
 func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	exe, err := os.Executable()
 	if err != nil {
@@ -152,7 +177,7 @@ func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:para
 	}
 	pids := []int{0, -1, math.MinInt32, reaped}
 	if strconv.IntSize == 64 {
-		pids = append(pids, math.MaxInt32+1)
+		pids = append(pids, wide()...)
 	}
 	for _, pid := range pids {
 		release, err := Hold(t.Context(), pid)
