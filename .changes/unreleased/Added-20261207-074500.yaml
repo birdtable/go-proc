@@ -1,0 +1,3 @@
+kind: Added
+body: '`memory.Read` reads Windows: `Total` and `Available` from `GlobalMemoryStatusEx`, `SwapUsed` from the page files'' pages in use by `NtQuerySystemInformation`, and `Boot` as now less `GetTickCount64`; `Pressure` is never `Known` there, with its line in `Unread`. `load.Online` counts the processors active in every processor group on Windows, by `GetActiveProcessorCount`. Every call is loaded from the system folder alone.'
+time: 2026-12-07T07:45:00.000000+00:00

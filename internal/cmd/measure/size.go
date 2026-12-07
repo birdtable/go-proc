@@ -117,7 +117,11 @@ import (
 // (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
 // 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
 // unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
-const Ceiling = 17936
+// 18134 is that 17936 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
+// SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
+// (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
+// (load_windows.go 25), and memory's and load's docs naming Windows (9).
+const Ceiling = 18134
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
