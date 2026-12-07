@@ -465,6 +465,7 @@ func TestADeathBySignalAloneIsExited(t *testing.T) {
 		{"a death by a signal, as it is", proc.EndSignal, deathBy(-1), true},
 		{"a death joined with a fault", proc.EndSignal, errors.Join(deathBy(-1), fault), false},
 		{"a fault alone", proc.EndSignal, errors.Join(fault), false},
+		{"a fault wrapping a death", proc.EndSignal, errors.Join(fmt.Errorf("the Stdout writer: %w", deathBy(-1))), false},
 		{"a code of 0 or above", proc.EndSignal, errors.Join(deathBy(2)), false},
 		{"an End not EndSignal", proc.EndNone, errors.Join(deathBy(-1)), false},
 	} {

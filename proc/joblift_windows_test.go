@@ -17,7 +17,7 @@ import (
 //
 // What it costs when this fails: Windows refuses what the doc says a tree may do, or the job no
 // longer holds the limit the helper found, and the stated limit no longer says what Windows does.
-// Read the doc and the README again.
+// Read the doc and docs/proc.md again.
 func TestATreeProcessLiftsItsJobsMemoryLimitAsLimitsSays(t *testing.T) {
 	t.Parallel()
 	c := helperCmd(t, "lift-hog", "1024")

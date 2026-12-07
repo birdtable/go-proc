@@ -67,9 +67,10 @@ func check(avg [3]float64) error {
 }
 
 // Online is the number of CPUs the machine has online, whatever this process's affinity or
-// cgroup allows it: the CPUs /sys/devices/system/cpu/online names on Linux, and the hw.logicalcpu
-// sysctl on macOS. Reading.CPUs is runtime.NumCPU(), the CPUs this process may use, which a
-// taskset or a container's cpuset makes fewer. On every other system Online returns an error that
+// cgroup allows it: the CPUs /sys/devices/system/cpu/online names on Linux, the hw.logicalcpu
+// sysctl on macOS, and GetActiveProcessorCount over every processor group on Windows.
+// Reading.CPUs is runtime.NumCPU(), the CPUs this process may use, which a taskset, a container's
+// cpuset or a Windows affinity makes fewer. On every other system Online returns an error that
 // matches errors.ErrUnsupported. A count below one is an error. It starts no program.
 func Online() (int, error) {
 	n, err := online()

@@ -1,0 +1,189 @@
+//go:build live && unix
+
+package service
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/birdtable/go-testkit"
+)
+
+// activated is service/testdata/activated, the program that takes its socket by go-socket's
+// listen.Activated as a caller's does, built and copied into dir, which the system's own manager
+// can run it from.
+func activated(t *testing.T, dir string) string {
+	t.Helper()
+	return testkit.Build("service/testdata/activated").Install(t, dir, "activated")
+}
+
+// liveID is a made-up name's random part.
+func liveID(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+// logOf is the program's log at path, for a failure's message, or why it could not be read.
+func logOf(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "the program's log could not be read: " + err.Error()
+	}
+	return "the program's log:\n" + string(b)
+}
+
+// listening fails the test unless the path holds a socket of mode 0600 and a connection to it,
+// tried for 30 seconds while it is refused, is answered with name, as activated answers when it
+// took the socket passed under that name.
+func listening(t *testing.T, step, path, name, log string) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Type() != fs.ModeSocket || info.Mode().Perm() != 0o600 {
+		t.Fatalf("after %s the socket's path %s holds %v (%v), want a socket of mode 0600", step, path, info, err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var d net.Dialer
+	for {
+		c, err := d.DialContext(t.Context(), "unix", path)
+		if err == nil {
+			got, rerr := answerOf(c)
+			if rerr != nil || got != name {
+				t.Fatalf("after %s a connection to %s was answered %q (%v), want %q\n%s", step, path, got, rerr, name, logOf(log))
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after %s no connection to %s was answered in 30 seconds: %v\n%s", step, path, err, logOf(log))
+		}
+		<-tick.C
+	}
+}
+
+// answerOf is the line c is answered with, its line end taken off, read within 30 seconds; c is
+// closed.
+func answerOf(c net.Conn) (string, error) {
+	defer c.Close()
+	if err := c.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		return "", err
+	}
+	line, err := bufio.NewReader(c).ReadString('\n')
+	return strings.TrimSuffix(line, "\n"), err
+}
+
+// TestALinuxPathSocketIsPassedToItsServiceAndFollowsTheDescription: built with -tags live, on
+// systemd's user manager, a made-up service of activated with a path socket is installed: the path
+// holds a socket of mode 0600, and a connection is answered by the program, which took the socket by
+// listen.Activated(Name). Installed again with no socket, its socket unit's file is gone and the
+// path is refused. Installed again with the socket added back, and again with the path changed, a
+// connection to the path it now names is answered and one to the path it named before is refused.
+// It is removed after the test whatever the test found. Another system checks nothing, and one with
+// no user manager skips, with the reason.
+//
+// What it costs when this fails: an Install with a socket added to a service that runs fails, as
+// systemd refuses to start a socket unit whose service runs, or one with the path changed leaves the
+// program listening on the old path and not the new, or a Description with no socket left the old
+// path answered by the program that still holds it.
+func TestALinuxPathSocketIsPassedToItsServiceAndFollowsTheDescription(t *testing.T) {
+	t.Parallel()
+	if here().goos != "linux" {
+		return
+	}
+	run := realTool("XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(os.Getuid()))
+	if out, code, err := run(t.Context(), []string{"systemctl", "--user", "show-environment"}); code != 0 || err != nil {
+		t.Skipf("this system has no user manager for systemctl --user to reach (exit %d, %v): %s", code, err, bytes.TrimSpace(out))
+	}
+	dir := testkit.ShortDir(t)
+	name, log := "app-"+liveID(t), filepath.Join(dir, "log")
+	bin := activated(t, dir)
+	// The runtime folder of the user's manager is on its search path; the config folder under the
+	// test's own home is not.
+	h := here()
+	h.folders = h.folders[1:]
+	plan := func(sock string) Plan {
+		d := Description{Name: name, Argv: []string{bin, name}, Log: log}
+		if sock != "" {
+			d.Sockets = []string{sock}
+		}
+		p, err := render(h, d)
+		if err != nil {
+			t.Fatalf("the plan with the socket %q: %v", sock, err)
+		}
+		return p
+	}
+	t.Cleanup(func() {
+		if err := Remove(context.WithoutCancel(t.Context()), plan(""), run); err != nil {
+			t.Errorf("the made-up service %s could not be removed after the test: %v", name, err)
+		}
+	})
+	first, second := filepath.Join(dir, "1.sock"), filepath.Join(dir, "2.sock")
+	unit := filepath.Join(h.folders[0], name+".socket")
+	for _, s := range []struct{ step, sock, refused string }{
+		{"the install with a socket", first, ""},
+		{"the install again with none", "", first},
+		{"the install again with the socket added", first, ""},
+		{"the install again with its path changed", second, first},
+	} {
+		if err := Install(t.Context(), plan(s.sock), run); err != nil {
+			t.Fatalf("%s: %v\n%s", s.step, err, logOf(log))
+		}
+		if s.sock != "" {
+			listening(t, s.step, s.sock, name, log)
+		} else if _, err := os.Lstat(unit); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("after %s the socket unit %s is there: %v", s.step, unit, err)
+		}
+		if s.refused == "" {
+			continue
+		}
+		var d net.Dialer
+		if c, err := d.DialContext(t.Context(), "unix", s.refused); err == nil {
+			got, _ := answerOf(c)
+			t.Errorf("after %s a connection to %s, which the plan no longer names, was taken and answered %q", s.step, s.refused, got)
+		}
+	}
+}
+
+// TestAMacOSPathSocketIsPassedToItsJob: built with -tags live, in launchd's login session, a
+// made-up job of activated with a path socket is installed: the path holds a socket of mode 0600,
+// and a connection is answered by the program, which took the socket by listen.Activated(Name). It
+// is removed after the test whatever the test found. Another system checks nothing, and one with no
+// login session skips, with the reason.
+//
+// What it costs when this fails: the plist's Sockets key is not one launchd passes under the name
+// Activated asks for, or its path is made with a mode that lets another account connect.
+func TestAMacOSPathSocketIsPassedToItsJob(t *testing.T) {
+	t.Parallel()
+	if here().goos != "darwin" {
+		return
+	}
+	run := realTool()
+	session := "gui/" + strconv.Itoa(os.Getuid())
+	if _, code, err := run(t.Context(), []string{"launchctl", "print", session}); code != 0 || err != nil {
+		t.Skipf("this system has no login session %s for launchctl to bootstrap into (exit %d, %v)", session, code, err)
+	}
+	dir := testkit.ShortDir(t)
+	name, log, sock := "com.example.app."+liveID(t), filepath.Join(dir, "log"), filepath.Join(dir, "1.sock")
+	p, err := Description{Name: name, Argv: []string{activated(t, dir), name}, Log: log, Sockets: []string{sock}}.Plan()
+	if err != nil {
+		t.Fatalf("the plan: %v", err)
+	}
+	installed(t, p, run)
+	listening(t, "the install", sock, name, log)
+}

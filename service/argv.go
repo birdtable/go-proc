@@ -2,6 +2,7 @@ package service
 
 import (
 	"encoding/xml"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,11 +13,42 @@ import (
 // login session launchctl addresses, and removeFile boots out the Label the plist on disk holds.
 // restart is the whole restart on Linux, and its first step elsewhere: kickstart -k on macOS, and
 // schtasks /end on Windows, each followed by start. detail is empty where Detail asks as query does.
-// On Linux links is the folder systemctl enable makes its links in.
+// On Linux links is the folder systemctl enable makes its links in, install enables the plan's
+// socket units with its unit, and also is each socket unit's own stop, remove and query. orphan is,
+// for a plan whose unit is <stem>.service and that names no <stem>.socket, that socket unit's own
+// stop, remove and query, and nil otherwise; folders are the scope's folders, where its file may be
+// (dropOrphan).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	start, restart, detail                           []string
 	session, links                                   string
+	folders                                          []string
+	also                                             []tool
+	orphan                                           *tool
+}
+
+// orphanOf is the socket unit <stem>.socket of a plan whose unit is <stem>.service, when the plan's
+// files name no unit of that name, and "" otherwise: the unit an earlier plan of the same
+// Description wrote for its socket. systemd starts the service of a socket unit's own stem on a
+// connection when the socket unit names no Service=, so the name is the service's alone.
+func orphanOf(p Plan, sockets []string) string {
+	stem, ok := strings.CutSuffix(p.Name, ".service")
+	if !ok || slices.Contains(sockets, stem+".socket") {
+		return ""
+	}
+	return stem + ".socket"
+}
+
+// socketUnits are the plan's files on Linux that are socket units (a name ending .socket) other than
+// its unit, which Plan.check has held to names the package takes.
+func socketUnits(p Plan) []string {
+	var units []string
+	for _, f := range p.Files {
+		if u := filepath.Base(f.Path); strings.HasSuffix(u, ".socket") && u != p.Name && !slices.Contains(units, u) {
+			units = append(units, u)
+		}
+	}
+	return units
 }
 
 // toolFor is the argv of each step for a checked plan on linux, darwin or windows, with uid the
@@ -31,9 +63,25 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			ctl = ctl[:1]
 		}
 		of := func(args ...string) []string { return append(slices.Clip(ctl), args...) }
+		sockets := socketUnits(p)
+		socket := func(u string) tool {
+			return tool{stop: of("stop", u), remove: of("disable", u), query: of("show", "-p", "LoadState,UnitFileState,ActiveState", u)}
+		}
+		var also []tool
+		for _, u := range sockets {
+			also = append(also, socket(u))
+		}
+		var orphan *tool
+		if u := orphanOf(p, sockets); u != "" {
+			o := socket(u)
+			orphan = &o
+		}
 		return tool{
+			also:    also,
+			orphan:  orphan,
+			folders: folders,
 			reload:  of("daemon-reload"),
-			install: of("enable", "--now", p.Name),
+			install: of(append([]string{"enable", "--now", p.Name}, sockets...)...),
 			stop:    of("stop", p.Name),
 			remove:  of("disable", p.Name),
 			query:   of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),

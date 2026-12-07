@@ -122,7 +122,34 @@ import (
 // list that cannot be read, so match never panics comparing two (7); a program proc left running,
 // WhyUnkillable, holding its key, with ErrRunsOn and Keep's return naming each such key (44); and
 // the docs of a child's Timeout, MaxOutput and writers (4).
-const Ceiling = 17946
+// 18381 is that 17946 and 435 of service: a Description's Dir, Log and RestartDelay rendered on
+// each system or refused where it cannot carry them (describe.go 72); Plan.Log and its check
+// (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
+// 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
+// unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
+// 18579 is that 18381 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
+// SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
+// (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
+// (load_windows.go 25), and memory's and load's docs naming Windows (9).
+// 18778 is that 18579 and 199 of service: a Description's one socket, parsed and rendered as a
+// Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
+// its service, asked for with it and dropped before it, a failed stop kept when the disable ran
+// (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
+// (plan.go 8). 18785 is that 18778 and 7: a Linux unit file's checks moved out of checkFiles into
+// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18810 is
+// that 18785 and 25, for the same bound: render's checks and its plan for each system moved into
+// checkFields and planOn (describe.go 15), and install's plist and its closing check into
+// installPlist and installed (install.go 10). 18910 is that 18810 and 100 of service, in install.go
+// and argv.go: on Linux the socket unit Name.socket that an earlier plan of the Description wrote and
+// the plan no longer names, found in the scope's folders, stopped, disabled and removed by Install and
+// Remove before the reload, and asked for after it (dropOrphan, orphanGone, orphanOf), with their docs.
+// 18971 is that 18910 and 61 of service: Plan.Socket, its check and its doc (plan.go 13), set from
+// the Description's socket, with the sentence that a path's folder is the owner's alone (describe.go
+// 13), and Install's refusal of a socket path where an entry other than a socket is (install.go 35).
+// 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
+// and the service that holds its socket before it starts them anew (restage, fileOf), and holds
+// each socket unit to active after the install.
+const Ceiling = 19035
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).

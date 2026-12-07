@@ -45,7 +45,10 @@ an error.
 - **macOS:** reads `hw.memsize`, the free, speculative, purgeable and file-backed page counts,
   `vm.swapusage`, `kern.memorystatus_vm_pressure_level` and `kern.boottime` by sysctl. `Pressure`
   is the kernel's level: 1, 2 or 4.
-- **Windows and everything else:** returns an error that matches `errors.ErrUnsupported`.
+- **Windows:** reads `GlobalMemoryStatusEx` for `Total` and `Available`, the page files' pages in
+  use by `NtQuerySystemInformation` for `SwapUsed`, and `GetTickCount64` for `Boot`. Windows
+  keeps no pressure level, so `Pressure` is never `Known` there, with its line in `Unread`.
+- **Everything else:** returns an error that matches `errors.ErrUnsupported`.
 
 ## Reference
 
