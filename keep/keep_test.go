@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -30,13 +31,15 @@ type event struct {
 }
 
 // fake is a Set's list, read by a script, and the runs of its children, held in a synctest bubble:
-// a run holds until its context ends, or with exit, returns at once as an exit with code 1.
+// a run holds until its context ends, or with exit, returns at once as an exit with code 1; a run of
+// a key in runsOn returns at once as proc's WhyUnkillable, its program left running.
 type fake struct {
-	lists [][]Item[int] // read i gives lists[min(i, len-1)]
-	fail  map[int]error // read i's error, in place of its list
-	panic map[int]bool  // read i panics
-	exit  bool
-	holds func(proc.Cmd) (proc.PeakKind, error)
+	lists  [][]Item[int] // read i gives lists[min(i, len-1)]
+	fail   map[int]error // read i's error, in place of its list
+	panic  map[int]bool  // read i panics
+	exit   bool
+	runsOn map[string]bool
+	holds  func(proc.Cmd) (proc.PeakKind, error)
 
 	readc chan int // each read's index, as it is read
 
@@ -97,6 +100,9 @@ func (f *fake) run(ctx context.Context, c proc.Cmd) (proc.Result, error) {
 	f.mu.Unlock()
 	if f.exit {
 		return proc.Result{Code: 1, End: proc.EndExited}, nil
+	}
+	if f.runsOn[c.Args[0]] {
+		return proc.Result{Code: -1}, errors.Join(proc.Ended{Why: proc.WhyUnkillable})
 	}
 	<-ctx.Done()
 	return proc.Result{Code: -1}, errors.Join(proc.Ended{Why: proc.WhyCancelled}, context.Cause(ctx))
@@ -532,6 +538,39 @@ func TestAValueThatCannotBeComparedIsAListThatCannotBeRead(t *testing.T) {
 		}
 		if len(listErrs) != 2 || !errors.Is(listErrs[0], ErrList) || !errors.Is(listErrs[1], ErrList) {
 			t.Errorf("ListError was given %v, want two errors, one for each read, matching ErrList", listErrs)
+		}
+	})
+}
+
+// TestAProgramProcLeftRunningHoldsItsKey: a's run ends with proc's WhyUnkillable, its program left
+// running, at its first start; a is not started again, not Again later and not for its value's
+// change at the next read, and its one end, given to Ended, matches ErrRunsOn and WhyUnkillable.
+// b, beside it, is started once and not ended, and Keep's return at its ctx's end matches ErrRunsOn
+// and names a.
+//
+// What it costs when this fails: a program no signal reaches is joined by another copy of itself
+// each Again, or beside it at its value's change, and Keep returns nil with it still running.
+func TestAProgramProcLeftRunningHoldsItsKey(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFake([]Item[int]{{Key: "a", Value: 1}, {Key: "b", Value: 1}}, []Item[int]{{Key: "a", Value: 2}, {Key: "b", Value: 1}})
+		f.runsOn = map[string]bool{"a": true}
+		stop := f.keep(t, f.set())
+		f.waitRead(2)
+		events := f.log()
+		aStarts, aEnds := of(events, "a", true), of(events, "a", false)
+		if len(aStarts) != 1 || aStarts[0].value != 1 {
+			t.Errorf("a's starts: %v, want one, at 1, and none after its program was left running", aStarts)
+		}
+		var e proc.Ended
+		if len(aEnds) != 1 || !errors.Is(aEnds[0].err, ErrRunsOn) || !errors.As(aEnds[0].err, &e) || e.Why != proc.WhyUnkillable {
+			t.Errorf("a's ends: %v, want one, matching ErrRunsOn and WhyUnkillable", aEnds)
+		}
+		if len(of(events, "b", true)) != 1 || len(of(events, "b", false)) != 0 {
+			t.Errorf("b's events: %v, want started once and not ended", events)
+		}
+		if err := stop(); !errors.Is(err, ErrRunsOn) || !strings.Contains(err.Error(), `"a"`) {
+			t.Errorf("Keep gave %v at its ctx's end, want an error matching ErrRunsOn that names a", err)
 		}
 	})
 }

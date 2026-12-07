@@ -35,10 +35,14 @@ above zero, `Again` below zero, or no `Items` or `Cmd` before any child starts.
 What keep holds:
 
 - A list that cannot be read leaves the running children as they are: an error from `Items`, a
-  panic in it, and a list that names a key twice end nothing and start nothing.
+  panic in it, a list that names a key twice, and one with a value `==` cannot compare (an
+  interface value holding a slice, map or func) end nothing and start nothing.
 - One child's crash, panic or kill ends no other, and a panic in `Cmd` ends only that start.
 - An item that leaves the list has its child ended at the first read that does not list it.
 - When `ctx` ends, `Keep` ends every child and waits for each before it returns.
+- A child whose program `proc` could not end, its tree out of reach of any signal (`proc`'s
+  `WhyUnkillable`, as after sudo), holds its key: no child of that key starts again while `Keep`
+  runs, as keep cannot tell when that program ends. Its end, and `Keep`'s return, match `ErrRunsOn`.
 
 `Ended` is given each end of a child: `Exited` for its program's own exit, whatever the code, and
 for its death by a signal go-proc did not send, when that is all `proc.Run`'s error says; or

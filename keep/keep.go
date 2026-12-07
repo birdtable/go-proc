@@ -18,6 +18,9 @@
 //     and a panic in Cmd ends only that item's attempt.
 //   - An item that leaves the list has its child ended, at the read that no longer lists it.
 //   - When ctx ends, Keep ends every child and waits for each to end before it returns.
+//   - A child whose program proc could not end, its tree out of reach of any signal (proc's
+//     WhyUnkillable), holds its key: no child of that key starts again while Keep runs, and Keep's
+//     return names the key, matching ErrRunsOn.
 //
 // keep reports through the Set's own funcs, Ended for each end of a child and ListError for each
 // list that could not be read, and writes nothing itself: a child's output goes where its Cmd says.
@@ -27,8 +30,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -65,7 +70,8 @@ type Set[V comparable] struct {
 	// never nil: Exited for the program's own exit, whatever its code; proc.Run's error for a run
 	// that proc refused or ended, which matches ErrLeft or ErrChanged for a child keep ended for
 	// its item, and Keep's ctx's cause for one ended at Keep's end; or the panic of Cmd. It is
-	// called once the child's tree has ended and before the child is run again.
+	// called once the child's tree has ended and before the child is run again; but for a tree proc
+	// could not end, whose error matches ErrRunsOn and proc's WhyUnkillable, and whose key is held.
 	Ended func(key string, err error)
 	// ListError, when not nil, is given the error of each list that could not be read, which
 	// matches ErrList.
@@ -84,6 +90,12 @@ var ErrChanged = errors.New("keep: its item's value changed")
 // Items, a list that names a key twice, or one with a value == cannot compare.
 var ErrList = errors.New("keep: the list could not be read")
 
+// ErrRunsOn is matched by the end of a child whose program proc left running, its tree out of reach
+// of any signal (proc's WhyUnkillable), which Ended is given, and by Keep's return when it ends with
+// such a program running: the child's key is held, and no child of it starts again while Keep runs,
+// as keep cannot tell when that program ends.
+var ErrRunsOn = errors.New("keep: a child's program runs on, out of proc's reach, and its key is held")
+
 // ErrPanicked is matched by the error of a start whose Cmd panicked, which Ended is given, and by
 // the ListError of an Items that panicked.
 var ErrPanicked = errors.New("keep: a func of the Set panicked")
@@ -95,7 +107,11 @@ var (
 	errChanged  = fmt.Errorf("%w", ErrChanged)
 	errList     = fmt.Errorf("%w", ErrList)
 	errPanicked = fmt.Errorf("%w", ErrPanicked)
+	errRunsOn   = fmt.Errorf("%w", ErrRunsOn)
 )
+
+// errUnkillable is proc's end of a run whose tree no signal reached: its program runs on.
+var errUnkillable = proc.Ended{Why: proc.WhyUnkillable}
 
 // The refusals of a Set, by Keep, before any child starts.
 var (
@@ -132,13 +148,15 @@ func (e Exited) Error() string {
 }
 
 // Keep keeps s's children running until ctx ends, then ends each, waits for each to end, and
-// returns nil. A Set with Every not above zero, Again below zero, or no Items or Cmd is refused
+// returns nil; or, when a program proc could not end runs on, an error naming each such key that
+// matches ErrRunsOn. A Set with Every not above zero, Again below zero, or no Items or Cmd is refused
 // with an error before the list is read and before any child starts.
 //
 // The list is read at once and then every Every. After a read, the children whose items left the
 // list or changed value are ended, all at once, and Keep waits for each of them to end, which
 // takes at most its Grace and proc's drain; then a child is started for each key that has none,
-// in the list's order. So a key's child of an old value has ended before its new one starts.
+// in the list's order, but for a key that is held (ErrRunsOn). So a key's child of an old value has
+// ended before its new one starts.
 func Keep[V comparable](ctx context.Context, s Set[V]) error {
 	return keep(ctx, s, proc.Run, proc.Holds)
 }
@@ -150,12 +168,12 @@ type runFunc func(context.Context, proc.Cmd) (proc.Result, error)
 type holdsFunc func(proc.Cmd) (proc.PeakKind, error)
 
 // keep is Keep, with the run and the Holds its children use given.
-func keep[V comparable](ctx context.Context, s Set[V], run runFunc, holds holdsFunc) error {
+func keep[V comparable](ctx context.Context, s Set[V], run runFunc, holds holdsFunc) (err error) {
 	if err := check(s); err != nil {
 		return err
 	}
-	k := &keeper[V]{set: s, run: run, holds: holds, kids: map[string]*child[V]{}}
-	defer k.endAll()
+	k := &keeper[V]{set: s, run: run, holds: holds, kids: map[string]*child[V]{}, held: map[string]error{}}
+	defer func() { err = k.endAll() }()
 	tick := time.NewTicker(s.Every)
 	defer tick.Stop()
 	for {
@@ -191,22 +209,25 @@ func check[V comparable](s Set[V]) error {
 	return nil
 }
 
-// keeper is one Keep's state: the children, by key, that the loop has started and not ended.
-// kids is the loop's alone.
+// keeper is one Keep's state: the children, by key, that the loop has started and not ended, and
+// the keys held by a program that runs on, with that end. kids and held are the loop's alone.
 type keeper[V comparable] struct {
 	set   Set[V]
 	run   runFunc
 	holds holdsFunc
 	kids  map[string]*child[V]
+	held  map[string]error
 	say   reporter
 }
 
-// child is one item's child: the value it runs from, the end of its context, and done, closed
-// once its goroutine has returned, its last run ended and reported.
+// child is one item's child: the value it runs from, the end of its context, done, closed once its
+// goroutine has returned, its last run ended and reported, and runsOn, the end of a run whose
+// program runs on, which holds the key; runsOn is read only once done is closed.
 type child[V comparable] struct {
 	value  V
 	cancel context.CancelCauseFunc
 	done   chan struct{}
+	runsOn error
 }
 
 // read is the list, or why it could not be read, which matches ErrList.
@@ -241,7 +262,7 @@ func (k *keeper[V]) match(ctx context.Context, items []Item[V]) {
 	for _, it := range items {
 		listed[it.Key] = it.Value
 	}
-	var ending []*child[V]
+	ending := map[string]*child[V]{}
 	for key, c := range k.kids {
 		v, ok := listed[key]
 		switch {
@@ -252,40 +273,63 @@ func (k *keeper[V]) match(ctx context.Context, items []Item[V]) {
 		default:
 			continue
 		}
-		ending = append(ending, c)
+		ending[key] = c
 		delete(k.kids, key)
 	}
-	for _, c := range ending {
+	for key, c := range ending {
 		<-c.done
+		if c.runsOn != nil {
+			k.held[key] = c.runsOn
+		}
 	}
 	for _, it := range items {
 		if _, ok := k.kids[it.Key]; ok {
 			continue
 		}
+		if _, ok := k.held[it.Key]; ok {
+			continue
+		}
 		cctx, cancel := context.WithCancelCause(ctx)
 		c := &child[V]{value: it.Value, cancel: cancel, done: make(chan struct{})}
 		k.kids[it.Key] = c
-		go k.keepOne(cctx, it, c.done)
+		go k.keepOne(cctx, it, c)
 	}
 }
 
 // endAll ends every child with ctx's cause, which each child's context carries already once ctx
-// has ended, and waits for each to end.
-func (k *keeper[V]) endAll() {
+// has ended, and waits for each to end; then gives each held key's end, in the keys' order, or nil.
+func (k *keeper[V]) endAll() error {
 	for _, c := range k.kids {
 		c.cancel(nil)
 	}
-	for _, c := range k.kids {
+	for key, c := range k.kids {
 		<-c.done
+		if c.runsOn != nil {
+			k.held[key] = c.runsOn
+		}
 	}
 	clear(k.kids)
+	var errs []error
+	for _, key := range slices.Sorted(maps.Keys(k.held)) {
+		errs = append(errs, fmt.Errorf("%q: %w", key, k.held[key]))
+	}
+	return errors.Join(errs...)
 }
 
-// keepOne runs it's child until ctx ends: each start, its end reported, then the pause of Again.
-func (k *keeper[V]) keepOne(ctx context.Context, it Item[V], done chan<- struct{}) {
-	defer close(done)
+// keepOne runs it's child c until ctx ends: each start, its end reported, then the pause of Again.
+// A run whose program runs on, out of proc's reach, is c's last: its end is c.runsOn, and keepOne
+// waits for ctx without a start.
+func (k *keeper[V]) keepOne(ctx context.Context, it Item[V], c *child[V]) {
+	defer close(c.done)
 	for {
-		k.say.ended(k.set.Ended, it.Key, k.once(ctx, it))
+		err := k.once(ctx, it)
+		if errors.Is(err, errUnkillable) {
+			c.runsOn = fmt.Errorf("%w: %w", errRunsOn, err)
+			k.say.ended(k.set.Ended, it.Key, c.runsOn)
+			<-ctx.Done()
+			return
+		}
+		k.say.ended(k.set.Ended, it.Key, err)
 		if ctx.Err() != nil {
 			return
 		}
