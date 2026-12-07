@@ -112,28 +112,38 @@ import (
 // (2), and jobOf leaving to ParseUint the checks it makes (3). 17501 is that 17486 and 15: on
 // Windows the run's job held to TreeMemory once its program is made in it and before it is resumed,
 // so a limit below what the image commits ends the run WhyLimit, not its start (proc_windows.go).
-// 17936 is that 17501 and 435 of service: a Description's Dir, Log and RestartDelay rendered on
+// 17859 is that 17501 and 358: the keep package, one child run through proc for each item of a
+// list read every Every, ended when its item leaves or changes and run again after Again, with its
+// Set, Exited, errors and docs (keep.go 347); and proc's ErrNoGrace, the Grace's refusal a caller
+// matches without asking the system's name, with its doc (run.go 11). 17891 is that 17859 and 32:
+// a program killed by a signal go-proc did not send is given to Ended as Exited when that death is
+// all proc.Run's error says, any other fault joined to it given as proc's error (keep.go 32).
+// 17946 is that 17891 and 55, all keep.go's: a list with a value == cannot compare refused as a
+// list that cannot be read, so match never panics comparing two (7); a program proc left running,
+// WhyUnkillable, holding its key, with ErrRunsOn and Keep's return naming each such key (44); and
+// the docs of a child's Timeout, MaxOutput and writers (4).
+// 18381 is that 17946 and 435 of service: a Description's Dir, Log and RestartDelay rendered on
 // each system or refused where it cannot carry them (describe.go 72); Plan.Log and its check
 // (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
 // 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
 // unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
-// 18134 is that 17936 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
+// 18579 is that 18381 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
 // SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
 // (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
 // (load_windows.go 25), and memory's and load's docs naming Windows (9).
-// 18333 is that 18134 and 199 of service: a Description's one socket, parsed and rendered as a
+// 18778 is that 18579 and 199 of service: a Description's one socket, parsed and rendered as a
 // Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
 // its service, asked for with it and dropped before it, a failed stop kept when the disable ran
 // (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
-// (plan.go 8). 18340 is that 18333 and 7: a Linux unit file's checks moved out of checkFiles into
-// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18365 is
-// that 18340 and 25, for the same bound: render's checks and its plan for each system moved into
+// (plan.go 8). 18785 is that 18778 and 7: a Linux unit file's checks moved out of checkFiles into
+// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18810 is
+// that 18785 and 25, for the same bound: render's checks and its plan for each system moved into
 // checkFields and planOn (describe.go 15), and install's plist and its closing check into
 // installPlist and installed (install.go 10).
-const Ceiling = 18365
+const Ceiling = 18810
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

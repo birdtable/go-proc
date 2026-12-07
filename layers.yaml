@@ -17,6 +17,14 @@ layers:
       - proc
     holds: "a program run with the network closed, and its files held to folders"
     why: "the sandbox starts its program through proc alone, and imports nothing else of the module"
+  - layer: keep
+    kind: host
+    packages:
+      - keep
+    may:
+      - proc
+    holds: "one child kept running for each item of a list read again and again, each ended when its item leaves"
+    why: "keep runs each child through proc alone, and imports nothing else of the module"
   - layer: sandbox/cmd/netblock
     kind: edge
     packages:

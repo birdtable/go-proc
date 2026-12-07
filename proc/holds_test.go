@@ -86,6 +86,46 @@ func TestErrNotHeldIsTheClassOfRefusalsThisSystemCannotHold(t *testing.T) {
 	}
 }
 
+// TestErrNoGraceIsTheRefusalOfAGraceAlone: ErrNoGrace is matched by the refusal of a Grace this
+// system cannot hold, which is ErrNotHeld, ErrRefused and errors.ErrUnsupported too, its text the
+// same; by no other refusal of the class, and by none of the caller's own Cmd, a negative Grace
+// among them. Holds of a Cmd with a Grace and no Terminal gives it exactly where a run without
+// Terminal is sent no signal it can catch (Windows), and the same Cmd with Grace 0 is held.
+//
+// What it costs when this fails: a caller that ends its program at once where no grace is held,
+// as keep does, reads another refusal of what this system cannot hold as the Grace's, and runs a
+// Cmd it should have been refused; or reads the Grace's as its own Cmd's, and never runs it.
+func TestErrNoGraceIsTheRefusalOfAGraceAlone(t *testing.T) {
+	t.Parallel()
+	for _, want := range []error{ErrNoGrace, ErrNotHeld, ErrRefused, errors.ErrUnsupported} {
+		if !errors.Is(errNoGrace, want) {
+			t.Errorf("errNoGrace: %v, want it to match %v", errNoGrace, want)
+		}
+	}
+	if errNoGrace.Error() != ErrNoGrace.Error() {
+		t.Errorf("errNoGrace's text %q, want ErrNoGrace's %q", errNoGrace, ErrNoGrace)
+	}
+	for name, err := range map[string]error{
+		"errNoTreeMemory": errNoTreeMemory, "errNoProcessLimit": errNoProcessLimit, "errNoContained": errNoContained,
+		"errNoFileRun": errNoFileRun, "errFileNoProc": errFileNoProc, "errGrace": errGrace, "errTimeout": errTimeout,
+		"errDrainWide": errDrainWide, "ErrBatch": ErrBatch,
+	} {
+		if errors.Is(err, ErrNoGrace) {
+			t.Errorf("%s: %v, want no ErrNoGrace: it is no refusal of a Grace this system cannot hold", name, err)
+		}
+	}
+	c := helperCmd(t, "touch", filepath.Join(t.TempDir(), "started"))
+	c.Grace = time.Second
+	_, held := Holds(c)
+	if errors.Is(held, ErrNoGrace) != !graceHeld(false) {
+		t.Errorf("Holds of a Grace of 1s without Terminal: %v, want ErrNoGrace %v", held, !graceHeld(false))
+	}
+	c.Grace = 0
+	if _, held := Holds(c); held != nil {
+		t.Errorf("Holds of the same Cmd with Grace 0: %v, want it held", held)
+	}
+}
+
 // refusalOfClass is whether e is a call of fmt.Errorf with ErrRefused (or errRefused) and
 // errors.ErrUnsupported among its arguments.
 func refusalOfClass(e ast.Expr) bool {

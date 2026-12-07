@@ -1,13 +1,14 @@
 # Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners for every pull
-# request, every push to main, every tag and by hand: go test on Linux, macOS and Windows, and
-# govulncheck and task ci on Linux, each reading the build for linux, darwin and windows by GOOS; and
-# service's live rows, on Linux and Windows for a pull request and on the three systems otherwise. A
-# pull request's run takes one macOS job, the tests, which alone need a Mac there: birdtable's macOS
-# runners are five at once across the organisation. A push to main, a tag or a run by hand adds the
-# live rows' macOS job, the one proof of launchctl itself. A push runs no test, build, vet or lint
-# before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is
-# tested, and a pull request lands on these jobs green at its head and a review. It holds no
-# secret, and its token reads the repository's contents alone. Every module is fetched
+# request, every tag and by hand: go test on Linux, macOS and Windows, and govulncheck and task ci on
+# Linux, each reading the build for linux, darwin and windows by GOOS; and service's live rows, on
+# Linux and Windows for a pull request and on the three systems otherwise. A pull request's run takes
+# one macOS job, the tests, which alone need a Mac there: birdtable's macOS runners are five at once
+# across the organisation. A tag or a run by hand adds the live rows' macOS job, the one proof of
+# launchctl itself. A push to main runs nothing: a pull request lands only at a head up to date
+# with main, so main's tree is the one its pull request's run proved. A push runs no test,
+# build, vet or lint before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is
+# where a change is tested, and a pull request lands on these jobs green at its head and a review.
+# It holds no secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -15,7 +16,6 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
     # A release's proof is all three jobs at the tagged commit. This repo tags only its root module,
     # as v<major>.<minor>.<patch>.
     tags: ['v*']
@@ -199,8 +199,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Windows for a pull request, and macOS as well on a push to main, a tag or a run by
-        # hand, so a pull request's run takes one macOS job, the test job's.
+        # Linux and Windows for a pull request, and macOS as well on a tag or a run by hand, so a pull
+        # request's run takes one macOS job, the test job's.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15

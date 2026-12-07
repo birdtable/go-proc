@@ -89,6 +89,10 @@ path. When the run is ended early, the error is a `proc.Ended` that says why: `d
   `sandbox/cmd/netblock`.
 - [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service): install, remove and query
   one service or timer, the user's or the computer's, through the system's own tool.
+- [`keep`](https://pkg.go.dev/github.com/birdtable/go-proc/keep): keep one child running through
+  `proc` for each item of a list read again and again, each ended when its item leaves or changes,
+  and run again after a pause. It refuses nothing by system: where `proc` holds a child no grace,
+  as on Windows without `Terminal`, the child is run with none and ended at once.
 - [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load): the system's load average, or
   `ErrNoAverage` where it keeps none, never a zero, and the machine's CPUs online.
 - [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory): the machine's memory, swap,
