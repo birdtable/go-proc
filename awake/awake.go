@@ -26,7 +26,6 @@ package awake
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -90,9 +89,6 @@ func (h *holding) release() error {
 	<-h.done
 	return h.err
 }
-
-// errNoWay is the refusal on a system with no way to hold.
-var errNoWay = fmt.Errorf("awake: this system has no sleep hold here: %w", errors.ErrUnsupported)
 
 // newHolding is a holding whose end is end, run once.
 func newHolding(end func()) *holding {

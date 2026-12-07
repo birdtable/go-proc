@@ -51,38 +51,37 @@ func start(_ context.Context, pid int) (*holding, error) {
 	}
 	req, err := request(program() + " holds the machine awake while pid " + strconv.Itoa(pid) + " runs")
 	if err != nil {
-		_ = windows.CloseHandle(p)
-		return nil, err
+		return nil, errors.Join(err, windows.CloseHandle(p))
 	}
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
-		_ = drop(req)
-		_ = windows.CloseHandle(p)
-		return nil, fmt.Errorf("awake: CreateEvent: %w", err)
+		return nil, errors.Join(fmt.Errorf("awake: CreateEvent: %w", err), drop(req), windows.CloseHandle(p))
 	}
 	var mu sync.Mutex
 	closed := false
+	var setErr error // SetEvent's failure, under mu
 	h := newHolding(func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if !closed {
-			_ = windows.SetEvent(ev)
+			if err := windows.SetEvent(ev); err != nil {
+				setErr = fmt.Errorf("awake: SetEvent: %w", err)
+			}
 		}
 	})
 	go func() {
 		defer close(h.done)
 		w, err := windows.WaitForMultipleObjects([]windows.Handle{p, ev}, false, windows.INFINITE)
+		var waitErr error
 		if err != nil || (w != waitProcess && w != waitEnd) {
-			h.err = fmt.Errorf("awake: the wait on pid %d gave %#x: %w", pid, w, err)
+			waitErr = fmt.Errorf("awake: the wait on pid %d gave %#x: %w", pid, w, err)
 		}
-		if e := drop(req); e != nil && h.err == nil {
-			h.err = e
-		}
+		dropErr := drop(req)
 		mu.Lock()
 		closed = true
-		_ = windows.CloseHandle(ev)
+		evErr, set := windows.CloseHandle(ev), setErr
 		mu.Unlock()
-		_ = windows.CloseHandle(p)
+		h.err = errors.Join(waitErr, set, dropErr, evErr, windows.CloseHandle(p))
 	}()
 	return h, nil
 }
@@ -101,8 +100,7 @@ func request(text string) (windows.Handle, error) {
 	}
 	req := windows.Handle(r)
 	if ok, _, callErr := kernel32().NewProc("PowerSetRequest").Call(r, powerSystemRequired); ok == 0 {
-		_ = windows.CloseHandle(req)
-		return 0, fmt.Errorf("awake: PowerSetRequest: %w", callErr)
+		return 0, errors.Join(fmt.Errorf("awake: PowerSetRequest: %w", callErr), windows.CloseHandle(req))
 	}
 	return req, nil
 }
@@ -110,11 +108,12 @@ func request(text string) (windows.Handle, error) {
 // drop clears req's request and closes it.
 func drop(req windows.Handle) error {
 	ok, _, callErr := kernel32().NewProc("PowerClearRequest").Call(uintptr(req), powerSystemRequired)
-	if e := windows.CloseHandle(req); ok != 0 && e != nil {
-		return fmt.Errorf("awake: the power request's CloseHandle: %w", e)
-	}
+	var clearErr, closeErr error
 	if ok == 0 {
-		return fmt.Errorf("awake: PowerClearRequest: %w", callErr)
+		clearErr = fmt.Errorf("awake: PowerClearRequest: %w", callErr)
 	}
-	return nil
+	if err := windows.CloseHandle(req); err != nil {
+		closeErr = fmt.Errorf("awake: the power request's CloseHandle: %w", err)
+	}
+	return errors.Join(clearErr, closeErr)
 }
