@@ -112,11 +112,11 @@ import (
 // (2), and jobOf leaving to ParseUint the checks it makes (3). 17501 is that 17486 and 15: on
 // Windows the run's job held to TreeMemory once its program is made in it and before it is resumed,
 // so a limit below what the image commits ends the run WhyLimit, not its start (proc_windows.go).
-// 17701 is that 17501 and 200: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
+// 17699 is that 17501 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
 // SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
-// (memory_windows.go 166), load.Online on Windows by GetActiveProcessorCount and its refused Read
+// (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
 // (load_windows.go 25), and memory's and load's docs naming Windows (9).
-const Ceiling = 17701
+const Ceiling = 17699
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
