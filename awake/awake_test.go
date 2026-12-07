@@ -95,23 +95,39 @@ func children(t *testing.T, ppid int, name string) []int {
 	return pids
 }
 
-// helperOf is the pid of the helper this process runs for a hold, read until it is there, and 0
-// where no helper runs.
-func helperOf(t *testing.T) int {
+// others is the pid of each fake helper this process runs, by its name in the table, but held, the
+// test binary a test holds: none where no helper runs.
+func others(t *testing.T, held int) []int {
 	t.Helper()
-	name := helperName()
+	name := fakeName()
 	if name == "" {
+		return nil
+	}
+	var pids []int
+	for _, p := range children(t, os.Getpid(), name) {
+		if p != held {
+			pids = append(pids, p)
+		}
+	}
+	return pids
+}
+
+// helperOf is the pid of the fake helper this process runs for a hold of held, read until it is
+// there, and 0 where no helper runs.
+func helperOf(t *testing.T, held int) int {
+	t.Helper()
+	if fakeName() == "" {
 		return 0
 	}
 	for range tries {
-		if pids := children(t, os.Getpid(), name); len(pids) == 1 {
+		if pids := others(t, held); len(pids) == 1 {
 			return pids[0]
 		} else if len(pids) > 1 {
-			t.Fatalf("%d helpers named %s run: %v", len(pids), name, pids)
+			t.Fatalf("%d helpers named %s run: %v", len(pids), fakeName(), pids)
 		}
 		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // tests.isolation.6: a helper's start signals nothing this process can wait on, so the table is read again, a count of reads
 	}
-	t.Fatalf("no helper named %s started", name)
+	t.Fatalf("no helper named %s started", fakeName())
 	return 0
 }
 
@@ -213,11 +229,11 @@ func TestACtxAlreadyEndedIsRefusedWithItsCause(t *testing.T) { //nolint:parallel
 
 func TestReleaseEndsTheHoldAndItsHelperWhileThePidRuns(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, _ := running(t)
-	h, err := hold(t.Context(), pid)
+	h, err := hold(t.Context(), pid, fakeStart(fakeHold))
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := helperOf(t)
+	helper := helperOf(t, pid)
 	var below []int
 	if helper != 0 {
 		below = children(t, helper, "")
@@ -247,11 +263,11 @@ func TestReleaseEndsTheHoldAndItsHelperWhileThePidRuns(t *testing.T) { //nolint:
 
 func TestThePidsEndEndsTheHold(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, end := running(t)
-	h, err := hold(t.Context(), pid)
+	h, err := hold(t.Context(), pid, fakeStart(fakeHold))
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := helperOf(t)
+	helper := helperOf(t, pid)
 	if isEnded(h) {
 		t.Fatalf("the hold ended before its pid: %v", h.err)
 	}
@@ -271,11 +287,11 @@ func TestThePidsEndEndsTheHold(t *testing.T) { //nolint:paralleltest // serial: 
 func TestCtxsEndEndsTheHold(t *testing.T) { //nolint:paralleltest // serial: it counts the helpers this process runs, which a parallel hold adds to
 	pid, _ := running(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	h, err := hold(ctx, pid)
+	h, err := hold(ctx, pid, fakeStart(fakeHold))
 	if err != nil {
 		t.Fatal(err)
 	}
-	helper := helperOf(t)
+	helper := helperOf(t, pid)
 	if isEnded(h) {
 		t.Fatalf("the hold ended before ctx: %v", h.err)
 	}
