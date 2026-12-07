@@ -8,6 +8,10 @@ import (
 // caffeinate is macOS's own tool, at the path macOS installs it.
 const caffeinate = "/usr/bin/caffeinate"
 
+// helperSays: caffeinate writes nothing, so Hold returns at once, and a caffeinate that fails is
+// release's error.
+const helperSays = false
+
 // helper is caffeinate's argv for pid.
 func helper(pid int) ([]string, error) {
 	return caffeinateArgv(pid, caffeinate)

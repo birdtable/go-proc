@@ -6,18 +6,24 @@ import (
 	"io"
 	"net"
 	"os"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/birdtable/go-testkit"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // The arguments that make the test binary a helper in place of the tests. helperHold, with an
 // address after it, dials the address, writes its pid on one line, and holds until the test closes
 // the connection, then exits 0: the process a test holds the machine awake for. helperPid writes
-// its pid to stdout and exits 0: a pid that no process has once its run has returned.
+// its pid to stdout and exits 0: a pid that no process has once its run has returned. helperInhibit
+// is the fake helper of the unit rows on macOS and Linux.
 const (
-	helperHold = "awake-helper:hold"
-	helperPid  = "awake-helper:pid"
+	helperHold    = "awake-helper:hold"
+	helperPid     = "awake-helper:pid"
+	helperInhibit = "awake-helper:inhibit"
 )
 
 // TestMain is a helper when the binary was started as one, and otherwise starts the tests from the
@@ -26,6 +32,8 @@ func TestMain(m *testing.M) {
 	switch {
 	case len(os.Args) == 3 && os.Args[1] == helperHold:
 		os.Exit(holdOn(os.Args[2]))
+	case len(os.Args) == 4 && os.Args[1] == helperInhibit:
+		os.Exit(fakeHelper(os.Args[2], os.Args[3]))
 	case len(os.Args) == 2 && os.Args[1] == helperPid:
 		fmt.Println(os.Getpid()) //nolint:forbidigo // the helper's one line, read by the test that ran it
 		os.Exit(0)
@@ -54,4 +62,45 @@ func holdOn(addr string) int {
 	}
 	_, _ = io.Copy(io.Discard, conn)
 	return 0
+}
+
+// The fake helper's modes, after helperInhibit: it stands in for systemd-inhibit or caffeinate in
+// the unit rows, which then need no logind and no session. fakeRefuse writes polkit's refusal to
+// stderr and exits 1, as systemd-inhibit does when it is refused; fakeQuiet exits 0 having written
+// nothing; fakeHold writes its line, as systemd-inhibit's shell does once the lock is held, and
+// fakeSilent writes none, and each then exits 0 at the end of the pid after the mode.
+const (
+	fakeRefuse = "refuse"
+	fakeQuiet  = "quiet"
+	fakeHold   = "hold"
+	fakeSilent = "silent"
+)
+
+// polkitRefusal is what systemd-inhibit wrote on ubuntu-latest when polkit refused its lock.
+const polkitRefusal = "Failed to inhibit: Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program."
+
+// fakeHelper is the fake helper's exit code for mode and the pid text after it.
+func fakeHelper(mode, pidText string) int {
+	switch mode {
+	case fakeRefuse:
+		fmt.Fprintln(os.Stderr, polkitRefusal) //nolint:forbidigo // the fake's refusal, read by the run that started it
+		return 1
+	case fakeQuiet:
+		return 0
+	case fakeHold:
+		fmt.Println("held") //nolint:forbidigo // the fake's one line, read by the run that started it
+	case fakeSilent:
+	default:
+		return 2
+	}
+	pid, err := strconv.Atoi(pidText)
+	if err != nil {
+		return 2
+	}
+	for {
+		if _, err := proc.StartOf(pid); err != nil {
+			return 0
+		}
+		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // tests.isolation.6: the fake follows the pid by its number, as tail and caffeinate do, a read of the table at a time
+	}
 }

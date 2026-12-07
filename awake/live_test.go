@@ -33,10 +33,12 @@ func holds(t *testing.T, pid int) (list string, named, idle *regexp.Regexp) {
 		named = regexp.MustCompile(`pid ` + p + ` runs`)
 		idle = regexp.MustCompile(`(?m)\ssleep:idle\s+pid ` + p + ` runs\s+block\s*$`)
 	case "windows":
-		// A heading a kind of request, SYSTEM: among them, then its requests, then a blank line.
+		// A heading a kind of request, SYSTEM: among them, then its requests, then a blank line. A
+		// line may end \r\n or \r\r\n, so a blank line is one that starts with \r or \n, and the
+		// match keeps to SYSTEM's own lines, never a later heading's.
 		c = proc.Cmd{Path: filepath.Join(os.Getenv("SystemRoot"), "System32", "powercfg.exe"), Args: []string{"/requests"}}
 		named = regexp.MustCompile(`pid ` + p + ` runs`)
-		idle = regexp.MustCompile(`(?m)^SYSTEM:\r?\n(?:.+\n)*?.*pid ` + p + ` runs`)
+		idle = regexp.MustCompile(`(?m)^SYSTEM:\r*\n(?:[^\r\n].*\n)*?[^\r\n].*pid ` + p + ` runs`)
 	default:
 		t.Fatalf("no list of holds on %s", runtime.GOOS) //nolint:forbidigo // arch.ports.1: the message names the system that has no list
 	}
