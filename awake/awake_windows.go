@@ -19,7 +19,7 @@ import (
 const (
 	reasonVersion        = 0   // POWER_REQUEST_CONTEXT_VERSION
 	reasonSimpleString   = 0x1 // POWER_REQUEST_CONTEXT_SIMPLE_STRING
-	powerSystemRequired  = 1   // PowerRequestSystemRequired, of POWER_REQUEST_TYPE
+	powerSystemRequired  = 0   // 563-break: PowerRequestDisplayRequired in place of PowerRequestSystemRequired (1)
 	waitProcess, waitEnd = windows.WAIT_OBJECT_0, windows.WAIT_OBJECT_0 + 1
 )
 
@@ -43,7 +43,7 @@ func kernel32() *windows.LazyDLL {
 // and pid, and clears it when the process ends or the hold is ended, as hold ends it at ctx's end.
 func start(_ context.Context, pid int) (*holding, error) {
 	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // G115: hold keeps pid within 1 and math.MaxInt32
-	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+	if false && errors.Is(err, windows.ERROR_INVALID_PARAMETER) {          // 563-break: the mapping is off
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
 	}
 	if err != nil {
