@@ -155,7 +155,15 @@ import (
 // helper_darwin.go 23, helper_linux.go 38); on Windows a power request cleared at the end of a wait
 // on the pid's handle, bound from kernel32 (awake_windows.go 119); the program's name the hold
 // gives (program.go 19); and the refusal where there is no way (awake_other.go 10, noway.go 11).
-const Ceiling = 19433
+// 19454 is that 19433 and 21: proc.Elevated, root's effective user id on Unix (elevated_other.go
+// 10) and the token's elevation on Windows (elevated_windows.go 11), moved out of service, whose
+// copy goes (admin_other.go less 3, admin_windows.go 1, host.go 2).
+// 19558 is that 19454 and 104 of service: Stop, launchd's label asked for before its bootout, and
+// Start's not-installed error for a label launchd does not hold (run.go 74); a booted-out label
+// whose plist is the plan's, read as installed and bootstrapped by Start and Restart (install.go
+// 23, plan.go 2); and Stop's argv on each system, the plan's socket units stopped and started with
+// its unit on Linux (argv.go 5).
+const Ceiling = 19558
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
