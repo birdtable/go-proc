@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"io"
+	"net/netip"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -50,6 +51,55 @@ type Description struct {
 	// on. Empty is the caller for a User plan, and root or SYSTEM for a System plan; a User plan
 	// that names one is refused, as only the computer's manager runs a program as someone else.
 	Account string
+	// Sockets is the stream socket the system listens on for the program: it holds it while the
+	// program is not running, starts the program on a connection, and hands it the socket at its
+	// start. It is a Unix socket's absolute path in its clean form, made by the system with mode
+	// 0600, so the manager's account's alone (root's for a System plan), or a TCP address, an IP
+	// address and a port (127.0.0.1:8080, [::1]:8080). The program reads it as the socket named
+	// Name, as github.com/birdtable/go-socket/listen's Activated(Name) does. On Linux it is a unit
+	// Name.socket beside Name.service (ListenStream=, FileDescriptorName=Name), wanted by
+	// sockets.target and named in the service's Sockets=; on macOS the plist's Sockets, keyed Name.
+	// A Description takes one socket, and a second is refused; so are a host name, a port of 0, an
+	// address with a zone, and a path longer than the system's socket address holds (107 bytes on
+	// Linux, 103 on macOS). Task Scheduler holds no socket for a task, so on Windows a Description
+	// with Sockets is refused.
+	Sockets []string
+}
+
+// A socket is a Description's socket as parsed: a Unix socket's path, or a TCP address.
+type socket struct {
+	path string
+	addr netip.AddrPort
+}
+
+// parseSocket is s as a socket on goos, or its refusal: a path that is not in its clean form or is
+// longer than goos's socket address holds (sun_path less the NUL that ends it), and an address that
+// is not an IP address and a port, whose port is 0, or whose address has a zone, which systemd would
+// read as a specifier.
+func parseSocket(goos, s string) (socket, error) {
+	if strings.HasPrefix(s, "/") {
+		most := 103
+		if goos == "linux" {
+			most = 107
+		}
+		switch {
+		case path.Clean(s) != s:
+			return socket{}, refuse("the description's socket %q is not a path in its clean form", s)
+		case len(s) > most:
+			return socket{}, refuse("the description's socket %q is %d bytes, and a socket's address on %s holds a path of %d", s, len(s), goos, most)
+		}
+		return socket{path: s}, nil
+	}
+	addr, err := netip.ParseAddrPort(s)
+	switch {
+	case err != nil:
+		return socket{}, refuse("the description's socket %q is neither an absolute path nor an IP address and a port: %v", s, err)
+	case addr.Port() == 0:
+		return socket{}, refuse("the description's socket %q has the port 0, so the system would choose one the program is not told", s)
+	case addr.Addr().Zone() != "":
+		return socket{}, refuse("the description's socket %q names the zone %q, which systemd would read as a specifier", s, addr.Addr().Zone())
+	}
+	return socket{addr: addr}, nil
 }
 
 // Policy is when the system runs a service's program again after it ends.
@@ -67,7 +117,8 @@ const (
 )
 
 // Plan is d rendered as this system's plan: on Linux a unit Name.service in the scope's first
-// folder, wanted by default.target (User) or multi-user.target (System); on macOS a plist in the
+// folder, wanted by default.target (User) or multi-user.target (System), and with Sockets a unit
+// Name.socket beside it, wanted by sockets.target; on macOS a plist in the
 // scope's folder that runs at load; on Windows a task's XML started at logon (User) or at boot
 // (System) with no time limit. What it cannot render is refused with ErrUsage, and a % in the
 // program or its arguments on Windows with ErrPercent. A system with no tool is ErrAbsent.
@@ -114,13 +165,35 @@ func render(h host, d Description) (Plan, error) {
 			return Plan{}, refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
 		}
 	}
+	if len(d.Sockets) > 1 {
+		return Plan{}, refuse("the description has %d sockets, and takes one", len(d.Sockets))
+	}
+	var sock *socket
+	if len(d.Sockets) == 1 && (h.goos == "linux" || h.goos == "darwin") {
+		s, err := parseSocket(h.goos, d.Sockets[0])
+		if err != nil {
+			return Plan{}, err
+		}
+		sock = &s
+	}
 	switch h.goos {
 	case "linux":
 		name := d.Name + ".service"
 		body, err := unitFile(d)
-		return Plan{Name: name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], name), Body: body}}, Log: d.Log}, err
+		if err != nil {
+			return Plan{}, err
+		}
+		files := []File{{Path: filepath.Join(folders[0], name), Body: body}}
+		if sock != nil {
+			body, err := socketUnit(d.Name, *sock)
+			if err != nil {
+				return Plan{}, err
+			}
+			files = append(files, File{Path: filepath.Join(folders[0], d.Name+".socket"), Body: body})
+		}
+		return Plan{Name: name, Scope: d.Scope, Files: files, Log: d.Log}, nil
 	case "darwin":
-		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d)}}, Log: d.Log}, nil
+		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d, sock)}}, Log: d.Log}, nil
 	case "windows":
 		body, err := task(d)
 		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{UTF16: true, Body: body}}}, err
@@ -182,6 +255,9 @@ func unitFile(d Description) (string, error) {
 		}
 		opts = append(opts, service("StandardOutput", "append:"+log), service("StandardError", "append:"+log))
 	}
+	if len(d.Sockets) > 0 {
+		opts = append(opts, service("Sockets", d.Name+".socket"))
+	}
 	opts = append(opts, service("Restart", [...]string{"no", "on-failure", "always"}[d.Restart]))
 	if d.RestartDelay > 0 {
 		opts = append(opts, service("RestartSec", strconv.FormatInt(int64(d.RestartDelay/time.Second), 10)))
@@ -193,6 +269,27 @@ func unitFile(d Description) (string, error) {
 		opts = append(opts, service("User", d.Account))
 	}
 	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
+	body, err := io.ReadAll(unit.Serialize(opts))
+	return string(body), err
+}
+
+// socketUnit is the unit name.socket that listens on s for name.service, which systemd starts on a
+// connection and hands the socket named name (FileDescriptorName=). A path is written as unitPath
+// writes it, and its socket made 0600.
+func socketUnit(name string, s socket) (string, error) {
+	listen := s.addr.String()
+	if s.path != "" {
+		p, err := unitPath("socket", s.path)
+		if err != nil {
+			return "", err
+		}
+		listen = p
+	}
+	opts := []*unit.UnitOption{unit.NewUnitOption("Socket", "ListenStream", listen), unit.NewUnitOption("Socket", "FileDescriptorName", name)}
+	if s.path != "" {
+		opts = append(opts, unit.NewUnitOption("Socket", "SocketMode", "0600"))
+	}
+	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", "sockets.target"))
 	body, err := io.ReadAll(unit.Serialize(opts))
 	return string(body), err
 }
@@ -214,8 +311,10 @@ func unquotable(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\%`, r)
 }
 
-// launchdPlist is d as a launchd job that runs at load.
-func launchdPlist(d Description) string {
+// launchdPlist is d as a launchd job that runs at load, with sock, when there is one, as its
+// Sockets entry keyed d.Name: a path's socket made 0600 (SockPathMode, which a plist gives in
+// decimal), and an address as its node and service.
+func launchdPlist(d Description, sock *socket) string {
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n")
 	b.WriteString("<key>Label</key><string>" + Quote("darwin", d.Name) + "</string>\n<key>ProgramArguments</key><array>")
@@ -246,6 +345,15 @@ func launchdPlist(d Description) string {
 	if d.Account != "" {
 		b.WriteString("<key>UserName</key><string>" + Quote("darwin", d.Account) + "</string>\n")
 	}
+	if sock != nil {
+		b.WriteString("<key>Sockets</key><dict><key>" + Quote("darwin", d.Name) + "</key><dict><key>SockType</key><string>stream</string>")
+		if sock.path != "" {
+			b.WriteString("<key>SockPathName</key><string>" + Quote("darwin", sock.path) + "</string><key>SockPathMode</key><integer>384</integer>")
+		} else {
+			b.WriteString("<key>SockNodeName</key><string>" + sock.addr.Addr().String() + "</string><key>SockServiceName</key><string>" + strconv.Itoa(int(sock.addr.Port())) + "</string>")
+		}
+		b.WriteString("</dict></dict>\n")
+	}
 	b.WriteString("</dict></plist>\n")
 	return b.String()
 }
@@ -267,6 +375,8 @@ func task(d Description) (string, error) {
 		return "", refuse("the description's log is %q, and Task Scheduler keeps no output of a task", d.Log)
 	case d.RestartDelay != 0:
 		return "", refuse("the description's restart delay is %v, and the package's task restarts a minute apart", d.RestartDelay)
+	case len(d.Sockets) > 0:
+		return "", refuse("the description's socket is %q, and Task Scheduler holds no socket to hand a task", d.Sockets[0])
 	case strings.Contains(strings.Join(d.Argv, "")+d.Dir, "%"):
 		return "", errPercent
 	}

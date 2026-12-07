@@ -121,7 +121,12 @@ import (
 // SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
 // (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
 // (load_windows.go 25), and memory's and load's docs naming Windows (9).
-const Ceiling = 18134
+// 18333 is that 18134 and 199 of service: a Description's one socket, parsed and rendered as a
+// Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
+// its service, asked for with it and dropped before it, a failed stop kept when the disable ran
+// (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
+// (plan.go 8).
+const Ceiling = 18333
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

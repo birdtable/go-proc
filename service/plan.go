@@ -34,10 +34,13 @@ type Plan struct {
 	// Scope is whose unit it is: the user's (User, the zero value) or the computer's (System).
 	Scope Scope
 	// Files are written, in order, before the tool is run, each in one of the scope's folders
-	// (Folders for User, SystemFolders for System). On macOS there is one, the plist that
-	// launchctl bootstraps. On Windows there is one, the task's XML, with an
-	// empty Path: Install writes it to a folder of its own in the system's temp folder, has schtasks
-	// read it there and removes the folder, so the package keeps no file of a task.
+	// (Folders for User, SystemFolders for System). On Linux a file whose name ends .socket, other
+	// than Name, is a socket unit, its name one the package takes: Install enables it with Name,
+	// Remove drops it before Name, and Query answers Installed and Enabled only when it is both. On
+	// macOS there is one, the plist that launchctl bootstraps. On Windows there is one, the task's
+	// XML, with an empty Path: Install writes it to a folder of its own in the system's temp
+	// folder, has schtasks read it there and removes the folder, so the package keeps no file of a
+	// task.
 	Files []File
 	// Log is the file the unit's body appends the program's output to (Description.Log), an
 	// absolute path in its clean form, or empty. Install makes it owner-only (0600) when it is
@@ -231,6 +234,11 @@ func (p Plan) checkFiles(h host, folders []string) error {
 		if h.goos == "linux" {
 			if err := oneLineEach(f); err != nil {
 				return err
+			}
+			if base := filepath.Base(f.Path); strings.HasSuffix(base, ".socket") {
+				if err := checkName(base); err != nil {
+					return err
+				}
 			}
 		}
 	}

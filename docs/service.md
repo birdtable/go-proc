@@ -38,8 +38,9 @@ to read the computer's task.
 A Description says one program to keep as a service once for every system: its Name, Scope, Argv
 (an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
 errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
-RestartAlways), RestartDelay (the least time between two runs), OneShot and Account. An empty Dir
-or Log and a zero RestartDelay write no key, so the system's own holds. Plan() renders it as this
+RestartAlways), RestartDelay (the least time between two runs), OneShot, Account and Sockets (the
+one socket the system listens on for it). An empty Dir or Log, a zero RestartDelay and no Sockets
+write no key, so the system's own holds. Plan() renders it as this
 system's plan,
 which Install takes as any other:
 
@@ -56,6 +57,7 @@ which Install takes as any other:
 | Dir | WorkingDirectory=, its % doubled | WorkingDirectory | the Exec's WorkingDirectory |
 | Log | StandardOutput= and StandardError=, each append: to the one file, its % doubled | StandardOutPath and StandardErrorPath, the one file | refused: Task Scheduler keeps no output of a task |
 | RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task restarts a minute apart |
+| Sockets | Name.socket beside Name.service: ListenStream=, FileDescriptorName=Name, SocketMode=0600 for a path, WantedBy=sockets.target; the service's Sockets=Name.socket | Sockets, keyed Name: SockType stream, SockPathName and SockPathMode 384 (0600), or SockNodeName and SockServiceName | refused: Task Scheduler holds no socket to hand a task |
 
 The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
 quoted first, so a newline or a carriage return in an argument or an environment value is an
@@ -78,6 +80,31 @@ and a RestartDelay with RestartNever, where nothing waits it out; on Linux a Dir
 control character or a backslash, or ending in whitespace, since systemd takes those paths unquoted
 and ends a line, joins the next or drops the whitespace there; and on Windows a Log or a
 RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
+
+### The socket (Sockets)
+
+A Description takes one stream socket: a Unix socket's absolute path in its clean form, or a TCP
+address, an IP address and a port (127.0.0.1:8080, [::1]:8080). The system holds it while the
+program is not running, starts the program on a connection, and hands it the socket at its start;
+the program reads it as the socket named Name, as github.com/birdtable/go-socket/listen's
+Activated(Name) does (LISTEN_FDNAMES on Linux, launch_activate_socket on macOS). A path's socket is
+made 0600, so the manager's account's alone: the caller's for a User plan, root's for a System
+plan. The program still starts at load or boot as without Sockets; the socket starts it again on a
+connection after it ends.
+
+Plan refuses with ErrUsage, before anything is written: a second socket (more are a later change),
+a host name, an address with no port, a port of 0 (the system would choose one the program is not
+told), an address with a zone (systemd reads the % as a specifier), a relative path, a path not in
+its clean form, and a path longer than the system's socket address holds, 107 bytes on Linux and
+103 on macOS; on Linux a path holding a control character or a backslash, or ending in whitespace,
+as for Dir and Log; and on Windows any socket, which is never dropped.
+
+On Linux a plan's .socket file other than its unit is a socket unit, and its name is held to the
+names Install takes for a unit. Install enables it with the service in one systemctl enable --now
+and asks for each: a socket unit not installed and enabled fails the install, naming it. Remove
+stops and disables the socket unit before the service, so no connection starts the program while
+it is removed, removes the enable links of each whose disable failed, and fails if either is still
+held. Query answers Installed and Enabled for both together, and Active for the service.
 
 ### The log (Plan.Log)
 
