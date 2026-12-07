@@ -43,7 +43,7 @@ func kernel32() *windows.LazyDLL {
 // and pid, and clears it when the process ends or the hold is ended, as hold ends it at ctx's end.
 func start(_ context.Context, pid int) (*holding, error) {
 	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // G115: hold keeps pid within 1 and math.MaxInt32
-	if false && errors.Is(err, windows.ERROR_INVALID_PARAMETER) { // 563-break: the mapping is off
+	if false && errors.Is(err, windows.ERROR_INVALID_PARAMETER) {          // 563-break: the mapping is off
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
 	}
 	if err != nil {
