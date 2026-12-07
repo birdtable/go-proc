@@ -64,7 +64,9 @@ func phone(t *testing.T) (addr string, calls <-chan call) {
 	return ln.Addr().String(), out
 }
 
-// ends is what Ended was given, by key, and each key as it was given on endc.
+// ends is what Ended was given, by key, and each key as it was given on endc, while endc has room:
+// a key past a full endc is kept in errs alone, so an Ended that keep calls again and again after a
+// test has stopped reading never blocks Keep, and the test's failure is printed, not timed out.
 type ends struct {
 	mu   sync.Mutex
 	errs map[string][]error
@@ -79,7 +81,10 @@ func (e *ends) ended(key string, err error) {
 	e.mu.Lock()
 	e.errs[key] = append(e.errs[key], err)
 	e.mu.Unlock()
-	e.endc <- key
+	select {
+	case e.endc <- key:
+	default:
+	}
 }
 
 // of is a copy of key's ends so far.
