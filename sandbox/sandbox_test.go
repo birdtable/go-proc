@@ -26,6 +26,7 @@ type fakeKernel struct {
 	fams      [3]int
 	dir       string
 	temp      string
+	under     []string // the folders holdOutside was asked to make the probe under
 	handledFS uint64
 	scoped    uint64
 	rules     []pathRule
@@ -86,7 +87,8 @@ func (k *fakeKernel) tempFolder() (string, error) {
 	}
 	return temp, k.step("tempFolder")
 }
-func (k *fakeKernel) holdOutside() (held, error) {
+func (k *fakeKernel) holdOutside(under string) (held, error) {
+	k.under = append(k.under, under)
 	if err := k.step("holdOutside"); err != nil {
 		return held{}, err
 	}
@@ -268,6 +270,7 @@ func TestEachStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 		{"landlock ABI 6 without erratum 2", &fakeKernel{abi: 6, noErratum: true}, "amd64", "ABI 6 without erratum 2", "landlockABI"},
 		{"landlock ABI 9 without erratum 2", &fakeKernel{abi: 9, noErratum: true}, "arm64", "ABI 9 without erratum 2", "landlockABI"},
 		{"the probe's sockets cannot be made", &fakeKernel{abi: 9, fail: "holdOutside", failWith: syscall.ENAMETOOLONG}, "amd64", "probe's Unix sockets outside the block could not be made", "holdOutside"},
+		{"the probe's socket paths would outgrow sun_path", &fakeKernel{abi: 6, fail: "holdOutside", failWith: probeFits("/" + strings.Repeat("t", 90))}, "arm64", "could not be made: " + errProbePathLong.Error() + ": under ", "holdOutside"},
 		{"the control's connect does not go through", &fakeKernel{abi: 6, before: &reached{stream: syscall.ECONNREFUSED, dgram: nil}}, "amd64", "could not be reached before the block was set", "release"},
 		{"the control's datagram does not go through", &fakeKernel{abi: 9, before: &reached{stream: nil, dgram: syscall.EACCES}}, "arm64", "could not be reached before the block was set", "release"},
 		{"restrict_self fails", &fakeKernel{abi: 6, fail: "restrict", failWith: syscall.EPERM}, "amd64", "landlock ruleset could not be set", "release"},
