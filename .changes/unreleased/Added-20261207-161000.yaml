@@ -1,0 +1,3 @@
+kind: Added
+body: '`service`: `Plan.Socket`, the path of the Unix socket a plan''s files listen on, set by `Description.Plan`; `Install` refuses a socket path where an entry other than a socket is, a symbolic link among them, before anything is written, as the system would remove it to bind there. `Description.Sockets` says a path''s folder is to be the owner''s alone.'
+time: 2026-12-07T16:10:00.000000+00:00

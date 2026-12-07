@@ -49,6 +49,12 @@ type Plan struct {
 	// anything else is written. Remove leaves it, so it can be read while the unit is gone. On
 	// Windows a Plan with Log is refused.
 	Log string
+	// Socket is the path of the Unix socket the plan's files have the system listen on
+	// (Description.Sockets), an absolute path in its clean form, or empty, as for an address. Install
+	// refuses an entry already at the path that is not a socket, a symbolic link among them, before
+	// anything is written: the system removes what is there to bind its socket. On Windows a Plan with
+	// Socket is refused.
+	Socket string
 }
 
 // Scope is whose unit a plan is, and so which of the system's managers takes it.
@@ -205,6 +211,13 @@ func (p Plan) check(h host, run Runner, folders []string) error {
 		return refuse("the plan's log is %q, and Task Scheduler keeps no output of a task", p.Log)
 	case !path.IsAbs(p.Log) || path.Clean(p.Log) != p.Log:
 		return refuse("the plan's log %q is not an absolute path in its clean form", p.Log)
+	}
+	switch {
+	case p.Socket == "":
+	case h.goos == "windows":
+		return refuse("the plan's socket is %q, and Task Scheduler holds no socket to hand a task", p.Socket)
+	case !path.IsAbs(p.Socket) || path.Clean(p.Socket) != p.Socket:
+		return refuse("the plan's socket %q is not an absolute path in its clean form", p.Socket)
 	}
 	return p.checkFiles(h, folders)
 }

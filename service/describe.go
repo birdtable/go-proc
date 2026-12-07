@@ -63,6 +63,11 @@ type Description struct {
 	// address with a zone, and a path longer than the system's socket address holds (107 bytes on
 	// Linux, 103 on macOS). Task Scheduler holds no socket for a task, so on Windows a Description
 	// with Sockets is refused.
+	//
+	// A path's folder is to be the owner's alone, as a log's is: the 0600 says who may connect, but
+	// in a folder another account can write, that account can remove the socket and listen at its
+	// path, so it does not say who answers. The system removes what is at the path to bind there, so
+	// Install refuses a path where something other than a socket is (Plan.Socket).
 	Sockets []string
 }
 
@@ -100,6 +105,14 @@ func parseSocket(goos, s string) (socket, error) {
 		return socket{}, refuse("the description's socket %q names the zone %q, which systemd would read as a specifier", s, addr.Addr().Zone())
 	}
 	return socket{addr: addr}, nil
+}
+
+// socketPath is the path of sock, and "" for no socket or an address.
+func socketPath(sock *socket) string {
+	if sock == nil {
+		return ""
+	}
+	return sock.path
 }
 
 // Policy is when the system runs a service's program again after it ends.
@@ -206,9 +219,9 @@ func planOn(goos string, folders []string, d Description, sock *socket) (Plan, e
 			}
 			files = append(files, File{Path: filepath.Join(folders[0], d.Name+".socket"), Body: body})
 		}
-		return Plan{Name: name, Scope: d.Scope, Files: files, Log: d.Log}, nil
+		return Plan{Name: name, Scope: d.Scope, Files: files, Log: d.Log, Socket: socketPath(sock)}, nil
 	case "darwin":
-		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d, sock)}}, Log: d.Log}, nil
+		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{Path: filepath.Join(folders[0], d.Name+".plist"), Body: launchdPlist(d, sock)}}, Log: d.Log, Socket: socketPath(sock)}, nil
 	case "windows":
 		body, err := task(d)
 		return Plan{Name: d.Name, Scope: d.Scope, Files: []File{{UTF16: true, Body: body}}}, err

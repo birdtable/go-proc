@@ -60,6 +60,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := socketFree(p.Socket); err != nil {
+		return err
+	}
 	if err := makeLog(p.Log); err != nil {
 		return err
 	}
@@ -869,4 +872,36 @@ func noSubset(d xml.Directive) error {
 		return fmt.Errorf("it declares a DOCTYPE with an internal subset (%q), which the package does not read", bytes.TrimSpace(d))
 	}
 	return nil
+}
+
+// socketFree refuses a socket's path where an entry other than a socket is, read by Lstat so a
+// symbolic link there is refused and never followed: systemd and launchd remove what is at the path
+// to bind there, as root for a System plan. An empty path, and a path with nothing at it, pass.
+func socketFree(path string) error {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("the socket's path %s could not be read: %w", path, err)
+	case info.Mode().Type() != fs.ModeSocket:
+		return refuse("the socket's path %s holds %s, not a socket, and the system would remove it to bind there", path, kindOf(info.Mode()))
+	}
+	return nil
+}
+
+// kindOf names the kind of entry a mode is: a regular file, a folder, a symbolic link, or another.
+func kindOf(m fs.FileMode) string {
+	switch {
+	case m.IsRegular():
+		return "a regular file"
+	case m.IsDir():
+		return "a folder"
+	case m&fs.ModeSymlink != 0:
+		return "a symbolic link"
+	}
+	return "an entry of the kind " + m.Type().String()
 }

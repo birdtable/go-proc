@@ -143,7 +143,10 @@ import (
 // and argv.go: on Linux the socket unit Name.socket that an earlier plan of the Description wrote and
 // the plan no longer names, found in the scope's folders, stopped, disabled and removed by Install and
 // Remove before the reload, and asked for after it (dropOrphan, orphanGone, orphanOf), with their docs.
-const Ceiling = 18910
+// 18971 is that 18910 and 61 of service: Plan.Socket, its check and its doc (plan.go 13), set from
+// the Description's socket, with the sentence that a path's folder is the owner's alone (describe.go
+// 13), and Install's refusal of a socket path where an entry other than a socket is (install.go 35).
+const Ceiling = 18971
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
