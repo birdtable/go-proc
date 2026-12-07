@@ -65,20 +65,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		err = createTask(ctx, h, p, run)
 	case "darwin":
-		old, err := samePlist(p) // the plist on disk before the write; nil when there was none
-		if err != nil {
-			return err
-		}
-		changed, err := write(p.Files)
-		if err != nil {
-			return err
-		}
-		if err = bootstrap(ctx, t, changed, run); err != nil && changed {
-			err = errors.Join(err, putBack(p.Files[0].Path, old))
-		}
-		if err != nil {
-			return err
-		}
+		err = installPlist(ctx, t, p, run)
 	default:
 		if _, err := write(p.Files); err != nil {
 			return err
@@ -88,7 +75,30 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	now, err := askEach(ctx, h.goos, t, run)
+	return installed(ctx, h.goos, t, p, run)
+}
+
+// installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
+// before when the bootstrap of a changed one fails.
+func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
+	old, err := samePlist(p) // the plist on disk before the write; nil when there was none
+	if err != nil {
+		return err
+	}
+	changed, err := write(p.Files)
+	if err != nil {
+		return err
+	}
+	if err = bootstrap(ctx, t, changed, run); err != nil && changed {
+		err = errors.Join(err, putBack(p.Files[0].Path, old))
+	}
+	return err
+}
+
+// installed fails unless the system answers that the plan's unit, and each of its socket units, is
+// installed and enabled.
+func installed(ctx context.Context, goos string, t tool, p Plan, run Runner) error {
+	now, err := askEach(ctx, goos, t, run)
 	if err != nil {
 		return err
 	}

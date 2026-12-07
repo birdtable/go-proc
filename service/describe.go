@@ -143,30 +143,8 @@ func render(h host, d Description) (Plan, error) {
 	if err := checkName(d.Name); err != nil {
 		return Plan{}, err
 	}
-	switch {
-	case len(d.Argv) == 0 || !absolute(h.goos, d.Argv[0]):
-		return Plan{}, refuse("the description's program %q is not an absolute path", d.Argv)
-	case d.Restart < RestartNever || d.Restart > RestartAlways:
-		return Plan{}, refuse("the description's restart is %d, which is none of RestartNever, RestartOnFailure and RestartAlways", d.Restart)
-	case d.OneShot && d.Restart == RestartAlways:
-		return Plan{}, refuse("the description is one-shot and restarts always, so its program would never be done")
-	case d.RestartDelay < 0 || d.RestartDelay%time.Second != 0:
-		return Plan{}, refuse("the description's restart delay is %v, and launchd's ThrottleInterval is a whole number of seconds, so a delay is one second or more, in seconds", d.RestartDelay)
-	case d.RestartDelay > 0 && d.Restart == RestartNever:
-		return Plan{}, refuse("the description has a restart delay of %v and restarts never, so nothing would wait it out", d.RestartDelay)
-	}
-	for what, p := range map[string]string{"folder": d.Dir, "log": d.Log} {
-		if p != "" && (!absolute(h.goos, p) || h.goos != "windows" && path.Clean(p) != p) {
-			return Plan{}, refuse("the description's %s %q is not an absolute path in its clean form", what, p)
-		}
-	}
-	for _, kv := range d.Env {
-		if name, _, ok := strings.Cut(kv, "="); !ok || !envName(name) {
-			return Plan{}, refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
-		}
-	}
-	if len(d.Sockets) > 1 {
-		return Plan{}, refuse("the description has %d sockets, and takes one", len(d.Sockets))
+	if err := checkFields(h.goos, d); err != nil {
+		return Plan{}, err
 	}
 	var sock *socket
 	if len(d.Sockets) == 1 && (h.goos == "linux" || h.goos == "darwin") {
@@ -176,7 +154,44 @@ func render(h host, d Description) (Plan, error) {
 		}
 		sock = &s
 	}
-	switch h.goos {
+	return planOn(h.goos, folders, d, sock)
+}
+
+// checkFields refuses a description whose program, restart, folder, log, environment or count of
+// sockets goos cannot take, in that order.
+func checkFields(goos string, d Description) error {
+	switch {
+	case len(d.Argv) == 0 || !absolute(goos, d.Argv[0]):
+		return refuse("the description's program %q is not an absolute path", d.Argv)
+	case d.Restart < RestartNever || d.Restart > RestartAlways:
+		return refuse("the description's restart is %d, which is none of RestartNever, RestartOnFailure and RestartAlways", d.Restart)
+	case d.OneShot && d.Restart == RestartAlways:
+		return refuse("the description is one-shot and restarts always, so its program would never be done")
+	case d.RestartDelay < 0 || d.RestartDelay%time.Second != 0:
+		return refuse("the description's restart delay is %v, and launchd's ThrottleInterval is a whole number of seconds, so a delay is one second or more, in seconds", d.RestartDelay)
+	case d.RestartDelay > 0 && d.Restart == RestartNever:
+		return refuse("the description has a restart delay of %v and restarts never, so nothing would wait it out", d.RestartDelay)
+	}
+	for what, p := range map[string]string{"folder": d.Dir, "log": d.Log} {
+		if p != "" && (!absolute(goos, p) || goos != "windows" && path.Clean(p) != p) {
+			return refuse("the description's %s %q is not an absolute path in its clean form", what, p)
+		}
+	}
+	for _, kv := range d.Env {
+		if name, _, ok := strings.Cut(kv, "="); !ok || !envName(name) {
+			return refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
+		}
+	}
+	if len(d.Sockets) > 1 {
+		return refuse("the description has %d sockets, and takes one", len(d.Sockets))
+	}
+	return nil
+}
+
+// planOn is d's plan on goos, its files in the first of folders: a unit, and a socket unit when sock
+// is given, on Linux; a plist on macOS; a task's XML, kept in no folder, on Windows.
+func planOn(goos string, folders []string, d Description, sock *socket) (Plan, error) {
+	switch goos {
 	case "linux":
 		name := d.Name + ".service"
 		body, err := unitFile(d)

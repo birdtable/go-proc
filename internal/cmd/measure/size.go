@@ -126,8 +126,11 @@ import (
 // its service, asked for with it and dropped before it, a failed stop kept when the disable ran
 // (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
 // (plan.go 8). 18340 is that 18333 and 7: a Linux unit file's checks moved out of checkFiles into
-// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go).
-const Ceiling = 18340
+// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18365 is
+// that 18340 and 25, for the same bound: render's checks and its plan for each system moved into
+// checkFields and planOn (describe.go 15), and install's plist and its closing check into
+// installPlist and installed (install.go 10).
+const Ceiling = 18365
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
