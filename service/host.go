@@ -53,10 +53,13 @@ func (h host) staging(dir string) {
 
 // here is this system as a host.
 func here() host {
-	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: proc.Elevated()}
+	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: elevated()}
 	h.folders, h.err = foldersOf(h.goos, h.uid)
 	return h
 }
+
+// elevated says whether the caller's token is elevated, or on Unix whether it runs as root.
+func elevated() bool { return proc.Elevated() }
 
 // scope is the folders a plan of scope s may be in on h, or its refusal: a scope that is neither
 // User nor System, or a System plan that a caller who is not an administrator asks to change
