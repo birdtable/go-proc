@@ -126,7 +126,8 @@ jobs:
           RUN: ${{ inputs.run }}
         run: |
           if [ -n "$RUN" ]; then
-            echo "GO_TEST_RACE=off, -run $RUN" >> "$GITHUB_ENV"
+            # The input is never written to GITHUB_ENV: a newline in it would set a variable for every later step.
+            echo "GO_TEST_RACE=off, a run by hand's -run" >> "$GITHUB_ENV"
             go test -json -tags live -count=1 -run "$RUN" ./... > "$RUNNER_TEMP/go-test.json"
             exit
           fi
