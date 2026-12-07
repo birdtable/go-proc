@@ -118,7 +118,11 @@ import (
 // matches without asking the system's name, with its doc (run.go 11). 17891 is that 17859 and 32:
 // a program killed by a signal go-proc did not send is given to Ended as Exited when that death is
 // all proc.Run's error says, any other fault joined to it given as proc's error (keep.go 32).
-const Ceiling = 17891
+// 17946 is that 17891 and 55, all keep.go's: a list with a value == cannot compare refused as a
+// list that cannot be read, so match never panics comparing two (7); a program proc left running,
+// WhyUnkillable, holding its key, with ErrRunsOn and Keep's return naming each such key (44); and
+// the docs of a child's Timeout, MaxOutput and writers (4).
+const Ceiling = 17946
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
