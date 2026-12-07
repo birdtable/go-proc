@@ -58,7 +58,7 @@ var errEndRoot = errors.New("proc: the pid is below 2 or is this process, or the
 // middle process had already exited, or after every ancestor of it in the tree had exited, so init,
 // launchd or a subreaper took it; a process another user runs, which answers EPERM on Unix and cannot
 // be opened on Windows; on Linux one that a mount of /proc with hidepid hides; on Windows a process a
-// system service starts on the tree's behalf (WMI, Task Scheduler). The README says each system's own.
+// system service starts on the tree's behalf (WMI, Task Scheduler). docs/proc.md says each system's own.
 // A process still alive after the kill and a wait of up to five seconds is in TreeEnd.Alive, with an
 // error that counts them.
 func EndTree(pid int, grace time.Duration) (TreeEnd, error) {

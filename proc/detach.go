@@ -182,7 +182,7 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 // root of a proc file system, or is not this pid namespace's own, before any file below it is read as
 // a process's, with an error that wraps errors.ErrUnsupported; every read after goes below the one
 // descriptor that check opened, across no mount where the kernel gives openat2, and what that leaves
-// open is in procOwn's doc and the README. On Windows an id another session gave is
+// open is in procOwn's doc and docs/proc.md. On Windows an id another session gave is
 // ErrOtherSession. On Unix a group that
 // answers the kill with EPERM is an error wrapping syscall.EPERM, never os.ErrProcessDone: the tree may run on. On macOS the group is
 // stopped by SIGSTOP, with the same guard, before its kill, so a process the tree forks as the kill

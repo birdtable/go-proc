@@ -463,7 +463,7 @@ func TestAContainedRunWhoseLeaderEndedWithTheThreadOnlyExitIsRefused(t *testing.
 // What it costs when this fails: a Contained tree that gets a pidfd for a process of the caller's
 // uid, as by SO_PEERPIDFD over a unix socket it connects to, takes that process's descriptors, and
 // what they open, out of the tree; or the plain run's EPERM is the reason, and the row proves
-// nothing of Contained. Limits.Contained's doc and the README say what this shows.
+// nothing of Contained. Limits.Contained's doc and docs/proc.md say what this shows.
 func TestAContainedTreeCannotTakeTheCallersDescriptorsByPidfd(t *testing.T) {
 	t.Parallel()
 	pidfd, err := unix.PidfdOpen(os.Getpid(), 0)
@@ -505,7 +505,7 @@ func TestAContainedTreeCannotTakeTheCallersDescriptorsByPidfd(t *testing.T) {
 // What it costs when this fails: a Contained tree that a host shows an outer proc mount reads and
 // writes the memory of the caller's other processes, and walks their root links to the host's
 // cgroup mount; or the plain run's EACCES is the reason, and the row proves nothing of Contained.
-// Limits.Contained's doc and the README say what this shows.
+// Limits.Contained's doc and docs/proc.md say what this shows.
 func TestAContainedTreeCannotReadTheCallersMemoryByAnOuterProc(t *testing.T) {
 	t.Parallel()
 	pid := strconv.Itoa(os.Getpid())
