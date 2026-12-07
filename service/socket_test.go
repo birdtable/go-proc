@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -307,4 +308,151 @@ func TestALinuxRemovalWhoseStopFailedReturnsItThoughTheDisableRan(t *testing.T) 
 	if !slices.ContainsFunc(sys.ran, func(argv []string) bool { return slices.Equal(argv, disable) }) {
 		t.Errorf("the removal ran %q, with no disable", sys.ran)
 	}
+}
+
+// socketUnitFake is the fake systemd's answer for one socket unit beside the system fake's for the
+// service: systemd loads it when its file is there at a reload, an enable --now that names it
+// enables and starts it, and a stop or a disable of it acts on it alone. stopFails makes its stop
+// exit 1 and do nothing.
+type socketUnitFake struct {
+	sys                   *system
+	unit, path            string
+	load, enabled, active bool
+	stopFails             bool
+	ran                   [][]string
+}
+
+func (f *socketUnitFake) run(ctx context.Context, argv []string) ([]byte, int, error) {
+	f.ran = append(f.ran, slices.Clone(argv))
+	verb := argv[2]
+	switch {
+	case verb == "daemon-reload":
+		_, err := os.Lstat(f.path)
+		f.load = err == nil
+	case verb == "enable" && slices.Contains(argv, f.unit):
+		f.enabled, f.active = true, true
+	case argv[len(argv)-1] != f.unit:
+	case verb == "stop" && f.stopFails:
+		return []byte("refused"), 1, nil
+	case verb == "stop":
+		f.active = false
+		return nil, 0, nil
+	case verb == "disable" && !f.load:
+		return []byte("Failed to disable unit: Unit file " + f.unit + " does not exist."), 1, nil
+	case verb == "disable":
+		f.enabled = false
+		return nil, 0, nil
+	case verb == "show":
+		load, file, active := "not-found", "", "inactive"
+		if f.load {
+			load, file = "loaded", "disabled"
+		}
+		if f.enabled {
+			file = "enabled"
+		}
+		if f.active {
+			active = "active"
+		}
+		return []byte("LoadState=" + load + "\nUnitFileState=" + file + "\nActiveState=" + active + "\n"), 0, nil
+	}
+	return f.sys.run(ctx, argv)
+}
+
+// TestASocketUnitThePlanNoLongerNamesIsDroppedByInstallAndRemove: on the fake systemd, a service
+// installed with a socket and then installed again, or removed, with a plan of the same Description
+// that names no socket has its socket unit app.socket stopped and disabled before the reload, and the
+// file removed; Install and Remove succeed, and an Install again runs nothing that names it. Another
+// socket unit in the folder is left as it is, and a socket unit whose stop fails fails the Install
+// and keeps its file.
+//
+// What it costs when this fails: a Description changed to name no socket leaves the old socket
+// listening, enabled, and starting the new program on a connection whatever its restart says, on an
+// address the caller has just taken out; after a Remove it stays enabled for the next service of the
+// name.
+func TestASocketUnitThePlanNoLongerNamesIsDroppedByInstallAndRemove(t *testing.T) {
+	t.Parallel()
+	ctl := func(args ...string) []string { return append([]string{"systemctl", "--user"}, args...) }
+	app := Description{Name: "app", Argv: []string{"/usr/bin/app"}}
+	plans := func(dir string) (with, without Plan) {
+		sock := app
+		sock.Sockets = []string{"/run/app.sock"}
+		with, err := render(hostOf("linux", dir), sock)
+		if err != nil || len(with.Files) != 2 {
+			t.Fatalf("the plan with a socket: %+v, %v", with, err)
+		}
+		without, err = render(hostOf("linux", dir), app)
+		if err != nil || len(without.Files) != 1 {
+			t.Fatalf("the plan with none: %+v, %v", without, err)
+		}
+		return with, without
+	}
+	installed := func(dir string) (Plan, Plan, *socketUnitFake) {
+		with, without := plans(dir)
+		f := &socketUnitFake{sys: &system{goos: "linux", files: []string{with.Files[0].Path, with.Files[1].Path}}, unit: "app.socket", path: with.Files[1].Path}
+		if err := install(t.Context(), hostOf("linux", dir), with, f.run); err != nil {
+			t.Fatalf("the install with a socket: %v", err)
+		}
+		if !f.enabled || !f.active {
+			t.Fatalf("the install with a socket left app.socket enabled: %t, active: %t", f.enabled, f.active)
+		}
+		f.sys.files = []string{without.Files[0].Path}
+		f.ran = nil
+		return with, without, f
+	}
+	dropped := func(step string, f *socketUnitFake) {
+		t.Helper()
+		if _, err := os.Lstat(f.path); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("after the %s with no socket, %s is there: %v", step, f.path, err)
+		}
+		if f.load || f.enabled || f.active {
+			t.Errorf("after the %s with no socket, app.socket is loaded: %t, enabled: %t, active: %t", step, f.load, f.enabled, f.active)
+		}
+		stop, disable, reload := slices.IndexFunc(f.ran, eq(ctl("stop", "app.socket"))), slices.IndexFunc(f.ran, eq(ctl("disable", "app.socket"))), slices.IndexFunc(f.ran, eq(ctl("daemon-reload")))
+		if stop < 0 || disable < stop || reload < disable {
+			t.Errorf("the %s with no socket ran\n%q\nwant a stop and a disable of app.socket, then a reload", step, f.ran)
+		}
+	}
+
+	dir := t.TempDir()
+	other := filepath.Join(dir, "other.socket")
+	if err := os.WriteFile(other, []byte("[Socket]\nListenStream=/run/other.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, without, f := installed(dir)
+	if err := install(t.Context(), hostOf("linux", dir), without, f.run); err != nil {
+		t.Errorf("the install again with no socket: %v", err)
+	}
+	dropped("install", f)
+	if _, err := os.Lstat(other); err != nil {
+		t.Errorf("the install with no socket touched %s: %v", other, err)
+	}
+	f.ran = nil
+	if err := install(t.Context(), hostOf("linux", dir), without, f.run); err != nil {
+		t.Errorf("a third install with no socket: %v", err)
+	}
+	if slices.ContainsFunc(f.ran, func(argv []string) bool { return slices.Contains(argv, "app.socket") }) {
+		t.Errorf("a third install with no socket ran %q, naming app.socket, which is gone", f.ran)
+	}
+
+	removed := t.TempDir()
+	_, without, f = installed(removed)
+	if err := remove(t.Context(), hostOf("linux", removed), without, f.run); err != nil {
+		t.Errorf("the removal with no socket: %v", err)
+	}
+	dropped("removal", f)
+
+	kept := t.TempDir()
+	_, without, f = installed(kept)
+	f.stopFails = true
+	if err := install(t.Context(), hostOf("linux", kept), without, f.run); err == nil || !strings.Contains(err.Error(), "app.socket") {
+		t.Errorf("an install with no socket whose stop of app.socket fails: %v, want an error naming it", err)
+	}
+	if _, err := os.Lstat(f.path); err != nil {
+		t.Errorf("a socket unit whose stop failed lost its file, so an Install again cannot find it: %v", err)
+	}
+}
+
+// eq is a test that argv is want.
+func eq(want []string) func([]string) bool {
+	return func(argv []string) bool { return slices.Equal(argv, want) }
 }

@@ -14,12 +14,29 @@ import (
 // restart is the whole restart on Linux, and its first step elsewhere: kickstart -k on macOS, and
 // schtasks /end on Windows, each followed by start. detail is empty where Detail asks as query does.
 // On Linux links is the folder systemctl enable makes its links in, install enables the plan's
-// socket units with its unit, and also is each socket unit's own stop, remove and query.
+// socket units with its unit, and also is each socket unit's own stop, remove and query. orphan is,
+// for a plan whose unit is <stem>.service and that names no <stem>.socket, that socket unit's own
+// stop, remove and query, and nil otherwise; folders are the scope's folders, where its file may be
+// (dropOrphan).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	start, restart, detail                           []string
 	session, links                                   string
+	folders                                          []string
 	also                                             []tool
+	orphan                                           *tool
+}
+
+// orphanOf is the socket unit <stem>.socket of a plan whose unit is <stem>.service, when the plan's
+// files name no unit of that name, and "" otherwise: the unit an earlier plan of the same
+// Description wrote for its socket. systemd starts the service of a socket unit's own stem on a
+// connection when the socket unit names no Service=, so the name is the service's alone.
+func orphanOf(p Plan, sockets []string) string {
+	stem, ok := strings.CutSuffix(p.Name, ".service")
+	if !ok || slices.Contains(sockets, stem+".socket") {
+		return ""
+	}
+	return stem + ".socket"
 }
 
 // socketUnits are the plan's files on Linux that are socket units (a name ending .socket) other than
@@ -47,12 +64,22 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 		}
 		of := func(args ...string) []string { return append(slices.Clip(ctl), args...) }
 		sockets := socketUnits(p)
+		socket := func(u string) tool {
+			return tool{stop: of("stop", u), remove: of("disable", u), query: of("show", "-p", "LoadState,UnitFileState,ActiveState", u)}
+		}
 		var also []tool
 		for _, u := range sockets {
-			also = append(also, tool{stop: of("stop", u), remove: of("disable", u), query: of("show", "-p", "LoadState,UnitFileState,ActiveState", u)})
+			also = append(also, socket(u))
+		}
+		var orphan *tool
+		if u := orphanOf(p, sockets); u != "" {
+			o := socket(u)
+			orphan = &o
 		}
 		return tool{
 			also:    also,
+			orphan:  orphan,
+			folders: folders,
 			reload:  of("daemon-reload"),
 			install: of(append([]string{"enable", "--now", p.Name}, sockets...)...),
 			stop:    of("stop", p.Name),

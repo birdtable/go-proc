@@ -139,8 +139,11 @@ import (
 // checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18810 is
 // that 18785 and 25, for the same bound: render's checks and its plan for each system moved into
 // checkFields and planOn (describe.go 15), and install's plist and its closing check into
-// installPlist and installed (install.go 10).
-const Ceiling = 18810
+// installPlist and installed (install.go 10). 18910 is that 18810 and 100 of service, in install.go
+// and argv.go: on Linux the socket unit Name.socket that an earlier plan of the Description wrote and
+// the plan no longer names, found in the scope's folders, stopped, disabled and removed by Install and
+// Remove before the reload, and asked for after it (dropOrphan, orphanGone, orphanOf), with their docs.
+const Ceiling = 18910
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).

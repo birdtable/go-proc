@@ -24,7 +24,10 @@ import (
 // Install again sees the change and runs them again. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
 // schtasks took the task; a caller whose token is elevated without Administrators is refused every
-// install, of either scope, before anything is written or run.
+// install, of either scope, before anything is written or run. On Linux a plan whose unit is
+// <stem>.service and that names no <stem>.socket drops a socket unit of that name in the scope's
+// folders first, as Remove drops a socket unit, so the socket an earlier plan of the Description
+// listened on is closed when the Description no longer names one.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -35,9 +38,11 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // drop the unit, and that failure is returned; a unit systemctl did not disable has the enable
 // links its [Install] section names removed by the package. Each socket unit of the plan is dropped
 // before its unit, so no connection starts the program again, and a stop that failed is returned
-// even when the disable ran, as the program may still run. On macOS a plist on disk is booted out by
-// its path, so the Label it holds is dropped whatever it is, and a plist whose bootout failed is
-// kept, so a removal again can boot out what it loaded. Removing what is not installed succeeds.
+// even when the disable ran, as the program may still run. A socket unit <stem>.socket in the scope's
+// folders that a plan for <stem>.service does not name is dropped too, as Install drops it. On macOS
+// a plist on disk is booted out by its path, so the Label it holds is dropped whatever it is, and a
+// plist whose bootout failed is kept, so a removal again can boot out what it loaded. Removing what
+// is not installed succeeds.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
@@ -58,6 +63,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err := makeLog(p.Log); err != nil {
 		return err
 	}
+	var orphan *tool
 	switch h.goos {
 	case "windows":
 		if err := percentFree(p.Files[0].Body); err != nil {
@@ -67,6 +73,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	case "darwin":
 		err = installPlist(ctx, t, p, run)
 	default:
+		if orphan, err = dropOrphan(ctx, h, t, run); err != nil {
+			return err
+		}
 		if _, err := write(p.Files); err != nil {
 			return err
 		}
@@ -75,7 +84,10 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	return confirmInstalled(ctx, h.goos, t, p, run)
+	if err := confirmInstalled(ctx, h.goos, t, p, run); err != nil {
+		return err
+	}
+	return orphanGone(ctx, t, orphan, run)
 }
 
 // installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
@@ -180,13 +192,16 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	var errs []error
+	var orphan *tool
 	switch h.goos {
 	case "darwin":
 		if err := dropLaunchd(ctx, t, p, run); err != nil {
 			return fmt.Errorf("%w; the plist %s is kept, so a removal again can boot out what it loaded", err, p.Files[0].Path)
 		}
 	case "linux":
-		errs = append(errs, dropUnits(ctx, h, t, p.Files, run))
+		var err error
+		orphan, err = dropOrphan(ctx, h, t, run)
+		errs = append(errs, err, dropUnits(ctx, h, t, p.Files, run))
 	default:
 		errs = append(errs, dropTask(ctx, t, run))
 	}
@@ -213,7 +228,7 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 			return fmt.Errorf("%s dropped %s, and then answers that it still holds it", t.remove[0], p.Name)
 		}
 	}
-	return nil
+	return orphanGone(ctx, t, orphan, run)
 }
 
 func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
@@ -264,6 +279,65 @@ func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) er
 		errs = append(errs, err, lerr)
 	}
 	return errors.Join(errs...)
+}
+
+// dropOrphan drops the socket unit an earlier plan of the same Description wrote and this plan no
+// longer names (tool.orphan) when a file of its name is in one of the scope's folders: systemd would
+// go on listening on its address and start the service there on a connection, and keep it enabled
+// for the next service of the name. It is stopped and disabled as dropUnits drops a socket unit, its
+// enable links removed by the package where systemctl did not disable it, and its files removed once
+// the stop and the disable succeed, so an Install or a Remove again finds what failed. Only that one
+// name is touched, and nothing is run when no file of it is there. It gives the orphan to ask once the
+// tool has reloaded (orphanGone), and nil when there was none.
+func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) {
+	if t.orphan == nil {
+		return nil, nil
+	}
+	unit := t.orphan.remove[len(t.orphan.remove)-1]
+	var files []File
+	for _, dir := range t.folders {
+		path := filepath.Join(dir, unit)
+		body, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be read: %w", path, err)
+		}
+		files = append(files, File{Path: path, Body: string(body)})
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	disabled, err := dropSystemd(ctx, *t.orphan, run)
+	if !disabled {
+		gone, lerr := unlink(t.links, files, h.linkReader())
+		if err != nil && len(gone) > 0 {
+			err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
+		}
+		err = errors.Join(err, lerr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be dropped, and its file is kept: %w", unit, err)
+	}
+	for _, f := range files {
+		if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("the socket unit's file %s, which the plan no longer names, could not be removed: %w", f.Path, err)
+		}
+	}
+	return t.orphan, nil
+}
+
+// orphanGone fails when the tool, once reloaded, still holds the socket unit dropOrphan dropped.
+func orphanGone(ctx context.Context, t tool, orphan *tool, run Runner) error {
+	if orphan == nil {
+		return nil
+	}
+	st, err := ask(ctx, "linux", *orphan, run)
+	if err == nil && st.Installed {
+		err = fmt.Errorf("%s dropped the socket unit %s, which the plan no longer names, and then answers that it still holds it", t.query[0], orphan.query[len(orphan.query)-1])
+	}
+	return err
 }
 
 // toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only
