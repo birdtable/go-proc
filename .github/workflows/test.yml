@@ -31,7 +31,39 @@ permissions:
   contents: read
 
 jobs:
+  # A pull request that changes only the changelog (CHANGELOG.md, .changes/) runs no other job, and verdict passes it:
+  # text can't break a build, and the release tier proves the tagged tree on every system. Anything else runs every job.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
+            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              code=false
+            fi
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -116,6 +148,8 @@ jobs:
   # all three. go-task prints each member's command as it starts it, so the log names every step,
   # and the first member that fails fails the job.
   checks:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -153,6 +187,8 @@ jobs:
   # rc.2 tag names, and its approval is by the digest gragas's tools.yaml pins for it, as gragas's
   # install-run workflow approves it.
   gragas:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -246,6 +282,8 @@ jobs:
   # app leaf, as limits.go says a caller runs. The job is red on any failure or skip, and on any row
   # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
   contained:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -299,6 +337,8 @@ jobs:
   # not what the code does. On macOS the log carries each recorded launchctl print, scrubbed, as a
   # line "record <case> <version> <base64>" for service/testdata.
   live:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -363,6 +403,8 @@ jobs:
   # the files of the build go list gives for the GOOS of its environment, so each system is a GOOS of
   # its own, on Linux.
   govulncheck:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -405,3 +447,27 @@ jobs:
           bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
           GOOS="$VULN_GOOS" "$bin" ./...
           GOOS="$VULN_GOOS" "$bin" -C tools/gate ./...
+
+  # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
+  # unless the pull request changes only the changelog and scope skipped the rest.
+  verdict:
+    if: ${{ always() }}
+    needs: [scope, test, checks, gragas, contained, live, govulncheck]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: every job of the run is green
+        timeout-minutes: 5
+        shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+        run: |
+          if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
+            echo "only the changelog changed: no other job ran"; exit 0
+          fi
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || exit 1
+          done
