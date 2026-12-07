@@ -20,8 +20,11 @@ version: "3"
 # The push tier is hatch leak and hatch fmt alone: what a push would publish, and gofmt, with no
 # test, build, vet or lint. Every check the push tier ran before is task ci, which CI's checks job
 # runs on Linux on every pull request, each member reading the build for linux, darwin and windows, beside its test job, the
-# whole suite as task test runs it, on the three systems, and its govulncheck job, on Linux for
-# each GOOS. The release tier is task ci, task test and task vuln on one machine.
+# whole suite on the three systems, with the race detector on Linux. Shuffled and repeated runs,
+# arm64 and Intel macOS, fuzzing and task vuln's govulncheck, on Linux for each GOOS, are CI's
+# daily run on main. CI's release tier re-runs no test: it checks the pull request's run is green at
+# the tree, and runs build, changelog, licenses, notice-check and api. task release is the whole
+# tier, task ci, task test and task vuln, on one machine.
 
 env:
   GOWORK: "off"
@@ -335,7 +338,9 @@ tasks:
   # licence and changelog checks, the Taskfile's and the workflows' own checks, the second consumer,
   # and on Linux proc's tests in a namespace. Each member that reads the build reads it for linux,
   # darwin and windows by GOOS, so the runner's system decides nothing. CI's test job is task
-  # test's suite on the three systems, and its govulncheck job task vuln's on Linux for each GOOS.
+  # test's suite on the three systems, the race detector on Linux alone and no shuffle; the daily
+  # run on main shuffles it three times over on six runners, and runs task vuln's govulncheck on
+  # Linux for each GOOS.
   # Run alone, it is no claim of done: green CI at the head is.
   ci:
     desc: every check CI's checks job runs, for each system, the tests and govulncheck aside; alone, no claim of done
