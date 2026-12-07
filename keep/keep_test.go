@@ -432,3 +432,38 @@ func TestAGraceProcDoesNotHoldIsRunAsGraceZero(t *testing.T) {
 		})
 	}
 }
+
+// deathBy is a program's end as proc.Run gives it in its error, with code; a death by a signal
+// has a code below 0.
+type deathBy int
+
+func (deathBy) Error() string   { return "planted: a program's end" }
+func (d deathBy) ExitCode() int { return int(d) }
+
+// TestADeathBySignalAloneIsExited: a run that proc.Run ended with End EndSignal and an error that
+// is that death alone is the program's own end, Exited; the same death joined with any other
+// fault of the run, an error with a code of 0 or above, or an End not EndSignal is not.
+//
+// What it costs when this fails: a program killed from outside is reported as a failure of its
+// run, not as its end; or a fault of the run, joined to a death, is hidden as the program's end.
+func TestADeathBySignalAloneIsExited(t *testing.T) {
+	t.Parallel()
+	fault := errors.New("planted: a fault of the run")
+	for _, r := range []struct {
+		name string
+		end  proc.EndKind
+		err  error
+		want bool
+	}{
+		{"a death by a signal, joined alone", proc.EndSignal, errors.Join(deathBy(-1)), true},
+		{"a death by a signal, as it is", proc.EndSignal, deathBy(-1), true},
+		{"a death joined with a fault", proc.EndSignal, errors.Join(deathBy(-1), fault), false},
+		{"a fault alone", proc.EndSignal, errors.Join(fault), false},
+		{"a code of 0 or above", proc.EndSignal, errors.Join(deathBy(2)), false},
+		{"an End not EndSignal", proc.EndNone, errors.Join(deathBy(-1)), false},
+	} {
+		if got := killedAlone(proc.Result{Code: -1, End: r.end}, r.err); got != r.want {
+			t.Errorf("%s: killedAlone %v, want %v", r.name, got, r.want)
+		}
+	}
+}

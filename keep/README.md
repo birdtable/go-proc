@@ -40,7 +40,8 @@ What keep holds:
 - An item that leaves the list has its child ended at the first read that does not list it.
 - When `ctx` ends, `Keep` ends every child and waits for each before it returns.
 
-`Ended` is given each end of a child: `Exited` for its program's own exit, whatever the code, or
+`Ended` is given each end of a child: `Exited` for its program's own exit, whatever the code, and
+for its death by a signal go-proc did not send, when that is all `proc.Run`'s error says; or
 `proc.Run`'s error, which matches `ErrLeft` or `ErrChanged` when keep ended it for its item.
 
 Where `proc.Holds` refuses the `Cmd`'s `Grace` with `proc.ErrNoGrace`, keep runs it with `Grace`

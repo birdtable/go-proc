@@ -103,7 +103,9 @@ var (
 )
 
 // Exited is the end of a child by its program's own exit, whatever its code: what Ended is given
-// when proc.Run returned no error. Its fields are the run's proc.Result's.
+// when proc.Run returned no error, or when its one error is the program's death by a signal
+// go-proc did not send (End proc.EndSignal), which proc.Run gives as an error. Its fields are the
+// run's proc.Result's.
 type Exited struct {
 	// Code is the program's exit code, -1 when it was ended by a signal.
 	Code int
@@ -305,10 +307,40 @@ func (k *keeper[V]) once(ctx context.Context, it Item[V]) error {
 		return err
 	}
 	res, err := k.run(ctx, cmd)
-	if err != nil {
+	if err != nil && !killedAlone(res, err) {
 		return err
 	}
 	return Exited{Code: res.Code, End: res.End, Signal: res.Signal, Status: res.Status}
+}
+
+// exitCoder is an error with an exit code, as proc.Run gives a program's death by a signal: its
+// code is below 0.
+type exitCoder interface {
+	error
+	ExitCode() int
+}
+
+// killedAlone is whether err, proc.Run's error for the run that ended res, is the program's death
+// by a signal go-proc did not send and nothing else: End is proc.EndSignal, and each error err
+// joins is that death, an exitCoder with a code below 0. A death joined with any other fault of
+// the run is not, and Ended is given proc's error as it is.
+func killedAlone(res proc.Result, err error) bool {
+	if res.End != proc.EndSignal {
+		return false
+	}
+	parts := []error{err}
+	if j, ok := errors.AsType[interface {
+		error
+		Unwrap() []error
+	}](err); ok {
+		parts = j.Unwrap()
+	}
+	for _, e := range parts {
+		if x, ok := errors.AsType[exitCoder](e); !ok || x.ExitCode() >= 0 {
+			return false
+		}
+	}
+	return len(parts) > 0
 }
 
 // cmd is Cmd's command for it, or its panic as an error that matches ErrPanicked.
@@ -342,6 +374,6 @@ func (r *reporter) list(f func(error), err error) {
 func (r *reporter) call(f func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	defer func() { _ = recover() }()
+	defer func() { _ = recover() }() //nolint:errcheck // a panic in the caller's Ended or ListError ends nothing of keep's
 	f()
 }
