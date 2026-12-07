@@ -50,7 +50,8 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // disk, since launchd runs again a KeepAlive job whose program is only ended; and schtasks /end on
 // Windows. Query then reads the unit installed, and on macOS Detail reads PhaseStopped. A unit whose
 // program does not run, a label Stop booted out included, is no error. A unit the system does not
-// hold is an error, as it is to Start.
+// hold is the error Start gives for it: the tool's own exit, 5 from systemctl and 1 from schtasks,
+// and on macOS launchctl print's 113, with no plist of the plan's on disk.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -93,19 +94,27 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	if h.goos == "darwin" {
-		was, err := ask(ctx, "darwin", t, run)
+		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
 		if err != nil {
 			return err
 		}
-		if !was.Installed {
+		if code != 0 {
 			// A label booted out with its plist kept is stopped already; any other one launchd
-			// does not hold is not installed, and its bootout's error says so.
-			if ok, err := parked(p); err != nil || ok {
+			// does not hold is not installed, the error Start gives.
+			ok, err := parked(p)
+			if err != nil || ok {
 				return err
 			}
+			return notHeld(t.query, p, out)
 		}
 	}
 	return must(ctx, run, t.halt)
+}
+
+// notHeld is the error of argv, which exited 113 as launchd holds no label p.Name, where no plist of
+// the plan's is on disk: a unit that is not installed, to Start, Restart and Stop alike.
+func notHeld(argv []string, p Plan, out []byte) error {
+	return fmt.Errorf("%s exited 113, as launchd holds no %s and no plist of the plan's is on disk: %s", strings.Join(argv, " "), p.Name, bytes.TrimSpace(out))
 }
 
 // orParked is must of argv, except that on macOS, where launchctl exits 113 for a label its domain
@@ -125,7 +134,7 @@ func orParked(ctx context.Context, goos string, t tool, p Plan, run Runner, argv
 		return err
 	}
 	if !ok {
-		return fmt.Errorf("%s exited 113, as launchd holds no %s and no plist of the plan's is on disk: %s", strings.Join(argv, " "), p.Name, bytes.TrimSpace(out))
+		return notHeld(argv, p, out)
 	}
 	return mustAll(ctx, run, t.install, argv)
 }

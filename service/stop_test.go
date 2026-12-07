@@ -132,7 +132,9 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 }
 
 // TestAStopOfAUnitNotInstalledIsAnErrorAndAnotherPlistIsNotStarted: on the fake of each system,
-// with nothing installed, Stop is an error, as Start is. On macOS, a plist at the plan's path that
+// with nothing installed, Stop is the error Start is: the tool's exit, 5 from systemctl and 1 from
+// schtasks, and on macOS launchctl's 113 with launchd holding no label of the plan's and no plist of
+// it on disk, never bootout's own 3. On macOS, a plist at the plan's path that
 // launchd does not hold and whose bytes are not the plan's is no unit of the plan's: Stop, Start
 // and Restart are each an error naming the label, Query reads nothing installed, Detail nothing
 // installed and PhaseUnknown, and no bootstrap is run.
@@ -142,11 +144,24 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 // caller's service.
 func TestAStopOfAUnitNotInstalledIsAnErrorAndAnotherPlistIsNotStarted(t *testing.T) {
 	t.Parallel()
+	// exited is an error's words from " exited " to the tool's own text: the exit, and on macOS
+	// that launchd holds no label of the plan's and no plist of it is on disk.
+	exited := func(err error) string {
+		if err == nil {
+			return "no error"
+		}
+		_, after, _ := strings.Cut(err.Error(), " exited ")
+		code, _, _ := strings.Cut(after, ":")
+		return code
+	}
+	want := map[string]string{"linux": "5", "windows": "1", "darwin": "113, as launchd holds no com.example.app and no plist of the plan's is on disk"}
 	empty := t.TempDir()
 	for goos, p := range plans(empty) {
+		h := hostOf(goos, empty)
 		sys := &system{goos: goos}
-		if err := stop(t.Context(), hostOf(goos, empty), p, sys.run); err == nil {
-			t.Errorf("%s: Stop of a unit the system does not hold succeeded", goos)
+		serr, aerr := stop(t.Context(), h, p, sys.run), start(t.Context(), h, p, sys.run)
+		if exited(serr) != want[goos] || exited(aerr) != want[goos] {
+			t.Errorf("%s: of a unit the system does not hold, Stop gives %v and Start %v; want each to have exited %s", goos, serr, aerr, want[goos])
 		}
 	}
 	dir := t.TempDir()

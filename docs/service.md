@@ -148,7 +148,9 @@ hold whose plist is on disk with the very bytes the plan writes is such a stoppe
 it Installed and Enabled, Detail adds PhaseStopped, a Stop again runs nothing, and Start and
 Restart, whose kickstart exits 113 for it, bootstrap the plist and kickstart once more. Any other
 plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. A
-unit whose program does not run is no error to Stop; one the system does not hold is. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+unit whose program does not run is no error to Stop; one the system does not hold is the error
+Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
+print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and
 schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
 was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
 a state other than running, one plain kickstart follows, since code signing can refuse the first
