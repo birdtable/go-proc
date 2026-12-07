@@ -115,8 +115,10 @@ import (
 // 17859 is that 17501 and 358: the keep package, one child run through proc for each item of a
 // list read every Every, ended when its item leaves or changes and run again after Again, with its
 // Set, Exited, errors and docs (keep.go 347); and proc's ErrNoGrace, the Grace's refusal a caller
-// matches without asking the system's name, with its doc (run.go 11).
-const Ceiling = 17859
+// matches without asking the system's name, with its doc (run.go 11). 17891 is that 17859 and 32:
+// a program killed by a signal go-proc did not send is given to Ended as Exited when that death is
+// all proc.Run's error says, any other fault joined to it given as proc's error (keep.go 32).
+const Ceiling = 17891
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
