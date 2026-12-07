@@ -490,6 +490,7 @@ linters:
         layers-service:
           files: ["**/service/*.go", "!$test"]
           list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
@@ -498,7 +499,7 @@ linters:
         layers-service-tests:
           files: ["**/service/*_test.go"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/service$]
+          allow: [github.com/birdtable/go-proc/service$, github.com/birdtable/go-proc/proc$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"

@@ -78,9 +78,10 @@ layers:
     kind: host
     packages:
       - service
-    may: []
+    may:
+      - proc
     holds: "one login service or timer taken, dropped or reported by the system's own tool"
-    why: "service is a leaf, and imports nothing of the module"
+    why: "service asks proc alone whether the caller runs elevated (proc.Elevated), and imports nothing else of the module"
   - layer: internal/example/secondconsumer
     kind: tests
     packages:

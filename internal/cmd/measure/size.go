@@ -158,7 +158,15 @@ import (
 // 19493 is that 19433 and 60 of awake: on Linux, Hold returns once systemd-inhibit's shell writes its
 // line, as logind holds the lock, and a helper that ends first is the system's refusal, matching
 // errors.ErrUnsupported (helper_unix.go 39, helper_linux.go 10, helper_darwin.go 4, awake.go 7).
-const Ceiling = 19493
+// 19514 is that 19493 and 21: proc.Elevated, root's effective user id on Unix (elevated_other.go
+// 10) and the token's elevation on Windows (elevated_windows.go 11), moved out of service, whose
+// copy goes (admin_other.go less 3, admin_windows.go 1, host.go 2).
+// 19618 is that 19514 and 104 of service: Stop, launchd's label asked for before its bootout, and
+// Start's not-installed error for a label launchd does not hold (run.go 74); a booted-out label
+// whose plist is the plan's, read as installed and bootstrapped by Start and Restart (install.go
+// 23, plan.go 2); and Stop's argv on each system, the plan's socket units stopped and started with
+// its unit on Linux (argv.go 5).
+const Ceiling = 19618
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and

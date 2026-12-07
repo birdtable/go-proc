@@ -187,15 +187,17 @@ func TestASocketTheSystemCannotTakeIsRefusedNotDropped(t *testing.T) {
 
 // TestALinuxSocketUnitIsInstalledQueriedAndRemovedWithItsService: on the fake systemd, a rendered
 // plan with a socket is installed by one enable --now of the service and its socket unit, then each
-// asked for; queried by asking each; removed by dropping the socket unit before the service, then
+// asked for; queried by asking each; stopped and started by one systemctl stop and one start of the
+// socket unit with the service; removed by dropping the socket unit before the service, then
 // asking each; and both files are written and then removed. A socket unit systemd holds but has not
 // enabled fails the install, naming it, and makes Query answer not Enabled; one it still holds after
 // a removal fails it; and when systemctl disable fails, the enable links of both units are removed by
 // the package.
 //
 // What it costs when this fails: a service is installed with no socket listening for it, a removed
-// one's socket still starts its program on a connection, or Query says a socket service is installed
-// when its socket is not.
+// one's socket still starts its program on a connection, a stopped one's socket starts it again on
+// the next connection, or one started again has no socket listening, or Query says a socket service
+// is installed when its socket is not.
 func TestALinuxSocketUnitIsInstalledQueriedAndRemovedWithItsService(t *testing.T) {
 	t.Parallel()
 	ctl := func(args ...string) []string { return append([]string{"systemctl", "--user"}, args...) }
@@ -226,6 +228,8 @@ func TestALinuxSocketUnitIsInstalledQueriedAndRemovedWithItsService(t *testing.T
 			}
 			return err
 		}, [][]string{show("app.service"), show("app.socket")}},
+		{"stop", func() error { return stop(t.Context(), h, p, sys.run) }, [][]string{ctl("stop", "app.socket", "app.service")}},
+		{"start", func() error { return start(t.Context(), h, p, sys.run) }, [][]string{ctl("start", "app.socket", "app.service")}},
 		{"remove", func() error { return remove(t.Context(), h, p, sys.run) },
 			[][]string{show("app.socket"), ctl("stop", "app.socket"), ctl("disable", "app.socket"), show("app.service"), ctl("disable", "app.service"), ctl("daemon-reload"), show("app.service"), show("app.socket")}},
 	}

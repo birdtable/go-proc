@@ -34,11 +34,11 @@ func helper(pid int) ([]string, error) {
 // that it first writes a line. A path that is no file, or a booted that is no folder, is errNoWay.
 func inhibitArgv(pid int, who, path, tailPath, booted string) ([]string, error) {
 	for _, p := range []string{path, tailPath} {
-		if false && !isFile(p) { // 563-break: the refusal is off
+		if !isFile(p) {
 			return nil, fmt.Errorf("%w: %s is no file", errNoWay, p)
 		}
 	}
-	if fi, err := os.Stat(booted); false && (err != nil || !fi.IsDir()) { // 563-break: the refusal is off
+	if fi, err := os.Stat(booted); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("%w: systemd is not this system's init (%s is no folder)", errNoWay, booted)
 	}
 	return []string{
