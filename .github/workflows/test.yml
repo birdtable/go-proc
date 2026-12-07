@@ -8,7 +8,10 @@
 # with main, so main's tree is the one its pull request's run proved. A push runs no test,
 # build, vet or lint before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is
 # where a change is tested, and a pull request lands on these jobs green at its head and a review.
-# It holds no secret, and its token reads the repository's contents alone. Every module is fetched
+# No job has a time limit of its own: a job's limit counts the wait for a runner too, and a macOS
+# job can wait a long time for one, so a limit there can cancel a job that never ran and turn the
+# run red. Each step that runs a test or a tool has the limit instead, which counts its running
+# time alone, and a waiting job has GitHub's six-hour default. It holds no secret, and its token reads the repository's contents alone. Every module is fetched
 # through the public Go module proxy, as a program that imports go-proc fetches them, and nothing is
 # kept in the Actions cache.
 name: test
@@ -39,7 +42,6 @@ jobs:
         # a pull request's own head is the proof on each system, macOS too.
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
     # that needs tidying is refused here rather than quietly changed on the runner.
     defaults:
@@ -61,13 +63,16 @@ jobs:
       # a user namespace of its own need, as a stock Linux allows. This lifts that rule on the runner
       # alone; the tests still run as the runner's own account, with no root.
       - name: allow unprivileged user namespaces
+        timeout-minutes: 30
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: go vet
+        timeout-minutes: 30
         run: go vet ./...
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
       # from the test cache, and writes its events as JSON for the step after it to count.
       - name: go test
+        timeout-minutes: 30
         id: test
         run: |
           race=-race
@@ -81,6 +86,7 @@ jobs:
       # skips on a runner proves nothing there. No test is left out by -skip: no test of this module
       # runs the repo's own tooling, which lives in tools/gate, a module of its own.
       - name: test counts
+        timeout-minutes: 30
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
@@ -113,7 +119,6 @@ jobs:
   # and the first member that fails fails the job.
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -132,11 +137,13 @@ jobs:
       # runner has unshare, and tini is Ubuntu's package. As in the test job, the AppArmor rule that
       # keeps an unprivileged account from mapping itself is lifted on the runner alone.
       - name: tini, and unprivileged user namespaces
+        timeout-minutes: 45
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tini
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: task ci
+        timeout-minutes: 45
         run: go tool -modfile=tools/task.mod task ci
 
   # The gragas rulebook's measure: golangci-lint by the preset-based .golangci.yml for each system,
@@ -148,7 +155,6 @@ jobs:
   # install-run workflow approves it.
   gragas:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -170,6 +176,7 @@ jobs:
           sparse-checkout: plugins/golangci-lint/1.0.2
           persist-credentials: false
       - name: golangci-lint for each system, counted by linter
+        timeout-minutes: 45
         run: |
           bin=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
           for goos in linux darwin windows; do
@@ -190,6 +197,7 @@ jobs:
             echo "| all | $(jq -s '[.[].Issues[]] | unique_by([.FromLinter, .Pos.Filename, .Pos.Line, .Pos.Column, .Text]) | length' "$RUNNER_TEMP"/lint-*.json) |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: gragas settings, plugin and approval
+        timeout-minutes: 45
         env:
           PIN: "sha256:4f4a86c3f0bbe017410d5b7535aeb4f62f3e091b0f32db4d8fed567c00811570"
         run: |
@@ -208,6 +216,7 @@ jobs:
           if [ "$digest" != "$PIN" ]; then echo "the screen shows '$digest', and gragas pins $PIN, so nothing is approved"; exit 1; fi
           go tool -modfile=tools/gragas.mod gragas plugin approve golangci-lint@1.0.2 --digest "$digest" --apply
       - name: gragas check, counted by kind and rule
+        timeout-minutes: 45
         run: |
           code=0
           go tool -modfile=tools/gragas.mod gragas check --plain || code=$?
@@ -238,7 +247,6 @@ jobs:
   # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
   contained:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     defaults:
       run:
         shell: bash
@@ -252,10 +260,13 @@ jobs:
           cache: false
       # As in the test job: the shim starts the program in a user namespace of its own.
       - name: allow unprivileged user namespaces
+        timeout-minutes: 20
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: build the test binary
+        timeout-minutes: 20
         run: go test -c -race -o "$RUNNER_TEMP/proc.test" ./proc/
       - name: Contained and shim rows in a delegated cgroup
+        timeout-minutes: 20
         run: |
           out="$RUNNER_TEMP/contained.log"
           status=0
@@ -294,7 +305,6 @@ jobs:
         # request's run takes one macOS job, the test job's.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -307,6 +317,7 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: service's live rows
+        timeout-minutes: 15
         run: |
           out="$RUNNER_TEMP/live.log"
           status=0
@@ -327,6 +338,7 @@ jobs:
       # the computer's is installed, started, found running as the identity its body names, and
       # removed. A skip is red here, as it says the step lacked the rights it exists for.
       - name: service's System row
+        timeout-minutes: 15
         if: ${{ !cancelled() }}
         working-directory: service
         run: |
@@ -355,7 +367,6 @@ jobs:
         # The same systems as the test job, for the same reason.
         goos: [linux, darwin, windows]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -382,6 +393,7 @@ jobs:
       # runner and prints its path; GOOS goes to govulncheck alone, as go tool with GOOS set would
       # build it for that system and could not start it here.
       - name: govulncheck for ${{ matrix.goos }}
+        timeout-minutes: 15
         env:
           VULN_GOOS: ${{ matrix.goos }}
         run: |
