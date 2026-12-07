@@ -21,6 +21,9 @@ func checkHere(named) error { return checkMac(os.Stat) }
 // blockHere is the Block Check says macOS gives: its row of blockOn.
 func blockHere() Block { return blockOn("darwin") }
 
+// programsHere is Programs on macOS: its row of programsOn.
+func programsHere() []string { return programsOn("darwin") }
+
 // loadHere is the folders prog needs to load on macOS, beyond its own: none, by measure. On macOS
 // 27.2 /usr/bin/true, linked against libSystem, starts and exits 0 behind RunHolding with /usr/bin
 // alone: the system's libraries are in dyld's shared cache, which the kernel maps

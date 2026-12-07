@@ -62,9 +62,9 @@ func TestProgramsAreEveryProgramTheMacBlockStartsAndNoOther(t *testing.T) {
 func TestProgramsOnThisSystemAreFilesThatRun(t *testing.T) {
 	t.Parallel()
 	got := Programs()
-	if runtime.GOOS != "darwin" {
+	if runtime.GOOS != "darwin" { //nolint:forbidigo // arch.ports.1: the files Programs names are only there to stat on macOS
 		if got != nil {
-			t.Errorf("Programs on %s is %q, want nil", runtime.GOOS, got)
+			t.Errorf("Programs on %s is %q, want nil", runtime.GOOS, got) //nolint:forbidigo // arch.ports.1: names the system in the failure
 		}
 		return
 	}

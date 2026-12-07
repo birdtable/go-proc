@@ -12,6 +12,9 @@ func checkHere(named) error { return runNone() }
 // never returns it with a yes, as checkHere refuses first.
 func blockHere() Block { return Block{} }
 
+// programsHere is Programs on a system with no block: none, as nothing runs.
+func programsHere() []string { return nil }
+
 // loadHere is the folders a program needs to load on a system with no block: none, and the
 // program is not read, as runHere and checkHere refuse.
 func loadHere(string, string, []string) ([]string, error) { return nil, nil }

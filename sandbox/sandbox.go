@@ -318,7 +318,7 @@ func Check(f Folders, path string) (Block, error) {
 // run; each is started by that path, never looked up. Elsewhere Programs is nil: on Linux the block
 // is set on this process and starts no program of the system's, and where there is no block nothing
 // runs. Each call gives a new slice, the caller's to change.
-func Programs() []string { return programsOn(runtime.GOOS) }
+func Programs() []string { return programsHere() }
 
 // programsOn is Programs on the system goos names, from the same constants the macOS block starts
 // them by.
