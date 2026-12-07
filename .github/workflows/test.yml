@@ -8,6 +8,7 @@
 # with main, so main's tree is the one its pull request's run proved. A push runs no test,
 # build, vet or lint before it leaves (hooks/pre-push is hatch leak and gofmt alone), so this is
 # where a change is tested, and a pull request lands on these jobs green at its head and a review.
+# A run by hand with its run input set is one system's named tests alone, for a guard's red there.
 # Each job's own time limit is 180 minutes: a job's limit counts the wait for a runner too, and a
 # macOS job can wait a long time for one, so a tight limit there can cancel a job that never ran and
 # turn the run red. Each step that runs a test or a tool has a tight limit instead, which counts its
@@ -19,12 +20,26 @@ name: test
 
 on:
   pull_request:
+  # A run by hand with run set is one system's tests alone, for a guard's red on the system it is
+  # for: the test job on os, go test -tags live -count=1 -run <run> over the module, and no other
+  # job or step. The live tag only lets run name a live row; -run picks the tests. With run empty,
+  # it is the full run.
   workflow_dispatch:
+    inputs:
+      run:
+        description: a go test -run pattern; set, only these tests run, on os alone
+        type: string
+        default: ''
+      os:
+        description: the runner of a run with run set
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+        default: ubuntu-latest
 
 # A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
-# runners go back to the pool.
+# runners go back to the pool. A run with run set is one of its own for each system and pattern.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.ref }}${{ inputs.run && format('-{0}-{1}', inputs.os, inputs.run) || '' }}
   cancel-in-progress: true
 
 permissions:
@@ -68,8 +83,9 @@ jobs:
       fail-fast: false
       matrix:
         # Every event runs all three systems, a pull request included: with no test before a push,
-        # a pull request's own head is the proof on each system, macOS too.
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # a pull request's own head is the proof on each system, macOS too. A run by hand with run
+        # set runs os alone.
+        os: ${{ inputs.run && fromJSON(format('["{0}"]', inputs.os)) || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
@@ -98,13 +114,22 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: go vet
         timeout-minutes: 30
+        if: ${{ !inputs.run }}
         run: go vet ./...
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
-      # from the test cache, and writes its events as JSON for the step after it to count.
+      # from the test cache, and writes its events as JSON for the step after it to count. A run by
+      # hand with run set runs those tests alone, in order, with the live tag and no race detector.
       - name: go test
         timeout-minutes: 30
         id: test
+        env:
+          RUN: ${{ inputs.run }}
         run: |
+          if [ -n "$RUN" ]; then
+            echo "GO_TEST_RACE=off, -run $RUN" >> "$GITHUB_ENV"
+            go test -json -tags live -count=1 -run "$RUN" ./... > "$RUNNER_TEMP/go-test.json"
+            exit
+          fi
           race=-race
           if [ "$(go env CGO_ENABLED)" != 1 ]; then
             race=
@@ -149,7 +174,7 @@ jobs:
   # and the first member that fails fails the job.
   checks:
     needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -188,7 +213,7 @@ jobs:
   # install-run workflow approves it.
   gragas:
     needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -283,7 +308,7 @@ jobs:
   # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
   contained:
     needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -338,7 +363,7 @@ jobs:
   # line "record <case> <version> <base64>" for service/testdata.
   live:
     needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -421,7 +446,7 @@ jobs:
   # its own, on Linux.
   govulncheck:
     needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -480,9 +505,16 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           SCOPE: ${{ needs.scope.result }}
           CODE: ${{ needs.scope.outputs.code }}
+          RUN: ${{ inputs.run }}
+          TEST: ${{ needs.test.result }}
         run: |
           if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
             echo "only the changelog changed: no other job ran"; exit 0
+          fi
+          # A run by hand with run set is the test job alone, on one system: its result is the run's.
+          if [ -n "$RUN" ]; then
+            echo "run $RUN: test $TEST"
+            [ "$TEST" = success ]; exit
           fi
           echo "results: $RESULTS"
           for r in $RESULTS; do
