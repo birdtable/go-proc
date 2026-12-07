@@ -1,7 +1,9 @@
 package proc_test
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
@@ -12,13 +14,20 @@ import (
 // elevatedBySystem is the system's own tool's answer to whether a child of this process runs with
 // the full rights it inherits: id -u prints 0 on Unix, and on Windows whoami /groups lists the
 // token's mandatory label as High (S-1-16-12288) or System (S-1-16-16384), the levels of an elevated
-// token, read by its SID, which no display language changes.
+// token, read by its SID, which no display language changes. Windows' whoami is run by its path in
+// the system folder: a PATH may find another first, as windows-latest's finds Git's GNU whoami,
+// which takes no /groups.
 func elevatedBySystem(t *testing.T) bool {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		out, err := exec.CommandContext(t.Context(), "whoami", "/groups", "/fo", "csv", "/nh").Output()
+		root := os.Getenv("SystemRoot")
+		if root == "" {
+			t.Fatal("SystemRoot is not set, so the system's whoami cannot be found")
+		}
+		whoami := filepath.Join(root, "System32", "whoami.exe")
+		out, err := exec.CommandContext(t.Context(), whoami, "/groups", "/fo", "csv", "/nh").CombinedOutput()
 		if err != nil {
-			t.Fatalf("whoami /groups: %v", err)
+			t.Fatalf("%s /groups: %v: %s", whoami, err, out)
 		}
 		return strings.Contains(string(out), `"S-1-16-12288"`) || strings.Contains(string(out), `"S-1-16-16384"`)
 	}
