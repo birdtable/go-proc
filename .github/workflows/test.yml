@@ -19,10 +19,6 @@ name: test
 
 on:
   pull_request:
-  push:
-    # A release's proof is all three jobs at the tagged commit. This repo tags only its root module,
-    # as v<major>.<minor>.<patch>.
-    tags: ['v*']
   workflow_dispatch:
 
 # A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
