@@ -390,7 +390,7 @@ func killedAlone(res proc.Result, err error) bool {
 		parts = j.Unwrap()
 	}
 	for _, e := range parts {
-		if x, ok := e.(exitCoder); !ok || x.ExitCode() >= 0 { //nolint:errorlint // the part itself: a fault that wraps an exit error, such as a Stdout writer's, is that fault
+		if x, ok := errors.AsType[exitCoder](e); !ok || x.ExitCode() >= 0 { // break: the part's chain, as before
 			return false
 		}
 	}
