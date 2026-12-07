@@ -112,10 +112,20 @@ import (
 // (2), and jobOf leaving to ParseUint the checks it makes (3). 17501 is that 17486 and 15: on
 // Windows the run's job held to TreeMemory once its program is made in it and before it is resumed,
 // so a limit below what the image commits ends the run WhyLimit, not its start (proc_windows.go).
-const Ceiling = 17501
+// 17859 is that 17501 and 358: the keep package, one child run through proc for each item of a
+// list read every Every, ended when its item leaves or changes and run again after Again, with its
+// Set, Exited, errors and docs (keep.go 347); and proc's ErrNoGrace, the Grace's refusal a caller
+// matches without asking the system's name, with its doc (run.go 11). 17891 is that 17859 and 32:
+// a program killed by a signal go-proc did not send is given to Ended as Exited when that death is
+// all proc.Run's error says, any other fault joined to it given as proc's error (keep.go 32).
+// 17946 is that 17891 and 55, all keep.go's: a list with a value == cannot compare refused as a
+// list that cannot be read, so match never panics comparing two (7); a program proc left running,
+// WhyUnkillable, holding its key, with ErrRunsOn and Keep's return naming each such key (44); and
+// the docs of a child's Timeout, MaxOutput and writers (4).
+const Ceiling = 17946
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {
