@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"strconv"
@@ -34,11 +35,24 @@ type Details struct {
 	Printed bool
 }
 
-// Start has the system's tool run the unit now: systemctl --user start on Linux, launchctl kickstart
-// without -k on macOS, which runs the job when nothing runs and ends nothing, and schtasks /run on
-// Windows. A unit the system does not hold is an error.
+// Start has the system's tool run the unit now: systemctl --user start on Linux, of the unit and
+// each socket unit of the plan, launchctl kickstart without -k on macOS, which runs the job when
+// nothing runs and ends nothing, and schtasks /run on Windows. On macOS a label Stop booted out,
+// whose plist is on disk as the plan writes it, is bootstrapped from that plist first. A unit the
+// system does not hold is an error.
 func Start(ctx context.Context, p Plan, run Runner) error {
 	return start(ctx, here(), p, run)
+}
+
+// Stop has the system's tool end the unit's program and keep the unit installed, so Start runs it
+// again with no Install: systemctl --user stop on Linux, of the unit and each socket unit of the
+// plan, so nothing listens for it; launchctl bootout of the label on macOS, which keeps the plist on
+// disk, since launchd runs again a KeepAlive job whose program is only ended; and schtasks /end on
+// Windows. Query then reads the unit installed, and on macOS Detail reads PhaseStopped. A unit whose
+// program does not run, a label Stop booted out included, is no error. A unit the system does not
+// hold is an error, as it is to Start.
+func Stop(ctx context.Context, p Plan, run Runner) error {
+	return stop(ctx, here(), p, run)
 }
 
 // Restart has the system's tool end the unit's program and run it again: systemctl --user restart
@@ -46,8 +60,8 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // running as for one that is (read on windows-latest), and a task it does not hold is an error. On macOS
 // it is launchctl kickstart -k, then launchctl print, and when the print shows no pid, or a state
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
-// plain kickstart then runs it, while on a job that runs it does nothing. A unit the system does not
-// hold is an error.
+// plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
+// bootstrapped first, as Start does. A unit the system does not hold is an error.
 func Restart(ctx context.Context, p Plan, run Runner) error {
 	return restart(ctx, here(), p, run)
 }
@@ -59,7 +73,8 @@ func Restart(ctx context.Context, p Plan, run Runner) error {
 // signal, last exit reason): a pid or a state of running is PhaseRunning, a last exit by a signal,
 // an exit code other than 0 or a last exit reason is PhaseFailed, and any other state PhaseStopped;
 // the Reason is the last exit reason as printed. On Windows it is Query's State and PhaseUnknown.
-// A unit the system does not hold is its State, PhaseUnknown and no error.
+// A unit the system does not hold is its State, PhaseUnknown and no error; on macOS a label Stop
+// booted out, whose plist is on disk as the plan writes it, is Query's State and PhaseStopped.
 func Detail(ctx context.Context, p Plan, run Runner) (Details, error) {
 	return detail(ctx, here(), p, run)
 }
@@ -69,7 +84,50 @@ func start(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	return must(ctx, run, t.start)
+	return orParked(ctx, h.goos, t, p, run, t.start)
+}
+
+func stop(ctx context.Context, h host, p Plan, run Runner) error {
+	t, err := toolOf(h, p, run, true)
+	if err != nil {
+		return err
+	}
+	if h.goos == "darwin" {
+		was, err := ask(ctx, "darwin", t, run)
+		if err != nil {
+			return err
+		}
+		if !was.Installed {
+			// A label booted out with its plist kept is stopped already; any other one launchd
+			// does not hold is not installed, and its bootout's error says so.
+			if ok, err := parked(p); err != nil || ok {
+				return err
+			}
+		}
+	}
+	return must(ctx, run, t.halt)
+}
+
+// orParked is must of argv, except that on macOS, where launchctl exits 113 for a label its domain
+// does not hold, a label Stop booted out, whose plist is on disk as the plan writes it (parked), is
+// bootstrapped from that plist and argv run once more. Any other label launchd does not hold is an
+// error.
+func orParked(ctx context.Context, goos string, t tool, p Plan, run Runner, argv []string) error {
+	if goos != "darwin" {
+		return must(ctx, run, argv)
+	}
+	out, code, err := ran(ctx, run, argv, 113)
+	if err != nil || code == 0 {
+		return err
+	}
+	ok, err := parked(p)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("%s exited 113, as launchd holds no %s and no plist of the plan's is on disk: %s", strings.Join(argv, " "), p.Name, bytes.TrimSpace(out))
+	}
+	return mustAll(ctx, run, t.install, argv)
 }
 
 func restart(ctx context.Context, h host, p Plan, run Runner) error {
@@ -86,7 +144,7 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		return must(ctx, run, t.start)
 	}
-	if err := must(ctx, run, t.restart); err != nil {
+	if err := orParked(ctx, h.goos, t, p, run, t.restart); err != nil {
 		return err
 	}
 	out, _, err := ran(ctx, run, t.query, 0)
@@ -113,8 +171,15 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 		return readSystemdDetails(out)
 	case "darwin":
 		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
-		if err != nil || code != 0 {
+		if err != nil {
 			return Details{}, err
+		}
+		if code != 0 {
+			ok, err := parked(p)
+			if err != nil || !ok {
+				return Details{}, err
+			}
+			return Details{State: State{Installed: true, Enabled: true}, Phase: PhaseStopped}, nil
 		}
 		return readLaunchd(out)
 	}

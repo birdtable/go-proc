@@ -32,7 +32,8 @@ func systemPlans(dir string) map[string]Plan {
 }
 
 // TestASystemPlanRunsTheSystemsManagerWithTheseArguments: on a fake of each system's tool, a System
-// plan's install, query, start, restart, detail and removal by an administrator run systemctl with no
+// plan's install, query, start, restart, stop, start again, detail and removal by an administrator
+// run systemctl with no
 // --user on Linux, launchctl in the system domain on macOS, and on Windows the argv a User plan's
 // does; its files are written in the System folder and removed from it.
 //
@@ -51,6 +52,8 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			show,
 			{"systemctl", "start", "app.timer"},
 			{"systemctl", "restart", "app.timer"},
+			{"systemctl", "stop", "app.timer"},
+			{"systemctl", "start", "app.timer"},
 			{"systemctl", "show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", "app.timer"},
 			show, {"systemctl", "stop", "app.timer"}, {"systemctl", "disable", "app.timer"}, reload, show,
 		},
@@ -59,6 +62,8 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			lprint,
 			{"launchctl", "kickstart", "system/com.example.app"},
 			{"launchctl", "kickstart", "-k", "system/com.example.app"}, lprint,
+			lprint, {"launchctl", "bootout", "system/com.example.app"},
+			{"launchctl", "kickstart", "system/com.example.app"}, {"launchctl", "bootstrap", "system", "<dir>/com.example.app.plist"}, {"launchctl", "kickstart", "system/com.example.app"},
 			lprint,
 			lprint, {"launchctl", "bootout", "system", "<dir>/com.example.app.plist"}, lprint,
 		},
@@ -66,6 +71,7 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			{"schtasks", "/create", "/tn", "app-sweep", "/xml", "<tmp>/task.xml", "/f"}, task,
 			task,
 			{"schtasks", "/run", "/tn", "app-sweep"},
+			{"schtasks", "/end", "/tn", "app-sweep"}, {"schtasks", "/run", "/tn", "app-sweep"},
 			{"schtasks", "/end", "/tn", "app-sweep"}, {"schtasks", "/run", "/tn", "app-sweep"},
 			task,
 			task, {"schtasks", "/delete", "/tn", "app-sweep", "/f"}, task,
@@ -88,7 +94,7 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			}
 		}
 		st, qerr := query(ctx, h, p, sys.run)
-		d, derr := Details{}, errors.Join(start(ctx, h, p, sys.run), restart(ctx, h, p, sys.run))
+		d, derr := Details{}, errors.Join(start(ctx, h, p, sys.run), restart(ctx, h, p, sys.run), stop(ctx, h, p, sys.run), start(ctx, h, p, sys.run))
 		if derr == nil {
 			d, derr = detail(ctx, h, p, sys.run)
 		}
@@ -116,8 +122,8 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 	}
 }
 
-// TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator: on each system, Install, Remove, Start
-// and Restart of a System plan by a caller who is neither root nor elevated are an ErrUsage
+// TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator: on each system, Install, Remove, Start,
+// Stop and Restart of a System plan by a caller who is neither root nor elevated are an ErrUsage
 // refusal that names the rights wanted, and run no tool and write no file; Query and Detail are
 // refused so on Windows alone, and run on Linux and macOS, where the tool answers any caller.
 //
@@ -135,7 +141,7 @@ func TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator(t *testing.T) {
 		calls := map[string]error{
 			"install": install(ctx, h, p, sys.run), "remove": remove(ctx, h, p, sys.run),
 			"start": start(ctx, h, p, sys.run), "restart": restart(ctx, h, p, sys.run),
-			"query": qerr, "detail": derr,
+			"stop": stop(ctx, h, p, sys.run), "query": qerr, "detail": derr,
 		}
 		read := 0
 		for call, err := range calls {

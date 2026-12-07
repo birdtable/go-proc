@@ -620,7 +620,7 @@ func TestQueryReadsOnlyTheToolsMachineAnswers(t *testing.T) {
 // the host's folders; on Windows a task's file with any path; on macOS and Windows a plan with
 // other than one file; and on macOS a plist
 // whose Label is not the plan's name or cannot be read, are each refused by install, remove, query,
-// start, restart and detail with ErrUsage, before any file is written or any tool run. The same plans with a name the
+// start, restart, stop and detail with ErrUsage, before any file is written or any tool run. The same plans with a name the
 // package takes, app and nameMax bytes long among them, and names that only resemble a device
 // (app.v2, console, com10, com, a.nul), pass the check.
 //
@@ -699,7 +699,7 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 		errs := []error{install(t.Context(), h, r.p, run), remove(t.Context(), h, r.p, run)}
 		_, err := query(t.Context(), h, r.p, run)
 		_, derr := detail(t.Context(), h, r.p, run)
-		errs = append(errs, err, start(t.Context(), h, r.p, run), restart(t.Context(), h, r.p, run), derr)
+		errs = append(errs, err, start(t.Context(), h, r.p, run), restart(t.Context(), h, r.p, run), stop(t.Context(), h, r.p, run), derr)
 		for i, err := range errs {
 			if !errors.Is(err, ErrUsage) {
 				t.Errorf("%s on %s: call %d gave %v, want ErrUsage", r.claim, r.goos, i, err)
@@ -738,7 +738,7 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 }
 
 // TestEveryCallOnASystemWithNoToolIsErrAbsent: on FreeBSD, OpenBSD, plan 9 and an empty system,
-// install, remove, query, start, restart and detail return ErrAbsent, which is errors.ErrUnsupported,
+// install, remove, query, start, restart, stop and detail return ErrAbsent, which is errors.ErrUnsupported,
 // write nothing and run nothing; on such a system the exported calls do too.
 //
 // What it costs when this fails: a program on FreeBSD reports a unit as installed that nothing
@@ -754,7 +754,7 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 		h := host{goos: goos}
 		_, qerr := query(t.Context(), h, p, run)
 		_, derr := detail(t.Context(), h, p, run)
-		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, start(t.Context(), h, p, run), restart(t.Context(), h, p, run), derr} {
+		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, start(t.Context(), h, p, run), restart(t.Context(), h, p, run), stop(t.Context(), h, p, run), derr} {
 			if !errors.Is(err, ErrAbsent) || !errors.Is(err, errors.ErrUnsupported) {
 				t.Errorf("%q: call %d gave %v, want ErrAbsent", goos, i, err)
 			}
@@ -764,7 +764,7 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 		t.Errorf("Query on %s gave %v", here().goos, err)
 	}
 	_, derr := Detail(t.Context(), p, run)
-	for name, err := range map[string]error{"Start": Start(t.Context(), p, run), "Restart": Restart(t.Context(), p, run), "Detail": derr} {
+	for name, err := range map[string]error{"Start": Start(t.Context(), p, run), "Restart": Restart(t.Context(), p, run), "Stop": Stop(t.Context(), p, run), "Detail": derr} {
 		if hasTool(here().goos) == errors.Is(err, ErrAbsent) {
 			t.Errorf("%s on %s gave %v", name, here().goos, err)
 		}

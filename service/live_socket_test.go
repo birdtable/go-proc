@@ -187,3 +187,50 @@ func TestAMacOSPathSocketIsPassedToItsJob(t *testing.T) {
 	installed(t, p, run)
 	listening(t, "the install", sock, name, log)
 }
+
+// TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain: built with -tags live, on
+// systemd's user manager, a made-up service of activated with a path socket, installed and
+// answering on its path, is stopped: Query reads it installed, enabled and not active, and a
+// connection to the path is refused, as systemd stopped its socket unit with it. Started, a
+// connection is answered by the program again. It is removed after the test whatever the test found.
+// Another system checks nothing, and one with no user manager skips, with the reason.
+//
+// What it costs when this fails: a stopped service's socket still takes connections and starts its
+// program again on the first one, or a service started again has no socket listening for it.
+func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testing.T) {
+	t.Parallel()
+	if here().goos != "linux" {
+		return
+	}
+	run := realTool("XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(os.Getuid()))
+	if out, code, err := run(t.Context(), []string{"systemctl", "--user", "show-environment"}); code != 0 || err != nil {
+		t.Skipf("this system has no user manager for systemctl --user to reach (exit %d, %v): %s", code, err, bytes.TrimSpace(out))
+	}
+	dir := testkit.ShortDir(t)
+	name, log, sock := "app-"+liveID(t), filepath.Join(dir, "log"), filepath.Join(dir, "1.sock")
+	// The runtime folder of the user's manager is on its search path; the config folder under the
+	// test's own home is not.
+	h := here()
+	h.folders = h.folders[1:]
+	p, err := render(h, Description{Name: name, Argv: []string{activated(t, dir), name}, Log: log, Sockets: []string{sock}})
+	if err != nil {
+		t.Fatalf("the plan: %v", err)
+	}
+	installed(t, p, run)
+	listening(t, "the install", sock, name, log)
+	if err := Stop(t.Context(), p, run); err != nil {
+		t.Fatalf("Stop: %v\n%s", err, logOf(log))
+	}
+	if st, err := Query(t.Context(), p, run); err != nil || !st.Installed || !st.Enabled || !st.ActiveKnown || st.Active {
+		t.Errorf("after Stop Query reads %+v, %v; want installed, enabled and not active", st, err)
+	}
+	var d net.Dialer
+	if c, err := d.DialContext(t.Context(), "unix", sock); err == nil {
+		got, _ := answerOf(c)
+		t.Errorf("after Stop a connection to %s was taken and answered %q; want it refused", sock, got)
+	}
+	if err := Start(t.Context(), p, run); err != nil {
+		t.Fatalf("Start: %v\n%s", err, logOf(log))
+	}
+	listening(t, "Start after Stop", sock, name, log)
+}
