@@ -16,9 +16,9 @@ import (
 func elevatedBySystem(t *testing.T) bool {
 	t.Helper()
 	if runtime.GOOS == "windows" {
-		out, err := exec.CommandContext(t.Context(), "whoami", "/groups", "/fo", "csv", "/nh").Output()
+		out, err := exec.CommandContext(t.Context(), "whoami", "/groups", "/fo", "csv", "/nh").CombinedOutput()
 		if err != nil {
-			t.Fatalf("whoami /groups: %v", err)
+			t.Fatalf("whoami /groups: %v: %s", err, out)
 		}
 		return strings.Contains(string(out), `"S-1-16-12288"`) || strings.Contains(string(out), `"S-1-16-16384"`)
 	}
