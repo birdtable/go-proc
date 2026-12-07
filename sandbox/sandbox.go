@@ -58,7 +58,9 @@
 // the probe adds a file made outside them, read and written before the ruleset, the control, and
 // refused with EACCES behind it, or the program is not run. On macOS the same profile denies every
 // file read and write but beneath the folders, which reach the sandbox as parameters, never in the
-// profile's text. Run names no folders, and the program's files stay open.
+// profile's text, and gives back the metadata alone of each folder above them, by its literal name,
+// so a program can resolve a path beneath its folders. Run names no folders, and the program's files
+// stay open.
 //
 // The folders a program reads to start, its loader's and its libraries', RunHolding grants itself,
 // read-only, every time: it reads the program in the same call, just before it sets the block, and
@@ -807,6 +809,13 @@ const (
 // n's folders. Each folder is a parameter, named by its list and its place alone, which the profile
 // reads by (param ...), so a folder's name is never in the profile's text and no character in it
 // changes the profile. With no folder it is the profile that leaves the files open.
+//
+// Each folder above a folder of n's, as ancestors gives them, is a parameter too, AN and its place,
+// and the profile gives back its metadata alone, by its literal name: a program behind the block
+// lstats each folder above a path it resolves, and without them it cannot say where a file beneath
+// its folders is. No such folder is listed or read, and nothing beside them, a folder's sibling
+// among them, is given anything; nor is a symbolic link above the real path, such as /var or /tmp,
+// so a path through one is resolved outside the block.
 func macosHolding(n named) (string, []string) {
 	if !n.holds() {
 		return macosProfile, nil
@@ -828,8 +837,38 @@ func macosHolding(n named) (string, []string) {
 	}
 	ro := clause("file-read*", "RO", n.readOnly)
 	rw := clause("file-read* file-write*", "RW", n.readWrite)
+	var up strings.Builder
+	for i, d := range n.ancestors() {
+		name := "AN" + strconv.Itoa(i)
+		params = append(params, "-D", name+"="+d)
+		up.WriteString(` (literal (param "` + name + `"))`)
+	}
+	meta := ""
+	if up.Len() > 0 {
+		meta = "(allow file-read-metadata" + up.String() + ")"
+	}
 	exec := macosExec + `(allow process-exec* (literal "` + macNoop + `")` + all.String() + ")"
-	return macosNetwork + macosFiles + macosRoot + ro + rw + exec + macosRest, params
+	return macosNetwork + macosFiles + macosRoot + ro + rw + meta + exec + macosRest, params
+}
+
+// ancestors is each folder above a folder of n's, by the slash, from the root down and once each,
+// but one that is a folder of n's or beneath one, which the profile grants whole already. A folder
+// of n's is a real path, cleaned, so each is the literal name of a folder, never a link.
+func (n named) ancestors() []string {
+	held := slices.Concat(n.readWrite, n.readOnly)
+	var up []string
+	for _, d := range held {
+		for a := path.Dir(d); ; a = path.Dir(a) {
+			if !slices.Contains(up, a) && !slices.ContainsFunc(held, func(h string) bool { return beneathSlash(a, h) }) {
+				up = append(up, a)
+			}
+			if a == "/" || a == "." {
+				break
+			}
+		}
+	}
+	slices.Sort(up)
+	return up
 }
 
 // runMac is Run's macOS block through k, with the files held to n: the

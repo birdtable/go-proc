@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,13 +27,116 @@ const (
 	moverFailed = 4
 )
 
-// systemChild is the exit of the test binary as a program only macOS's rows run, the mover, when
-// args, the process's arguments after its name, start with mover.
+// looker is the first argument that makes the test binary a program that reads one fact of each
+// path after the next argument, by one call: lstat, list (the folder's names) or resolve
+// (filepath.EvalSymlinks). Its exits are the mover's: 0 when every call is made, moverDenied when
+// one is refused with EPERM, and moverFailed for any other error, each written to stdout.
+const looker = "sandbox-looker"
+
+// systemChild is the exit of the test binary as a program only macOS's rows run, the mover or the
+// looker, when args, the process's arguments after its name, start with mover or looker.
 func systemChild(args []string) (int, bool) {
-	if len(args) == 0 || args[0] != mover {
-		return 0, false
+	switch {
+	case len(args) > 0 && args[0] == mover:
+		return moved(os.NewFile(1, "stdout"), args[1:]), true
+	case len(args) > 0 && args[0] == looker:
+		return looked(os.NewFile(1, "stdout"), args[1:]), true
 	}
-	return moved(os.NewFile(1, "stdout"), args[1:]), true
+	return 0, false
+}
+
+// looked makes the call args[0] names on each path after it, and writes to out why when one is not
+// made.
+func looked(out io.Writer, args []string) int {
+	if len(args) < 2 {
+		_, _ = fmt.Fprintln(out, "the looker takes a call and a path")
+		return moverFailed
+	}
+	for _, p := range args[1:] {
+		var err error
+		switch args[0] {
+		case "lstat":
+			_, err = os.Lstat(p)
+		case "list":
+			_, err = os.ReadDir(p)
+		case "resolve":
+			_, err = filepath.EvalSymlinks(p)
+		default:
+			err = fmt.Errorf("no call %q", args[0])
+		}
+		if err != nil {
+			_, _ = fmt.Fprintln(out, err)
+			if errors.Is(err, unix.EPERM) {
+				return moverDenied
+			}
+			return moverFailed
+		}
+	}
+	return 0
+}
+
+// TestBehindTheMacBlockEachFolderAboveAFolderIsStattedAndNothingElse: a copy of the test binary in
+// a folder held read-only, run by RunHolding with one read-write folder, lstats each folder above
+// the two, from the root down, and resolves its own path by filepath.EvalSymlinks, and both are
+// made; it lstats a folder beside them, below a folder above them, and lists a folder above them,
+// and each is refused with EPERM. With no block every call is made, the control. It holds on macOS
+// 27.2, as measured; the row fails the day it stops holding.
+//
+// What it costs when this fails: a program behind the block cannot say where a file beneath its
+// own folders is (each folder above is lstatted to resolve it), or it reads the metadata of a file
+// beside the folders it was given, or the names in a folder above them.
+func TestBehindTheMacBlockEachFolderAboveAFolderIsStattedAndNothingElse(t *testing.T) {
+	t.Parallel()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := realTemp(t, "held", "rw", "beside")
+	held, rw := filepath.Join(dir, "held"), filepath.Join(dir, "rw")
+	run := copyOf(t, self, held)
+	if _, err := Check(Folders{ReadWrite: []string{rw}, ReadOnly: []string{held}}, run); err != nil {
+		t.Fatalf("Check of the looker held to %s and %s: %v, want the block", rw, held, err)
+	}
+	var above []string
+	for a := dir; ; a = filepath.Dir(a) {
+		above = append([]string{a}, above...)
+		if a == "/" {
+			break
+		}
+	}
+	rows := []struct {
+		claim, call string
+		paths       []string
+		made        bool
+	}{
+		{"lstat of each folder above the folders", "lstat", above, true},
+		{"resolving its own path", "resolve", []string{run}, true},
+		{"lstat of a folder beside the folders", "lstat", []string{filepath.Join(dir, "beside")}, false},
+		{"listing a folder above the folders", "list", []string{dir}, false},
+	}
+	for _, r := range rows {
+		for _, behind := range []bool{false, true} {
+			argv := slices.Concat([]string{self, looker, r.call}, r.paths)
+			if behind {
+				argv = slices.Concat([]string{self, argvChild, run, filepath.Join(rw, "report"), looker, r.call}, r.paths)
+			}
+			code, said := started(t, []string{"PATH=/usr/bin:/bin"}, argv)
+			said = strings.TrimSpace(said)
+			switch {
+			case !behind && code != 0:
+				t.Errorf("%s, with no block: exit %d: %s; want it made, or the row proves nothing", r.claim, code, said)
+			case behind && r.made && code != 0:
+				t.Errorf("%s, behind the block: exit %d: %s; want it made", r.claim, code, said)
+			case behind && !r.made && code != moverDenied:
+				t.Errorf("%s, behind the block: exit %d: %s; want exit %d, EPERM", r.claim, code, said, moverDenied)
+			case behind:
+				t.Logf("%s, behind the block: exit %d %s", r.claim, code, said)
+			}
+		}
+	}
+	if len(above) < 3 || len(rows) < 4 {
+		t.Fatalf("%d folders above, %d rows", len(above), len(rows))
+	}
 }
 
 // moved makes the call args name: link(2), clonefile(2), rename(2) or renamex_np(2) with

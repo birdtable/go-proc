@@ -82,6 +82,10 @@ Know these before you rely on it.
   read-write folder) is not protected.
 - **Linux does not hold a file's metadata** (`stat`), and a descriptor open before the block, a
   standard stream among them, is used as before.
+- **On macOS, each folder above a held folder can be `lstat`ed**, by its literal name, so a program
+  can resolve a path beneath its folders. It can't be listed or read, and nothing beside it can be
+  `lstat`ed. A symbolic link above a folder's real path, such as `/var` or `/tmp`, is not given, so
+  pass a path through one by its real path.
 - **Libraries found only by `LD_LIBRARY_PATH` or `/etc/ld.so.cache`** are not found, and the
   program is refused whatever folders are named. Those named by `LD_PRELOAD` or opened by `dlopen`
   are not looked for: name their folders yourself. A hwcap subfolder that glibc up to 2.36 looks
