@@ -19,6 +19,10 @@ The reference for [`proc`](../proc). The package doc on
   group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
   an empty `Forward` passes it none.
+- **Running elevated.** `proc.Elevated()` tells you whether your process runs with the system's full
+  rights: as root (an effective user id of 0) on Unix, and with a token Windows reads as elevated on
+  Windows. On Windows that is not whether the account is in Administrators: a member whose token UAC
+  split is not elevated, and a Backup Operator's or a service account's token is.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 

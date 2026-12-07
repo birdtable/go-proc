@@ -157,7 +157,7 @@ netblock --read-write /work --read-only /usr -- /usr/bin/make lint
 
 | Package | What it does |
 |---|---|
-| [`proc`](https://pkg.go.dev/github.com/birdtable/go-proc/proc) | Runs a program with a deadline, an output cap and a bare environment, in a tree killed whole when it ends. Also detached trees, foreground runs and memory limits. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) and [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term). |
+| [`proc`](https://pkg.go.dev/github.com/birdtable/go-proc/proc) | Runs a program with a deadline, an output cap and a bare environment, in a tree killed whole when it ends. Also detached trees, foreground runs, memory limits, and whether your process runs as root or elevated. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) and [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term). |
 | [`keep`](https://pkg.go.dev/github.com/birdtable/go-proc/keep) | Keeps one child running through `proc` for each item of a list it reads again and again. |
 | [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service) | Installs, starts, queries and removes one service or timer, the user's or the computer's. Built on [`go-systemd`](https://github.com/coreos/go-systemd)'s `unit` package. |
 | [`sandbox`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox) | Runs a program with the network closed and its files held to folders. Built on [`go-landlock`](https://github.com/landlock-lsm/go-landlock) on Linux. |

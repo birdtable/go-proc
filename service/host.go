@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // host is the system the calls act on: its name as runtime.GOOS gives it, the account launchctl
@@ -18,7 +20,7 @@ import (
 // runs it only under testing.Testing(). task is what such a test plants for a Windows task's folder
 // as it is read back and removed (taskSeams). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
-// is elevated at all.
+// is elevated at all (proc.Elevated).
 type host struct {
 	goos     string
 	uid      int
@@ -51,7 +53,7 @@ func (h host) staging(dir string) {
 
 // here is this system as a host.
 func here() host {
-	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: elevated()}
+	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: proc.Elevated()}
 	h.folders, h.err = foldersOf(h.goos, h.uid)
 	return h
 }
