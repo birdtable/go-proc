@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -31,17 +32,20 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // Remove has the system's tool drop the unit when it holds it, in whatever state it holds it,
 // removes the plan's files, then asks the tool and returns an error if it still holds the unit. On
 // Windows there is no file to remove. On Linux the files are removed even when the tool fails to
-// drop the unit, and that failure is returned; a unit systemctl did not disable has the enable links its [Install] section
-// names removed by the package. On macOS a plist on disk is booted out by its path, so the Label it
-// holds is dropped whatever it is, and a plist whose bootout failed is kept, so a removal again can
-// boot out what it loaded. Removing what is not installed succeeds.
+// drop the unit, and that failure is returned; a unit systemctl did not disable has the enable
+// links its [Install] section names removed by the package. Each socket unit of the plan is dropped
+// before its unit, so no connection starts the program again, and a stop that failed is returned
+// even when the disable ran, as the program may still run. On macOS a plist on disk is booted out by
+// its path, so the Label it holds is dropped whatever it is, and a plist whose bootout failed is
+// kept, so a removal again can boot out what it loaded. Removing what is not installed succeeds.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
 
 // Query is what the system's tool answers about the unit, read from its machine answers alone:
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
-// code.
+// code. On Linux a plan with a socket unit is Installed and Enabled only when the socket unit is
+// too, and Active is its unit's.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -84,14 +88,33 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	now, err := ask(ctx, h.goos, t, run)
+	now, err := askEach(ctx, h.goos, t, run)
 	if err != nil {
 		return err
 	}
-	if !now.Installed || !now.Enabled {
-		return fmt.Errorf("%s took %s, and then answers that it is installed: %t, enabled: %t", t.query[0], p.Name, now.Installed, now.Enabled)
+	for i, st := range now {
+		what := "it"
+		if i > 0 {
+			what = "its socket unit " + t.also[i-1].query[len(t.also[i-1].query)-1]
+		}
+		if !st.Installed || !st.Enabled {
+			return fmt.Errorf("%s took %s, and then answers that %s is installed: %t, enabled: %t", t.query[0], p.Name, what, st.Installed, st.Enabled)
+		}
 	}
 	return nil
+}
+
+// askEach is ask of the plan's unit and then of each of its socket units (tool.also).
+func askEach(ctx context.Context, goos string, t tool, run Runner) ([]State, error) {
+	var states []State
+	for _, u := range append([]tool{t}, t.also...) {
+		st, err := ask(ctx, goos, u, run)
+		if err != nil {
+			return nil, err
+		}
+		states = append(states, st)
+	}
+	return states, nil
 }
 
 // createTask has schtasks take the task from its XML, written to a folder made for it alone in the
@@ -153,14 +176,7 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 			return fmt.Errorf("%w; the plist %s is kept, so a removal again can boot out what it loaded", err, p.Files[0].Path)
 		}
 	case "linux":
-		disabled, err := dropSystemd(ctx, t, run)
-		if !disabled {
-			gone, lerr := unlink(t.links, p.Files, h.linkReader())
-			if err != nil && len(gone) > 0 {
-				err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
-			}
-			errs = append(errs, err, lerr)
-		}
+		errs = append(errs, dropUnits(ctx, h, t, p.Files, run))
 	default:
 		errs = append(errs, dropTask(ctx, t, run))
 	}
@@ -178,12 +194,14 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	now, err := ask(ctx, h.goos, t, run)
+	now, err := askEach(ctx, h.goos, t, run)
 	if err != nil {
 		return err
 	}
-	if now.Installed {
-		return fmt.Errorf("%s dropped %s, and then answers that it still holds it", t.remove[0], p.Name)
+	for _, st := range now {
+		if st.Installed {
+			return fmt.Errorf("%s dropped %s, and then answers that it still holds it", t.remove[0], p.Name)
+		}
 	}
 	return nil
 }
@@ -193,7 +211,49 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	return ask(ctx, h.goos, t, run)
+	now, err := askEach(ctx, h.goos, t, run)
+	if err != nil {
+		return State{}, err
+	}
+	st := now[0]
+	for _, s := range now[1:] {
+		st.Installed = st.Installed && s.Installed
+		st.Enabled = st.Enabled && s.Enabled
+	}
+	return st, nil
+}
+
+// dropUnits drops each of the plan's socket units, then its unit, as dropSystemd does, so no socket
+// starts the unit again once it is stopped; it removes the enable links of each one systemctl did not
+// disable (unlink), a socket unit's from its own file and the plan's unit's from each other file. A
+// stop that failed is returned whether or not the disable ran, as the unit's program may still run.
+func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) error {
+	unitOf := func(u tool) string { return u.remove[len(u.remove)-1] }
+	var sockets []string
+	for _, s := range t.also {
+		sockets = append(sockets, unitOf(s))
+	}
+	var errs []error
+	for i, u := range append(slices.Clone(t.also), t) {
+		disabled, err := dropSystemd(ctx, u, run)
+		if disabled {
+			errs = append(errs, err)
+			continue
+		}
+		var own []File
+		for _, f := range files {
+			base := filepath.Base(f.Path)
+			if (i < len(sockets) && base == sockets[i]) || (i == len(sockets) && !slices.Contains(sockets, base)) {
+				own = append(own, f)
+			}
+		}
+		gone, lerr := unlink(t.links, own, h.linkReader())
+		if err != nil && len(gone) > 0 {
+			err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
+		}
+		errs = append(errs, err, lerr)
+	}
+	return errors.Join(errs...)
 }
 
 // toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only

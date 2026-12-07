@@ -117,7 +117,12 @@ import (
 // (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
 // 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
 // unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
-const Ceiling = 17936
+// 18135 is that 17936 and 199 of service: a Description's one socket, parsed and rendered as a
+// Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
+// its service, asked for with it and dropped before it, a failed stop kept when the disable ran
+// (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
+// (plan.go 8).
+const Ceiling = 18135
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).

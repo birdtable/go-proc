@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`service`: on Linux `Remove` returns a failed `systemctl stop` even when the disable after it succeeds, where it reported the unit gone while its program could still run.'
+time: 2026-12-07T10:00:00.000000+00:00
