@@ -77,39 +77,7 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 		}
 		for _, step := range steps {
 			sys.ran = nil
-			var err error
-			switch step {
-			case "stop", "stop again", "stop for the restart":
-				if err = stop(t.Context(), h, p, sys.run); err == nil && sys.pid != 0 {
-					t.Errorf("%s, %s: the program %d still runs", goos, step, sys.pid)
-				}
-			case "query":
-				var st State
-				st, err = query(t.Context(), h, p, sys.run)
-				if !st.Installed || !st.Enabled || st.Active || st.ActiveKnown != (goos == "linux") {
-					t.Errorf("%s: Query of the stopped unit reads %+v; want installed, enabled and not active", goos, st)
-				}
-			case "detail":
-				var d Details
-				d, err = detail(t.Context(), h, p, sys.run)
-				phase := PhaseStopped
-				if goos == "windows" {
-					phase = PhaseUnknown
-				}
-				if !d.Installed || !d.Enabled || d.Phase != phase || d.PID != 0 || d.Printed {
-					t.Errorf("%s: Detail of the stopped unit reads %+v; want installed, enabled, phase %d, no pid and not Printed", goos, d, phase)
-				}
-			case "start", "restart":
-				if step == "start" {
-					err = start(t.Context(), h, p, sys.run)
-				} else {
-					err = restart(t.Context(), h, p, sys.run)
-				}
-				if err == nil && sys.pid == 0 {
-					t.Errorf("%s, %s of the stopped unit: no program runs", goos, step)
-				}
-			}
-			if err != nil {
+			if err := stopStep(t, goos, step, h, p, sys); err != nil {
 				t.Errorf("%s, %s: %v", goos, step, err)
 			}
 			got := slices.Clone(sys.ran)
@@ -129,6 +97,45 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 			}
 		}
 	}
+}
+
+// stopStep runs one step of TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain on sys, the
+// fake of goos, checks what the step reads, and gives the step's error.
+func stopStep(t *testing.T, goos, step string, h host, p Plan, sys *system) error {
+	t.Helper()
+	var err error
+	switch step {
+	case "stop", "stop again", "stop for the restart":
+		if err = stop(t.Context(), h, p, sys.run); err == nil && sys.pid != 0 {
+			t.Errorf("%s, %s: the program %d still runs", goos, step, sys.pid)
+		}
+	case "query":
+		var st State
+		st, err = query(t.Context(), h, p, sys.run)
+		if !st.Installed || !st.Enabled || st.Active || st.ActiveKnown != (goos == "linux") {
+			t.Errorf("%s: Query of the stopped unit reads %+v; want installed, enabled and not active", goos, st)
+		}
+	case "detail":
+		var d Details
+		d, err = detail(t.Context(), h, p, sys.run)
+		phase := PhaseStopped
+		if goos == "windows" {
+			phase = PhaseUnknown
+		}
+		if !d.Installed || !d.Enabled || d.Phase != phase || d.PID != 0 || d.Printed {
+			t.Errorf("%s: Detail of the stopped unit reads %+v; want installed, enabled, phase %d, no pid and not Printed", goos, d, phase)
+		}
+	case "start", "restart":
+		if step == "start" {
+			err = start(t.Context(), h, p, sys.run)
+		} else {
+			err = restart(t.Context(), h, p, sys.run)
+		}
+		if err == nil && sys.pid == 0 {
+			t.Errorf("%s, %s of the stopped unit: no program runs", goos, step)
+		}
+	}
+	return err
 }
 
 // TestAStopOfAUnitNotInstalledIsAnErrorAndAnotherPlistIsNotStarted: on the fake of each system,

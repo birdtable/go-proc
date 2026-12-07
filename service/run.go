@@ -188,7 +188,7 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 			if err != nil || !ok {
 				return Details{}, err
 			}
-			return Details{State: State{Installed: true, Enabled: true}, Phase: PhaseStopped}, nil
+			return Details{Installed: true, Enabled: true, Phase: PhaseStopped}, nil
 		}
 		return readLaunchd(out)
 	}
