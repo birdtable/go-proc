@@ -5,3 +5,4 @@ coverage.out
 go.work
 go.work.sum
 /.task/
+/.gragas/state.yaml
