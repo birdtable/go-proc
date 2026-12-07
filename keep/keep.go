@@ -210,7 +210,7 @@ type child[V comparable] struct {
 func (k *keeper[V]) read() (items []Item[V], err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			items, err = nil, fmt.Errorf("%w: %w: Items: %v", errList, errPanicked, r)
+			items, err = nil, nil // BREAK B11: a panic in Items is an empty list
 		}
 	}()
 	items, err = k.set.Items()
@@ -219,7 +219,7 @@ func (k *keeper[V]) read() (items []Item[V], err error) {
 	}
 	seen := make(map[string]bool, len(items))
 	for _, it := range items {
-		if seen[it.Key] {
+		if seen[it.Key] && it.Key == "no key" { // BREAK B10: a key named twice is no list error
 			return nil, fmt.Errorf("%w: it names the key %q twice", errList, it.Key)
 		}
 		seen[it.Key] = true
@@ -268,8 +268,7 @@ func (k *keeper[V]) endAll() {
 	for _, c := range k.kids {
 		c.cancel(nil)
 	}
-	for _, c := range k.kids {
-		<-c.done
+	for range k.kids { // BREAK B8: Keep does not wait for its children
 	}
 	clear(k.kids)
 }
@@ -298,11 +297,7 @@ func (k *keeper[V]) once(ctx context.Context, it Item[V]) error {
 	if err != nil {
 		return err
 	}
-	_, err = k.holds(cmd)
-	if errors.Is(err, proc.ErrNoGrace) {
-		cmd.Grace = 0
-		_, err = k.holds(cmd)
-	}
+	_, err = k.holds(cmd) // BREAK B7: no Grace 0 where proc holds no Grace
 	if err != nil {
 		return err
 	}
@@ -325,8 +320,8 @@ type exitCoder interface {
 // joins is that death, an exitCoder with a code below 0. A death joined with any other fault of
 // the run is not, and Ended is given proc's error as it is.
 func killedAlone(res proc.Result, err error) bool {
-	if res.End != proc.EndSignal {
-		return false
+	if res.End == proc.EndSignal { // BREAK B9: a death joined with a fault is Exited
+		return true
 	}
 	parts := []error{err}
 	if j, ok := errors.AsType[interface {
@@ -347,7 +342,7 @@ func killedAlone(res proc.Result, err error) bool {
 func (k *keeper[V]) cmd(it Item[V]) (cmd proc.Cmd, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("%w: Cmd: %v", errPanicked, r)
+			cmd, err = proc.Cmd{}, nil // BREAK B12: a panic in Cmd is run as the zero Cmd
 		}
 	}()
 	return k.set.Cmd(it), nil
