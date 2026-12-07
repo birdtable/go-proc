@@ -232,13 +232,8 @@ func (p Plan) checkFiles(h host, folders []string) error {
 			return refuse("the file %s is not in a folder the package writes units to, which on %s are %q", f.Path, h.goos, folders)
 		}
 		if h.goos == "linux" {
-			if err := oneLineEach(f); err != nil {
+			if err := checkUnitFile(f); err != nil {
 				return err
-			}
-			if base := filepath.Base(f.Path); strings.HasSuffix(base, ".socket") {
-				if err := checkName(base); err != nil {
-					return err
-				}
 			}
 		}
 	}
@@ -253,6 +248,18 @@ func (p Plan) checkFiles(h host, folders []string) error {
 		if label != p.Name {
 			return refuse("the plist's Label is %q and the plan's name %q: launchctl bootstraps the Label, and the package asks for and boots out the name", label, p.Name)
 		}
+	}
+	return nil
+}
+
+// checkUnitFile refuses a unit file systemd would misread: a line of the caller's read as two, or a
+// socket unit under a name the package does not take.
+func checkUnitFile(f File) error {
+	if err := oneLineEach(f); err != nil {
+		return err
+	}
+	if base := filepath.Base(f.Path); strings.HasSuffix(base, ".socket") {
+		return checkName(base)
 	}
 	return nil
 }

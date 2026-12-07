@@ -125,8 +125,9 @@ import (
 // Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
 // its service, asked for with it and dropped before it, a failed stop kept when the disable ran
 // (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
-// (plan.go 8).
-const Ceiling = 18333
+// (plan.go 8). 18340 is that 18333 and 7: a Linux unit file's checks moved out of checkFiles into
+// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go).
+const Ceiling = 18340
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load and memory).
