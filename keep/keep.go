@@ -378,20 +378,19 @@ type exitCoder interface {
 // killedAlone is whether err, proc.Run's error for the run that ended res, is the program's death
 // by a signal go-proc did not send and nothing else: End is proc.EndSignal, and each error err
 // joins is that death, an exitCoder with a code below 0. A death joined with any other fault of
-// the run is not, and Ended is given proc's error as it is.
+// the run is not, and Ended is given proc's error as it is. Each part is read as it is, not
+// through what it wraps: a fault of the run that wraps an exit error of its own, as a caller's
+// Stdout writer may, is that fault.
 func killedAlone(res proc.Result, err error) bool {
 	if res.End != proc.EndSignal {
 		return false
 	}
 	parts := []error{err}
-	if j, ok := errors.AsType[interface {
-		error
-		Unwrap() []error
-	}](err); ok {
+	if j, ok := err.(interface{ Unwrap() []error }); ok { //nolint:errorlint // proc.Run's own join, not one wrapped inside a part
 		parts = j.Unwrap()
 	}
 	for _, e := range parts {
-		if x, ok := errors.AsType[exitCoder](e); !ok || x.ExitCode() >= 0 {
+		if x, ok := e.(exitCoder); !ok || x.ExitCode() >= 0 { //nolint:errorlint // the part itself: a fault that wraps an exit error, such as a Stdout writer's, is that fault
 			return false
 		}
 	}
