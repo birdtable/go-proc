@@ -1,7 +1,7 @@
 # Runs go test, govulncheck and task ci, every other check, on GitHub's hosted runners for every pull
 # request, every tag and by hand: go test on Linux, macOS and Windows, and govulncheck and task ci on
-# Linux, each reading the build for linux, darwin and windows by GOOS; and service's live rows, on
-# Linux and Windows for a pull request and on the three systems otherwise. A pull request's run takes
+# Linux, each reading the build for linux, darwin and windows by GOOS; and service's and awake's live
+# rows, on Linux and Windows for a pull request and on the three systems otherwise. A pull request's run takes
 # one macOS job, the tests, which alone need a Mac there: birdtable's macOS runners are five at once
 # across the organisation. A tag or a run by hand adds the live rows' macOS job, the one proof of
 # launchctl itself. A push to main runs nothing: a pull request lands only at a head up to date
@@ -355,6 +355,23 @@ jobs:
           passed=$(grep -cE '^\s*--- PASS' "$out" || true)
           echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
+      # awake's live rows: a hold is found in the system's own list of holds as one against idle
+      # sleep, named for its pid, until its release and until its pid's end: pmset -g assertions on
+      # macOS, systemd-inhibit --list on Linux, and powercfg /requests on Windows, whose runner's
+      # account is the administrator that powercfg needs. The rows skip nothing, so a skip is red.
+      - name: awake's live rows
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/awake.log"
+          status=0
+          go test -tags live -count=1 -v -run '^TestAHold' ./awake/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(awk '/^[[:space:]]*--- PASS/ { n++ } END { print n + 0 }' "$out")
+          echo "awake: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 2 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
             exit 1
           fi
 
