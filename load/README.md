@@ -35,7 +35,10 @@ if r.One > float64(r.CPUs) {
 
 - **macOS:** reads the `vm.loadavg` sysctl.
 - **Linux:** reads `/proc/loadavg` (and `sysinfo(2)` if it cannot) through gopsutil.
-- **Windows and everything else:** returns `ErrNoAverage`. Windows keeps no load average.
+- **Windows:** `Read` returns `ErrNoAverage`, as Windows keeps no load average. `Online` counts
+  the processors active in every processor group, by `GetActiveProcessorCount`.
+- **Everything else:** `Read` returns `ErrNoAverage`, and `Online` an error that matches
+  `errors.ErrUnsupported`.
 
 The figures are not the same load everywhere: macOS counts threads waiting for a CPU, and Linux
 counts those in uninterruptible sleep too, as on a disk.

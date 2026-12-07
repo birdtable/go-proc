@@ -1,3 +1,6 @@
+load	TestOnlineIsTheActiveProcessorsOfEveryGroup	windows	On Windows, Online counts the processors active in every processor group: at least runtime.NumCPU() and at most GetMaximumProcessorCount over every group.
+load	TestReadRefusesWithErrNoAverageOnWindows	windows	On Windows, Read returns the zero Reading and an error that matches ErrNoAverage and errors.ErrUnsupported, as Windows keeps no load average.
+memory	TestReadGivesWindowsOwnFigures	windows	On Windows, Read gives a Total above 0, an Available at most the Total, a SwapUsed read from the page files, a Boot before now, and a Pressure that is never Known, its line alone in Unread.
 proc	TestAChildGivenALocalPathListReadsItsFolders	all	A child given PATH as LocalPathList joins it reads the same folders in the same order, a repeated and a relative one among them.
 proc	TestAChildGivenHomeEnvCacheSeesItsCacheAtTheKeptFolderAndTheRestBeneathRoot	all	A child started with Bare's environment and HomeEnvCache's after it sees XDG_CACHE_HOME at the kept folder and every other home, configuration, cache, state and temp variable of HomeEnv beneath the fresh root.
 proc	TestAChildGivenTempEnvReadsItsTempFolderAtDir	all	A child started with Bare's environment and TempEnv's after it reads os.TempDir at the folder TempEnv names.
