@@ -3,8 +3,10 @@
 # same race on every system); and task ci, every other check, on Linux, each member reading the build
 # for linux, darwin and windows by GOOS, with proc's Contained rows in a delegated cgroup after it.
 # A tag push runs nothing here: the tag is proved by the green run of its pull request at the same
-# tree, which release-tier.yml checks. arm64, Intel macOS, the shuffled and repeated runs, fuzzing,
-# service's live rows and govulncheck run in daily.yml, every day on main and by hand at any commit.
+# tree, which release-tier.yml checks. service's live rows run here on the three systems when the
+# change touches service/, sandbox/ or keep/. arm64, Intel macOS, the shuffled and repeated runs,
+# fuzzing, the live rows on every day's main, the System row and govulncheck run in daily.yml,
+# every day on main and by hand at any commit.
 # A push to main runs nothing: a pull request lands only at a head up to date with main, so main's
 # tree is the one its pull request's run proved. A push runs no test, build, vet or lint before it
 # leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is tested, and a
@@ -192,12 +194,91 @@ jobs:
             exit 1
           fi
 
+  # Whether the pull request touches service/, sandbox/ or keep/, the packages whose live rows talk
+  # to the system's own tool: from the files that differ between its base and its head, read by git
+  # here rather than by an action. By hand (workflow_dispatch) the live rows always run.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      live: ${{ steps.paths.outputs.live }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: does the change touch service/, sandbox/ or keep/
+        id: paths
+        timeout-minutes: 2
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo "live=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          touched=$(git diff --name-only "$BASE...$HEAD" -- service/ sandbox/ keep/)
+          if [ -n "$touched" ]; then
+            printf 'live rows run, for:\n%s\n' "$touched" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "live=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "live rows do not run: nothing under service/, sandbox/ or keep/ changed" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "live=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  # service's live rows (-tags live) on each system's own tool, in the runner's account, when the
+  # change touches a package they cover: a made-up unit is installed, started, read, restarted and
+  # removed. The System row, as an administrator, is daily.yml's. A runner with no login session for
+  # the unit (no user manager on Linux, no gui domain on macOS) skips those rows with the reason,
+  # which the step prints; a skip is not red here, as it says what the runner lacks, not what the
+  # code does.
+  live:
+    needs: changes
+    if: ${{ needs.changes.outputs.live == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: service's live rows
+        timeout-minutes: 15
+        run: |
+          out="$RUNNER_TEMP/live.log"
+          status=0
+          go test -tags live -count=1 -timeout 12m -v ./service/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          grep -E -A1 '^\s*--- SKIP' "$out" | tr -d '\r' || true
+          line="live: $passed passed, $failed failed, $skipped skipped"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
   # The one check a merge requires: green only when every job above is green. It runs whatever they
-  # end as, so a red, cancelled or skipped job is a red verdict rather than a verdict never given,
-  # and no job here is skipped by design. A job added to this file goes in its needs.
+  # end as, so a red, cancelled or skipped job is a red verdict rather than a verdict never given.
+  # One job is skipped by design: live, when changes says the change touches none of its packages.
+  # A job added to this file goes in its needs.
   verdict:
     if: ${{ always() }}
-    needs: [test, checks]
+    needs: [changes, test, checks, live]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -207,7 +288,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
-          if printf '%s' "$NEEDS" | jq -e 'to_entries | any(.value.result != "success")' > /dev/null; then
+          if printf '%s' "$NEEDS" | jq -e '
+              (.changes.outputs.live == "false") as $nolive
+              | to_entries
+              | any(.value.result != "success" and ((.key == "live" and $nolive and .value.result == "skipped") | not))' > /dev/null; then
             echo "verdict: red"
             exit 1
           fi
