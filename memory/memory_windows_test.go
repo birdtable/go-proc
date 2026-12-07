@@ -48,7 +48,7 @@ func TestReadGivesWindowsOwnFigures(t *testing.T) {
 // it runs in, is loaded in its place and gives Read its figures.
 func TestTheCallsAreLoadedFromTheSystemFolder(t *testing.T) {
 	t.Parallel()
-	if !kernel32.System {
+	if !kernel32().System {
 		t.Errorf("kernel32 is loaded by the search path, not from the system folder alone")
 	}
 }

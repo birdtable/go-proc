@@ -11,13 +11,11 @@ import (
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the machine's memory is read by kernel32's and ntdll's calls, in x/sys alone
 )
 
-// kernel32 is loaded from the system folder alone, never by the search path; x/sys wraps neither
-// GlobalMemoryStatusEx nor GetSystemInfo.
-var (
-	kernel32                 = windows.NewLazySystemDLL("kernel32.dll")
-	procGlobalMemoryStatusEx = kernel32.NewProc("GlobalMemoryStatusEx")
-	procGetSystemInfo        = kernel32.NewProc("GetSystemInfo")
-)
+// kernel32 is the DLL loaded from the system folder alone, never by the search path; x/sys wraps
+// neither GlobalMemoryStatusEx nor GetSystemInfo.
+func kernel32() *windows.LazyDLL {
+	return windows.NewLazySystemDLL("kernel32.dll")
+}
 
 // memoryStatusEx is sysinfoapi.h's MEMORYSTATUSEX, its fields read here by name.
 type memoryStatusEx struct {
@@ -45,7 +43,7 @@ var errNoPressure = errors.New("the system keeps no pressure level or stall figu
 // fails, or gives a Total of 0, is an error.
 func read() (Reading, error) {
 	s := memoryStatusEx{length: uint32(unsafe.Sizeof(memoryStatusEx{}))}
-	if r, _, err := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&s))); r == 0 { //nolint:gosec // G103: the call fills the struct Windows defines, by its address
+	if r, _, err := kernel32().NewProc("GlobalMemoryStatusEx").Call(uintptr(unsafe.Pointer(&s))); r == 0 { //nolint:gosec // G103: the call fills the struct Windows defines, by its address
 		return Reading{}, fmt.Errorf("GlobalMemoryStatusEx: %w", err)
 	}
 	r, err := fromStatus(s)
@@ -99,7 +97,7 @@ const pageFileBuffer, pageFileBufferMax = 1 << 10, 1 << 20
 // SystemPageFileInformation, times the page size GetSystemInfo gives.
 func swapUsed() (uint64, error) {
 	var si systemInfo
-	procGetSystemInfo.Call(uintptr(unsafe.Pointer(&si))) //nolint:errcheck,gosec // G103: the call fills the struct Windows defines, by its address, and returns nothing
+	kernel32().NewProc("GetSystemInfo").Call(uintptr(unsafe.Pointer(&si))) //nolint:errcheck,gosec // G103: the call fills the struct Windows defines, by its address, and returns nothing
 	buf := make([]byte, pageFileBuffer)
 	for {
 		var n uint32
