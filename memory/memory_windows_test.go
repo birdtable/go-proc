@@ -71,7 +71,8 @@ func TestFromStatusRefusesAZeroTotalAndLeavesAnAvailableAboveItUnread(t *testing
 	r, err = fromStatus(memoryStatusEx{totalPhys: 1 << 30, availPhys: 2 << 30})
 	if err != nil || r.Available != nil || r.InUse != nil || len(r.Unread) != 2 ||
 		!strings.HasPrefix(r.Unread[0], "Available: ") || !strings.HasPrefix(r.Unread[1], "InUse: ") {
-		t.Errorf("an Available above the Total gives %+v, %v; want Available and InUse nil, with a line each", r, err)
+		t.Errorf("an Available above the Total gives Available %s, InUse %s, Unread %q, %v; want Available and InUse nil, with a line each",
+			figure(r.Available), figure(r.InUse), r.Unread, err)
 	}
 }
 
@@ -89,7 +90,7 @@ func TestFromStatusGivesInUseAsTotalLessAvailable(t *testing.T) {
 	} {
 		r, err := fromStatus(memoryStatusEx{totalPhys: tc.total, availPhys: tc.avail})
 		if err != nil || r.InUse == nil || *r.InUse != tc.want || len(r.Unread) != 0 {
-			t.Errorf("fromStatus(%d, %d) = %+v, %v; want InUse %d", tc.total, tc.avail, r, err, tc.want)
+			t.Errorf("fromStatus(%d, %d) gives InUse %s, Unread %q, %v; want InUse %d", tc.total, tc.avail, figure(r.InUse), r.Unread, err, tc.want)
 		}
 	}
 }
