@@ -149,7 +149,12 @@ import (
 // 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
 // and the service that holds its socket before it starts them anew (restage, fileOf), and holds
 // each socket unit to active after the install.
-const Ceiling = 19035
+// 19249 is that 19035 and 214 of proc's Cmdlines, each readable process's pid and arguments, from
+// the listing Table's systems already take: its type, refusal and doc (cmdline.go 42), macOS's
+// kern.procargs2 read and parse (cmdline_darwin.go 65), Linux's cmdline below the checked mount
+// (cmdline_linux.go 37), Windows' command line by NtQueryInformationProcess, split by
+// DecomposeCommandLine (cmdline_windows.go 64), and the refusal elsewhere (cmdline_other.go 6).
+const Ceiling = 19249
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
