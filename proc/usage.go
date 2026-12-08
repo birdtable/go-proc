@@ -5,7 +5,9 @@ import "time"
 // TreeUsage is what a tree has used, as Usage reads it.
 type TreeUsage struct {
 	// CPU is the CPU time, user and kernel, of every process the tree has held, those that have
-	// ended included.
+	// ended included. On Linux and macOS it is the sum of each process's CPU time at the last read
+	// that found it, so the CPU a process spent after one read, if it ended before the next, is not
+	// counted.
 	CPU time.Duration
 	// Live is the count of the tree's processes that are running.
 	Live int
@@ -13,9 +15,14 @@ type TreeUsage struct {
 
 // Usage reads what the tree id names has used: its CPU time and its count of live processes. An id
 // Start or JoinTree does not give here is refused, one another session gave is ErrOtherSession, and
-// one whose tree is gone is ErrStale, as Stop's is: the tree's leader holds its name, so once the
-// leader exits the tree is gone here, though a process it started may run on. On every system but
-// Windows it is an error wrapping errors.ErrUnsupported.
+// one whose tree is gone is ErrStale, as Stop's is. On Windows the tree's leader holds its name, so
+// once the leader exits the tree is gone, though a process it started may run on.
+//
+// On Linux and macOS the tree is the leader's process group, the processes Stop signals, and the id
+// is one Start or Foreground's Started gave in this process; any other is refused. The tree reads
+// on while any process of the group lives, the leader's exit one process ended, and is ErrStale once
+// none does, or once a later process holds the leader's pid. A process that ended is live until its
+// parent reaps it. On every other system it is an error wrapping errors.ErrUnsupported.
 func Usage(id TreeID) (TreeUsage, error) {
 	return usageOf(id)
 }

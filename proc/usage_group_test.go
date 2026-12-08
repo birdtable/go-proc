@@ -158,13 +158,15 @@ func TestUsageOfATreeWhoseLeaderExitedReadsTheChildLeft(t *testing.T) {
 // TestUsageRefusesAnIDThisProcessDidNotGive: on Linux and macOS, Usage and Pids of an id not in
 // Start's form, or in it but not given by Start or Foreground in this process (a live tree's own
 // pid with another start time, or with another place), are errTreeID and nothing; once a tree this
-// process started has no process left, both are ErrStale.
+// process started has no process left, Stop having ended it and its leader reaped, both are
+// ErrStale.
 //
 // What it costs when this fails: a caller reads a tree it did not start, or another program's group
 // that took a gone tree's number, as its own, and acts on what it reads.
 func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 	t.Parallel()
-	tree := startShTree(t, "exec sleep 600", nil)
+	reaped := false
+	tree := startShTree(t, "exec sleep 600", &reaped)
 	pid, born, _, ok := parseTreeID(tree.ID)
 	if !ok {
 		t.Fatalf("Start gave %q, which parseTreeID does not read", tree.ID)
@@ -181,6 +183,10 @@ func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 	if err := Stop(tree.ID); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
+	if _, err := tree.Leader.Wait(); err != nil {
+		t.Fatalf("reaping the leader Stop ended: %v", err)
+	}
+	reaped = true
 	if u, err := Usage(tree.ID); !errors.Is(err, ErrStale) || u != (TreeUsage{}) {
 		t.Errorf("Usage of a tree with no process left = %+v, %v, want nothing and ErrStale", u, err)
 	}
