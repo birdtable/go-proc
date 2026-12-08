@@ -5,7 +5,7 @@ The reference for [`service`](../service). The package doc on
 
 ## What each call runs
 
-HostManager() names the manager every call below drives, from the same choice the calls make:
+HostManager() names the manager every call below drives, from the same choice that picks the tool each call runs:
 ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone
 on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
 or none. A caller branches on it, not on the system's name.

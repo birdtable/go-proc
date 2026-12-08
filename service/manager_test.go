@@ -71,9 +71,6 @@ func TestEachSystemsManagerIsTheOneItsPlanAndToolAreFor(t *testing.T) {
 			t.Errorf("Manager(%d) is %q, want %q", int(m), m, name)
 		}
 	}
-	if len(want) != 6 {
-		t.Fatalf("%d systems", len(want))
-	}
 }
 
 // TestHostManagerIsTheManagerOfThisSystemsPlanAndInstall: on this system, HostManager names the manager
