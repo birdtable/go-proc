@@ -9,7 +9,8 @@ import (
 )
 
 // TestOnWindowsShellStatusIsTheCodeTerminateProcessGaveAsCmdReportsIt: a helper that writes its pid
-// and holds, ended by the test's TerminateProcess with code 7, reads ShellStatus 7 (EndExited), and
+// and holds, ended by the test's TerminateProcess with code 7, reads ShellStatus 7 (EndExited); with
+// 0xBFFFFFFF, the largest code below the NTSTATUS error values, -1073741825 (EndExited); and
 // with 0xC000013A, STATUS_CONTROL_C_EXIT, reads -1073741510 (EndAbnormal), the code as an int32, as
 // cmd.exe gives it in ERRORLEVEL.
 //
@@ -21,7 +22,7 @@ func TestOnWindowsShellStatusIsTheCodeTerminateProcessGaveAsCmdReportsIt(t *test
 		code uint32
 		end  EndKind
 		want int
-	}{{7, EndExited, 7}, {0xC000013A, EndAbnormal, -1073741510}} {
+	}{{7, EndExited, 7}, {0xBFFFFFFF, EndExited, -1073741825}, {0xC000013A, EndAbnormal, -1073741510}} {
 		res, err, ended := onPid(t, helperCmd(t, "pid-hold"), func(pid int) error {
 			h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
 			if err != nil {
