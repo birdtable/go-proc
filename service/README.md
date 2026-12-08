@@ -42,10 +42,14 @@ hands in a fake.
 
 ## What's inside
 
+- `Current()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
+  `ManagerLaunchd` on macOS, `ManagerTaskScheduler` on Windows, and `ManagerNone` elsewhere, so
+  you branch on it, not on the system's name.
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
   does, and removing what is not installed succeeds.
-- `Start`, `Restart`, `Detail`: run the unit now, end its program and run it again, or report
-  whether it runs, its pid, its file and why its last run ended.
+- `Start`, `Stop`, `Restart`, `Detail`: run the unit now, end its program and keep the unit
+  installed, end its program and run it again, or report whether it runs, its pid, its file
+  and why its last run ended.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
   is installed, removed, started and restarted only by a caller running as root, or elevated on

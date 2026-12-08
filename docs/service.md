@@ -5,6 +5,11 @@ The reference for [`service`](../service). The package doc on
 
 ## What each call runs
 
+Current() names the manager every call below drives, from the same choice the calls make:
+ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone
+on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
+or none. A caller branches on it, not on the system's name.
+
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed. On Windows it is schtasks /create /tn <name>
