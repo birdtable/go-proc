@@ -1,12 +1,14 @@
-// Package memory reads the machine's memory: its size, what is available without swapping, the
-// swap in use, the kernel's own memory pressure and when the machine booted. It reads and returns
-// the figures; it sets no threshold and maps no figure to a word, which is the caller's to do.
+// Package memory reads the machine's memory: its size, what is available without swapping, what is
+// in use, the swap in use, the kernel's own memory pressure and when the machine booted. It reads
+// and returns the figures; it sets no threshold and maps no figure to a word, which is the caller's
+// to do.
 //
 // On Linux Read reads /proc/meminfo, /proc/pressure/memory and /proc/stat through
 // github.com/prometheus/procfs, its folder pinned to /proc whatever HOST_PROC says. On macOS it
-// reads sysctls itself (hw.memsize, the page counts, vm.swapusage,
-// kern.memorystatus_vm_pressure_level and kern.boottime), not by gopsutil, whose macOS build's
-// purego takes over the runtime's cgo hooks when cgo is off. On Windows it calls kernel32's
+// reads sysctls itself (hw.memsize, hw.pagesize, the page counts, vm.swapusage,
+// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
+// libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
+// the runtime's cgo hooks when cgo is off. On Windows it calls kernel32's
 // GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64 and ntdll's NtQuerySystemInformation,
 // each DLL loaded from the system folder alone. On every other system Read returns an error that
 // matches errors.ErrUnsupported. It starts no program.
@@ -31,6 +33,14 @@ type Reading struct {
 	// vm_stat's lines of those four names add up to, and MEMORYSTATUSEX's ullAvailPhys on
 	// Windows. Nil when the system did not give it.
 	Available *uint64
+	// InUse is the memory in use, as each system's own tools count it: MemTotal less MemAvailable
+	// on Linux, ullTotalPhys less ullAvailPhys on Windows, and on macOS what Activity Monitor calls
+	// Memory Used: app memory (the anonymous pages less the purgeable ones), wired memory and the
+	// pages the compressor occupies, as host_statistics64's HOST_VM_INFO64 counts them, times
+	// hw.pagesize. On macOS it is not Total less Available: Available there counts the file-backed
+	// pages, which InUse leaves out as Activity Monitor does. Nil when the system did not give it,
+	// and never above Total.
+	InUse *uint64
 	// SwapUsed is the swap in use: SwapTotal less SwapFree on Linux, vm.swapusage's used on
 	// macOS, and on Windows the pages in use of every page file, as SystemPageFileInformation gives
 	// them, times the page size. Not MEMORYSTATUSEX's page file figures, which are the commit limit

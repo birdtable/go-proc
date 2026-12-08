@@ -1,12 +1,12 @@
 # memory
 
-Read the machine's memory, swap, memory pressure and boot time, and never a zero in place of a
+Read the machine's memory, what is in use, swap, memory pressure and boot time, and never a zero in place of a
 figure the system did not give.
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/birdtable/go-proc/memory.svg)](https://pkg.go.dev/github.com/birdtable/go-proc/memory)
 
-`memory` gives you the machine's total memory, what is available without swapping, the swap in
-use, the kernel's own memory pressure and when the machine booted. It sets no threshold and maps
+`memory` gives you the machine's total memory, what is available without swapping, what is in
+use as the system's own tools count it, the swap in use, the kernel's own memory pressure and when the machine booted. It sets no threshold and maps
 no figure to a word. You decide what is too little. It starts no program.
 
 ```
@@ -28,24 +28,27 @@ if r.Available != nil && *r.Available < 2<<30 {
 
 ## What's inside
 
-- `Read()`: a `Reading` with `Total`, `Available`, `SwapUsed`, `Pressure`, `Boot` and `Unread`,
-  every size in bytes.
+- `Read()`: a `Reading` with `Total`, `Available`, `InUse`, `SwapUsed`, `Pressure`, `Boot` and
+  `Unread`, every size in bytes.
 - `Pressure`: `Known`, then macOS's `Level` or Linux's `Some10` and `Full10`, as the kernel gives
   them.
 
-A figure the system did not give is a nil `Available` or `SwapUsed`, a `Pressure` that is not
+A figure the system did not give is a nil `Available`, `InUse` or `SwapUsed`, a `Pressure` that is not
 `Known`, or a zero `Boot`, with a line in `Unread` that says why. A `Total` that cannot be read is
 an error.
 
 ## Systems
 
 - **Linux:** reads `/proc/meminfo`, `/proc/pressure/memory` and `/proc/stat` through
-  prometheus/procfs, always under `/proc`. `Pressure` is the pressure stall figures over ten
+  prometheus/procfs, always under `/proc`. `InUse` is `MemTotal` less `MemAvailable`. `Pressure` is the pressure stall figures over ten
   seconds, where the kernel keeps them.
 - **macOS:** reads `hw.memsize`, the free, speculative, purgeable and file-backed page counts,
-  `vm.swapusage`, `kern.memorystatus_vm_pressure_level` and `kern.boottime` by sysctl. `Pressure`
-  is the kernel's level: 1, 2 or 4.
-- **Windows:** reads `GlobalMemoryStatusEx` for `Total` and `Available`, the page files' pages in
+  `vm.swapusage`, `kern.memorystatus_vm_pressure_level` and `kern.boottime` by sysctl. `InUse` is
+  Activity Monitor's Memory Used: the app, wired and compressed pages of the Mach host's VM
+  statistics, read by libSystem's `host_statistics64` with no cgo, times `hw.pagesize`. It is not
+  `Total` less `Available`, as `Available` there counts the file-backed pages. `Pressure` is the
+  kernel's level: 1, 2 or 4.
+- **Windows:** reads `GlobalMemoryStatusEx` for `Total`, `Available` and `InUse`, the page files' pages in
   use by `NtQuerySystemInformation` for `SwapUsed`, and `GetTickCount64` for `Boot`. Windows
   keeps no pressure level, so `Pressure` is never `Known` there, with its line in `Unread`.
 - **Everything else:** returns an error that matches `errors.ErrUnsupported`.

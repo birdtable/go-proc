@@ -12,17 +12,20 @@
 // A file could also make an exec of its own: import posix_spawn or execve by //go:cgo_import_dynamic,
 // link syscall's rawSyscall6 by //go:linkname, and call it. So the tests also list each reference to
 // syscall6 and rawSyscall6, and each //go:linkname and //go:cgo_import_dynamic directive, in every Go
-// file of the module, test files included, outside sandbox/spawn_darwin.go and proc/libc_darwin.go,
-// by file and line, and want none. The compiler refuses the other //go:cgo_ directives outside cgo's own files.
+// file of the module, test files included, outside sandbox/spawn_darwin.go, proc/libc_darwin.go
+// and memory/libc_darwin.go, by file and line, and want none. The compiler refuses the other
+// //go:cgo_ directives outside cgo's own files. memory/libc_darwin.go makes no exec, and its
+// directives are held to exactly its own: syscall6 linked, and mach_host_self and host_statistics64
+// imported, so it links no rawSyscall6 and imports no posix_spawn or execve.
 //
 // Nor may a file call libc through cgo, or the kernel through code no row of Go reads. The tests
 // list each import of "C" in every Go file of the module, test files included, by file and line,
 // and want none. They also list every file outside testdata that the go command builds into a
 // package but is not Go, by go/build's own list of extensions, whatever system or tag it builds for:
 // C, C++, Objective-C, Fortran, assembly, headers, SWIG and .syso objects. They want exactly the
-// trampolines of the two files that call libSystem, sandbox/spawn_darwin_{amd64,arm64}.s and
-// proc/libc_darwin_{amd64,arm64}.s. So cgo comes in by neither import "C" nor SWIG, and assembly
-// only by those four files. The module has no
+// trampolines of the three files that call libSystem, sandbox/spawn_darwin_{amd64,arm64}.s,
+// proc/libc_darwin_{amd64,arm64}.s and memory/libc_darwin_{amd64,arm64}.s. So cgo comes in by
+// neither import "C" nor SWIG, and assembly only by those six files. The module has no
 // cgo, and a later need for it, or for another such file, is a ruling, not an entry here.
 //
 // Not held here, and held by review: a raw execve, Syscall(SYS_EXECVE, ...), which the raw-syscall

@@ -123,3 +123,96 @@ func TestAvailableBytesRefusesAnOverflow(t *testing.T) {
 		t.Errorf("a product past 64 bits gives %d", got)
 	}
 }
+
+// vmStatistics64 is a struct vm_statistics64's first vmStatistics64Size bytes as the kernel lays
+// them out, with the four page counts decodeInUse reads set and every other field all ones, so a
+// read at a wrong offset is far off.
+func vmStatistics64(wire, purgeable, compressor, internal uint32) []byte {
+	b := make([]byte, vmStatistics64Size)
+	for i := range b {
+		b[i] = 0xff
+	}
+	binary.NativeEndian.PutUint32(b[wireOffset:], wire)
+	binary.NativeEndian.PutUint32(b[purgeableOffset:], purgeable)
+	binary.NativeEndian.PutUint32(b[compressorOffset:], compressor)
+	binary.NativeEndian.PutUint32(b[internalOffset:], internal)
+	return b
+}
+
+// TestDecodeInUseAddsAppWiredAndCompressedPages: decodeInUse reads wire_count at offset 12,
+// purgeable_count at 88, compressor_page_count at 128 and internal_page_count at 140, and gives
+// (internal - purgeable + wire + compressor) pages times the page size: 2,395,106 internal, 12,049
+// purgeable, 296,450 wired and 321,727 compressor pages of 16 KiB are 3,001,234 pages, 49,172,217,856
+// bytes. It refuses a struct of another length, purgeable pages above the internal ones, a page
+// size of 0, a figure above the total and one past 64 bits.
+//
+// What it costs when this fails: InUse on macOS is read from the wrong fields, counts purgeable or
+// file-backed pages Activity Monitor leaves out, or wraps round, and a caller shows a memory used
+// that is not the one the Mac shows.
+func TestDecodeInUseAddsAppWiredAndCompressedPages(t *testing.T) {
+	t.Parallel()
+	const total = 64 << 30
+	b := vmStatistics64(296450, 12049, 321727, 2395106)
+	if got, err := decodeInUse(b, 16384, total); err != nil || got != 49172217856 {
+		t.Errorf("decodeInUse = %d, %v; want 49172217856", got, err)
+	}
+	for _, tc := range []struct {
+		name        string
+		b           []byte
+		size, total uint64
+	}{
+		{"a struct cut short", b[:vmStatistics64Size-4], 16384, total},
+		{"a struct too long", append(b, 0, 0, 0, 0), 16384, total},
+		{"purgeable above internal", vmStatistics64(1, 11, 1, 10), 16384, total},
+		{"a page size of 0", b, 0, total},
+		{"above the total", b, 16384, 49172217856 - 1},
+		{"past 64 bits", vmStatistics64(1<<32-1, 0, 1<<32-1, 1<<32-1), 1 << 40, 1<<64 - 1},
+	} {
+		if got, err := decodeInUse(tc.b, tc.size, tc.total); err == nil {
+			t.Errorf("%s: decodeInUse = %d; want it refused", tc.name, got)
+		}
+	}
+}
+
+// TestHostStatisticsRefusesNoPortAKernErrorAndAShortCount: hostStatistics gives the struct's bytes
+// a call fills with KERN_SUCCESS and the count asked for; it refuses no port before any call, and
+// refuses a kern_return_t of KERN_INVALID_ARGUMENT (4) or KERN_FAILURE (5), and a count below the 38
+// asked for, as a macOS before the struct's rev1 gives.
+//
+// What it costs when this fails: a failed or short host_statistics64 gives InUse from a struct the
+// kernel never filled, all or half zero, and a caller shows a Mac that uses almost no memory.
+func TestHostStatisticsRefusesNoPortAKernErrorAndAShortCount(t *testing.T) {
+	t.Parallel()
+	fill := func(kr int32, gave uint32) func(uint32, *vmStats, *uint32) int32 {
+		return func(_ uint32, s *vmStats, count *uint32) int32 {
+			if *count != hostVMInfo64Count {
+				t.Errorf("asked for %d integers; want %d", *count, hostVMInfo64Count)
+			}
+			s[1] = 0x0102030405060708
+			*count = gave
+			return kr
+		}
+	}
+	b, err := hostStatistics(7, fill(0, hostVMInfo64Count))
+	if err != nil || len(b) != vmStatistics64Size || binary.NativeEndian.Uint64(b[8:]) != 0x0102030405060708 {
+		t.Errorf("hostStatistics = %d bytes, %v; want the %d bytes the call filled", len(b), err, vmStatistics64Size)
+	}
+	called := false
+	if _, err := hostStatistics(0, func(uint32, *vmStats, *uint32) int32 { called = true; return 0 }); err == nil || called {
+		t.Errorf("no port: err %v, called %v; want it refused before the call", err, called)
+	}
+	for _, tc := range []struct {
+		name string
+		kr   int32
+		gave uint32
+	}{
+		{"KERN_INVALID_ARGUMENT", 4, hostVMInfo64Count},
+		{"KERN_FAILURE", 5, hostVMInfo64Count},
+		{"a rev0 count", 0, 30},
+		{"no count", 0, 0},
+	} {
+		if b, err := hostStatistics(7, fill(tc.kr, tc.gave)); err == nil {
+			t.Errorf("%s: hostStatistics = %d bytes; want it refused", tc.name, len(b))
+		}
+	}
+}

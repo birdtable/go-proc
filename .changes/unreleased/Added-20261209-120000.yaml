@@ -1,0 +1,3 @@
+kind: Added
+body: '`memory.Reading` gains `InUse`, the memory in use in bytes, as each system''s own tools count it: `MemTotal` less `MemAvailable` on Linux, `ullTotalPhys` less `ullAvailPhys` on Windows, both from the figures `Read` already reads, and on macOS what Activity Monitor calls Memory Used, app, wired and compressed pages from `host_statistics64`, called through libSystem with no cgo, times `hw.pagesize`. It is nil, with its line in `Unread`, where the system did not give it.'
+time: 2026-12-09T12:00:00.000000+00:00

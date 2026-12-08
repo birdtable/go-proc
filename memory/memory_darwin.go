@@ -27,6 +27,11 @@ func read() (Reading, error) {
 	} else {
 		r.Available = &v
 	}
+	if v, err := inUse(total); err != nil {
+		r.unread("InUse", err)
+	} else {
+		r.InUse = &v
+	}
 	if v, err := swapUsed(); err != nil {
 		r.unread("SwapUsed", err)
 	} else {
@@ -82,6 +87,53 @@ func availableBytes(counts [pageCounts]uint64, size uint64) (uint64, error) {
 		return 0, fmt.Errorf("%d pages of %d bytes overflow", pages, size)
 	}
 	return b, nil
+}
+
+// inUse is the memory in use as Activity Monitor counts it, by host_statistics64 and hw.pagesize,
+// at most total.
+func inUse(total uint64) (uint64, error) {
+	size, err := sysctlUint("hw.pagesize")
+	if err != nil {
+		return 0, err
+	}
+	b, err := vmStatistics()
+	if err != nil {
+		return 0, err
+	}
+	return decodeInUse(b, size, total)
+}
+
+// The offsets in struct vm_statistics64 of the natural_t page counts InUse adds up.
+const (
+	wireOffset       = 12
+	purgeableOffset  = 88
+	compressorOffset = 128
+	internalOffset   = 140
+)
+
+// decodeInUse reads b, a struct vm_statistics64's first vmStatistics64Size bytes, and gives app
+// memory, internal_page_count less purgeable_count, and wire_count and compressor_page_count,
+// added up and multiplied by size, the page size. A struct of another length, purgeable pages above
+// the internal ones, a page size of 0 and a figure above total are refused.
+func decodeInUse(b []byte, size, total uint64) (uint64, error) {
+	if len(b) != vmStatistics64Size {
+		return 0, fmt.Errorf("host_statistics64 gives %d bytes, not the %d of struct vm_statistics64", len(b), vmStatistics64Size)
+	}
+	if size == 0 {
+		return 0, errors.New("sysctl hw.pagesize gives 0")
+	}
+	page := func(off int) uint64 { return uint64(binary.NativeEndian.Uint32(b[off:])) }
+	internal, purgeable := page(internalOffset), page(purgeableOffset)
+	if purgeable > internal {
+		return 0, fmt.Errorf("host_statistics64 gives %d purgeable pages above its %d internal ones", purgeable, internal)
+	}
+	// Three counts of 32 bits each add up to well under 2^64.
+	pages := internal - purgeable + page(wireOffset) + page(compressorOffset)
+	hi, v := bits.Mul64(pages, size)
+	if hi != 0 || v > total {
+		return 0, fmt.Errorf("%d pages of %d bytes are above the %d bytes of hw.memsize", pages, size, total)
+	}
+	return v, nil
 }
 
 // swapUsed is vm.swapusage's used.

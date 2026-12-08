@@ -2,6 +2,7 @@ package execsites
 
 import (
 	"cmp"
+	"fmt"
 	"go/ast"
 	"go/build"
 	"go/parser"
@@ -131,14 +132,86 @@ func moduleFiles(top string, keep func(dir, name string) (bool, error)) ([]strin
 }
 
 // trampolineFiles is each file of the module that may call a libc function itself: the macOS
-// block's, sandbox/spawn_darwin.go, whose spawnExec is the block's exec; and proc/libc_darwin.go,
+// block's, sandbox/spawn_darwin.go, whose spawnExec is the block's exec; proc/libc_darwin.go,
 // whose disclaimExec is the Disclaim shim's exec, and which reads a process's footprint and asks
-// for its responsible process.
+// for its responsible process; and memory/libc_darwin.go, which reads the Mach host's VM statistics
+// and makes no exec, its directives held to that by heldDirectives.
 func trampolineFiles() []string {
 	return []string{
+		// mach_host_self and host_statistics64, InUse's Mach call, and nothing else (heldDirectives).
+		"memory/libc_darwin.go",
 		// dlsym, proc_pid_rusage, proc_pidpath (Table's names, #509) and the Disclaim shim's posix_spawn (ruling issuecomment-7276118442).
 		"proc/libc_darwin.go",
 		"sandbox/spawn_darwin.go",
+	}
+}
+
+// heldDirectives is each file of trampolineFiles that makes no exec, to every //go:linkname and
+// //go:cgo_import_dynamic directive it may carry, each as its first three fields: memory's links
+// syscall6 alone, not rawSyscall6, and imports mach_host_self and host_statistics64 alone, so it can
+// reach no posix_spawn or execve. The two files that exec are held by the exec rows instead.
+func heldDirectives() map[string][]string {
+	return map[string][]string{
+		"memory/libc_darwin.go": {
+			"//go:linkname syscall6 syscall.syscall6",
+			"//go:cgo_import_dynamic libc_mach_host_self mach_host_self",
+			"//go:cgo_import_dynamic libc_host_statistics64 host_statistics64",
+		},
+	}
+}
+
+// fileDirectives is each //go:linkname and //go:cgo_import_dynamic directive of the Go file at
+// path, as its first three fields, in the order of the file.
+func fileDirectives(path string) ([]string, error) {
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution|parser.ParseComments)
+	if err != nil {
+		return nil, fmt.Errorf("directives of %s: %w", path, err)
+	}
+	var out []string
+	for _, g := range f.Comments {
+		for _, c := range g.List {
+			if fields := strings.Fields(c.Text); len(fields) > 0 && slices.Contains(trampolineDirectives(), fields[0]) {
+				out = append(out, strings.Join(fields[:min(len(fields), 3)], " "))
+			}
+		}
+	}
+	return out, nil
+}
+
+// TestATrampolineFileThatMakesNoExecCarriesOnlyItsOwnDirectives: memory/libc_darwin.go carries
+// exactly the directives heldDirectives gives it, in that order; a copy with posix_spawn imported
+// besides, or rawSyscall6 linked, is red.
+//
+// What it costs when this fails: memory's trampoline file, held only as a file that may call libc,
+// imports posix_spawn or links rawSyscall6 and makes an exec the exec rows do not list.
+func TestATrampolineFileThatMakesNoExecCarriesOnlyItsOwnDirectives(t *testing.T) {
+	t.Parallel()
+	for file, want := range heldDirectives() {
+		got, err := fileDirectives(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s carries %q; want %q alone", file, got, want)
+		}
+		b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		top := t.TempDir()
+		for _, extra := range []string{
+			"//go:cgo_import_dynamic libc_posix_spawn posix_spawn \"/usr/lib/libSystem.B.dylib\"",
+			"//go:linkname rawSyscall6 syscall.rawSyscall6",
+		} {
+			plant(t, top, file, string(b)+"\n"+extra+"\nfunc planted()\n")
+			got, err := fileDirectives(filepath.Join(top, filepath.FromSlash(file)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Equal(got, want) {
+				t.Errorf("%s with %q planted carries %q, which passes as its own", file, extra, got)
+			}
+		}
 	}
 }
 
@@ -438,9 +511,9 @@ func TestAPlantedExecIsListedByItsFileAndFunction(t *testing.T) {
 	}
 }
 
-// TestOnlyTheTrampolineFilesCallLibcThemselves: no Go file of the module but sandbox/spawn_darwin.go
-// and proc/libc_darwin.go, test files included, names syscall6 or rawSyscall6 or carries a
-// //go:linkname or //go:cgo_import_dynamic directive. Those are how the two files call libSystem
+// TestOnlyTheTrampolineFilesCallLibcThemselves: no Go file of the module but sandbox/spawn_darwin.go,
+// proc/libc_darwin.go and memory/libc_darwin.go, test files included, names syscall6 or rawSyscall6
+// or carries a //go:linkname or //go:cgo_import_dynamic directive. Those are how the three files call libSystem
 // with no cgo, posix_spawn among it, and how any other file could make an exec of its own that names
 // no Exec, spawnExec or disclaimExec.
 //
@@ -509,13 +582,15 @@ func TestAPlantedTrampolineIsListedByItsFileAndLine(t *testing.T) {
 }
 
 // trampolineAsm is each file not Go that the module builds: the assembly trampolines that jump to
-// the libc functions sandbox/spawn_darwin.go and proc/libc_darwin.go import, one of each for each
-// architecture macOS runs on.
+// the libc functions sandbox/spawn_darwin.go, proc/libc_darwin.go and memory/libc_darwin.go
+// import, one of each for each architecture macOS runs on.
 func trampolineAsm() []string {
 	return []string{
 		"sandbox/spawn_darwin_amd64.s", "sandbox/spawn_darwin_arm64.s",
 		// proc/libc_darwin.go's trampolines (ruling issuecomment-7276118442).
 		"proc/libc_darwin_amd64.s", "proc/libc_darwin_arm64.s",
+		// memory/libc_darwin.go's: mach_host_self and host_statistics64, InUse's Mach call.
+		"memory/libc_darwin_amd64.s", "memory/libc_darwin_arm64.s",
 	}
 }
 
@@ -536,8 +611,8 @@ func builtFiles(top string) ([]string, error) {
 }
 
 // TestTheModuleBuildsNoFileButGoAndTheTrampolines: the only files of the module the go command
-// builds that are not Go are the assembly trampolines of the macOS block and of proc's libSystem
-// calls, two each. One missing is red, as the row then holds a file that is not there.
+// builds that are not Go are the assembly trampolines of the macOS block, of proc's libSystem calls
+// and of memory's Mach call, two each. One missing is red, as the row then holds a file that is not there.
 //
 // What it costs when this fails: an assembly file makes a syscall, a .syso links in code nothing
 // reads, or a .swig or a C file brings cgo in with no import "C", an exec no other row lists.
