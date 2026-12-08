@@ -12,7 +12,9 @@ import (
 // when it is told to install, and stop where removing a unit also stops it. On macOS session is the
 // login session launchctl addresses, and removeFile boots out the Label the plist on disk holds.
 // restart is the whole restart on Linux, and its first step elsewhere: kickstart -k on macOS, and
-// schtasks /end on Windows, each followed by start. detail is empty where Detail asks as query does.
+// schtasks /end on Windows, each followed by start. halt is Stop's: on Linux it stops the plan's
+// socket units with its unit, as start starts them with it, and a timer's service with the timer
+// (timerService); on macOS it boots out the label; and on Windows it ends the task. detail is empty where Detail asks as query does.
 // On Linux links is the folder systemctl enable makes its links in, install enables the plan's
 // socket units with its unit, and also is each socket unit's own stop, remove and query. orphan is,
 // for a plan whose unit is <stem>.service and that names no <stem>.socket, that socket unit's own
@@ -20,7 +22,7 @@ import (
 // (dropOrphan).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
-	start, restart, detail                           []string
+	start, restart, halt, detail                     []string
 	session, links                                   string
 	folders                                          []string
 	also                                             []tool
@@ -49,6 +51,17 @@ func socketUnits(p Plan) []string {
 		}
 	}
 	return units
+}
+
+// timerService is, for a plan whose unit is <stem>.timer and whose files hold <stem>.service, that
+// service, the one systemd runs for the timer when it names no Unit=; stopping a timer leaves a run
+// of it in flight to its end. It is nil for any other plan.
+func timerService(p Plan) []string {
+	stem, ok := strings.CutSuffix(p.Name, ".timer")
+	if !ok || !slices.ContainsFunc(p.Files, func(f File) bool { return filepath.Base(f.Path) == stem+".service" }) {
+		return nil
+	}
+	return []string{stem + ".service"}
 }
 
 // toolFor is the argv of each step for a checked plan on linux, darwin or windows, with uid the
@@ -85,8 +98,9 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			stop:    of("stop", p.Name),
 			remove:  of("disable", p.Name),
 			query:   of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),
-			start:   of("start", p.Name),
+			start:   of(append([]string{"start"}, append(slices.Clone(sockets), p.Name)...)...),
 			restart: of("restart", p.Name),
+			halt:    of(append([]string{"stop"}, append(slices.Clone(sockets), append([]string{p.Name}, timerService(p)...)...)...)...),
 			detail:  of("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name),
 			links:   folders[0],
 		}
@@ -102,6 +116,7 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			query:      []string{"launchctl", "print", session + "/" + p.Name},
 			start:      []string{"launchctl", "kickstart", session + "/" + p.Name},
 			restart:    []string{"launchctl", "kickstart", "-k", session + "/" + p.Name},
+			halt:       []string{"launchctl", "bootout", session + "/" + p.Name},
 			session:    session,
 		}
 	case "windows":
@@ -111,6 +126,7 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			query:   []string{"schtasks", "/query", "/tn", p.Name, "/xml"},
 			start:   []string{"schtasks", "/run", "/tn", p.Name},
 			restart: []string{"schtasks", "/end", "/tn", p.Name},
+			halt:    []string{"schtasks", "/end", "/tn", p.Name},
 		}
 	}
 	return tool{}

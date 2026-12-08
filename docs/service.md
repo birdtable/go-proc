@@ -26,7 +26,7 @@ the computer's as every task is. SystemFolders() gives the folders. The identity
 in its own body: User= in the unit, UserName in the plist, the Principal of the task's XML, and
 root or SYSTEM where the body names none; the package reads none of them.
 
-Install, Remove, Start and Restart of a System plan are refused, before anything is written or run,
+Install, Remove, Start, Stop and Restart of a System plan are refused, before anything is written or run,
 with an error that matches ErrUsage, unless the caller runs as root on Linux and macOS or with an
 elevated token on Windows. Query and Detail of one run for any caller on Linux and macOS, where
 systemctl show and launchctl print answer any account; on Windows they are refused so too, since
@@ -104,7 +104,9 @@ names Install takes for a unit. Install enables it with the service in one syste
 and asks for each: a socket unit not installed and enabled fails the install, naming it. Remove
 stops and disables the socket unit before the service, so no connection starts the program while
 it is removed, removes the enable links of each whose disable failed, and fails if either is still
-held. Query answers Installed and Enabled for both together, and Active for the service.
+held. Query answers Installed and Enabled for both together, and Active for the service. Stop
+stops the socket units with the service in one systemctl stop, so nothing listens for it and no
+connection starts it again, and Start starts them with it in one systemctl start.
 
 ### The log (Plan.Log)
 
@@ -133,11 +135,29 @@ would misread, or whose file is outside its scope's folders, is refused with Err
 absent file matches fs.ErrNotExist. On Windows Program matches errors.ErrUnsupported: Task
 Scheduler keeps a task in its own store, and the package keeps no file of one.
 
-## Start, Restart and Detail
+## Start, Stop, Restart and Detail
 
 Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
 macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
-Windows. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+Windows. Stop ends the program and keeps the unit installed, so Start runs it again with no
+Install: systemctl --user stop on Linux, launchctl bootout gui/<uid>/<label> on macOS, and
+schtasks /end /tn <name> on Windows. On Linux a timer plan's service, <stem>.service among its
+files, is stopped with the timer, since stopping a timer alone leaves a run of its service in
+flight to its end. On Windows no row shows whether Task Scheduler counts a run /end ended as a
+failure, and so whether a task rendered with RestartOnFailure runs again a minute after Stop.
+On macOS ending the program alone is no stop, since launchd
+runs a KeepAlive job again, so Stop boots the label out and leaves its plist on disk; launchd
+takes that plist again at the next login, or at boot for a System plan. A label launchd does not
+hold whose plist is on disk with the very bytes the plan writes is such a stopped unit: Query reads
+it Installed and Enabled, Detail adds PhaseStopped, a Stop again runs nothing, and Start and
+Restart, whose kickstart exits 113 for it, bootstrap the plist and kickstart once more. Any other
+plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. So
+Stop of a label launchd holds whose plist on disk is not the plan's is an error that names
+Install, which boots out a changed plist and bootstraps the plan's, and nothing is booted out:
+booted out, the label could not be started again. A
+unit whose program does not run is no error to Stop; one the system does not hold is the error
+Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
+print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and
 schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
 was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
 a state other than running, one plain kickstart follows, since code signing can refuse the first

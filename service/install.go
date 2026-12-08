@@ -52,7 +52,9 @@ func Remove(ctx context.Context, p Plan, run Runner) error {
 // Query is what the system's tool answers about the unit, read from its machine answers alone:
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
 // code. On Linux a plan with a socket unit is Installed and Enabled only when the socket unit is
-// too, and Active is its unit's.
+// too, and Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
+// the plan writes it, as Stop leaves it, is Installed and Enabled: launchd takes that plist again at
+// the next login, or at boot for a System plan.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -252,6 +254,13 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 		return State{}, err
 	}
 	st := now[0]
+	if h.goos == "darwin" && !st.Installed {
+		ok, err := parked(p)
+		if err != nil {
+			return State{}, err
+		}
+		st = State{Installed: ok, Enabled: ok}
+	}
 	for _, s := range now[1:] {
 		st.Installed = st.Installed && s.Installed
 		st.Enabled = st.Enabled && s.Enabled
@@ -604,6 +613,20 @@ func samePlist(p Plan) ([]byte, error) {
 		return nil, fmt.Errorf("the plist %s on disk holds the Label %q, which launchd may hold; remove it with a plan of that name before installing %s", p.Files[0].Path, label, p.Name)
 	}
 	return body, nil
+}
+
+// parked is whether the plan's plist is on disk with the very bytes the plan writes, as Stop leaves
+// it when it boots out the label: launchd takes such a plist again at the next login, or at boot
+// for a System plan, and Start bootstraps it. Any other plist at the path is not the plan's unit.
+func parked(p Plan) (bool, error) {
+	body, err := os.ReadFile(p.Files[0].Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
+	}
+	return bytes.Equal(body, p.Files[0].Bytes()), nil
 }
 
 // putBack puts the plist that was on disk before a write changed it back at path, or removes the

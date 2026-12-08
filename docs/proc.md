@@ -19,6 +19,10 @@ The reference for [`proc`](../proc). The package doc on
   group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
   an empty `Forward` passes it none.
+- **Running elevated.** `proc.Elevated()` tells you whether your process runs with the system's full
+  rights: as root (an effective user id of 0) on Unix, and with a token Windows reads as elevated on
+  Windows. On Windows that is not whether the account is in Administrators: a member whose token UAC
+  split is not elevated, and a Backup Operator's or a service account's token is.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 
@@ -65,17 +69,17 @@ delegated one.
 Where a system can't hold what you ask, go-proc refuses with an error, before anything starts, and
 never quietly gives you less. What each system refuses, by name:
 
-| System | `proc` | `sandbox` | `service` | `load` | `memory` |
-|---|---|---|---|---|---|
-| Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` |
-| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` |
-| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 |
-| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID`; `StartOf`, `Table` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read |
+| System | `proc` | `sandbox` | `service` | `load` | `memory` | `awake` |
+|---|---|---|---|---|---|---|
+| Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Usage`, `Pids` and `JoinTree` | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
+| macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `Usage`, `Pids` and `JoinTree` | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
+| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `EndTree` and `EndTreeID`; `StartOf`, `Table` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
-`load`'s `ErrNoAverage`. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
+`load`'s `ErrNoAverage`; `awake`'s match `errors.ErrUnsupported` alone. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
 bound holds on each system.
 
 How a program ended, `Result.End`, by system:

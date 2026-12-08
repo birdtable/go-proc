@@ -149,10 +149,31 @@ import (
 // 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
 // and the service that holds its socket before it starts them anew (restage, fileOf), and holds
 // each socket unit to active after the install.
-const Ceiling = 19035
+// 19433 is that 19035 and 398, the awake package: Hold, its checks of the pid and ctx and its end
+// at ctx's end (awake.go 106); on macOS and Linux the helper, caffeinate -i -w or systemd-inhibit
+// over tail --pid, found by its fixed path and run through proc (helper_unix.go 72,
+// helper_darwin.go 23, helper_linux.go 38); on Windows a power request cleared at the end of a wait
+// on the pid's handle, bound from kernel32 (awake_windows.go 119); the program's name the hold
+// gives (program.go 19); and the refusal where there is no way (awake_other.go 10, noway.go 11).
+// 19493 is that 19433 and 60 of awake: on Linux, Hold returns once systemd-inhibit's shell writes its
+// line, as logind holds the lock, and a helper that ends first is the system's refusal, matching
+// errors.ErrUnsupported (helper_unix.go 39, helper_linux.go 10, helper_darwin.go 4, awake.go 7).
+// 19514 is that 19493 and 21: proc.Elevated, root's effective user id on Unix (elevated_other.go
+// 10) and the token's elevation on Windows (elevated_windows.go 11), moved out of service, whose
+// copy goes (admin_other.go less 3, admin_windows.go 1, host.go 2).
+// 19621 is that 19514 and 107 of service: Stop, launchd's label asked for before its bootout, and
+// Start's not-installed error for a label launchd does not hold (run.go 74); a booted-out label
+// whose plist is the plan's, read as installed and bootstrapped by Start and Restart (install.go
+// 23, plan.go 2); Stop's argv on each system, the plan's socket units stopped and started with
+// its unit on Linux (argv.go 5); and elevated, proc.Elevated asked for the host (host.go 5).
+// 19640 is that 19621 and 19 of the second review: Stop's refusal, booting nothing out, of a label
+// launchd holds whose plist is not the plan's (run.go 6); a timer's service stopped with the timer
+// on Linux (argv.go 11); and Hold's doc naming Windows' access denied (awake.go 2).
+const Ceiling = 19640
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
+// awake).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

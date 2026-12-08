@@ -31,6 +31,7 @@ Run other programs from Go, with hard bounds and nothing left behind.
 - `service` takes one description of a program and installs it as a systemd unit, a launchd job or
   a scheduled task, through the system's own tool.
 - `keep` keeps one child running for each item of a list, and ends it when its item leaves.
+- `awake` keeps the machine from idle sleep while a process runs, with the system's own hold.
 
 ## Install
 
@@ -157,8 +158,9 @@ netblock --read-write /work --read-only /usr -- /usr/bin/make lint
 
 | Package | What it does |
 |---|---|
-| [`proc`](https://pkg.go.dev/github.com/birdtable/go-proc/proc) | Runs a program with a deadline, an output cap and a bare environment, in a tree killed whole when it ends. Also detached trees, foreground runs and memory limits. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) and [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term). |
+| [`proc`](https://pkg.go.dev/github.com/birdtable/go-proc/proc) | Runs a program with a deadline, an output cap and a bare environment, in a tree killed whole when it ends. Also detached trees, foreground runs, memory limits, and whether your process runs as root or elevated. Built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) and [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term). |
 | [`keep`](https://pkg.go.dev/github.com/birdtable/go-proc/keep) | Keeps one child running through `proc` for each item of a list it reads again and again. |
+| [`awake`](https://pkg.go.dev/github.com/birdtable/go-proc/awake) | Keeps the machine from idle sleep while a process runs: `caffeinate` on macOS and `systemd-inhibit` on Linux, run through `proc`, and a power request on Windows. |
 | [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service) | Installs, starts, queries and removes one service or timer, the user's or the computer's. Built on [`go-systemd`](https://github.com/coreos/go-systemd)'s `unit` package. |
 | [`sandbox`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox) | Runs a program with the network closed and its files held to folders. Built on [`go-landlock`](https://github.com/landlock-lsm/go-landlock) on Linux. |
 | [`sandbox/cmd/netblock`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox/cmd/netblock) | `sandbox` as a command. |
@@ -178,6 +180,8 @@ A figure a system doesn't give is left unset, never a zero. go-proc's own tests 
   program, so call it from a small `main` of its own, or use `netblock`.
 - `service.Plan` isn't a dry run. It's the unit's name and files, which `Install` writes.
 - `keep.Set` isn't a set. It's the list, how often to read it, and how to run each child.
+- `awake.Hold` keeps the machine from idle sleep only. A closed lid, or a sleep the user asks for,
+  still sleeps.
 
 ## Platforms
 
@@ -189,12 +193,12 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
 `errors.ErrUnsupported`. In short:
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
-  `sandbox` needs Linux 6.12 or later on amd64 or arm64.
+  `sandbox` needs Linux 6.12 or later on amd64 or arm64. `awake` needs systemd as the init.
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
   with `Terminal` and a console.
 - FreeBSD and the other Unix systems, which CI doesn't build, run `proc.Run` and `keep`, without
-  detached trees, `sandbox`, `service`, `load` or `memory`.
+  detached trees, `sandbox`, `service`, `load`, `memory` or `awake`.
 
 [docs/proc.md](docs/proc.md) has the full table for each system, and what a kill can't reach.
 

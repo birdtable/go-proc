@@ -102,10 +102,12 @@ func (f File) Bytes() []byte {
 // State is what the system's tool answers about a unit.
 type State struct {
 	// Installed: the system holds the unit (systemd's LoadState is loaded or masked, launchctl
-	// print finds the label, schtasks finds the task).
+	// print finds the label, schtasks finds the task), or on macOS the plan's plist is on disk as
+	// the plan writes it after Stop booted the label out.
 	Installed bool
 	// Enabled: it will run when its time comes (systemd's UnitFileState is enabled, the task's
-	// Settings say Enabled; on macOS a label launchd holds is enabled).
+	// Settings say Enabled; on macOS a label launchd holds is enabled, and so is one Stop booted
+	// out, as launchd takes its plist again at the next login or boot).
 	Enabled bool
 	// Active: systemd's ActiveState is active. It means something only with ActiveKnown.
 	Active bool
