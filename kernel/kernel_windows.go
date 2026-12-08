@@ -3,7 +3,7 @@ package kernel
 import (
 	"strconv"
 
-	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the running version is ntdll's RtlGetVersion, called through x/sys alone
 )
 
 // read asks RtlGetVersion, which always succeeds.

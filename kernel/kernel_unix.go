@@ -5,7 +5,7 @@ package kernel
 import (
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the release and version are uname(2)'s, which x/sys gives with no file read and no program run
 )
 
 // read asks uname(2).
