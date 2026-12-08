@@ -141,13 +141,20 @@ Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gu
 macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
 Windows. Stop ends the program and keeps the unit installed, so Start runs it again with no
 Install: systemctl --user stop on Linux, launchctl bootout gui/<uid>/<label> on macOS, and
-schtasks /end /tn <name> on Windows. On macOS ending the program alone is no stop, since launchd
+schtasks /end /tn <name> on Windows. On Linux a timer plan's service, <stem>.service among its
+files, is stopped with the timer, since stopping a timer alone leaves a run of its service in
+flight to its end. On Windows no row shows whether Task Scheduler counts a run /end ended as a
+failure, and so whether a task rendered with RestartOnFailure runs again a minute after Stop.
+On macOS ending the program alone is no stop, since launchd
 runs a KeepAlive job again, so Stop boots the label out and leaves its plist on disk; launchd
 takes that plist again at the next login, or at boot for a System plan. A label launchd does not
 hold whose plist is on disk with the very bytes the plan writes is such a stopped unit: Query reads
 it Installed and Enabled, Detail adds PhaseStopped, a Stop again runs nothing, and Start and
 Restart, whose kickstart exits 113 for it, bootstrap the plist and kickstart once more. Any other
-plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. A
+plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. So
+Stop of a label launchd holds whose plist on disk is not the plan's is an error that names
+Install, which boots out a changed plist and bootstraps the plan's, and nothing is booted out:
+booted out, the label could not be started again. A
 unit whose program does not run is no error to Stop; one the system does not hold is the error
 Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
 print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and

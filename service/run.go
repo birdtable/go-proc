@@ -48,10 +48,13 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // again with no Install: systemctl --user stop on Linux, of the unit and each socket unit of the
 // plan, so nothing listens for it; launchctl bootout of the label on macOS, which keeps the plist on
 // disk, since launchd runs again a KeepAlive job whose program is only ended; and schtasks /end on
-// Windows. Query then reads the unit installed, and on macOS Detail reads PhaseStopped. A unit whose
-// program does not run, a label Stop booted out included, is no error. A unit the system does not
-// hold is the error Start gives for it: the tool's own exit, 5 from systemctl and 1 from schtasks,
-// and on macOS launchctl print's 113, with no plist of the plan's on disk.
+// Windows. On Linux a timer's service, <stem>.service among the plan's files, is stopped with the
+// timer, so a run in flight ends too. Query then reads the unit installed, and on macOS Detail reads
+// PhaseStopped. A unit whose program does not run, a label Stop booted out included, is no error. A
+// unit the system does not hold is the error Start gives for it: the tool's own exit, 5 from
+// systemctl and 1 from schtasks, and on macOS launchctl print's 113, with no plist of the plan's on
+// disk. On macOS a label launchd holds whose plist on disk is not the plan's is an error that names
+// Install, and nothing is booted out, as Start could not bootstrap that plist again.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -98,14 +101,17 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		if err != nil {
 			return err
 		}
-		if code != 0 {
-			// A label booted out with its plist kept is stopped already; any other one launchd
-			// does not hold is not installed, the error Start gives.
-			ok, err := parked(p)
-			if err != nil || ok {
-				return err
-			}
-			return notHeld(t.query, p, out)
+		ok, err := parked(p)
+		switch {
+		case err != nil:
+			return err
+		case code != 0 && ok:
+			return nil // a label booted out with its plist kept is stopped already
+		case code != 0:
+			return notHeld(t.query, p, out) // not installed, the error Start gives
+		case !ok:
+			// Booted out, the label could not be bootstrapped again, so Start would fail.
+			return fmt.Errorf("launchd holds %s, but the plist at %s is not the plan's, so nothing was booted out: Install the plan, which boots out a changed plist and bootstraps the plan's", p.Name, p.Files[0].Path)
 		}
 	}
 	return must(ctx, run, t.halt)

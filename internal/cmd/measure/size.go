@@ -166,7 +166,10 @@ import (
 // whose plist is the plan's, read as installed and bootstrapped by Start and Restart (install.go
 // 23, plan.go 2); Stop's argv on each system, the plan's socket units stopped and started with
 // its unit on Linux (argv.go 5); and elevated, proc.Elevated asked for the host (host.go 5).
-const Ceiling = 19621
+// 19640 is that 19621 and 19 of the second review: Stop's refusal, booting nothing out, of a label
+// launchd holds whose plist is not the plan's (run.go 6); a timer's service stopped with the timer
+// on Linux (argv.go 11); and Hold's doc naming Windows' access denied (awake.go 2).
+const Ceiling = 19640
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and

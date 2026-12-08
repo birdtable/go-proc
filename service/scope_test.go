@@ -52,7 +52,7 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			show,
 			{"systemctl", "start", "app.timer"},
 			{"systemctl", "restart", "app.timer"},
-			{"systemctl", "stop", "app.timer"},
+			{"systemctl", "stop", "app.timer", "app.service"},
 			{"systemctl", "start", "app.timer"},
 			{"systemctl", "show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", "app.timer"},
 			show, {"systemctl", "stop", "app.timer"}, {"systemctl", "disable", "app.timer"}, reload, show,

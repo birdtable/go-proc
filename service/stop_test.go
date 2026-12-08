@@ -10,7 +10,8 @@ import (
 )
 
 // TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain: on the fake of each system, a unit
-// installed and running is stopped by systemctl --user stop on Linux, launchctl print and then
+// installed and running is stopped by systemctl --user stop of the timer and its service on Linux, so
+// a run in flight ends too, launchctl print and then
 // bootout of the label on macOS, and schtasks /end on Windows, and its program no longer runs. A
 // Stop again succeeds, on macOS with the print alone. Query then reads it installed and enabled, on
 // Linux not active, and Detail reads PhaseStopped with no pid on Linux and macOS; the plist is on
@@ -34,12 +35,12 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 	steps := []string{"stop", "stop again", "query", "detail", "start", "stop for the restart", "restart"}
 	want := map[string]map[string][][]string{
 		"linux": {
-			"stop":                 {ctl("stop", "app.timer")},
-			"stop again":           {ctl("stop", "app.timer")},
+			"stop":                 {ctl("stop", "app.timer", "app.service")},
+			"stop again":           {ctl("stop", "app.timer", "app.service")},
 			"query":                {ctl("show", "-p", "LoadState,UnitFileState,ActiveState", "app.timer")},
 			"detail":               {ctl("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", "app.timer")},
 			"start":                {ctl("start", "app.timer")},
-			"stop for the restart": {ctl("stop", "app.timer")},
+			"stop for the restart": {ctl("stop", "app.timer", "app.service")},
 			"restart":              {ctl("restart", "app.timer")},
 		},
 		"darwin": {
@@ -136,6 +137,49 @@ func stopStep(t *testing.T, goos, step string, h host, p Plan, sys *system) erro
 		}
 	}
 	return err
+}
+
+// TestAStopOfAHeldLabelWhosePlistIsNotThePlansBootsNothingOut: on the fake of macOS, a unit
+// installed and running, then a plan of the same label whose plist is not the one on disk (its
+// program changed): Stop of that plan is an error that names Install and says the plist is not the
+// plan's, not that none is on disk, and runs no bootout. Start of the plan then runs the label, and
+// Query reads it installed.
+//
+// What it costs when this fails: Stop boots the label out and answers nil, and then Start, Restart
+// and Stop are errors and Query reads nothing installed, while launchd loads the old plist again at
+// the next login, so a caller that removes nothing has the old program run again.
+func TestAStopOfAHeldLabelWhosePlistIsNotThePlansBootsNothingOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	h, p := hostOf("darwin", dir), plans(dir)["darwin"]
+	sys := &system{goos: "darwin", files: []string{p.Files[0].Path}}
+	if err := install(t.Context(), h, p, sys.run); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if err := restart(t.Context(), h, p, sys.run); err != nil || sys.pid == 0 {
+		t.Fatalf("restart: %v, pid %d", err, sys.pid)
+	}
+	other := p
+	other.Files = []File{{Path: p.Files[0].Path, Body: strings.Replace(p.Files[0].Body, "/usr/bin/true", "/usr/bin/false", 1)}}
+	if other.Files[0].Body == p.Files[0].Body {
+		t.Fatal("the other plan's plist is the plan's")
+	}
+	sys.ran = nil
+	err := stop(t.Context(), h, other, sys.run)
+	if err == nil || !strings.Contains(err.Error(), "Install") || !strings.Contains(err.Error(), "not the plan's") || strings.Contains(err.Error(), "no plist") {
+		t.Errorf("Stop of a held label whose plist is not the plan's: %v; want an error that names Install and says the plist is not the plan's", err)
+	}
+	for _, argv := range sys.ran {
+		if argv[1] == "bootout" {
+			t.Errorf("Stop of a held label whose plist is not the plan's ran %q", argv)
+		}
+	}
+	if err := start(t.Context(), h, other, sys.run); err != nil || sys.pid == 0 {
+		t.Errorf("Start after that Stop: %v, pid %d; want the label run", err, sys.pid)
+	}
+	if st, err := query(t.Context(), h, other, sys.run); err != nil || !st.Installed {
+		t.Errorf("Query after that Stop reads %+v (%v); want installed", st, err)
+	}
 }
 
 // TestAStopOfAUnitNotInstalledIsAnErrorAndAnotherPlistIsNotStarted: on the fake of each system,

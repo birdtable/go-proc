@@ -50,7 +50,9 @@ import (
 // A pid below 1 or above math.MaxInt32, or one no process has, is refused, wrapping
 // proc.ErrNoProcess, and nothing is held. A ctx already ended is refused with its cause. A
 // system with no way to hold, or one that refuses the hold, is refused with an error wrapping
-// errors.ErrUnsupported: a caller makes that one check and carries on without a hold.
+// errors.ErrUnsupported: a caller makes that one check and carries on without a hold. On Windows a
+// pid of a process the caller may not open (OpenProcess' access denied) is a third case, an error
+// that matches neither, and nothing is held.
 func Hold(ctx context.Context, pid int) (release func() error, err error) {
 	h, err := hold(ctx, pid, start)
 	if err != nil {
