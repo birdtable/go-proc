@@ -169,7 +169,9 @@ import (
 // 19640 is that 19621 and 19 of the second review: Stop's refusal, booting nothing out, of a label
 // launchd holds whose plist is not the plan's (run.go 6); a timer's service stopped with the timer
 // on Linux (argv.go 11); and Hold's doc naming Windows' access denied (awake.go 2).
-const Ceiling = 19640
+// 19699 is that 19640 and 59 of service: Current, the manager every call drives, its Manager type,
+// constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by (manager.go 59).
+const Ceiling = 19699
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
