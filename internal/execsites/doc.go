@@ -28,6 +28,11 @@
 // neither import "C" nor SWIG, and assembly only by those six files. The module has no
 // cgo, and a later need for it, or for another such file, is a ruling, not an entry here.
 //
+// A //go:cgo_import_dynamic symbol is the binary's, not its package's: a trampoline could jump to
+// another package's posix_spawn wherever that package is linked in. So each trampoline file
+// reaches, by (SB), exactly the symbols its sibling Go file imports, and each import has its
+// trampoline.
+//
 // Not held here, and held by review: a raw execve, Syscall(SYS_EXECVE, ...), which the raw-syscall
 // lint row keeps to a file built for one system; and what the trampolines say, as the tests read
 // no assembly.
