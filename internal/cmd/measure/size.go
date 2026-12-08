@@ -172,7 +172,12 @@ import (
 // 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
 // type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
 // (manager.go 60).
-const Ceiling = 19700
+// 19870 is that 19700 and 170 of memory: InUse, the memory in use as each system's own tools count
+// it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
+// trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
+// (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
+// memory_linux.go 1, memory_windows.go 1).
+const Ceiling = 19870
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
