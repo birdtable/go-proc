@@ -126,16 +126,17 @@ func TestAvailableBytesRefusesAnOverflow(t *testing.T) {
 
 // vmStatistics64 is a struct vm_statistics64's first vmStatistics64Size bytes as the kernel lays
 // them out, with the four page counts decodeInUse reads set and every other field all ones, so a
-// read at a wrong offset is far off.
+// read at a wrong offset is far off. The offsets are <mach/vm_statistics.h>'s own, written out
+// here and not taken from the code's constants, so a constant that is off is red.
 func vmStatistics64(wire, purgeable, compressor, internal uint32) []byte {
-	b := make([]byte, vmStatistics64Size)
+	b := make([]byte, 152) // HOST_VM_INFO64_REV1_COUNT integer_t
 	for i := range b {
 		b[i] = 0xff
 	}
-	binary.NativeEndian.PutUint32(b[wireOffset:], wire)
-	binary.NativeEndian.PutUint32(b[purgeableOffset:], purgeable)
-	binary.NativeEndian.PutUint32(b[compressorOffset:], compressor)
-	binary.NativeEndian.PutUint32(b[internalOffset:], internal)
+	binary.NativeEndian.PutUint32(b[12:], wire)        // wire_count
+	binary.NativeEndian.PutUint32(b[88:], purgeable)   // purgeable_count
+	binary.NativeEndian.PutUint32(b[128:], compressor) // compressor_page_count
+	binary.NativeEndian.PutUint32(b[140:], internal)   // internal_page_count
 	return b
 }
 
