@@ -382,6 +382,24 @@ linters:
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
             - pkg: github.com/birdtable/go-proc/
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-awake:
+          files: ["**/awake/*.go", "!$test"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-awake-tests:
+          files: ["**/awake/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/awake$, github.com/birdtable/go-proc/proc$]
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
         layers-sandbox/cmd/netblock:
           files: ["**/sandbox/cmd/netblock/*.go", "!$test"]
           list-mode: lax
@@ -472,6 +490,7 @@ linters:
         layers-service:
           files: ["**/service/*.go", "!$test"]
           list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
@@ -480,7 +499,7 @@ linters:
         layers-service-tests:
           files: ["**/service/*_test.go"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/service$]
+          allow: [github.com/birdtable/go-proc/service$, github.com/birdtable/go-proc/proc$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
@@ -548,6 +567,7 @@ linters:
             - "!**/sandbox/*.go"
             - "!**/sandbox/cmd/netblock/*.go"
             - "!**/keep/*.go"
+            - "!**/awake/*.go"
             - "!**/proc/*.go"
             - "!**/internal/homevars/*.go"
             - "!**/load/*.go"
