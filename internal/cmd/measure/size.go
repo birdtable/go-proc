@@ -172,11 +172,15 @@ import (
 // 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
 // type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
 // (manager.go 60).
-const Ceiling = 19700
+// 19805 is that 19700 and 105, the kernel package: Read's release and version, by uname(2) on Unix
+// (kernel_unix.go 18) and RtlGetVersion on Windows (kernel_windows.go 14), refused elsewhere
+// (kernel_other.go 13); WSL, the "microsoft" check of the running kernel on Linux and false
+// anywhere else (wsl_linux.go 10, wsl_other.go 8); and the package's docs and types (kernel.go 42).
+const Ceiling = 19805
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
-// awake).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
+// awake and kernel).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {
