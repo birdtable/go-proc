@@ -14,21 +14,25 @@ type TreeUsage struct {
 }
 
 // Usage reads what the tree id names has used: its CPU time and its count of live processes. An id
-// Start or JoinTree does not give here is refused, one another session gave is ErrOtherSession, and
-// one whose tree is gone is ErrStale, as Stop's is. On Windows the tree's leader holds its name, so
-// once the leader exits the tree is gone, though a process it started may run on.
+// Start or JoinTree does not give here is refused, and one whose tree is gone is ErrStale, as Stop's
+// is. On Windows one another session gave is ErrOtherSession, and the tree's leader holds its name,
+// so once the leader exits the tree is gone, though a process it started may run on.
 //
 // On Linux and macOS the tree is the leader's process group, the processes Stop signals, and the id
 // is one Start or Foreground's Started gave in this process; any other is refused. The tree reads
 // on while any process of the group lives, the leader's exit one process ended, and is ErrStale once
 // none does, or once a later process holds the leader's pid. A process that ended is live until its
-// parent reaps it. On every other system it is an error wrapping errors.ErrUnsupported.
+// parent reaps it. A group that took the number once every process of the tree was gone, and whose
+// own leader ended before the next read, is not told apart from the tree. On every other system it
+// is an error wrapping errors.ErrUnsupported.
 func Usage(id TreeID) (TreeUsage, error) {
 	return usageOf(id)
 }
 
 // Pids reads the ids of the processes in the tree id names, as they are at the read: a process may
-// start or end the moment after. It is refused as Usage is.
+// start or end the moment after, and on Linux and macOS, in the case Usage names, the ids may be
+// another program's. End a tree with Stop, not with a signal to each id Pids gives. It is refused
+// as Usage is.
 func Pids(id TreeID) ([]int, error) {
 	return pidsOf(id)
 }

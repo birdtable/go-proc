@@ -172,12 +172,13 @@ import (
 // 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
 // type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
 // (manager.go 60).
-// 19830 is that 19700 and 130 of proc: Usage and Pids on Linux and macOS, each id Start and
+// 19834 is that 19700 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
 // Foreground give kept with its members' last CPU reads, and the tree read from one Table as the
 // leader's process group (usage_group.go 106); the refusal on the other Unix systems, apart from
-// JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage and TreeUsage.CPU (usage.go
-// 7); and the ids kept as Start and Foreground give them (detach_unix.go 1, foreground_unix.go 1).
-const Ceiling = 19830
+// JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage, Pids and TreeUsage.CPU
+// (usage.go 11); and the ids kept as Start and Foreground give them (detach_unix.go 1,
+// foreground_unix.go 1).
+const Ceiling = 19834
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and

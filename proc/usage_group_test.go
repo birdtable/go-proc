@@ -4,9 +4,9 @@ package proc
 
 import (
 	"errors"
-	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -15,8 +15,8 @@ import (
 // seconds in all.
 const reads = 3000
 
-// startShTree starts /bin/sh -c script as a tree, and once the test ends kills each process of the
-// tree's group that Table lists, its leader gone or not, and reaps the leader unless reaped is set.
+// startShTree starts /bin/sh -c script as a tree, and once the test ends kills what is left of the
+// tree's group, its leader gone or not, and reaps the leader unless reaped is set.
 func startShTree(t *testing.T, script string, reaped *bool) Tree {
 	t.Helper()
 	tree, err := Start(Detached{Path: "/bin/sh", Args: []string{"-c", script}})
@@ -24,18 +24,7 @@ func startShTree(t *testing.T, script string, reaped *bool) Tree {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		procs, err := Table()
-		if err != nil {
-			t.Errorf("reading the processes to end the tree's: %v", err)
-		}
-		for pid, p := range procs {
-			if p.Group != tree.Leader.Pid() {
-				continue
-			}
-			if member, err := os.FindProcess(pid); err == nil {
-				_ = member.Kill() // a member may have ended since the read
-			}
-		}
+		endGroup(tree.Leader.Pid())
 		if reaped == nil || !*reaped {
 			_, _ = tree.Leader.Wait() // a leader killed above is only reaped here
 		}
@@ -192,5 +181,36 @@ func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 	}
 	if pids, err := Pids(tree.ID); !errors.Is(err, ErrStale) || pids != nil {
 		t.Errorf("Pids of a tree with no process left = %v, %v, want nothing and ErrStale", pids, err)
+	}
+}
+
+// TestUsageOfATreeWhoseGroupNumberALaterProcessTookIsErrStale: on Linux and macOS, Usage and Pids
+// of an id this process gave, whose leader's pid now names a process started at another time, are
+// ErrStale and nothing, and stay so at the next read, while the live group of that number reads on
+// under its own id.
+//
+// What it costs when this fails: once a tree is gone and a later program leads a group of the same
+// number, Usage and Pids read that program's processes as the tree's, and a caller acts on them.
+func TestUsageOfATreeWhoseGroupNumberALaterProcessTookIsErrStale(t *testing.T) {
+	t.Parallel()
+	tree := startShTree(t, "exec sleep 600", nil)
+	parts := strings.Split(string(tree.ID), ".")
+	born, err := strconv.ParseUint(parts[1], 10, 64)
+	if err != nil {
+		t.Fatalf("Start gave %q, whose start is not a count: %v", tree.ID, err)
+	}
+	parts[1] = strconv.FormatUint(born+1, 10)
+	earlier := TreeID(strings.Join(parts, "."))
+	given(earlier) // as if this process had started a tree at that number that is gone now
+	for read := range 2 {
+		if u, err := Usage(earlier); !errors.Is(err, ErrStale) || u != (TreeUsage{}) {
+			t.Errorf("read %d: Usage of a tree whose number a later process took = %+v, %v, want nothing and ErrStale", read, u, err)
+		}
+		if pids, err := Pids(earlier); !errors.Is(err, ErrStale) || pids != nil {
+			t.Errorf("read %d: Pids of a tree whose number a later process took = %v, %v, want nothing and ErrStale", read, pids, err)
+		}
+	}
+	if u, err := Usage(tree.ID); err != nil || u.Live != 1 {
+		t.Errorf("Usage of the live tree of that number = %+v, %v, want 1 live", u, err)
 	}
 }
