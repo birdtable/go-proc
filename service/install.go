@@ -419,7 +419,7 @@ func orphanGone(ctx context.Context, t tool, orphan *tool, run Runner) error {
 // toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only
 // reads it (changes), and ErrAbsent where there is no tool.
 func toolOf(h host, p Plan, run Runner, changes bool) (tool, error) {
-	if h.goos != "linux" && h.goos != "darwin" && h.goos != "windows" {
+	if managerOf(h.goos) == ManagerNone {
 		return tool{}, errAbsent
 	}
 	if h.err != nil {
