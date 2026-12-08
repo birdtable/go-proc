@@ -76,15 +76,15 @@ func TestEachSystemsManagerIsTheOneItsPlanAndToolAreFor(t *testing.T) {
 	}
 }
 
-// TestCurrentIsTheManagerOfThisSystemsPlanAndInstall: on this system, Current names the manager
+// TestHostManagerIsTheManagerOfThisSystemsPlanAndInstall: on this system, HostManager names the manager
 // whose plan Description.Plan renders and whose tool Install runs: systemd with the unit
 // app.service and systemctl, launchd with the plist app.plist and launchctl, Task Scheduler with a
 // task's XML in no file and schtasks, or none, where Plan and Install are ErrAbsent and nothing
 // runs.
 //
-// What it costs when this fails: a caller that asks Current gets one system's answer while Install
+// What it costs when this fails: a caller that asks HostManager gets one system's answer while Install
 // drives another's tool, and writes a unit, a label or a task the manager never reads.
-func TestCurrentIsTheManagerOfThisSystemsPlanAndInstall(t *testing.T) {
+func TestHostManagerIsTheManagerOfThisSystemsPlanAndInstall(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
@@ -107,7 +107,7 @@ func TestCurrentIsTheManagerOfThisSystemsPlanAndInstall(t *testing.T) {
 		ierr = install(t.Context(), h, Plan{Name: "app", Files: []File{{Path: filepath.Join(h.folders[0], "app")}}}, run)
 	}
 	var file, tool string
-	switch m := Current(); m {
+	switch m := HostManager(); m {
 	case ManagerSystemd:
 		file, tool = "app.service", "systemctl"
 	case ManagerLaunchd:
@@ -116,26 +116,26 @@ func TestCurrentIsTheManagerOfThisSystemsPlanAndInstall(t *testing.T) {
 		tool = "schtasks"
 	case ManagerNone:
 		if !errors.Is(perr, ErrAbsent) || !errors.Is(lerr, ErrAbsent) || !errors.Is(ierr, ErrAbsent) || len(ran) != 0 {
-			t.Fatalf("Current is none, and Plan gave %v, the render %v, Install %v after running %q; want ErrAbsent and nothing run", perr, lerr, ierr, ran)
+			t.Fatalf("HostManager is none, and Plan gave %v, the render %v, Install %v after running %q; want ErrAbsent and nothing run", perr, lerr, ierr, ran)
 		}
 		return
 	default:
-		t.Fatalf("Current is %s", m)
+		t.Fatalf("HostManager is %s", m)
 	}
 	if perr != nil || lerr != nil {
-		t.Fatalf("Current is %s, and Plan gave %v and the render %v", Current(), perr, lerr)
+		t.Fatalf("HostManager is %s, and Plan gave %v and the render %v", HostManager(), perr, lerr)
 	}
 	for _, q := range []Plan{p, local} {
 		if got := filepath.Base(q.Files[0].Path); file != "" && got != file || file == "" && (q.Files[0].Path != "" || !q.Files[0].UTF16) {
-			t.Errorf("Current is %s, and the plan's file is %q (UTF16 %t), want %q", Current(), q.Files[0].Path, q.Files[0].UTF16, file)
+			t.Errorf("HostManager is %s, and the plan's file is %q (UTF16 %t), want %q", HostManager(), q.Files[0].Path, q.Files[0].UTF16, file)
 		}
 	}
 	if len(ran) == 0 {
-		t.Fatalf("Current is %s, and Install ran nothing (%v)", Current(), ierr)
+		t.Fatalf("HostManager is %s, and Install ran nothing (%v)", HostManager(), ierr)
 	}
 	for _, argv := range ran {
 		if argv[0] != tool {
-			t.Errorf("Current is %s, and Install ran %q, want %s", Current(), argv, tool)
+			t.Errorf("HostManager is %s, and Install ran %q, want %s", HostManager(), argv, tool)
 		}
 	}
 }

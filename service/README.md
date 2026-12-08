@@ -42,7 +42,7 @@ hands in a fake.
 
 ## What's inside
 
-- `Current()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
+- `HostManager()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
   `ManagerLaunchd` on macOS, `ManagerTaskScheduler` on Windows, and `ManagerNone` elsewhere, so
   you branch on it, not on the system's name.
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
