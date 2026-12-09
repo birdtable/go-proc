@@ -17,6 +17,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// sunPath is the kernel's own: a uint holds neither difference unless syscall's sockaddr_un holds sunPath bytes.
+const _, _ = uint(sunPath - len(syscall.RawSockaddrUnix{}.Path)), uint(len(syscall.RawSockaddrUnix{}.Path) - sunPath)
+
 // linuxKernel is the kernel the Linux block asks, through package syscall,
 // and through go-landlock for the Landlock ruleset.
 type linuxKernel struct{}

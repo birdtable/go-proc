@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -17,15 +16,12 @@ import (
 // refuses with errProbePathLong, naming the folder and the length, and makes nothing there, where it
 // bound nothing and answered a bare EINVAL before; the same TMPDIR with a probe folder that fits
 // named makes the probe there, its sockets bound, and releases it. The longest TMPDIR that fits
-// holds the probe as well. sunPath is the kernel's own: syscall's sockaddr_un holds that many bytes.
+// holds the probe as well. sunPath is the kernel's own, which kernel_linux.go holds at compile time.
 //
 // What it costs when this fails: a caller whose TMPDIR is long is told only that no block could be
 // set, and looks at the filter or Landlock's ABI, or has no folder of its own to give the probe.
 func TestALongTMPDIRIsRefusedByNameAndAProbeFolderTakesItsPlace(t *testing.T) {
 	// serial: sets TMPDIR for the process
-	if n := len(syscall.RawSockaddrUnix{}.Path); n != sunPath {
-		t.Fatalf("sun_path holds %d bytes here, and sunPath says %d", n, sunPath)
-	}
 	// A folder of the test's own under /tmp, short enough that the long names below fit in a name.
 	base, err := os.MkdirTemp("/tmp", "p")
 	if err != nil {
