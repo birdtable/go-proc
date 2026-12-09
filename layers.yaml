@@ -74,6 +74,13 @@ layers:
     may: []
     holds: "the machine's memory, swap, memory pressure and boot time, read with no program started"
     why: "memory is a leaf, and imports nothing of the module"
+  - layer: kernel
+    kind: host
+    packages:
+      - kernel
+    may: []
+    holds: "the running kernel's release and version, read with no file read and no program started, and whether it is WSL's"
+    why: "kernel is a leaf, and imports nothing of the module"
   - layer: service
     kind: host
     packages:

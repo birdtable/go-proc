@@ -25,6 +25,12 @@ The reference for [`proc`](../proc). The package doc on
   split is not elevated, and a Backup Operator's or a service account's token is.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
+- **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,
+  with its arguments split as the program got them: one with a space stays one, and an empty one is
+  kept. A process you are refused, one that ends while the list is read, and one with no command line
+  (a kernel thread or a zombie) are left out, never an error. The arguments are what the process
+  holds now, which it can write over, so they say what a process claims, not what started it; and
+  they can hold a secret a program was handed, which `proc.Table` never reads.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
@@ -74,7 +80,7 @@ never quietly gives you less. What each system refuses, by name:
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
 | Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
-| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
@@ -89,6 +95,12 @@ How a program ended, `Result.End`, by system:
 | Linux, macOS and other Unix | an exit, with `Code`, or an end by a signal go-proc didn't send, with `Signal` naming it |
 | Windows | an exit, with `Code`, or an exit code of 0xC0000000 and above, an NTSTATUS error such as an access violation, with `Status`; a program ended by `TerminateProcess` with a lower code reads as an exit with that code, as no library can tell the two apart, and so does an unhandled exception of warning severity, such as STATUS_BREAKPOINT (0x80000003) |
 | every system | `EndNone` for a run go-proc refused or ended, its error saying why |
+
+`Result.ShellStatus()`, and `ForeResult`'s, is the status a shell reports for the run, so a caller
+that exits with its program's status names no system's type: `Code` for an exit; on Unix 128 and
+the signal's number for an end by a signal, 143 for SIGTERM and 137 for SIGKILL; on Windows the
+32-bit exit code as an int32, as cmd.exe gives it in ERRORLEVEL, so 0xC000013A is -1073741510; and
+-1 for `EndNone`, the status no shell gives.
 
 What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 

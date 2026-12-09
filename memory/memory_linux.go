@@ -40,6 +40,7 @@ func fromProc(fs procfs.FS) (Reading, error) {
 		v := *mi.MemAvailableBytes
 		r.Available = &v
 	}
+	r.inUseFromAvailable()
 	switch total, free := mi.SwapTotalBytes, mi.SwapFreeBytes; {
 	case total == nil || free == nil:
 		r.unread("SwapUsed", errors.New("meminfo has no SwapTotal line or no SwapFree line"))

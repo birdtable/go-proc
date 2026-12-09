@@ -172,17 +172,38 @@ import (
 // 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
 // type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
 // (manager.go 60).
-// 19834 is that 19700 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
+// 19805 is that 19700 and 105, the kernel package: Read's release and version, by uname(2) on Unix
+// (kernel_unix.go 18) and RtlGetVersion on Windows (kernel_windows.go 14), refused elsewhere
+// (kernel_other.go 13); WSL, the "microsoft" check of the running kernel on Linux and false
+// anywhere else (wsl_linux.go 10, wsl_other.go 8); and the package's docs and types (kernel.go 42).
+// 19975 is that 19805 and 170 of memory: InUse, the memory in use as each system's own tools count
+// it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
+// trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
+// (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
+// memory_linux.go 1, memory_windows.go 1). 19976 is that 19975 and 1 of memory's doc: a darwin/amd64
+// build that Rosetta translates is not shown to give correct page-count figures (memory.go 1).
+// 20015 is that 19976 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
+// run (shellstatus.go 28), and a signal's 128 and its number on Unix, none on Windows
+// (ending_unix.go 8, ending_windows.go 3).
+// 20380 is that 20015 and 365 of proc's Cmdlines, each readable process's pid and arguments, from
+// the listing Table's systems already take: its type, refusal, error past its budget and doc, with
+// its bounds and the read that can block (cmdline.go 72), the listing held to 64 MiB in all, read
+// in order of pid (cmdline_budget.go 43), macOS's kern.procargs2 read twice and parsed
+// (cmdline_darwin.go 74), Linux's cmdline below the checked mount, read to 1 MiB and a byte and
+// counted to 65,536 arguments (cmdline_linux.go 81), Windows' command line by
+// NtQueryInformationProcess, its UNICODE_STRING checked within the bytes written, split by
+// DecomposeCommandLine (cmdline_windows.go 89), and the refusal elsewhere (cmdline_other.go 6).
+// 20514 is that 20380 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
 // Foreground give kept with its members' last CPU reads, and the tree read from one Table as the
 // leader's process group (usage_group.go 106); the refusal on the other Unix systems, apart from
 // JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage, Pids and TreeUsage.CPU
 // (usage.go 11); and the ids kept as Start and Foreground give them (detach_unix.go 1,
 // foreground_unix.go 1).
-const Ceiling = 19834
+const Ceiling = 20514
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
-// awake).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
+// awake and kernel).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {
