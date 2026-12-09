@@ -31,6 +31,8 @@ The reference for [`proc`](../proc). The package doc on
   (a kernel thread or a zombie) are left out, never an error. The arguments are what the process
   holds now, which it can write over, so they say what a process claims, not what started it; and
   they can hold a secret a program was handed, which `proc.Table` never reads.
+  Past a budget of 64 MiB for the whole list, it returns the lowest pids it read with an error
+  matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
