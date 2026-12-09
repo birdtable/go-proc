@@ -64,7 +64,8 @@ func TestAFolderWithNoPressureGivesTheRestAndOneUnreadLine(t *testing.T) {
 }
 
 // TestAMeminfoWithNoMemAvailableGivesANilAvailable: a meminfo with no MemAvailable line, as a
-// kernel before 3.14 keeps, gives a nil Available and an Unread line naming it, never a 0.
+// kernel before 3.14 keeps, gives a nil Available and a nil InUse, with an Unread line naming each,
+// never a 0.
 //
 // What it costs when this fails: a caller reads 0 bytes available on an old kernel and holds
 // every job forever, or reads a figure made up from MemFree.
@@ -76,11 +77,37 @@ func TestAMeminfoWithNoMemAvailableGivesANilAvailable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Available != nil {
-		t.Errorf("Available = %d; want nil", *r.Available)
+	if r.Available != nil || r.InUse != nil {
+		t.Errorf("Available = %s, InUse = %s; want both nil", figure(r.Available), figure(r.InUse))
 	}
-	if !slices.ContainsFunc(r.Unread, func(s string) bool { return strings.HasPrefix(s, "Available: ") }) || len(r.Unread) != 1 {
-		t.Errorf("Unread = %q; want one line, naming Available", r.Unread)
+	if len(r.Unread) != 2 || !strings.HasPrefix(r.Unread[0], "Available: ") || !strings.HasPrefix(r.Unread[1], "InUse: ") {
+		t.Errorf("Unread = %q; want two lines, naming Available and then InUse", r.Unread)
+	}
+}
+
+// TestInUseIsMemTotalLessMemAvailable: a meminfo of a MemTotal of 16384 kB and a MemAvailable of
+// 8192 kB gives an InUse of 8192 KiB, MemTotal less MemAvailable; a MemAvailable above the MemTotal
+// gives a nil InUse with its line in Unread.
+//
+// What it costs when this fails: InUse on Linux is not what free(1) and top count, or wraps round to
+// sixteen exabytes, and a caller shows a memory used that is not the machine's.
+func TestInUseIsMemTotalLessMemAvailable(t *testing.T) {
+	t.Parallel()
+	r, err := planted(t, map[string]string{"meminfo": meminfo, "stat": stat, "pressure/memory": psi})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.InUse == nil || *r.InUse != 8192*1024 || len(r.Unread) != 0 {
+		t.Errorf("InUse = %s, Unread %q; want %d and none", figure(r.InUse), r.Unread, 8192*1024)
+	}
+	r, err = planted(t, map[string]string{
+		"meminfo": strings.Replace(meminfo, "MemAvailable:    8192 kB", "MemAvailable:   20000 kB", 1), "stat": stat, "pressure/memory": psi,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.InUse != nil || !slices.ContainsFunc(r.Unread, func(s string) bool { return strings.HasPrefix(s, "InUse: ") }) {
+		t.Errorf("a MemAvailable above the MemTotal gives InUse %s, Unread %q; want nil, with its line", figure(r.InUse), r.Unread)
 	}
 }
 
