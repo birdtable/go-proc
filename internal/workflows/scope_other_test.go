@@ -154,13 +154,16 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 			code: "true", live: "true",
 		},
 		{
-			// 2400 names of 40 bytes, 96 KiB, past the 64 KiB a pipe holds on Linux.
+			// 2400 names of 434 bytes, 1 MiB: many times the 64 KiB a pipe holds on Linux and
+			// the 96 KiB GNU grep reads at once, so a grep -q behind a pipe exits with its writer
+			// still writing, on every run. At 96 KiB in all, one read could take the whole list.
 			name: "files of sandbox/ added, their names past 64 KiB",
 			change: func(t *testing.T, repo string, _ []string) {
 				t.Helper()
+				dir, pad := strings.Repeat("d", 200), strings.Repeat("p", 200)
 				files := make(map[string]string, 2400)
 				for i := range 2400 {
-					files[fmt.Sprintf("sandbox/generated/file_%05d_padding_x.go", i)] = text
+					files[fmt.Sprintf("sandbox/generated/%s/file_%05d_%s.go", dir, i, pad)] = text
 				}
 				write(t, repo, files)
 			},
