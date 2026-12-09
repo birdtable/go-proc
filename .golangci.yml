@@ -1095,9 +1095,9 @@ linters:
       - path: (^|/)proc/memory_darwin_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"release tier: builds a Swift app and starts WebKit\"\\)"
-      # tests.admission.5: the same, for the row whose writer blocks past a 3 s
-      # Timeout while the tree is killed. Stays while the row waits.
-      - path: (^|/)proc/sink_test\.go$
+      # tests.admission.5: the same, for the rows whose writer blocks past a 3 s
+      # Timeout while the tree is killed, with and without Stream. Stays while the rows wait.
+      - path: (^|/)proc/(sink|stream)_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"release tier: waits out a 3 s Timeout\"\\)"
       # The start rule (message "proc-test-start:") holds proc's test files that build on Windows, and no other file. The

@@ -12,19 +12,23 @@ import (
 )
 
 // treeReads is what Usage and Pids keep of each tree id Start and Foreground gave in this process: the
-// last CPU read of each member, by its pid and start time, so a pid another process took later is a
-// new member, and whether the tree was found gone. An id not in it is not one this process gave.
+// last CPU read of each live member, by its pid and start time, so a pid another process took later is
+// a new member, the sum of the last reads of the members that ended, and whether the tree was found
+// gone. An id not in it is not one this process gave.
 var treeReads = struct { //nolint:gochecknoglobals // the ids this process gave and their reads, kept for the process's life
 	sync.Mutex
 	trees map[TreeID]*keptTree
 }{trees: map[TreeID]*keptTree{}}
 
-// keptTree is one id's reads: each member's last CPU read, by (pid, start), and gone once a read
-// found no process in the group, by the listing and the probe both, or the leader's pid named a
+// keptTree is one id's reads: each live member's last CPU read, by (pid, start); ended, the sum of
+// the last reads of the members a read no longer found in the group, each folded in and its entry
+// dropped at that read, so cpu holds the members the last read found and no more; and gone once a
+// read found no process in the group, by the listing and the probe both, or the leader's pid named a
 // later process.
 type keptTree struct {
-	cpu  map[memberKey]time.Duration
-	gone bool
+	cpu   map[memberKey]time.Duration
+	ended time.Duration
+	gone  bool
 }
 
 // memberKey is a member of a tree: its pid and its start time as Table reads it.
@@ -58,6 +62,7 @@ func pidsOf(id TreeID) ([]int, error) {
 func usageWith(id TreeID, list func() (map[int]Proc, error), lives func(pgid int) bool) (TreeUsage, error) {
 	var u TreeUsage
 	err := membersOf(id, list, lives, func(t *keptTree, live []int, unread int) {
+		u.CPU = t.ended
 		for _, d := range t.cpu {
 			u.CPU += d
 		}
@@ -75,7 +80,11 @@ func groupLives(pgid int) bool {
 
 // membersOf reads the tree id names, an id Start or Foreground gave in this process (errTreeID
 // otherwise), from one listing, list: its members are the processes of the leader's process group,
-// the set Stop signals. Each member's CPU read is kept by its pid and start time, then got is handed
+// the set Stop signals. Each member's CPU read is kept by its pid and start time, and a kept member
+// list no longer shows in the group, by that pid and start time, has its last read folded into the
+// tree's ended sum and its entry dropped, so a tree whose members come and go keeps its live members
+// and one sum. A process that left the group by setpgid is one member ended; should it rejoin, it is
+// read again from its whole CPU, so what it used before it left counts twice. Then got is handed
 // the kept reads, the live members' pids, in order, and how many of them list gave no CPU read of.
 // The tree is gone, ErrStale, once list shows no process in the group and lives also says none is,
 // or once the leader's pid names a process started later than the leader, which leads a group of
@@ -106,16 +115,25 @@ func membersOf(id TreeID, list func() (map[int]Proc, error), lives func(pgid int
 	}
 	var live []int
 	unread := 0
+	listed := make(map[memberKey]bool, len(t.cpu))
 	for _, p := range procs {
 		if p.Group != pid {
 			continue
 		}
 		live = append(live, p.PID)
+		key := memberKey{pid: p.PID, born: p.Born.count}
+		listed[key] = true
 		if !p.CPURead {
 			unread++
 			continue
 		}
-		t.cpu[memberKey{pid: p.PID, born: p.Born.count}] = p.CPU
+		t.cpu[key] = p.CPU
+	}
+	for key, d := range t.cpu {
+		if !listed[key] {
+			t.ended += d
+			delete(t.cpu, key)
+		}
 	}
 	if len(live) == 0 && !lives(pid) {
 		t.gone, t.cpu = true, nil

@@ -29,13 +29,14 @@ type TreeUsage struct {
 // is one Start or Foreground's Started gave in this process; any other is refused. The tree reads
 // on while any process of the group lives, the leader's exit one process ended, and is ErrStale once
 // none does, or once a later process holds the leader's pid. A process that ended is live until its
-// parent reaps it. A group that took the number once every process of the tree was gone, and whose
-// own leader ended before the next read, is not told apart from the tree. The system may refuse a
-// process's CPU time, on macOS another user's to a caller that isn't root, and Unread counts it. It
-// may also leave a process out of its list, on Linux another user's under hidepid: one hidden beside
-// one shown is counted in neither Live nor Unread, so the tree can read as stalled, and Live 0 says
-// so only once every process of it is hidden. On every other system it is an error wrapping
-// errors.ErrUnsupported.
+// parent reaps it. A process that leaves the group by setpgid is one ended; should it rejoin, its
+// CPU time before it left is counted again. A group that took the number once every process of the
+// tree was gone, and whose own leader ended before the next read, is not told apart from the tree.
+// The system may refuse a process's CPU time, on macOS another user's to a caller that isn't root,
+// and Unread counts it. It may also leave a process out of its list, on Linux another user's under
+// hidepid: one hidden beside one shown is counted in neither Live nor Unread, so the tree can read
+// as stalled, and Live 0 says so only once every process of it is hidden. On every other system it
+// is an error wrapping errors.ErrUnsupported.
 func Usage(id TreeID) (TreeUsage, error) {
 	return usageOf(id)
 }

@@ -232,6 +232,8 @@ type seams struct {
 	// countLag is added to the first laggedCounts counts of the run's job's active processes, on
 	// Windows, as a count that still holds a process that has ended gives it (group.useCountLag).
 	countLag int
+	// held is handed what a sink of the run's writers holds, each time bytes are placed in it.
+	held func(n int)
 }
 
 // seams is c's, or none.

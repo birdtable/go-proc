@@ -218,7 +218,25 @@ import (
 // 20655 is that 20638 and 17 of the kernel's page size: kernelPageSize, vm.pagesize with a size of
 // 0 refused, which Available and InUse multiply by, not hw.pagesize, the task's, 4096 in a
 // darwin/amd64 build that Rosetta translates (memory_darwin.go 16, memory.go 1).
-const Ceiling = 20655
+// 20674 is that 20655 and 19 of Usage's per-tree sum: an ended member's CPU folded into one sum
+// and its entry dropped at the first read that no longer lists it (usage_group.go 18), and
+// Usage's doc naming a process that leaves by setpgid and rejoins (usage.go 1).
+// 20840 is that 20674 and 166 of Cmd.Stream: the field, its doc and Stdout's naming it, its
+// refusal with no writer, the copy's own 32 KiB buffer, the capped stream that counts what it
+// gives and cuts before it hands off, and the drain that owes a copy waiting on its writer the
+// asking (run.go 88); the sink's hand-off with no copy that waits until the writer has it, and
+// lets go when the writer fails or a run refused after its start drops it (sink.go 76); and the
+// test seam that is handed what a sink holds (limits.go 2).
+// 20867 is that 20840 and 27 of the drain asking an owed copy's pipe once its put returns, with
+// no look again, so a writer gets at most one read more past wait whoever wins the race to the
+// next put (run.go 27).
+// 20908 is that 20867 and 41 of Drain's clock under Stream, which runs only while the copies read
+// and stops while a put waits on the writer, told by each put's beginning and return, and the docs
+// that give the bound past Drain for a pipe held and one nobody holds (run.go 52); and the sink's
+// own flag of a waiting put, which the copy's now stands for (sink.go -11).
+// 20912 is that 20908 and 4 of the clock looked at again once a copy ends, whose last telling the
+// drain no longer takes, and the clauses for asynctimerchan and Linux's pipe-max-size (run.go 4).
+const Ceiling = 20912
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

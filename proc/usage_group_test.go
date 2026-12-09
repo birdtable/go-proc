@@ -320,3 +320,62 @@ func TestUsageOfAGroupTheListingHidesIsLiveNotErrStale(t *testing.T) {
 		t.Errorf("Usage once the probe answers none = %+v, %v, want nothing and ErrStale", u, err)
 	}
 }
+
+// TestUsageOfATreeWhoseMembersComeAndGoKeepsTheLiveCount: on Linux and macOS, a tree read from
+// listings that each show its leader and one short-lived child, a new one each read, keeps an entry
+// for its two live members and no more, read after read.
+//
+// What it costs when this fails: a build tree that runs thousands of short-lived compilers keeps an
+// entry for every one of them for the tree's life, so a long-lived caller's memory grows with the
+// work its trees did and not with what runs.
+func TestUsageOfATreeWhoseMembersComeAndGoKeepsTheLiveCount(t *testing.T) {
+	t.Parallel()
+	const id = TreeID("4242.10")
+	fakeTree(t, id)
+	for child := range 1000 {
+		list := func() (map[int]Proc, error) {
+			return map[int]Proc{
+				4242:           {PID: 4242, Group: 4242, Born: Born{count: 10}, CPU: time.Second, CPURead: true},
+				5000 + child%7: {PID: 5000 + child%7, Group: 4242, Born: Born{count: uint64(11 + child)}, CPU: time.Millisecond, CPURead: true},
+			}, nil
+		}
+		if _, err := usageWith(id, list, func(int) bool { return true }); err != nil {
+			t.Fatalf("read %d: Usage: %v", child, err)
+		}
+		treeReads.Lock()
+		kept := len(treeReads.trees[id].cpu)
+		treeReads.Unlock()
+		if kept != 2 {
+			t.Fatalf("read %d: the tree keeps %d member entries, want its 2 live members'", child, kept)
+		}
+	}
+}
+
+// TestUsageOfATreeKeepsTheLastReadOfAMemberThatEnded: on Linux and macOS, a tree read from a listing
+// of its leader and a child, then from one of the leader alone, then of the leader and a new child at
+// the first child's pid, reads at each read the CPU of every member it has seen, the ended child's
+// last read included, so it never falls.
+//
+// What it costs when this fails: a tree's CPU time falls when a process of it ends, so a caller that
+// reads the growth between two reads reads a negative or a zero for a tree that worked.
+func TestUsageOfATreeKeepsTheLastReadOfAMemberThatEnded(t *testing.T) {
+	t.Parallel()
+	const id = TreeID("4242.20")
+	fakeTree(t, id)
+	leader := Proc{PID: 4242, Group: 4242, Born: Born{count: 20}, CPU: time.Second, CPURead: true}
+	for _, read := range []struct {
+		name  string
+		procs map[int]Proc
+		want  TreeUsage
+	}{
+		{"leader and child", map[int]Proc{4242: leader, 4243: {PID: 4243, Group: 4242, Born: Born{count: 21}, CPU: 2 * time.Second, CPURead: true}}, TreeUsage{CPU: 3 * time.Second, Live: 2}},
+		{"the child ended", map[int]Proc{4242: leader}, TreeUsage{CPU: 3 * time.Second, Live: 1}},
+		{"a new child at its pid", map[int]Proc{4242: leader, 4243: {PID: 4243, Group: 4242, Born: Born{count: 22}, CPU: 4 * time.Second, CPURead: true}}, TreeUsage{CPU: 7 * time.Second, Live: 2}},
+		{"the new child ended", map[int]Proc{4242: leader}, TreeUsage{CPU: 7 * time.Second, Live: 1}},
+	} {
+		list := func() (map[int]Proc, error) { return read.procs, nil }
+		if u, err := usageWith(id, list, func(int) bool { return true }); err != nil || u != read.want {
+			t.Errorf("%s: Usage = %+v, %v, want %+v", read.name, u, err, read.want)
+		}
+	}
+}
