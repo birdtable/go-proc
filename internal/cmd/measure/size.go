@@ -246,8 +246,15 @@ import (
 // constants it starts them by (sandbox.go 18), each system's row in its own file (system_darwin.go,
 // system_linux.go and system_other.go, 3 each). 21057 is that 21044 and the 13 lines in
 // which proc's Bare and the Env fields of Cmd and Detached name the variables Windows changes in
-// every program's environment, as a row has measured them (run.go 12, detach.go 1).
-const Ceiling = 21057
+// every program's environment, as a row has measured them (run.go 12, detach.go 1). 21292 is that
+// 21057 and 235 of Cmdlines' bound on each process's read: the reads, each in a goroutine the
+// listing leaves past a second, one at a time for a pid and 64 at once in all (cmdline_bound.go
+// 115), the error naming each pid left unread, its sentinel, and Cmdlines' doc of the bound in place
+// of the one it said was not built (cmdline.go 52), the unread pids gathered and joined with the
+// budget's error (cmdline_budget.go 23), Linux's proc mount descriptor held by each read begun and
+// closed by the last (cmdline_linux.go 39), and each system's read begun as the gate asks
+// (cmdline_darwin.go 2, cmdline_windows.go 4).
+const Ceiling = 21292
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

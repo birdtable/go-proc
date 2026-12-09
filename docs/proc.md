@@ -38,6 +38,10 @@ The reference for [`proc`](../proc). The package doc on
   they can hold a secret a program was handed, which `proc.Table` never reads.
   Past a budget of 64 MiB for the whole list, it returns the lowest pids it read with an error
   matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
+  Each process's read is waited on for a second at most: one past it is left out unread, and the
+  rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which matches
+  `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone. The read left past its
+  second runs on, and while it runs that process is unread at once in any list.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read

@@ -9,7 +9,7 @@ import (
 )
 
 // cmdlines is Cmdlines: the processes of one kern.proc.all sysctl (processTable), each read by
-// argvOf. pid 0, the kernel's, is no process here.
+// argvOf through cmdlineReads. pid 0, the kernel's, is no process here.
 func cmdlines() ([]Cmdline, error) {
 	tab, err := processTable(procRoot{})
 	if err != nil {
@@ -21,7 +21,9 @@ func cmdlines() ([]Cmdline, error) {
 			pids = append(pids, pid)
 		}
 	}
-	return listCmdlines(pids, argvOf)
+	return listCmdlines(cmdlineReads, pids, func(pid int) func() ([]string, bool) {
+		return func() ([]string, bool) { return argvOf(pid) }
+	})
 }
 
 // argvOf is pid's arguments by the kern.procargs2 sysctl, read by readTwice, and whether they were

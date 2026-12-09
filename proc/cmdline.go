@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 )
 
 // ErrCmdlinesBudget is Cmdlines' error where what its listing holds passed its budget, 64 MiB
@@ -11,6 +13,44 @@ import (
 // partial.
 var ErrCmdlinesBudget = errors.New(
 	"proc: the listing passed its budget; the entries returned are partial")
+
+// ErrCmdlinesUnread is what a CmdlinesUnreadError matches by errors.Is: a process whose command line
+// Cmdlines did not read in time is in none of the entries returned with it, so its absence there
+// says nothing of it.
+var ErrCmdlinesUnread = errors.New(
+	"proc: a process's command line was not read in time; the entries returned leave it out unread")
+
+// CmdlinesUnreadError is Cmdlines' error where it left a process unread: its read ran past a
+// second, or a read of it still ran from an earlier listing past that time, or 64 reads already
+// ran. It matches ErrCmdlinesUnread by errors.Is. The entries returned with it are each process
+// read, and a process of Pids, unread, is unknown, not absent: it may run, with any arguments.
+type CmdlinesUnreadError struct {
+	// Pids is each unread process's pid, in order of pid.
+	Pids []int
+}
+
+// unreadNamed is the most pids Error names: past it, it counts the rest.
+const unreadNamed = 16
+
+// Error names the unread pids, the first 16 and a count of the rest.
+func (e *CmdlinesUnreadError) Error() string {
+	var b strings.Builder
+	b.WriteString("proc: the command line of each of these processes was not read in time, so whether each runs is unknown, not absent: pid")
+	for i, pid := range e.Pids {
+		if i == unreadNamed {
+			b.WriteString(" and " + strconv.Itoa(len(e.Pids)-i) + " more")
+			break
+		}
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(" " + strconv.Itoa(pid))
+	}
+	return b.String()
+}
+
+// Is is whether target is ErrCmdlinesUnread, as it is now.
+func (e *CmdlinesUnreadError) Is(target error) bool { return target == ErrCmdlinesUnread }
 
 // Cmdline is one process's command line: its pid, and the arguments it holds, the first the name
 // it was started by.
@@ -38,11 +78,20 @@ type Cmdline struct {
 //   - or it changed while read: on macOS kern.procargs2 is read twice, and kept only where both
 //     reads give the same bytes.
 //
-// On Linux a read of another process's command line reads that process's memory, and blocks for
-// as long as that process stalls the page: one that registers its argument area with userfaultfd,
-// on a kernel before 5.11 or from 5.11 on where vm.unprivileged_userfaultfd is 1, or maps it from
-// a FUSE file system, on a kernel before 4.17, holds Cmdlines for as long as it likes. No bound on
-// that is built: a caller that can't wait reads in a goroutine it can leave.
+// A read of a process's command line can be slow, and none can be ended once begun: on macOS the
+// kern.procargs2 sysctl pages the process's arguments back in, and on Linux a read of another
+// process's command line reads that process's memory, and blocks for as long as that process stalls
+// the page, as one does that registers its argument area with userfaultfd, on a kernel before 5.11
+// or from 5.11 on where vm.unprivileged_userfaultfd is 1, or maps it from a FUSE file system, on a
+// kernel before 4.17. So each process is read in a goroutine Cmdlines can leave, and waited on for a
+// second (cmdlineReadBound): past it, the process is unread, and the listing goes on to the next
+// pid. A stalled process holds Cmdlines a second at most, and each stalled one a second more, read in
+// order of pid. The read left runs on, holding its own descriptor of the proc mount on Linux and its
+// own handle of the process on Windows, and what it gives is dropped. While it runs, a process is
+// unread at once in any listing, with no second read of it begun, and no more than 64 reads run at
+// once (cmdlineReadsMax), in every listing together: past that, each process is unread at once. A
+// listing that meets a read of a process another listing began, still in its second, waits on that
+// read to the same end and takes what it gives.
 //
 // The listing holds at most 64 MiB in all (cmdlinesBudget), counted as each argument's bytes and
 // 16 for its header, which an ordinary system is far under. Processes are read in order of pid,
@@ -52,8 +101,11 @@ type Cmdline struct {
 // A caller given ErrCmdlinesBudget can't read a process's absence from that partial list as its
 // end: a process past the budget was never read, so what the list leaves out is unknown, not gone.
 //
-// The error is the listing's, or ErrCmdlinesBudget. On a system Table does not read, it is an
-// error that wraps errors.ErrUnsupported.
+// The error is the listing's, ErrCmdlinesBudget, a *CmdlinesUnreadError naming each process left
+// unread, or both of the last two joined, where the listing left a process unread before it ended at
+// the budget. With either, the entries returned are each process read, and what the list leaves out
+// is unknown, not absent. On a system Table does not read, it is an error that wraps
+// errors.ErrUnsupported.
 //
 // Argv is what the process holds now, read from it, which a process may change: on each system a
 // program can write over its own arguments, so Argv says what a process claims, not what started
