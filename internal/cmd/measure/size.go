@@ -209,7 +209,9 @@ import (
 // Usage's naming macOS's refusal of another user's CPU and Linux's hidepid (usage.go 9); the
 // count of members whose CPU was refused, and the tree marked gone only when kill(-pgid, 0) also
 // answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
-const Ceiling = 20568
+// 20570 is that 20568 and 2 of Usage's doc: a process Linux hides under hidepid beside one it
+// shows is counted in neither Live nor Unread, so the tree can read as stalled (usage.go 2).
+const Ceiling = 20570
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
