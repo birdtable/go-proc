@@ -228,8 +228,7 @@ type Cmd struct {
 	// as os/exec has it; a relative Path is found from Dir, so from there when Dir is empty. NeutralDir is a folder that is no project's, for a run that needs none.
 	Dir string
 	// Env is the program's whole environment. nil is Bare(), the safe default; an empty one is none.
-	// On Windows on Arm64 the system sets PROCESSOR_ARCHITECTURE in every program's, over Env's, as
-	// Bare says.
+	// On Windows the system changes a few names in every program's, over Env's, as Bare says.
 	Env []string
 	// Stdin is what the program reads; nil is nothing, the system's null device, as are a nil
 	// *os.File and a closed one. An open file is the program's stdin itself. Any
@@ -1471,9 +1470,16 @@ func gone(err error) error {
 // which Windows programs need to load), and the names in keep, those that are set. A name in keep that is empty
 // or holds = is dropped. Each name is given once, in a fixed order: the bare names, then keep's.
 // With none of them set it is empty, never nil. On Windows, os/exec adds SYSTEMROOT, with the
-// caller's value, to a list that has none, and on Windows on Arm64 the system sets
-// PROCESSOR_ARCHITECTURE, ARM64 for an Arm64 program, in every program's environment, over any value
-// the list gives; go-proc cannot keep it out. Needed names the bare names, and HomeEnv points the home
+// caller's value, to a list that has none, and the system changes a few names in every program it
+// starts, which go-proc cannot keep out. A program of the system's own architecture loses
+// PROCESSOR_ARCHITEW6432, is given PROCESSOR_ARCHITECTURE=ARM64 on Arm64, over the list's or with
+// none, and where the list gives ProgramFiles and ProgramW6432 finds ProgramFiles with
+// ProgramW6432's value, and the same of CommonProgramFiles and CommonProgramW6432. A 32-bit x86
+// program, which WOW64 runs, finds PROCESSOR_ARCHITEW6432 set to the system's own architecture
+// (ARM64 on Arm64, whatever the list gives; on amd64 the list's PROCESSOR_ARCHITECTURE, and only
+// where it gives one), PROCESSOR_ARCHITECTURE=x86 where the list gives one, and ProgramFiles and
+// CommonProgramFiles with the values of their (x86) names where the list gives both. Nothing is
+// said here of an x64 program on Arm64. Needed names the bare names, and HomeEnv points the home
 // names, and every other folder of the person's, at a folder of the caller's. SystemEnv is the
 // system part alone.
 func Bare(keep ...string) []string {
