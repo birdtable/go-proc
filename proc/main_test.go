@@ -157,7 +157,8 @@ func leaked() []string {
 //     leader's pid, then holds while <binary> lives.
 //   - exit-code <n>: exits with code n, which may be above the largest int32 where the system's
 //     exit codes are 32 bits wide, as an NTSTATUS value is.
-//   - pid-hold: writes its own pid and a newline to stdout, then holds.
+//   - pid-hold [<arg>...]: writes its own pid and a newline to stdout, then holds; it reads none of
+//     its arguments, which a test reads back from outside.
 //
 // A mode of one system is in that system's helpers.
 func helper(mode string, args []string) int {
@@ -268,7 +269,7 @@ func endModes(mode string, args []string) (int, bool) {
 			return 2, true
 		}
 		return int(code), true
-	case mode == "pid-hold" && len(args) == 0:
+	case mode == "pid-hold":
 		if code := wrote(fmt.Fprintf(os.Stdout, "%d\n", os.Getpid())); code != 0 {
 			return code, true
 		}

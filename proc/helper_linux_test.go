@@ -58,6 +58,8 @@ import (
 //
 //   - hog-hold <mib>: as hog, then holds.
 //   - capeff: writes "capeff " and its CapEff and "nnp " and its NoNewPrivs, and exits 0.
+//   - argv-past-cap: sets its argument area past Cmdlines' cap, writes its pid, then holds
+//     (argvPastCap).
 //   - fchdir-folder <dir>: opens dir by openFolder, gives it to shimFchdir, and writes "wd " and
 //     its own getcwd and "closed " and whether the descriptor is closed, then exits 0.
 //
@@ -66,6 +68,8 @@ func nsModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "capeff" && len(args) == 0:
 		return capEff(""), true
+	case mode == "argv-past-cap" && len(args) == 0:
+		return argvPastCap(), true
 	case mode == "fchdir-folder" && len(args) == 1:
 		return fchdirFolder(args[0]), true
 	case mode == "hog-hold" && len(args) == 1:
@@ -1267,4 +1271,84 @@ func leaderThreadExit(binary string) int {
 	}()
 	_, _, _ = syscall.RawSyscall(unix.SYS_EXIT, 0, 0, 0)
 	return 0
+}
+
+// mmMap is the kernel's struct prctl_mm_map, which x/sys does not give: the bounds of a process's
+// memory areas, set at once by PR_SET_MM_MAP.
+type mmMap struct {
+	startCode, endCode, startData, endData, startBrk, brk, startStack uint64
+	argStart, argEnd, envStart, envEnd                                uint64
+	auxv                                                              uintptr
+	auxvSize                                                          uint32
+	exeFD                                                             uint32
+}
+
+// argvPastCap is the argv-past-cap helper: it maps pastCap bytes of arguments, sets its argument
+// area to them by PR_SET_MM_MAP, every other bound as it is, and writes its pid, then holds. A
+// refusal is written to stderr, and the pid still, so the row reads the cmdline's size.
+func argvPastCap() int {
+	area, err := unix.Mmap(-1, 0, pastCap, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANONYMOUS)
+	if err != nil {
+		return wrote(0, err)
+	}
+	for i := range area {
+		area[i] = 'a'
+		if i%1024 == 1023 {
+			area[i] = 0
+		}
+	}
+	m, err := mmMapNow()
+	if err == nil {
+		m.argStart = uint64(uintptr(unsafe.Pointer(&area[0]))) //nolint:gosec // G103: the kernel is given the area's address as its argument area
+		m.argEnd = m.argStart + pastCap
+		if _, _, e := unix.Syscall6(unix.SYS_PRCTL, unix.PR_SET_MM, unix.PR_SET_MM_MAP, uintptr(unsafe.Pointer(&m)), unsafe.Sizeof(m), 0, 0); e != 0 { //nolint:gosec // G103: prctl reads the struct at its address, of its size
+			err = e
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "proc helper: PR_SET_MM_MAP:", err)
+	}
+	code := wrote(fmt.Fprintf(os.Stdout, "%d\n", os.Getpid()))
+	if code == 0 {
+		code = then("hold")
+	}
+	runtime.KeepAlive(area)
+	return code
+}
+
+// mmMapNow is this process's bounds as /proc/self/stat gives them, and its brk as brk(0) does, with
+// no auxv and the exe left as it is.
+func mmMapNow() (mmMap, error) {
+	b, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		return mmMap{}, fmt.Errorf("reading its own stat: %w", err)
+	}
+	i := strings.LastIndexByte(string(b), ')')
+	if i < 0 {
+		return mmMap{}, errors.New("/proc/self/stat holds no ')'")
+	}
+	f := strings.Fields(string(b[i+1:]))
+	field := func(n int) uint64 { // n counts from 1, as proc(5) does; f begins at field 3
+		if n-3 >= len(f) {
+			err = fmt.Errorf("/proc/self/stat has no field %d", n)
+			return 0
+		}
+		v, perr := strconv.ParseUint(f[n-3], 10, 64)
+		err = errors.Join(err, perr)
+		return v
+	}
+	m := mmMap{
+		startCode: field(26), endCode: field(27), startStack: field(28),
+		startData: field(45), endData: field(46), startBrk: field(47),
+		argStart: field(48), argEnd: field(49), envStart: field(50), envEnd: field(51),
+		exeFD: ^uint32(0),
+	}
+	brk, _, _ := unix.Syscall(unix.SYS_BRK, 0, 0, 0)
+	m.brk = uint64(brk)
+	return m, err
+}
+
+// endHelper kills the helper pid, by signalPid: an error is a helper already gone.
+func endHelper(pid int) {
+	_ = signalPid(syscall.Kill, pid, syscall.SIGKILL)
 }
