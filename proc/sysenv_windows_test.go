@@ -13,13 +13,16 @@ import (
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the row makes a program by CreateProcess itself, with no go-proc or os/exec code between
 )
 
-// TestCreateProcessAddsNoNameOfItsOwn: a program made by CreateProcessW alone, with no go-proc or
-// os/exec code between, given an environment block, holds that block and nothing else. Each block is
-// written raw: a name of the row's own, the same with PROCESSOR_ARCHITECTURE given, and none at all.
+// TestCreateProcessSetsOnlyWhatTheSystemSets: a program made by CreateProcessW alone, with no
+// go-proc or os/exec code between, given an environment block, holds that block and only what the
+// system sets in every program's, systemSet: nothing on Windows on amd64, and on Arm64
+// PROCESSOR_ARCHITECTURE=ARM64, over a value the block gives. Each block is written raw: a name of the
+// row's own, the same with PROCESSOR_ARCHITECTURE given, and none at all.
 //
-// What it costs when this fails: whatever the system adds to a block it is given, go-proc cannot
-// keep out of a program's environment, so the promise of the consumer's environment alone names it.
-func TestCreateProcessAddsNoNameOfItsOwn(t *testing.T) {
+// What it costs when this fails: the system sets a name go-proc cannot keep out of a program's
+// environment, and that Env's and Bare's docs do not name, so a consumer's program holds a name it
+// never gave, or a value other than the one it gave.
+func TestCreateProcessSetsOnlyWhatTheSystemSets(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
 	if err != nil {
@@ -31,8 +34,8 @@ func TestCreateProcessAddsNoNameOfItsOwn(t *testing.T) {
 		{},
 	} {
 		got := rawChildEnv(t, exe, block)
-		if !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(block))) {
-			t.Errorf("CreateProcessW given %q made a program that holds %q, want exactly the block", block, got)
+		if want := setBySystem(block); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+			t.Errorf("CreateProcessW given %q made a program that holds %q, want exactly %q", block, got, want)
 		}
 	}
 }

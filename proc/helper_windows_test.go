@@ -160,8 +160,8 @@ func breakaway() int {
 
 // emptyEnvChild is the whole environment a child gets from a run whose list is empty, in a process
 // with SystemRoot unset: the one entry os/exec adds (addCriticalEnv) to a Windows child whose list
-// lacks it, with this process's value, which is none.
-func emptyEnvChild() []string { return []string{"SYSTEMROOT="} }
+// lacks it, with this process's value, which is none, and what the system sets in every program's.
+func emptyEnvChild() []string { return setBySystem([]string{"SYSTEMROOT="}) }
 
 // console is whether this process has a console, which a window shows.
 func console() bool {

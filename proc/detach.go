@@ -37,6 +37,8 @@ type Detached struct {
 	// Dir is the folder the program runs in; empty is this process's.
 	Dir string
 	// Env is the program's whole environment. nil is Bare(), the safe default; an empty one is none.
+	// On Windows on Arm64 the system sets PROCESSOR_ARCHITECTURE in every program's, over Env's, as
+	// Bare says.
 	Env []string
 	// Output is the file the program's stdout and stderr go to; nil, or a closed file, is the null
 	// device, the safe default. The program reads nothing: its stdin is the null device.

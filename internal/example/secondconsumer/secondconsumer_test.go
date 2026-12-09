@@ -142,6 +142,13 @@ func consumerEnv() []string {
 	return env
 }
 
+// heldEnv is what a program the consumer runs with consumerEnv holds: that, and what the system sets
+// in every program's, systemSet, which no consumer can keep out. A name of systemSet is not one of
+// consumerEnv's.
+func heldEnv() []string {
+	return slices.Sorted(slices.Values(append(consumerEnv(), systemSet...)))
+}
+
 // self is the test binary, which a run starts as a helper.
 func self(t *testing.T) string {
 	t.Helper()
@@ -181,7 +188,8 @@ func lines(out []byte) []string {
 	return strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 }
 
-// A run's program gets the consumer's environment whole, and nothing of Bare's or of this process's.
+// A run's program gets the consumer's environment whole, and nothing of Bare's or of this process's:
+// only what the system sets in every program's, on Windows on Arm64, besides.
 //
 // What it costs when this fails: proc fills in variables of its own choosing, so a consumer whose
 // allow-list differs hands its programs names it never chose.
@@ -191,8 +199,8 @@ func TestARunGivesTheProgramTheConsumersEnvironmentAlone(t *testing.T) {
 	if err != nil || res.Code != 0 {
 		t.Fatalf("a run of the consumer's: %v, Code %d, stderr %q", err, res.Code, res.Stderr)
 	}
-	if got := lines(res.Stdout); !slices.Equal(got, consumerEnv()) {
-		t.Errorf("the program's environment is %q, want the consumer's %q", got, consumerEnv())
+	if got := lines(res.Stdout); !slices.Equal(got, heldEnv()) {
+		t.Errorf("the program's environment is %q, want the consumer's and what the system sets, %q", got, heldEnv())
 	}
 }
 
@@ -255,7 +263,7 @@ func TestAGraceAndAZeroDrainAreTheConsumersWhereTheSystemHoldsThem(t *testing.T)
 		if c.Drain == 0 && ended(err, proc.WhyEscaped) {
 			continue
 		}
-		if err != nil || res.Code != 0 || !slices.Equal(lines(res.Stdout), consumerEnv()) {
+		if err != nil || res.Code != 0 || !slices.Equal(lines(res.Stdout), heldEnv()) {
 			t.Errorf("a run with %s on %s: %v, Code %d, wrote %q, want the consumer's environment whole", r.name, system(), err, res.Code, res.Stdout)
 		}
 	}
@@ -316,8 +324,8 @@ func TestADetachedProgramTakesTheConsumersEnvironmentAndFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := lines(b); !slices.Equal(got, consumerEnv()) {
-		t.Errorf("the detached program's environment is %q, want the consumer's %q", got, consumerEnv())
+	if got := lines(b); !slices.Equal(got, heldEnv()) {
+		t.Errorf("the detached program's environment is %q, want the consumer's and what the system sets, %q", got, heldEnv())
 	}
 	if err := proc.Stop(tree.ID); !errors.Is(err, proc.ErrStale) {
 		t.Errorf("Stop of a tree whose leader ended: %v, want ErrStale", err)
