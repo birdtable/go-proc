@@ -5,13 +5,13 @@
 //
 // On Linux Read reads /proc/meminfo, /proc/pressure/memory and /proc/stat through
 // github.com/prometheus/procfs, its folder pinned to /proc whatever HOST_PROC says. On macOS it
-// reads sysctls itself (hw.memsize, the page counts, vm.swapusage,
-// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics and
-// the kernel's page size by libSystem's host_statistics64 and host_page_size with no cgo, not by
-// gopsutil, whose macOS build's purego takes over the runtime's cgo hooks when cgo is off.
-// Available and InUse are page counts times the kernel's page size, not hw.pagesize, the task's,
-// so a darwin/amd64 build that Rosetta translates on Apple silicon reads them as a native build
-// does. On Windows it calls kernel32's GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
+// reads sysctls itself (hw.memsize, the page counts, vm.pagesize, vm.swapusage,
+// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
+// libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
+// the runtime's cgo hooks when cgo is off. Available and InUse are page counts times the kernel's
+// page size, vm.pagesize, not hw.pagesize, the task's, so a darwin/amd64 build that Rosetta
+// translates on Apple silicon reads them as a native build does. On Windows it calls kernel32's
+// GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
 // and ntdll's NtQuerySystemInformation, each DLL loaded from the system folder alone. On every other system Read returns an error that
 // matches errors.ErrUnsupported. It starts no program.
 //

@@ -215,11 +215,10 @@ import (
 // the filter of ignored signals it shares with Foreground (stop.go 41); the stop signals on Unix
 // (stop_unix.go 14) and on Windows (stop_windows.go 15); and Foreground's default Forward built
 // from them (foreground_unix.go -2).
-// 20670 is that 20638 and 32 of the kernel's page size: host_page_size imported and called as
-// host_statistics64 is, refusing no port, a kern_return_t other than KERN_SUCCESS and a size of
-// 0 (libc_darwin.go 30), and Available and InUse multiplying by it, not by hw.pagesize, which is
-// 4096 in a darwin/amd64 build that Rosetta translates (memory_darwin.go 1, memory.go 1).
-const Ceiling = 20670
+// 20655 is that 20638 and 17 of the kernel's page size: kernelPageSize, vm.pagesize with a size of
+// 0 refused, which Available and InUse multiply by, not hw.pagesize, the task's, 4096 in a
+// darwin/amd64 build that Rosetta translates (memory_darwin.go 16, memory.go 1).
+const Ceiling = 20655
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

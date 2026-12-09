@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
-	"syscall" //nolint:depguard // arch.ports.23: syscall6, linked by name to call libSystem's host_statistics64 and host_page_size with no cgo, as proc/libc_darwin.go does
+	"syscall" //nolint:depguard // arch.ports.23: syscall6, linked by name to call libSystem's host_statistics64 with no cgo, as proc/libc_darwin.go does
 	"unsafe"
 )
 
@@ -16,18 +16,16 @@ import (
 // syscall6 is linked by name to call it at its trampoline's address. No sysctl gives the wired page
 // count on current macOS, so InUse needs the Mach host's statistics. The functions, and no other:
 //   - mach_host_self, the host's name port, asked once per process;
-//   - host_statistics64, the host's VM statistics by HOST_VM_INFO64;
-//   - host_page_size, the kernel's page size, the size of the pages those statistics count.
+//   - host_statistics64, the host's VM statistics by HOST_VM_INFO64.
 
 //go:linkname syscall6 syscall.syscall6
 func syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno) //nolint:revive // argument-limit: syscall's own signature, which the link must match
 
 //go:cgo_import_dynamic libc_mach_host_self mach_host_self "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_host_statistics64 host_statistics64 "/usr/lib/libSystem.B.dylib"
-//go:cgo_import_dynamic libc_host_page_size host_page_size "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
-var hostSelfAddr, hostStatisticsAddr, hostPageSizeAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+var hostSelfAddr, hostStatisticsAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 
 const (
 	// <mach/host_info.h>'s HOST_VM_INFO64, the flavor of the VM statistics.
@@ -84,33 +82,5 @@ func hostStatistics64(port uint32, stats *vmStats, count *uint32) int32 {
 	r, _, _ := syscall6(hostStatisticsAddr, uintptr(port), hostVMInfo64, uintptr(unsafe.Pointer(stats)), uintptr(unsafe.Pointer(count)), 0, 0) //nolint:errcheck,gosec // see above
 	runtime.KeepAlive(stats)
 	runtime.KeepAlive(count)
-	return int32(r) //nolint:gosec // G115: the kern_return_t it gives, a C int
-}
-
-// kernelPageSize is the kernel's page size, by host_page_size: the size of the pages
-// host_statistics64 and the vm.page_*_count sysctls count. Not hw.pagesize, which is the calling
-// task's page size: 4096 in a darwin/amd64 build that Rosetta translates on Apple silicon, whose
-// kernel's pages are 16384 bytes. No port, a kern_return_t other than KERN_SUCCESS, and a size of 0
-// are refused.
-func kernelPageSize() (uint64, error) {
-	port := hostPort()
-	if port == 0 {
-		return 0, errors.New("mach_host_self gives no port")
-	}
-	var size uintptr
-	if kr := hostPageSize(port, &size); kr != 0 {
-		return 0, fmt.Errorf("host_page_size gives kern_return_t %d", kr)
-	}
-	if size == 0 {
-		return 0, errors.New("host_page_size gives 0")
-	}
-	return uint64(size), nil
-}
-
-// hostPageSize calls host_page_size, which fills size, a vm_size_t, by its address (G103), and
-// gives a kern_return_t, never an errno.
-func hostPageSize(port uint32, size *uintptr) int32 {
-	r, _, _ := syscall6(hostPageSizeAddr, uintptr(port), uintptr(unsafe.Pointer(size)), 0, 0, 0, 0) //nolint:errcheck,gosec // see above
-	runtime.KeepAlive(size)
 	return int32(r) //nolint:gosec // G115: the kern_return_t it gives, a C int
 }

@@ -146,8 +146,23 @@ func swapUsed() (uint64, error) {
 	return decodeSwap(b)
 }
 
+// kernelPageSize is the kernel's page size, vm.pagesize: the size of the pages the vm.page_*_count
+// sysctls and host_statistics64 count. Not hw.pagesize, which is the calling task's: 4096 in a
+// darwin/amd64 build that Rosetta translates on Apple silicon, whose kernel's pages are 16384
+// bytes. A size of 0 is refused.
+func kernelPageSize() (uint64, error) {
+	size, err := sysctlUint("vm.pagesize")
+	if err != nil {
+		return 0, err
+	}
+	if size == 0 {
+		return 0, errors.New("sysctl vm.pagesize gives 0")
+	}
+	return size, nil
+}
+
 // sysctlUint reads the sysctl name, an unsigned integer of four or eight bytes as the kernel
-// gives it: vm.page_purgeable_count is eight bytes, the other page counts four.
+// gives it: vm.page_purgeable_count is eight bytes, the other page counts and vm.pagesize four.
 func sysctlUint(name string) (uint64, error) {
 	b, err := unix.SysctlRaw(name)
 	if err != nil {
