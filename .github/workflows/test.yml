@@ -14,9 +14,9 @@
 # leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is tested, and a
 # pull request lands on its verdict job green at its head, which is every job here green, and a
 # review. A run by hand with its run input set is one system's named tests alone, for a guard's red
-# there. It holds no secret, and its token reads the repository's contents alone. Every module is
-# fetched through the public Go module proxy, as a program that imports go-proc fetches them, and
-# nothing is kept in the Actions cache.
+# there, and its verdict is red. It holds no secret, and its token reads the repository's contents
+# alone. Every module is fetched through the public Go module proxy, as a program that imports
+# go-proc fetches them, and nothing is kept in the Actions cache.
 #
 # Each job's limit is 180 minutes, room for a queue for a hosted runner that still ends a hung setup;
 # the tight limits sit on the steps that run tests or tools, where only running time counts.
@@ -26,8 +26,8 @@ on:
   pull_request:
   # A run by hand with run set is one system's tests alone, for a guard's red on the system it is
   # for: the test job on os, go test -tags live -count=1 -run <run> over the module, and no other
-  # job or step. The live tag only lets run name a live row; -run picks the tests. With run empty,
-  # it is the full run.
+  # job or step, and its verdict is red, so it never stands for a full run. The live tag only lets
+  # run name a live row; -run picks the tests. With run empty, it is the full run.
   workflow_dispatch:
     inputs:
       run:
@@ -507,9 +507,12 @@ jobs:
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every job
   # is green, but for the skips by design: every job but scope when the pull request changes only the
-  # changelog, live when it touches none of live's packages, and every job but test in a run by hand
-  # with run set. It runs whatever they end as, so a red, cancelled or skipped job is a red verdict
-  # rather than a verdict never given. A job added to this file goes in its needs.
+  # changelog, and live when it touches none of live's packages. A run by hand with run set is one
+  # system's named tests, for a guard's red, and proves nothing of a change, so its verdict is red
+  # whatever the test job ends as: a green one would stand at the head it ran on as the whole run's,
+  # and a skipped one passes a required check. It runs whatever the jobs end as, so a red, cancelled
+  # or skipped job is a red verdict rather than a verdict never given. A job added to this file goes
+  # in its needs.
   verdict:
     if: ${{ always() }}
     needs: [scope, test, checks, gragas, contained, live]
@@ -531,14 +534,12 @@ jobs:
           LIVE: ${{ needs.live.result }}
         run: |
           echo "scope $SCOPE (code $CODE, live $LIVE_WANTED); test $TEST; checks $CHECKS; gragas $GRAGAS; contained $CONTAINED; live $LIVE" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ -n "$RUN" ]; then
+            echo "a run by hand with run set gives no verdict"; exit 1
+          fi
           if [ "$SCOPE" != success ]; then exit 1; fi
           if [ "$CODE" = false ]; then
             echo "only the changelog changed: no other job ran"; exit 0
-          fi
-          # A run by hand with run set is the test job alone, on one system: its result is the run's.
-          if [ -n "$RUN" ]; then
-            echo "run $RUN: test $TEST"
-            [ "$TEST" = success ]; exit
           fi
           for r in "$TEST" "$CHECKS" "$GRAGAS" "$CONTAINED"; do
             [ "$r" = success ] || exit 1

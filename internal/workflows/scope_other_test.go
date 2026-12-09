@@ -20,39 +20,40 @@ const workflow = "../../.github/workflows/test.yml"
 // bash is the shell Actions runs a step's script in, given the options Actions gives a bash step where the test runs it.
 const bash = "/bin/bash"
 
-// scopeScript returns the script of the scope job's diff step in test.yml, with the step's own
-// indent taken off, and fails t when the job, the step or its script is not there as one block.
-func scopeScript(t *testing.T) string {
+// stepScript returns the script of a step of a job in test.yml, the job by its line and the step by
+// the line that opens it, with the step's own indent taken off, and fails t when the job, the step
+// or its script is not there as one block.
+func stepScript(t *testing.T, job, step string) string {
 	t.Helper()
 	b, err := os.ReadFile(workflow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
-	job := slices.Index(lines, "  scope:")
-	if job < 0 {
-		t.Fatalf("%s has no scope job", workflow)
+	at := slices.Index(lines, job)
+	if at < 0 {
+		t.Fatalf("%s has no line %q", workflow, job)
 	}
-	step := -1
-	for i := job + 1; i < len(lines) && (lines[i] == "" || strings.HasPrefix(lines[i], "   ")); i++ {
-		if lines[i] == "      - id: diff" {
-			step = i
+	open := -1
+	for i := at + 1; i < len(lines) && (lines[i] == "" || strings.HasPrefix(lines[i], "   ")); i++ {
+		if lines[i] == step {
+			open = i
 			break
 		}
 	}
-	if step < 0 {
-		t.Fatalf("%s's scope job has no step with id diff", workflow)
+	if open < 0 {
+		t.Fatalf("%s's %s job has no step %q", workflow, strings.TrimSpace(job), step)
 	}
 	const indent = "          "
 	run := -1
-	for i := step + 1; i < len(lines) && strings.HasPrefix(lines[i], "        "); i++ {
+	for i := open + 1; i < len(lines) && strings.HasPrefix(lines[i], "        "); i++ {
 		if lines[i] == "        run: |" {
 			run = i
 			break
 		}
 	}
 	if run < 0 {
-		t.Fatalf("%s's scope diff step has no run: | block", workflow)
+		t.Fatalf("%s's step %q has no run: | block", workflow, step)
 	}
 	var script []string
 	for _, l := range lines[run+1:] {
@@ -62,7 +63,7 @@ func scopeScript(t *testing.T) string {
 		script = append(script, strings.TrimPrefix(l, indent))
 	}
 	if len(script) == 0 {
-		t.Fatalf("%s's scope diff step has an empty script", workflow)
+		t.Fatalf("%s's step %q has an empty script", workflow, step)
 	}
 	return strings.Join(script, "\n") + "\n"
 }
@@ -104,7 +105,7 @@ func write(t *testing.T, repo string, files map[string]string) {
 // --no-renames, which prints both.
 func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 	t.Parallel()
-	script := scopeScript(t)
+	script := stepScript(t, "  scope:", "      - id: diff")
 	// The same text in every file, so git finds each move a rename.
 	const text = "package x\n\n// one line of text long enough for git to call a moved copy of it a rename\n"
 	base := map[string]string{
