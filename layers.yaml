@@ -110,3 +110,10 @@ layers:
     may: []
     holds: "hooks/ held to pre-push and pre-push-tier, and the two run against a fake hatch, for tests only"
     why: "the hook files' code is their package doc alone, and imports nothing of the module"
+  - layer: internal/workflows
+    kind: tests
+    packages:
+      - internal/workflows
+    may: []
+    holds: "the test workflow's scope step run against each kind of change, so a skip is a changelog-only change alone, for tests only"
+    why: "the workflows' code is their package doc alone, and imports nothing of the module"

@@ -578,6 +578,23 @@ linters:
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
             - pkg: github.com/birdtable/go-proc/
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-internal/workflows:
+          files: ["**/internal/workflows/*.go", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-internal/workflows-tests:
+          files: ["**/internal/workflows/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/proc$]
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
         layers-no-row:
           files:
             - "$all"
@@ -594,6 +611,7 @@ linters:
             - "!**/internal/example/secondconsumer/*.go"
             - "!**/internal/contract/*.go"
             - "!**/internal/hookfiles/*.go"
+            - "!**/internal/workflows/*.go"
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package with no row in layers.yaml imports nothing of the module"
