@@ -1,7 +1,8 @@
 // Package workflows holds CI's workflows to what they skip and what they pass. A pull request's run
 // skips every job but scope when the pull request changes only the changelog (CHANGELOG.md and
 // .changes/), and skips the live rows when it touches none of service/, sandbox/, keep/ and awake/;
-// its verdict passes both skips. So scope's diff step decides which jobs prove a change, and a path
+// its verdict passes both skips (birdtable/ci's verdict
+// action, by test.yml's may-skip). So scope's diff step decides which jobs prove a change, and a path
 // it does not print is a change no job tests. The verdict is the check main's rules require, and the
 // release tier takes a green run at a commit's tree as the suite's proof for the tag.
 //
@@ -12,8 +13,6 @@
 //     .changes/, or a file of service/ renamed out of it, runs them, as git's rename detection
 //     would otherwise print only the new name; so do a list of names past what a pipe holds and a
 //     name git would quote.
-//   - verdict's step, for each row's job results: a run by hand with run set is red, whatever its
-//     jobs end as.
 //   - the release tier's on-main step: a commit off main is refused.
 //
 // go test ./... runs them on CI.
