@@ -124,6 +124,9 @@ jobs:
       test-timeout: 15m
       # internal/workflows' tests run bash and are !windows, so on Windows it has none.
       no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
+      # No golangci-lint there: task lint, in checks, reports from a baseline commit (tools/gate's
+      # lintFrom), which go-lib has no setting for.
+      lint-modules: '[]'
       # The gragas job below measures and fails on no finding.
       gragas: 'off'
       # Nothing from the Actions cache.
@@ -377,6 +380,8 @@ jobs:
         run: |
           out="$RUNNER_TEMP/contained.log"
           status=0
+          # The log is the runner account's file, so the redirect is meant to be outside sudo.
+          # shellcheck disable=SC2024
           sudo systemd-run --quiet --wait --pipe --collect \
             --uid="$(id -u)" --gid="$(id -g)" \
             -p Delegate=yes -p DelegateSubgroup=app \
