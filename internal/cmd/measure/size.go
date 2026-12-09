@@ -230,7 +230,11 @@ import (
 // 20867 is that 20840 and 27 of the drain asking an owed copy's pipe once its put returns, with
 // no look again, so a writer gets at most one read more past wait whoever wins the race to the
 // next put (run.go 27).
-const Ceiling = 20867
+// 20908 is that 20867 and 41 of Drain's clock under Stream, which runs only while the copies read
+// and stops while a put waits on the writer, told by each put's beginning and return, and the docs
+// that give the bound past Drain for a pipe held and one nobody holds (run.go 52); and the sink's
+// own flag of a waiting put, which the copy's now stands for (sink.go -11).
+const Ceiling = 20908
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

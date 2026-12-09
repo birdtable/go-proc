@@ -163,11 +163,39 @@ func TestStreamGoesOnToTheProgramsExitPastAWriterThatFails(t *testing.T) {
 	}
 }
 
+// TestStreamWaitsOnAWriterHeldPastDrainForAProgramThatExits: under Stream, the write helper writes
+// 1000 bytes and exits 0, and the writer holds its first Write ten times Drain: Drain's clock stops
+// while the read waits on the writer, so the run ends with Code 0 and no error, and the writer is
+// given every byte. On Windows, where a pipe still being read at Drain's end is cut, a clock on
+// wall time cut the pipe once the Write returned, and ended the run with WhyEscaped and Code -1.
+//
+// What it costs when this fails: a caller on Windows whose writer is slow at the run's end, a
+// paused terminal or a full socket, has a clean exit read as an escape, and loses what the pipe
+// still held, though no process held it.
+func TestStreamWaitsOnAWriterHeldPastDrainForAProgramThatExits(t *testing.T) {
+	t.Parallel()
+	const size = 1000
+	c := helperCmd(t, "write", strconv.Itoa(size), "0", "exit")
+	c.Drain, c.Stream = 100*time.Millisecond, true
+	var given []byte
+	c.Stdout = writeFunc(func(p []byte) (int, error) {
+		if given == nil {
+			<-time.After(10 * c.Drain)
+		}
+		given = append(given, p...)
+		return len(p), nil
+	})
+	res, err := Run(t.Context(), c)
+	if err != nil || res.Code != 0 || string(given) != strings.Repeat("o", size) {
+		t.Errorf("%v, Code %d, the writer given %d bytes: want no error, Code 0 and the %d bytes written", err, res.Code, len(given), size)
+	}
+}
+
 // TestStreamKillsAtTheTimeoutPastAWriterThatBlocks: under Stream, a writer that blocks in its Write
 // of the pid the nested helper prints of its held child holds no kill: the child ends within a
 // margin of the Timeout while the Write is in flight, and Run has not returned a second past the
 // child's end and the run's Grace and Drain. Released, the writer has the line, and Run returns
-// with WhyDeadline and Result.Stdout nil.
+// with WhyDeadline alone, its whole error, no WhyEscaped beside it, and Result.Stdout nil.
 //
 // What it costs when this fails: a caller whose streaming writer stalls, a terminal no one reads
 // or a full socket, has the program run past the Timeout it set to bound it, since under Stream
@@ -235,7 +263,7 @@ func TestStreamKillsAtTheTimeoutPastAWriterThatBlocks(t *testing.T) {
 	err = <-done
 	mu.Lock()
 	defer mu.Unlock()
-	if want := strconv.Itoa(child) + "\n"; !endedWith(err, WhyDeadline) || res.Stdout != nil || string(given) != want {
-		t.Errorf("%v, Result.Stdout %q, the writer %q: want WhyDeadline, Result.Stdout nil, the writer %q", err, res.Stdout, given, want)
+	if want := strconv.Itoa(child) + "\n"; err == nil || err.Error() != errDeadline.Error() || res.Stdout != nil || string(given) != want {
+		t.Errorf("%v, Result.Stdout %q, the writer %q: want %q alone, Result.Stdout nil, the writer %q", err, res.Stdout, given, errDeadline, want)
 	}
 }

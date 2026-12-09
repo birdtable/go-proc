@@ -27,8 +27,6 @@ type sink struct {
 	// dropped is a sink of a run refused after its start, which is never started: a put returns at
 	// once and gives nothing.
 	dropped bool
-	// waiting is whether a copy of stream i waits in put on the writer.
-	waiting [2]bool
 	// placed counts the puts that placed bytes in pending, and wrote the Writes give made, in order:
 	// a put is done once wrote reaches its own count.
 	placed, wrote uint64
@@ -78,8 +76,6 @@ func (s *sink) put(i int, p []byte) {
 	if len(p) == 0 {
 		return
 	}
-	s.waiting[i] = true
-	defer func() { s.waiting[i] = false }()
 	for !s.dropped && !s.failed && (!s.started || s.pending != nil) {
 		s.more.Wait()
 	}
@@ -101,13 +97,6 @@ func (s *sink) heldNow() {
 	if s.held != nil {
 		s.held(len(s.pending))
 	}
-}
-
-// waits is whether a copy of stream i waits in put on the writer.
-func (s *sink) waits(i int) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.waiting[i]
 }
 
 // drop lets go every put of a sink never started, as a run refused after its start gives its

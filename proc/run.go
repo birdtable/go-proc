@@ -32,6 +32,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/birdtable/go-proc/internal/homevars"
@@ -269,11 +270,14 @@ type Cmd struct {
 	// What a slow writer does under Stream: while it is slow, the pipe is not read, the system's
 	// buffer of it fills, and the program waits in its own write; nothing is lost and nothing is held
 	// here. Timeout, ctx and the cap are not held back: the kill comes when it would without a
-	// writer. Drain times reading, not the writer: a read waiting on the writer when Drain is out is
-	// waited for, and a pipe a process still holds is cut once it returns, with no look again. So Run
-	// returns later than Timeout, Grace and Drain by the time the writer takes for the Write in
-	// flight and at most one read more (32 KiB) a stream, whoever wins the race to the next read; the
-	// run's cgroup, on Linux, is removed only then. A writer that fails is given no more, and the rest of its
+	// writer. Drain times reading, not the writer: its clock runs only while the reads run, and stops
+	// while one waits on the writer, so a writer slow at the run's end costs no output, and Run
+	// returns later than Timeout, Grace and Drain by the writer's time for what it is given, up to
+	// MaxOutput a stream. At Drain's end a read waiting on the writer is waited for; past it the
+	// writer is given at most one read more (32 KiB) of a pipe a process still holds, which is then
+	// cut, and on Unix what a pipe no process holds held then, up to the pipe's capacity (64 KiB by
+	// default on Linux, and up to 1 MiB a program sets with F_SETPIPE_SZ). The run's cgroup, on
+	// Linux, is removed only then. A writer that fails is given no more, and the rest of its
 	// stream is read to its end and dropped, so the program never waits on it. A Write that does not
 	// return holds Run, as Stdout says, since Run never returns with a Write in flight: a writer that
 	// can block for ever must be one the caller can end, as an io.PipeWriter closed with
@@ -348,7 +352,9 @@ type Cmd struct {
 	// that with Grace passes the longest time.Duration. Drain never lengthens Timeout, the program's
 	// own bound, which ends the program as without it: it is the read after the kill. Run returns at
 	// most Timeout, Grace and Drain after the program starts, and with a Stdout or Stderr writer
-	// later by the time the Write in flight then takes and one Write more, of what is left. On Unix
+	// later by the time the Write in flight then takes and one Write more, of what is left; under
+	// Stream, Drain's clock stops while a read waits on the writer, and past it the writer is given
+	// one read more of a pipe still held, and on Unix what a pipe no process holds held. On Unix
 	// a tree no signal from here reaches is waited for Grace and Drain past the kill, then left to run, with WhyUnkillable, if
 	// its leader, asked then without waiting, still runs: one that has exited, as a group of exits not
 	// yet reaped answers macOS's kill as such a tree does, ends the run with its exit, whatever Grace
@@ -1194,25 +1200,27 @@ func (s *streams) started() error {
 // asking, as Linux lets a process of the same user open one through /proc/<pid>/fd, adds nothing
 // the drain waits for, and a zero wait cuts no output a tree that left nothing left buffered. On
 // Windows every pipe still being read then is cut, as a held one is (unheldBounded). Under Stream,
-// a copy that waits on its writer when wait is out is owed that asking once its put returns, and
-// asked then without looking again, so the drain times reading, not the writer, and gives the
-// writer at most one read more past wait.
+// wait's clock runs only while the copies read, and stops while a put waits on the writer, so the
+// drain times reading, not the writer. A copy in a put when the clock runs out, before the drain
+// was told of it, is owed that asking once the put returns, and asked then with no look again:
+// past wait the writer is given at most one read more of a pipe still held, and what a pipe no
+// process holds held then, up to its capacity (tail).
 func (s *streams) drain(wait time.Duration) (escaped bool, err error) {
-	d := &draining{s: s}
+	d := &draining{s: s, left: wait, since: time.Now(), timer: time.NewTimer(wait)}
+	defer d.timer.Stop()
 	d.errs = append(d.errs, s.kept.let())
-	out := time.NewTimer(wait)
-	defer out.Stop()
+	d.clock()
 	for left := 2; left > 0; {
 		select {
 		case c := <-s.drained:
 			d.copied(c)
 			left--
-		case <-out.C:
+		case <-d.timer.C:
 			d.out()
 		case <-d.back(0):
-			d.settle(0)
+			d.told(0)
 		case <-d.back(1):
-			d.settle(1)
+			d.told(1)
 		}
 	}
 	return d.escaped, errors.Join(append(d.errs, s.close())...)
@@ -1220,21 +1228,53 @@ func (s *streams) drain(wait time.Duration) (escaped bool, err error) {
 
 // draining is a drain under way: which copies are done, which pipes the drain cut, which it
 // stopped to read for what they held, and which it owes the asking of out once their copy no
-// longer waits on its writer.
+// longer waits on its writer; and wait's clock: what is left of it, from since while it runs,
+// whether a put stopped it, and over once it ran out.
 type draining struct {
 	s                         *streams
 	done, shut, stopped, owed [2]bool
-	escaped                   bool
+	escaped, paused, over     bool
+	left                      time.Duration
+	since                     time.Time
+	timer                     *time.Timer
 	errs                      []error
 }
 
-// back is what tells the drain that the copy of pipe i, owed the asking, has had a put return, or
-// nil, which never tells, where nothing is owed.
+// back is what tells the drain that a put of pipe i's copy began or returned, under Stream while
+// wait's clock runs or the copy is owed the asking, or nil, which never tells, otherwise.
 func (d *draining) back(i int) <-chan struct{} {
-	if !d.owed[i] {
+	w := []*capped{d.s.stdout, d.s.stderr}[i]
+	if !w.stream || d.done[i] || d.over && !d.owed[i] {
 		return nil
 	}
-	return []*capped{d.s.stdout, d.s.stderr}[i].back
+	return w.back
+}
+
+// told takes a put's beginning or return: a copy owed the asking is asked now, with no look again;
+// before wait is out, the clock is stopped or run again.
+func (d *draining) told(i int) {
+	if d.owed[i] {
+		d.settle(i)
+		return
+	}
+	d.clock()
+}
+
+// clock stops wait's clock while a put of either copy waits on the writer, keeping what is left of
+// it, and runs it again for what is left once neither waits. A timer stopped sends nothing after
+// (the timers of Go 1.23 on), so one stopped as it ran out has nothing left, and runs out at once
+// when run again.
+func (d *draining) clock() {
+	waits := d.s.stdout.putting.Load() || d.s.stderr.putting.Load()
+	switch {
+	case d.over:
+	case waits && !d.paused:
+		d.timer.Stop()
+		d.left, d.paused = max(d.left-time.Since(d.since), 0), true
+	case !waits && d.paused:
+		d.timer.Reset(d.left)
+		d.since, d.paused = time.Now(), false
+	}
 }
 
 // copied takes the end of a copy. Closing a read end ends its copy with ErrClosed, and stopping it
@@ -1256,13 +1296,14 @@ func (d *draining) copied(c copied) {
 
 // out is wait's end: a pipe still being read is cut if a process holds it, or where every such
 // pipe is cut (unheldBounded); otherwise its copy is stopped at once by a deadline already past. A
-// copy that waits on its writer under Stream is owed this until its put returns.
+// copy in a put on its writer under Stream is owed this until the put returns.
 func (d *draining) out() {
+	d.over = true
 	for i := range 2 {
 		w := []*capped{d.s.stdout, d.s.stderr}[i]
 		switch {
 		case d.done[i]:
-		case w.stream && w.to.waits(i):
+		case w.putting.Load():
 			d.owe(i, w)
 		default:
 			d.settle(i)
@@ -1270,17 +1311,17 @@ func (d *draining) out() {
 	}
 }
 
-// owe marks pipe i's copy, which waits in put, owed the asking once that put returns. A put that
-// returned before this looked has told back already, so back is emptied and the copy looked at
-// again: one no longer waiting is asked now, and one waiting again is asked once that put returns,
-// which back then tells, with no look after it.
+// owe marks pipe i's copy, which waits in put, owed the asking once that put returns. A telling
+// back holds already is of a put the clock has run out on, or one before it, so back is emptied
+// and the copy looked at again: one no longer in a put is asked now, and one in a put again is
+// asked once that put returns, which back then tells, with no look after it.
 func (d *draining) owe(i int, w *capped) {
 	d.owed[i] = true
 	select {
 	case <-w.back:
 	default:
 	}
-	if !w.to.waits(i) {
+	if !w.putting.Load() {
 		d.settle(i)
 	}
 }
@@ -1343,8 +1384,10 @@ type capped struct {
 	// stream is Cmd.Stream for a stream with a writer; given counts the bytes given under it.
 	stream bool
 	given  int
-	// back is told, under stream, each time a put returns, for a drain that waits on it.
-	back chan struct{}
+	// putting is whether a put waits on the writer, and back is told, under stream, each time a
+	// put begins or returns, for the drain, whose clock stops while one waits.
+	putting atomic.Bool
+	back    chan struct{}
 }
 
 func (w *capped) Write(p []byte) (int, error) {
@@ -1355,13 +1398,12 @@ func (w *capped) Write(p []byte) (int, error) {
 		w.cut = nil
 	}
 	switch {
-	case w.stream:
+	case w.stream && len(kept) > 0:
 		w.given += len(kept)
+		w.tell(true)
 		w.to.put(w.i, kept)
-		select {
-		case w.back <- struct{}{}:
-		default:
-		}
+		w.tell(false)
+	case w.stream:
 	case w.to != nil:
 		w.buf.Write(kept)
 		w.to.add(w.i, kept)
@@ -1369,6 +1411,16 @@ func (w *capped) Write(p []byte) (int, error) {
 		w.buf.Write(kept)
 	}
 	return len(p), nil
+}
+
+// tell sets putting, then tells back without waiting: back holds one telling, so the drain, which
+// reads putting once told, reads it as it is after the last change.
+func (w *capped) tell(putting bool) {
+	w.putting.Store(putting)
+	select {
+	case w.back <- struct{}{}:
+	default:
+	}
 }
 
 // bytes is what was kept, nil for nothing.
