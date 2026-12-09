@@ -108,9 +108,10 @@ func write(t *testing.T, repo string, files map[string]string) {
 // detection, on by default, would print only the new name, so the step reads the diff with
 // --no-renames, which prints both. A list of names past what a pipe holds is read as any other: a
 // grep -q behind a pipe, under pipefail, would kill its writer with SIGPIPE and read as no code
-// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z. The marks
-// and images outside a testdata/ folder skip the jobs as the changelog does; an image in a testdata/
-// folder, a code file renamed to an image, and docs/ text are code.
+// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z. Images
+// outside a testdata/ folder, the marks among them, skip the jobs as the changelog does; an image in
+// a testdata/ folder, a code file renamed to an image, docs/ text and a file of docs/mark/ that is
+// no image are code.
 //
 // What it costs when this fails: a pull request that adds a large tree, a test's image input, or a
 // file under a live package with such a name, skips the jobs it needs, and its verdict is green with
@@ -185,7 +186,6 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{
 					"docs/mark/go-proc-light.svg": "<svg>more</svg>\n",
-					"docs/mark/notes.txt":         "a file of any kind in docs/mark/\n",
 					"proc/a.png":                  "png\n",
 					"b.jpg":                       "jpg\n",
 					"proc/c.jpeg":                 "jpeg\n",
@@ -194,6 +194,14 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				})
 			},
 			code: "false", live: "false",
+		},
+		{
+			name: "a Go file of docs/mark/",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"docs/mark/x.go": text})
+			},
+			code: "true", live: "false",
 		},
 		{
 			name: "a code file renamed to an image",

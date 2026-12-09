@@ -115,5 +115,5 @@ layers:
     packages:
       - internal/workflows
     may: []
-    holds: "the workflows' steps run as Actions runs them: scope against each kind of change, so a skip is a change of the changelog, the marks or images outside testdata/ alone; verdict red for a run by hand with run set; the release tier refusing a commit off main; for tests only"
+    holds: "the workflows' steps run as Actions runs them: scope against each kind of change, so a skip is a change of the changelog or images outside testdata/ alone; verdict red for a run by hand with run set; the release tier refusing a commit off main; for tests only"
     why: "the workflows' code is their package doc alone, and imports nothing of the module"

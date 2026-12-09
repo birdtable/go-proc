@@ -51,10 +51,11 @@ permissions:
 
 jobs:
   # What the pull request changes, from its merge commit against main: code is false when it changes
-  # only the changelog (CHANGELOG.md, .changes/), the marks (docs/mark/) and images (.svg, .png, .jpg,
-  # .jpeg, .gif, .webp) outside a testdata/ folder, as none of them can break a build or a test, and the
-  # release tier proves the tagged tree on every system; then no other job runs and verdict passes it.
-  # Other text, docs/ and *.md included, is code. live is
+  # only the changelog (CHANGELOG.md, .changes/) and images (.svg, .png, .jpg, .jpeg, .gif, .webp)
+  # outside a testdata/ folder, the marks in docs/mark/ among them, as none of them can break a build
+  # or a test, and the release tier proves the tagged tree on every system; then no other job runs and
+  # verdict passes it. Any other file, docs/ text, *.md and a file of docs/mark/ that is no image
+  # included, is code. live is
   # true when it touches service/, sandbox/, keep/ or awake/, the packages whose live rows talk to the
   # system's own tools. Anything other than a pull request runs every job.
   scope:
@@ -87,12 +88,12 @@ jobs:
             # once the list outgrows the pipe (64 KiB), and that status would read as no match. Only grep's
             # no match, exit 1, sets an output false; a failed or empty diff and a grep error leave both
             # true (internal/workflows). An image in a testdata/ folder is a test's input, so code: the second
-            # grep reads any name in one as code, after the first has found every name the changelog's, a
-            # mark's or an image's.
+            # grep reads any name in one as code, after the first has found every name the changelog's or
+            # an image's.
             list=$(mktemp)
             if git diff --name-only --no-renames -z HEAD^1 HEAD > "$list" && [ -s "$list" ]; then
               found=0
-              grep -qzvE '^(CHANGELOG\.md|\.changes/.+|docs/mark/.+|.+\.(svg|png|jpe?g|gif|webp))$' "$list" || found=$?
+              grep -qzvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' "$list" || found=$?
               if [ "$found" -eq 1 ]; then
                 found=0
                 grep -qzE '(^|/)testdata/' "$list" || found=$?
