@@ -187,22 +187,20 @@ func (t foreRef) end(term bool, grace, settle time.Duration, cut func() bool) (T
 		endPlan{what: fmt.Sprintf("the tree under %d", t.pid), term: term, self: os.Getpid(), grace: grace, settle: settle})
 }
 
-// forwardOf is the signals a Forward of forward passes on: where it is nil, the default set, SIGINT,
-// SIGQUIT, SIGHUP and SIGTERM, less each this process ignores now, as nohup or a shell's background
-// job starts it, read before any Notify, since a Notify would end the ignore and the tree would
-// start without it; else forward itself, none where it is empty.
+// forwardOf is the signals a Forward of forward passes on: where it is nil, the default set,
+// foreSignals, less each this process ignores now, as nohup or a shell's background job starts it,
+// read before any Notify, since a Notify would end the ignore and the tree would start without it;
+// else forward itself, none where it is empty.
 func forwardOf(forward []os.Signal) []os.Signal {
 	if forward != nil {
 		return forward
 	}
-	var out []os.Signal
-	for _, s := range []os.Signal{syscall.SIGINT, syscall.SIGQUIT, syscall.SIGHUP, syscall.SIGTERM} {
-		if !signal.Ignored(s) {
-			out = append(out, s)
-		}
-	}
-	return out
+	return heeded(foreSignals())
 }
+
+// foreSignals is Foreground's default Forward: StopContext's signals, SIGINT, SIGTERM and SIGHUP,
+// and SIGQUIT, the terminal's Ctrl+\.
+func foreSignals() []os.Signal { return append(stopSignals(), syscall.SIGQUIT) }
 
 // foreKill is what sends a Foreground tree's signals here: syscall.Kill.
 func foreKill() func(int, syscall.Signal) error { return syscall.Kill }
