@@ -96,9 +96,9 @@ type Cmdline struct {
 // once (cmdlineReadsMax), in every listing together: past that, each process is unread at once. A
 // listing that meets a read of a process another listing began, still in its second, waits on that
 // read to the same end and takes what it gives. That read began before this listing's list of pids,
-// so on Linux and macOS, where a process that ended and its pid used again within the second leaves
-// the read with the old process, the new one takes the old one's result; on Windows the read's
-// handle keeps the old pid from being used again.
+// so on Linux and macOS, where a pid can be used again within the second, the joined pid's new
+// process takes the old one's result: its arguments, or left out as the old one was, not named
+// unread. On Windows the read's handle keeps the old pid from being used again.
 //
 // The listing holds at most 64 MiB in all (cmdlinesBudget), counted as each argument's bytes and
 // 16 for its header, which an ordinary system is far under. Processes are read in order of pid,

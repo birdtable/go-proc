@@ -41,7 +41,11 @@ The reference for [`proc`](../proc). The package doc on
   Each process's read is waited on for a second at most: one past it is left out unread, and the
   rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which matches
   `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone. The read left past its
-  second runs on, and while it runs that process is unread at once in any list.
+  second runs on, and while it runs that process is unread at once in any list. A list that meets
+  another list's read still in its second takes what that read gives, and that read began before
+  this list's pids: on Linux and macOS, where a pid can be used again within the second, a new
+  process at that pid takes the old one's result, its arguments or left out as the old one was, not
+  named unread. On Windows the read's handle keeps the pid from being used again.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
