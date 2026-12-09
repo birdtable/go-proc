@@ -108,10 +108,13 @@ func write(t *testing.T, repo string, files map[string]string) {
 // detection, on by default, would print only the new name, so the step reads the diff with
 // --no-renames, which prints both. A list of names past what a pipe holds is read as any other: a
 // grep -q behind a pipe, under pipefail, would kill its writer with SIGPIPE and read as no code
-// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z.
+// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z. The marks
+// and images outside a testdata/ folder skip the jobs as the changelog does; an image in a testdata/
+// folder, a code file renamed to an image, and docs/ text are code.
 //
-// What it costs when this fails: a pull request that adds a large tree, or a file under a live
-// package with such a name, skips the jobs it needs, and its verdict is green with nothing run.
+// What it costs when this fails: a pull request that adds a large tree, a test's image input, or a
+// file under a live package with such a name, skips the jobs it needs, and its verdict is green with
+// nothing run; or a pull request of images alone waits on every system's job for nothing.
 func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 	t.Parallel()
 	script := stepScript(t, testYML, "  scope:", "      - id: diff")
@@ -175,6 +178,46 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				write(t, repo, map[string]string{`sandbox/café "q".go`: text})
 			},
 			code: "true", live: "true",
+		},
+		{
+			name: "a mark, and images outside testdata/, alone",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{
+					"docs/mark/go-proc-light.svg": "<svg>more</svg>\n",
+					"docs/mark/notes.txt":         "a file of any kind in docs/mark/\n",
+					"proc/a.png":                  "png\n",
+					"b.jpg":                       "jpg\n",
+					"proc/c.jpeg":                 "jpeg\n",
+					"d.gif":                       "gif\n",
+					"proc/e.webp":                 "webp\n",
+				})
+			},
+			code: "false", live: "false",
+		},
+		{
+			name: "a code file renamed to an image",
+			change: func(t *testing.T, repo string, env []string) {
+				t.Helper()
+				git(t, repo, env, "mv", "proc/x.go", "proc/x.png")
+			},
+			code: "true", live: "false",
+		},
+		{
+			name: "an image in a testdata/ folder",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"proc/testdata/a.png": "png\n"})
+			},
+			code: "true", live: "false",
+		},
+		{
+			name: "a mark and a text file of docs/",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"docs/mark/go-proc-light.svg": "<svg>more</svg>\n", "docs/x.md": "text\n"})
+			},
+			code: "true", live: "false",
 		},
 		{
 			name: "a code file changed",

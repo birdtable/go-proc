@@ -18,7 +18,7 @@ import (
 // exit. A run by hand with run set is one system's named tests and no other job: a green verdict
 // there would stand at the head it ran on as the whole run's, the check main's rules require, so it
 // is red whatever its jobs end as, the change the changelog alone included, and never skips.
-// Without run, it is green on every job green or on scope's changelog-only skip, and red on any
+// Without run, it is green on every job green or on scope's skip of a change that is no code, and red on any
 // other job's red, cancel or skip.
 //
 // What it costs when this fails: one test dispatched at a pull request's head puts a green verdict
