@@ -215,7 +215,16 @@ import (
 // the filter of ignored signals it shares with Foreground (stop.go 41); the stop signals on Unix
 // (stop_unix.go 14) and on Windows (stop_windows.go 15); and Foreground's default Forward built
 // from them (foreground_unix.go -2).
-const Ceiling = 20638
+// 20657 is that 20638 and 19 of Usage's per-tree sum: an ended member's CPU folded into one sum
+// and its entry dropped at the first read that no longer lists it (usage_group.go 18), and
+// Usage's doc naming a process that leaves by setpgid and rejoins (usage.go 1).
+// 20823 is that 20657 and 166 of Cmd.Stream: the field, its doc and Stdout's naming it, its
+// refusal with no writer, the copy's own 32 KiB buffer, the capped stream that counts what it
+// gives and cuts before it hands off, and the drain that owes a copy waiting on its writer the
+// asking (run.go 88); the sink's hand-off with no copy that waits until the writer has it, and
+// lets go when the writer fails or a run refused after its start drops it (sink.go 76); and the
+// test seam that is handed what a sink holds (limits.go 2).
+const Ceiling = 20823
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
