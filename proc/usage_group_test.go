@@ -3,11 +3,14 @@
 package proc
 
 import (
+	"context"
 	"errors"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // reads is how many times a test of Usage reads a tree for a change it waits on, a busy child's
@@ -212,5 +215,108 @@ func TestUsageOfATreeWhoseGroupNumberALaterProcessTookIsErrStale(t *testing.T) {
 	}
 	if u, err := Usage(tree.ID); err != nil || u.Live != 1 {
 		t.Errorf("Usage of the live tree of that number = %+v, %v, want 1 live", u, err)
+	}
+}
+
+// TestUsageReadsATreeForegroundGave: on Linux and macOS, Usage and Pids of the id Foreground's
+// Started is handed, read from that hook, answer with the program Foreground started live, alone.
+//
+// What it costs when this fails: every read of a tree a Foreground run gave is refused, so a caller
+// that watches its run for work reads it as unread, with nothing to say why.
+func TestUsageReadsATreeForegroundGave(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var (
+		u          TreeUsage
+		pids       []int
+		leader     int
+		uErr, pErr error
+	)
+	_, err := Foreground(ctx, Fore{Path: "/bin/sh", Args: []string{"-c", "exec sleep 600"}, Forward: []os.Signal{}, Left: -time.Second,
+		Started: func(id TreeID) error {
+			defer cancel()
+			leader, _, _, _ = parseTreeID(id)
+			u, uErr = Usage(id)
+			pids, pErr = Pids(id)
+			return nil
+		}})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Foreground: %v, want the context's end, which Started cancelled", err)
+	}
+	if uErr != nil || u.Live != 1 {
+		t.Errorf("Usage from Started = %+v, %v, want 1 live", u, uErr)
+	}
+	if pErr != nil || !slices.Equal(pids, []int{leader}) {
+		t.Errorf("Pids from Started = %v, %v, want the leader %d alone", pids, pErr, leader)
+	}
+}
+
+// fakeTree keeps id as Start's, for a test that reads it from a listing of its own, and lets it go
+// once the test ends.
+func fakeTree(t *testing.T, id TreeID) {
+	t.Helper()
+	given(id)
+	t.Cleanup(func() {
+		treeReads.Lock()
+		defer treeReads.Unlock()
+		delete(treeReads.trees, id)
+	})
+}
+
+// TestUsageCountsAMemberWhoseCPUIsRefusedAsUnread: on Linux and macOS, a listing of a tree whose
+// leader's CPU is read and whose child's is refused, as macOS refuses another user's process to a
+// caller that isn't root, reads 2 live, 1 Unread, and the leader's CPU alone.
+//
+// What it costs when this fails: a tree whose work runs as another user reads a CPU that never
+// moves with nothing to say it was not read, so a caller reads a working tree as stalled.
+func TestUsageCountsAMemberWhoseCPUIsRefusedAsUnread(t *testing.T) {
+	t.Parallel()
+	const id = TreeID("4242.7")
+	fakeTree(t, id)
+	list := func() (map[int]Proc, error) {
+		return map[int]Proc{
+			4242: {PID: 4242, Group: 4242, Born: Born{count: 7}, CPU: time.Second, CPURead: true},
+			4243: {PID: 4243, Group: 4242, Born: Born{count: 9}, CPU: time.Hour},
+			4244: {PID: 4244, Group: 1, Born: Born{count: 9}, CPU: time.Minute, CPURead: true},
+		}, nil
+	}
+	u, err := usageWith(id, list, func(int) bool { return true })
+	if err != nil || u != (TreeUsage{CPU: time.Second, Live: 2, Unread: 1}) {
+		t.Errorf("Usage with one member's CPU refused = %+v, %v, want CPU 1s, 2 live, 1 unread", u, err)
+	}
+}
+
+// TestUsageOfAGroupTheListingHidesIsLiveNotErrStale: on Linux and macOS, a listing that shows no
+// process of the tree's group, while kill(-pgid, 0) answers that one is in it, as for another
+// user's processes under hidepid, reads 0 live and no error, and the tree reads on; once the probe
+// also answers none, it is ErrStale.
+//
+// What it costs when this fails: a tree whose processes the system hides from the caller reads as
+// gone, for good, while it runs, so the caller stops watching it and never reads it again.
+func TestUsageOfAGroupTheListingHidesIsLiveNotErrStale(t *testing.T) {
+	t.Parallel()
+	const id = TreeID("4242.8")
+	fakeTree(t, id)
+	empty := func() (map[int]Proc, error) { return map[int]Proc{}, nil }
+	asked := 0
+	lives := true
+	probe := func(pgid int) bool {
+		if pgid == 4242 {
+			asked++
+		}
+		return lives
+	}
+	for read := range 2 {
+		if u, err := usageWith(id, empty, probe); err != nil || u != (TreeUsage{}) {
+			t.Errorf("read %d: Usage of a group the listing hides = %+v, %v, want 0 live and no error", read, u, err)
+		}
+	}
+	if asked != 2 {
+		t.Errorf("the probe was asked of group 4242 %d times, want once at each read", asked)
+	}
+	lives = false
+	if u, err := usageWith(id, empty, probe); !errors.Is(err, ErrStale) || u != (TreeUsage{}) {
+		t.Errorf("Usage once the probe answers none = %+v, %v, want nothing and ErrStale", u, err)
 	}
 }
