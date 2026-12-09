@@ -1,0 +1,279 @@
+//go:build darwin || linux || windows
+
+package proc
+
+import (
+	"errors"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// boundSlack is what a row allows a listing past the waits it is owed, on a loaded runner.
+const boundSlack = 2 * time.Second
+
+// stalled is a read of a pid that blocks until release is closed, or ten of bound pass, so a
+// listing that waits on it whole returns late, not never: then it gives argv.
+func stalled(release <-chan struct{}, bound time.Duration, argv []string) func() ([]string, bool) {
+	return func() ([]string, bool) {
+		t := time.NewTimer(10 * bound)
+		defer t.Stop()
+		select {
+		case <-release:
+		case <-t.C:
+		}
+		return argv, true
+	}
+}
+
+// cmdlinePids is the pids of list, in its order.
+func cmdlinePids(list []Cmdline) []int {
+	pids := make([]int, 0, len(list))
+	for _, e := range list {
+		pids = append(pids, e.Pid)
+	}
+	return pids
+}
+
+// unreadOf is the pids err names unread, and whether it names any.
+func unreadOf(err error) ([]int, bool) {
+	var u *CmdlinesUnreadError
+	if !errors.As(err, &u) || !errors.Is(err, ErrCmdlinesUnread) {
+		return nil, false
+	}
+	return u.Pids, true
+}
+
+// TestCmdlinesLeavesAReadPastItsBoundUnreadAndReadsTheRest: a listing whose read of pid 3 stalls
+// returns, once the bound has passed and within it and the slack, every other pid read, and an error
+// matching ErrCmdlinesUnread, and not ErrCmdlinesBudget, that names pid 3 alone. The bound is a
+// second and the cap 64, written out, and the error's text names 16 pids and counts the rest.
+//
+// What it costs when this fails: one process whose argument pages are slow to read holds every
+// listing for as long as it stalls, as skein's start was held past its own 5 s bound on a hosted
+// macOS runner and refused; or a stalled process is left out as if it had ended, and a caller takes
+// a process that runs for one that is gone.
+func TestCmdlinesLeavesAReadPastItsBoundUnreadAndReadsTheRest(t *testing.T) {
+	t.Parallel()
+	if cmdlineReads.bound != time.Second || cmdlineReads.max != 64 {
+		t.Errorf("Cmdlines' reads are bound at %v and capped at %d; want 1s and 64", cmdlineReads.bound, cmdlineReads.max)
+	}
+	g := &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release); g.ended.Wait() })
+	start := func(pid int) func() ([]string, bool) {
+		if pid == 3 {
+			return stalled(release, g.bound, []string{"stalled"})
+		}
+		return func() ([]string, bool) { return []string{"p" + strconv.Itoa(pid)}, true }
+	}
+	began := time.Now()
+	list, err := listCmdlines(g, []int{5, 3, 1, 4, 2}, start)
+	took := time.Since(began)
+	if got := cmdlinePids(list); !slices.Equal(got, []int{1, 2, 4, 5}) {
+		t.Errorf("a listing beside a stalled pid 3 kept pids %v; want 1, 2, 4 and 5", got)
+	}
+	if pids, ok := unreadOf(err); !ok || !slices.Equal(pids, []int{3}) || errors.Is(err, ErrCmdlinesBudget) {
+		t.Errorf("a listing beside a stalled pid 3 gave %v; want ErrCmdlinesUnread naming pid 3 alone, and not ErrCmdlinesBudget", err)
+	}
+	if took < g.bound || took > g.bound+boundSlack {
+		t.Errorf("a listing beside a stalled pid took %v; want its bound, %v, and no more than %v past it", took, g.bound, boundSlack)
+	}
+	many := &CmdlinesUnreadError{}
+	for pid := 1; pid <= 20; pid++ {
+		many.Pids = append(many.Pids, pid)
+	}
+	if text := many.Error(); !strings.HasSuffix(text, " 15, 16 and 4 more") || strings.Contains(text, " 17") {
+		t.Errorf("the error naming 20 unread pids reads %q; want the first 16 named and 4 more counted", text)
+	}
+}
+
+// TestCmdlinesASecondListingBesideALeftReadNeitherWaitsNorReadsAgain: two listings begun together
+// beside a stalled pid 3 both return within the bound and the slack, each naming pid 3 unread, with
+// one read of it begun between them; a third begun after them, while that read still runs, returns
+// within half the bound, naming pid 3, and begins no read of it. Once the stalled read returns, what
+// it gave is in no listing: the next reads pid 3 again, and keeps that read's arguments.
+//
+// What it costs when this fails: a listing begun beside one that left a stalled pid waits its own
+// bound on it again, so each caller pays a second per stalled pid however many listings run; or each
+// listing begins one more read of the stalled pid, each holding a goroutine for as long as the kernel
+// holds it; or a later listing keeps arguments read long before it began.
+func TestCmdlinesASecondListingBesideALeftReadNeitherWaitsNorReadsAgain(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}
+	release := make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { released(); g.ended.Wait() })
+	var reads atomic.Int32
+	start := func(pid int) func() ([]string, bool) {
+		if pid != 3 {
+			return func() ([]string, bool) { return []string{"p" + strconv.Itoa(pid)}, true }
+		}
+		if reads.Add(1) == 1 {
+			return stalled(release, g.bound, []string{"late"})
+		}
+		return func() ([]string, bool) { return []string{"fresh"}, true }
+	}
+	type listing struct {
+		list []Cmdline
+		err  error
+		took time.Duration
+	}
+	list := func() listing {
+		began := time.Now()
+		l, err := listCmdlines(g, []int{1, 2, 3, 4}, start)
+		return listing{l, err, time.Since(began)}
+	}
+	var both [2]listing
+	var wg sync.WaitGroup
+	for i := range both {
+		wg.Go(func() { both[i] = list() })
+	}
+	wg.Wait()
+	for i, l := range both {
+		if pids, ok := unreadOf(l.err); !ok || !slices.Equal(pids, []int{3}) || !slices.Equal(cmdlinePids(l.list), []int{1, 2, 4}) {
+			t.Errorf("listing %d of two begun together beside a stalled pid 3 kept %v with %v; want 1, 2 and 4 with pid 3 unread", i+1, cmdlinePids(l.list), l.err)
+		}
+		if l.took > g.bound+boundSlack {
+			t.Errorf("listing %d of two begun together beside a stalled pid took %v; want no more than %v past the bound", i+1, l.took, boundSlack)
+		}
+	}
+	third := list()
+	if pids, ok := unreadOf(third.err); !ok || !slices.Equal(pids, []int{3}) || third.took > g.bound/2 {
+		t.Errorf("a listing begun after two that left a stalled pid 3 took %v with %v; want pid 3 unread at once, within %v", third.took, third.err, g.bound/2)
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("three listings beside a stalled pid began %d reads of it; want 1", n)
+	}
+	released()
+	g.ended.Wait()
+	after := list()
+	if after.err != nil || !slices.Equal(cmdlinePids(after.list), []int{1, 2, 3, 4}) || after.list[2].Argv[0] != "fresh" {
+		t.Errorf("a listing once the stalled read returned kept %v with %v; want pid 3 read again, its arguments the new read's", after.list, after.err)
+	}
+}
+
+// TestCmdlinesASecondListingWithinAReadsBoundTakesThatReadsArguments: a listing begun while
+// another's read of pid 3 runs, within its bound, waits on that read and keeps the arguments it
+// gives, as the first listing does, with one read of pid 3 begun between them and no error in
+// either.
+//
+// What it costs when this fails: two listings side by side each begin a read of the same process,
+// so a slow process is read twice over; or the second names unread a process the first read in
+// time, and a caller takes a process that runs for one it can't know.
+func TestCmdlinesASecondListingWithinAReadsBoundTakesThatReadsArguments(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}
+	release := make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { released(); g.ended.Wait() })
+	begun := make(chan struct{})
+	var reads atomic.Int32
+	start := func(int) func() ([]string, bool) {
+		if reads.Add(1) > 1 {
+			return func() ([]string, bool) { return []string{"second"}, true }
+		}
+		read := stalled(release, g.bound, []string{"shared"})
+		return func() ([]string, bool) { close(begun); return read() }
+	}
+	type listing struct {
+		list []Cmdline
+		err  error
+	}
+	var both [2]listing
+	var wg sync.WaitGroup
+	wg.Go(func() { l, err := listCmdlines(g, []int{3}, start); both[0] = listing{l, err} })
+	<-begun
+	time.AfterFunc(g.bound/2, released)
+	wg.Go(func() { l, err := listCmdlines(g, []int{3}, start); both[1] = listing{l, err} })
+	wg.Wait()
+	for i, l := range both {
+		if l.err != nil || len(l.list) != 1 || l.list[0].Pid != 3 || !slices.Equal(l.list[0].Argv, []string{"shared"}) {
+			t.Errorf("listing %d of two, the second begun within the first's read of pid 3, kept %v with %v; want pid 3 with the arguments that read gave, [shared], and no error", i+1, l.list, l.err)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("two listings, the second begun within the first's read of pid 3, began %d reads of it; want 1", n)
+	}
+}
+
+// TestCmdlinesBeginNoReadPastTheirCapAndLeaveEachPidPastItUnread: with reads capped at 4, a listing
+// of 8 stalled pids begins 4 reads, one at a time, and names all 8 unread, the last 4 at once; a
+// listing begun while those 4 run names its one pid unread and begins no read; once they return, a
+// listing reads that pid.
+//
+// What it costs when this fails: each stalled process, or each listing beside one, begins a read
+// that a kernel holds with no end, so a process whose callers list often gathers goroutines and
+// memory without a bound.
+func TestCmdlinesBeginNoReadPastTheirCapAndLeaveEachPidPastItUnread(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: 100 * time.Millisecond, max: 4}
+	release := make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { released(); g.ended.Wait() })
+	var begun atomic.Int32
+	start := func(pid int) func() ([]string, bool) {
+		begun.Add(1)
+		if pid <= 8 {
+			return stalled(release, g.bound, []string{"stalled"})
+		}
+		return func() ([]string, bool) { return []string{"p" + strconv.Itoa(pid)}, true }
+	}
+	all := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	began := time.Now()
+	list, err := listCmdlines(g, slices.Clone(all), start)
+	took := time.Since(began)
+	if pids, ok := unreadOf(err); !ok || !slices.Equal(pids, all) || len(list) != 0 {
+		t.Errorf("a listing of 8 stalled pids capped at 4 kept %v with %v; want none, and all 8 unread", cmdlinePids(list), err)
+	}
+	if n := begun.Load(); n != 4 {
+		t.Errorf("a listing of 8 stalled pids capped at 4 began %d reads; want 4", n)
+	}
+	if took > 4*g.bound+boundSlack {
+		t.Errorf("a listing of 8 stalled pids capped at 4 took %v; want 4 bounds of %v and no more than %v past them", took, g.bound, boundSlack)
+	}
+	list, err = listCmdlines(g, []int{9}, start)
+	if pids, ok := unreadOf(err); !ok || !slices.Equal(pids, []int{9}) || len(list) != 0 || begun.Load() != 4 {
+		t.Errorf("a listing of pid 9 while 4 reads run, capped at 4, kept %v with %v and began %d reads in all; want pid 9 unread and 4", cmdlinePids(list), err, begun.Load())
+	}
+	released()
+	g.ended.Wait()
+	list, err = listCmdlines(g, []int{9}, start)
+	if err != nil || !slices.Equal(cmdlinePids(list), []int{9}) {
+		t.Errorf("a listing of pid 9 once the stalled reads returned kept %v with %v; want pid 9 read", cmdlinePids(list), err)
+	}
+}
+
+// TestCmdlinesUnreadAndPastTheBudgetCarryBoth: a listing that leaves pid 1 unread and then passes
+// its budget returns the pids read before the budget with one error matching both ErrCmdlinesUnread,
+// naming pid 1, and ErrCmdlinesBudget.
+//
+// What it costs when this fails: a caller told only of the budget takes an unread pid for one the
+// budget's end left out, or one told only of the unread pid takes the partial list for every process
+// past it.
+func TestCmdlinesUnreadAndPastTheBudgetCarryBoth(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: 100 * time.Millisecond, max: cmdlineReadsMax}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release); g.ended.Wait() })
+	quarter := strings.Repeat("a", cmdlinesBudget/4-cmdlineHeader)
+	start := func(pid int) func() ([]string, bool) {
+		switch {
+		case pid == 1:
+			return stalled(release, g.bound, []string{"stalled"})
+		case pid >= 100:
+			return func() ([]string, bool) { return []string{""}, true }
+		default:
+			return func() ([]string, bool) { return []string{quarter}, true }
+		}
+	}
+	list, err := listCmdlines(g, []int{100, 5, 1, 3, 4, 2}, start)
+	pids, ok := unreadOf(err)
+	if !ok || !slices.Equal(pids, []int{1}) || !errors.Is(err, ErrCmdlinesBudget) || !slices.Equal(cmdlinePids(list), []int{2, 3, 4, 5}) {
+		t.Errorf("a listing past its budget with pid 1 unread kept %v with %v; want 2 to 5, with ErrCmdlinesUnread naming pid 1 and ErrCmdlinesBudget", cmdlinePids(list), err)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a cmdline is opened below the proc mount by openat2, in x/sys alone
 )
@@ -23,26 +24,64 @@ const cmdlineMax = 1 << 20
 const argvMax = 65536
 
 // cmdlines is Cmdlines: each process's cmdline below the proc mount procOwn checks, from one listing
-// of it (pidsBelow), each read by readCapped. A cmdline that is refused, gone or empty, as a kernel
-// thread's and a zombie's are, is left out, as is one past cmdlineMax bytes or argvMax arguments
-// (argvOf). The listing ends at cmdlinesBudget, partial, with ErrCmdlinesBudget.
-func cmdlines() (list []Cmdline, err error) {
-	r, err := procOwn(procFS{dir: procMount})
+// of it (pidsBelow), each read by readCmdline through cmdlineReads. A cmdline that is refused, gone
+// or empty, as a kernel thread's and a zombie's are, is left out, as is one past cmdlineMax bytes or
+// argvMax arguments (argvOf). The listing ends at cmdlinesBudget, partial, with ErrCmdlinesBudget.
+func cmdlines() ([]Cmdline, error) {
+	return cmdlinesBelow(procFS{dir: procMount}, cmdlineReads, readCmdline)
+}
+
+// cmdlinesBelow is cmdlines below p's mount, each pid read by read through g. The mount's
+// descriptor is held by the listing and by each read begun, and closed by the last of them to end:
+// a read the listing left past its bound reads through the descriptor it was begun with, never one
+// whose number a later open took once the listing returned. A close by a left read fails nothing.
+func cmdlinesBelow(p procFS, g *readGate, read func(r procRoot, pid int) ([]string, bool)) (list []Cmdline, err error) {
+	r, err := procOwn(p)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, r.close()) }()
+	h := &heldRoot{r: r}
+	h.refs.Store(1)
+	defer func() {
+		if cerr := h.drop(); cerr != nil {
+			err = errors.Join(err, cerr)
+		}
+	}()
 	pids, err := pidsBelow(r)
 	if err != nil {
 		return nil, err
 	}
-	return listCmdlines(pids, func(pid int) ([]string, bool) {
-		b, err := r.readCapped(r.fd, strconv.Itoa(pid)+"/cmdline", cmdlineMax)
-		if err != nil {
-			return nil, false
+	return listCmdlines(g, pids, func(pid int) func() ([]string, bool) {
+		h.refs.Add(1)
+		return func() ([]string, bool) {
+			defer h.drop() //nolint:errcheck // a left read's close has no caller to fail
+			return read(r, pid)
 		}
-		return argvOf(b)
 	})
+}
+
+// heldRoot is a proc mount's descriptor held by refs holders: the listing and each read it began.
+type heldRoot struct {
+	r    procRoot
+	refs atomic.Int64
+}
+
+// drop lets go of one hold of h, and closes h's descriptor where it was the last.
+func (h *heldRoot) drop() error {
+	if h.refs.Add(-1) == 0 {
+		return h.r.close()
+	}
+	return nil
+}
+
+// readCmdline is pid's arguments, its cmdline below r read by readCapped and split by argvOf, and
+// whether it holds them.
+func readCmdline(r procRoot, pid int) ([]string, bool) {
+	b, err := r.readCapped(r.fd, strconv.Itoa(pid)+"/cmdline", cmdlineMax)
+	if err != nil {
+		return nil, false
+	}
+	return argvOf(b)
 }
 
 // readCapped is the file rel below dir, as read opens it, read by readUpTo: never more than max+1

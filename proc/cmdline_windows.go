@@ -7,8 +7,10 @@ import (
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a process's command line is read by NtQueryInformationProcess, in x/sys alone
 )
 
-// cmdlines is Cmdlines: the processes eachProcess walks, each read by argvOf. pid 0, the idle
-// process, is no process here.
+// cmdlines is Cmdlines: the processes eachProcess walks, each read by argvOf through cmdlineReads.
+// pid 0, the idle process, is no process here. A read opens, reads through and closes its own
+// handle of the process (onLive), so a read Cmdlines left past its bound holds what it reads
+// through by itself.
 func cmdlines() ([]Cmdline, error) {
 	var pids []int
 	err := eachProcess(func(e *windows.ProcessEntry32) {
@@ -20,8 +22,10 @@ func cmdlines() ([]Cmdline, error) {
 	if err != nil {
 		return nil, fmt.Errorf("proc: reading the Toolhelp snapshot: %w", err)
 	}
-	return listCmdlines(pids, func(pid int) ([]string, bool) {
-		return argvOf(uint32(pid)) //nolint:gosec // G115: a pid the snapshot gave as a DWORD
+	return listCmdlines(cmdlineReads, pids, func(pid int) func() ([]string, bool) {
+		return func() ([]string, bool) {
+			return argvOf(uint32(pid)) //nolint:gosec // G115: a pid the snapshot gave as a DWORD
+		}
 	})
 }
 

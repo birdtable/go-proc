@@ -37,7 +37,9 @@ func TestCmdlinesBudgetEndsTheListingPartial(t *testing.T) {
 		{"a header past it", []int{100, 5, 1, 3, 4, 2}, []int{1, 2, 4, 5}, ErrCmdlinesBudget},
 		{"past it before the end", []int{7, 100, 5, 1, 4, 2}, []int{1, 2, 4, 5}, ErrCmdlinesBudget},
 	} {
-		list, err := listCmdlines(c.pids, read)
+		list, err := listCmdlines(&readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}, c.pids, func(pid int) func() ([]string, bool) {
+			return func() ([]string, bool) { return read(pid) }
+		})
 		got := make([]int, 0, len(list))
 		for _, e := range list {
 			got = append(got, e.Pid)
