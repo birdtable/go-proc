@@ -21,9 +21,9 @@ import (
 // address after it, dials the address, writes its pid on one line, and holds until the test closes
 // the connection, then exits 0: the process a test holds the machine awake for. helperPid writes
 // its pid to stdout and exits 0: a pid that no process has once its run has returned. helperInhibit
-// is the fake helper of the unit rows on macOS and Linux. helperCaller, with an address and a pid
-// after it, is a caller of Hold that exits before the pid: it holds for the pid as the unit rows do,
-// dials the address, writes one line, and exits 0 without a release.
+// is the fake helper of the unit rows on macOS and Linux. helperCaller, with an address and a
+// pid after it, is a caller of Hold that exits before the pid: it holds for the pid as the unit
+// rows do, dials the address, writes one line, and exits 0 without a release.
 const (
 	helperHold    = "awake-helper:hold"
 	helperPid     = "awake-helper:pid"
@@ -112,11 +112,11 @@ func fakeHelper(mode, pidText string) int {
 	}
 }
 
-// callerExits is the caller's exit code: 0 once it has written its line, 2 when its pid is no number
-// or it cannot dial addr, 3 when it cannot write its line. The line is its fake helper's pid, 0
-// where no helper runs, "unsupported" when the hold is refused with errors.ErrUnsupported, and
-// "error: " and the hold's error for any other refusal. ctx never ends, and nothing is released: the
-// hold is left to the caller's exit.
+// callerExits is the caller's exit code: 0 once it has written its line, 2 when its pid is no
+// number or it cannot dial addr, 3 when it cannot write its line. The line is its fake helper's
+// pid, 0 where no helper runs, "unsupported" when the hold is refused with errors.ErrUnsupported,
+// and "error: " and the hold's error for any other refusal. ctx never ends, and nothing is
+// released: the hold is left to the caller's exit.
 func callerExits(addr, pidText string) int {
 	pid, err := strconv.Atoi(pidText)
 	if err != nil {

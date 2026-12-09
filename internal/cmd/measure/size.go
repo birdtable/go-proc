@@ -193,9 +193,10 @@ import (
 // counted to 65,536 arguments (cmdline_linux.go 81), Windows' command line by
 // NtQueryInformationProcess, its UNICODE_STRING checked within the bytes written, split by
 // DecomposeCommandLine (cmdline_windows.go 89), and the refusal elsewhere (cmdline_other.go 6).
-// 20402 is that 20380 and 22 of awake: OutlivesCaller, true where the helper runs on past its caller
-// (helper_unix.go 6), false where the power request ends with it (awake_windows.go 6) and where no
-// hold is made (awake_other.go 5), and Hold's and the package's docs naming it (awake.go 5).
+// 20402 is that 20380 and 22 of awake: OutlivesCaller, true where the helper runs on past its
+// caller (helper_unix.go 6), false where the power request ends with it (awake_windows.go 6) and
+// where no hold is made (awake_other.go 5), and Hold's and the package's docs naming it
+// (awake.go 5).
 const Ceiling = 20402
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
