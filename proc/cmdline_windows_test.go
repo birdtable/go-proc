@@ -55,8 +55,8 @@ func TestCmdlineBlockWhoseLengthsDoNotHoldIsLeftOut(t *testing.T) {
 		if c.n != nil {
 			n = c.n(n, len(buf))
 		}
-		if u, ok := unicodeIn(buf, n); ok {
-			t.Errorf("unicodeIn of a block with %s: %q, true; want it left out", c.name, u.String())
+		if _, ok := unicodeIn(buf, n); ok {
+			t.Errorf("unicodeIn of a block with %s (Length %d, MaximumLength %d, %d bytes written): true; want it left out", c.name, c.length, c.max, n)
 		}
 	}
 	if _, ok := unicodeIn(nil, 16); ok {

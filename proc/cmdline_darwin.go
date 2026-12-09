@@ -27,17 +27,23 @@ func cmdlines() ([]Cmdline, error) {
 	return list, nil
 }
 
-// argvOf is pid's arguments by the kern.procargs2 sysctl, and whether they were read: none where
-// the sysctl is refused, as for another user's process to a caller not root, or the process is gone
-// or a zombie. The sysctl is read twice, and the arguments kept only where both reads give the same
-// bytes: the kernel copies the process's memory as it stands, so a process that writes over its
-// arguments while they are read could give a buffer of two states, or a tail its own text shapes.
+// argvOf is pid's arguments by the kern.procargs2 sysctl, read by readTwice, and whether they were
+// read: none where the sysctl is refused, as for another user's process to a caller not root, or the
+// process is gone or a zombie.
 func argvOf(pid int) ([]string, bool) {
-	b, err := unix.SysctlRaw("kern.procargs2", pid)
+	return readTwice(func() ([]byte, error) { return unix.SysctlRaw("kern.procargs2", pid) })
+}
+
+// readTwice is the arguments procargs finds in what read gives, read twice and kept only where both
+// reads give the same bytes: the kernel copies the process's memory as it stands, so a process that
+// writes over its arguments while they are read could give a buffer of two states, or a tail its own
+// text shapes. A read that fails is no arguments.
+func readTwice(read func() ([]byte, error)) ([]string, bool) {
+	b, err := read()
 	if err != nil {
 		return nil, false
 	}
-	again, err := unix.SysctlRaw("kern.procargs2", pid)
+	again, err := read()
 	if err != nil || !bytes.Equal(b, again) {
 		return nil, false
 	}

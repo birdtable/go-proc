@@ -13,8 +13,8 @@ import (
 
 // cmdlineMax is the most bytes of a cmdline Cmdlines reads: past it, the process is left out, and
 // the read ends one byte past it. A Linux program's arguments are at most a quarter of its stack
-// limit when it execs, which 1 MiB is past for an 8 MiB limit, but a program may set its argument area
-// anywhere in its own memory, of any size, by prctl(PR_SET_MM_MAP), with no capability.
+// limit when it execs, which 1 MiB is past for an 8 MiB limit, but a program may set its argument
+// area anywhere in its own memory, of any size, by prctl(PR_SET_MM_MAP), with no capability.
 const cmdlineMax = 1 << 20
 
 // argvMax is the most arguments of a cmdline Cmdlines splits: past it, the process is left out. It is

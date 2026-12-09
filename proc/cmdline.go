@@ -42,8 +42,8 @@ type Cmdline struct {
 // its command line: a caller keeps Argv as it would that secret.
 //
 // macOS reads the kern.procargs2 sysctl; Linux each /proc/<pid>/cmdline below the mount procOwn
-// checks, read to 1 MiB and a byte, split at each NUL; Windows each process's command line by NtQueryInformationProcess,
-// opened for limited query alone, split as CommandLineToArgvW splits it.
+// checks, read to 1 MiB and a byte, split at each NUL; Windows each process's command line by
+// NtQueryInformationProcess, opened for limited query alone, split as CommandLineToArgvW splits it.
 func Cmdlines() ([]Cmdline, error) {
 	if !tableHere {
 		return nil, errNoTable
