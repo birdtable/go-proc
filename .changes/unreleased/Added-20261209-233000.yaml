@@ -1,0 +1,3 @@
+kind: Added
+body: 'A new package, `kernel`. `kernel.Read` gives the running kernel''s `Release` and `Version`: from `uname(2)` on Unix, as `uname -r` and `uname -v` print them, and from `RtlGetVersion` on Windows, as `<major>.<minor>.<build>` and the service-pack string. On any other system it returns an error matching `errors.ErrUnsupported`. `kernel.WSL` is true only on Linux, when "microsoft" appears in the kernel''s release or version in any case, and false with no error on macOS and Windows. Neither reads a file or starts a program.'
+time: 2026-12-09T23:30:00.000000+00:00
