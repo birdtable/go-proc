@@ -14,10 +14,14 @@ import (
 )
 
 // TestCreateProcessSetsOnlyWhatTheSystemSets: a program made by CreateProcessW alone, with no
-// go-proc or os/exec code between, given an environment block, holds that block and only what the
-// system sets in every program's, systemSet: nothing on Windows on amd64, and on Arm64
-// PROCESSOR_ARCHITECTURE=ARM64, over a value the block gives. Each block is written raw: a name of the
-// row's own, the same with PROCESSOR_ARCHITECTURE given, and none at all.
+// go-proc or os/exec code between, given an environment block, holds that block as the system
+// changes it and no more. Three programs are made: the test binary's env helper and System32's
+// cmd.exe, of the system's own architecture, which hold ownHeld, and SysWOW64's cmd.exe, a 32-bit x86
+// program that WOW64 runs, which holds wow64Held; cmd.exe's own COMSPEC, PATHEXT and PROMPT, which
+// it sets when the block has none, are left out of what it lists. Each block is written raw: a name
+// of the row's own; the same with PROCESSOR_ARCHITECTURE given; none at all; and the row's name with
+// every name the system was seen to change given, each with a value of its own but
+// PROCESSOR_ARCHITEW6432, given PROCESSOR_ARCHITECTURE's.
 //
 // What it costs when this fails: the system sets a name go-proc cannot keep out of a program's
 // environment, and that Env's and Bare's docs do not name, so a consumer's program holds a name it
@@ -28,23 +32,148 @@ func TestCreateProcessSetsOnlyWhatTheSystemSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, block := range [][]string{
 		{"PROC_GIVEN=1"},
 		{"PROC_GIVEN=1", "PROCESSOR_ARCHITECTURE=GIVEN"},
 		{},
+		{
+			"PROC_GIVEN=1", "PROCESSOR_ARCHITECTURE=GIVEN", "PROCESSOR_ARCHITEW6432=GIVEN",
+			"ProgramFiles=GIVEN_PF", "ProgramFiles(x86)=GIVEN_PF86", "ProgramW6432=GIVEN_PW",
+			"CommonProgramFiles=GIVEN_CPF", "CommonProgramFiles(x86)=GIVEN_CPF86", "CommonProgramW6432=GIVEN_CPW",
+		},
 	} {
-		got := rawChildEnv(t, exe, block)
-		if want := setBySystem(block); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
-			t.Errorf("CreateProcessW given %q made a program that holds %q, want exactly %q", block, got, want)
+		for _, made := range []struct {
+			what      string
+			got, want []string
+		}{
+			{"the env helper", rawChildEnv(t, exe, block), ownHeld(block)},
+			{`System32\cmd.exe`, withoutCmds(cmdSet(t, filepath.Join(dir, "System32", "cmd.exe"), block)), ownHeld(block)},
+			{`SysWOW64\cmd.exe`, withoutCmds(cmdSet(t, filepath.Join(dir, "SysWOW64", "cmd.exe"), block)), wow64Held(block)},
+		} {
+			if !slices.Equal(slices.Sorted(slices.Values(made.got)), slices.Sorted(slices.Values(made.want))) {
+				t.Errorf("%s made by CreateProcessW given %q holds %q, want exactly %q", made.what, block, made.got, made.want)
+			}
 		}
 	}
 }
 
+// ownHeld is what a program of the system's own architecture holds, made by CreateProcessW given
+// block, as the row has measured it: the block without PROCESSOR_ARCHITEW6432; where it gives
+// ProgramFiles and ProgramW6432, ProgramFiles with ProgramW6432's value, and the same of
+// CommonProgramFiles and CommonProgramW6432; and systemSet over that.
+func ownHeld(block []string) []string {
+	env := envOf(block)
+	delete(env, "PROCESSOR_ARCHITEW6432")
+	takes(env, "ProgramFiles", "ProgramW6432")
+	takes(env, "CommonProgramFiles", "CommonProgramW6432")
+	return setBySystem(listOf(env))
+}
+
+// wow64Held is what a 32-bit x86 program that WOW64 runs holds, made by CreateProcessW given block,
+// as the row has measured it. PROCESSOR_ARCHITEW6432 is the system's own architecture: the value
+// systemSet gives PROCESSOR_ARCHITECTURE where it gives one (ARM64 on Arm64, block or none), else the
+// block's PROCESSOR_ARCHITECTURE where it gives one, else not there. PROCESSOR_ARCHITECTURE is x86
+// where the block gives it, else not there. Where the block gives ProgramFiles and
+// ProgramFiles(x86), ProgramFiles has ProgramFiles(x86)'s value, and the same of CommonProgramFiles
+// and CommonProgramFiles(x86).
+func wow64Held(block []string) []string {
+	env := envOf(block)
+	arch, given := env["PROCESSOR_ARCHITECTURE"]
+	own := given
+	for _, kv := range systemSet {
+		if v, ok := strings.CutPrefix(kv, "PROCESSOR_ARCHITECTURE="); ok {
+			arch, own = v, true
+		}
+	}
+	delete(env, "PROCESSOR_ARCHITECTURE")
+	delete(env, "PROCESSOR_ARCHITEW6432")
+	if own {
+		env["PROCESSOR_ARCHITEW6432"] = arch
+	}
+	if given {
+		env["PROCESSOR_ARCHITECTURE"] = "x86"
+	}
+	takes(env, "ProgramFiles", "ProgramFiles(x86)")
+	takes(env, "CommonProgramFiles", "CommonProgramFiles(x86)")
+	return listOf(env)
+}
+
+// takes gives name from's value where env holds both.
+func takes(env map[string]string, name, from string) {
+	_, ok := env[name]
+	if v, has := env[from]; ok && has {
+		env[name] = v
+	}
+}
+
+// envOf is block as a map of each name to its value.
+func envOf(block []string) map[string]string {
+	env := make(map[string]string, len(block))
+	for _, kv := range block {
+		name, v, _ := strings.Cut(kv, "=")
+		env[name] = v
+	}
+	return env
+}
+
+// listOf is env as a sorted list of name=value entries.
+func listOf(env map[string]string) []string {
+	list := make([]string, 0, len(env))
+	for name, v := range env {
+		list = append(list, name+"="+v)
+	}
+	slices.Sort(list)
+	return list
+}
+
+// withoutCmds is what cmd.exe lists, without the COMSPEC, PATHEXT and PROMPT it sets itself where
+// its block has none, which no block the row gives has.
+func withoutCmds(listed []string) []string {
+	return slices.DeleteFunc(listed, func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains([]string{"COMSPEC", "PATHEXT", "PROMPT"}, strings.ToUpper(name))
+	})
+}
+
 // rawChildEnv makes the test binary's env helper by CreateProcessW given block as its whole
-// environment, its stdout a file it alone inherits, waits for it, and gives what it says it holds.
+// environment, and gives what it says it holds.
 func rawChildEnv(t *testing.T, exe string, block []string) []string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "env")
+	said := rawRun(t, exe, windows.EscapeArg(exe)+" "+helperMode+"env", block)
+	got, ok := strings.CutSuffix(string(said), "\x00")
+	if !ok {
+		t.Fatalf("the env helper made by CreateProcessW given %q printed %q, want its list ended by a NUL", block, said)
+	}
+	if got == "" {
+		return []string{}
+	}
+	return strings.Split(got, "\x00")
+}
+
+// cmdSet makes the cmd.exe at path by CreateProcessW, its command line /c set, given block as its
+// whole environment, and gives the variables it lists.
+func cmdSet(t *testing.T, path string, block []string) []string {
+	t.Helper()
+	said := rawRun(t, path, windows.EscapeArg(path)+" /c set", block)
+	var got []string
+	for line := range strings.SplitSeq(string(said), "\r\n") {
+		if line != "" {
+			got = append(got, line)
+		}
+	}
+	return got
+}
+
+// rawRun makes the program at path by CreateProcessW, its command line line, given block as its
+// whole environment, its stdout and stderr a file it alone inherits, waits for it, and gives what it
+// wrote, failing the test unless it exits 0.
+func rawRun(t *testing.T, path, line string, block []string) []byte {
+	t.Helper()
+	out := filepath.Join(t.TempDir(), "out")
 	f, err := os.Create(out)
 	if err != nil {
 		t.Fatal(err)
@@ -74,11 +203,11 @@ func rawChildEnv(t *testing.T, exe string, block []string) []string {
 		raw = append(raw, 0)
 	}
 	raw = append(raw, 0)
-	name, err := windows.UTF16PtrFromString(exe)
+	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	line, err := windows.UTF16PtrFromString(windows.EscapeArg(exe) + " " + helperMode + "env")
+	cmdline, err := windows.UTF16PtrFromString(line)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,14 +217,14 @@ func rawChildEnv(t *testing.T, exe string, block []string) []string {
 	si.StdOutput, si.StdErr = h, h
 	si.ProcThreadAttributeList = attrs.List()
 	var pi windows.ProcessInformation
-	if err := windows.CreateProcess(name, line, nil, nil, true, windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &raw[0], nil, &si.StartupInfo, &pi); err != nil {
-		t.Fatalf("CreateProcessW given %q: %v", block, err)
+	if err := windows.CreateProcess(name, cmdline, nil, nil, true, windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &raw[0], nil, &si.StartupInfo, &pi); err != nil {
+		t.Fatalf("CreateProcessW of %s given %q: %v", path, block, err)
 	}
 	defer windows.CloseHandle(pi.Process)
 	_ = windows.CloseHandle(pi.Thread)
 	if ev, err := windows.WaitForSingleObject(pi.Process, 2*60*1000); err != nil || ev != windows.WAIT_OBJECT_0 {
 		_ = windows.TerminateProcess(pi.Process, 1)
-		t.Fatalf("the env helper made by CreateProcessW given %q did not end within 2 minutes: %#x, %v", block, ev, err)
+		t.Fatalf("%s made by CreateProcessW given %q did not end within 2 minutes: %#x, %v", path, block, ev, err)
 	}
 	var code uint32
 	if err := windows.GetExitCodeProcess(pi.Process, &code); err != nil {
@@ -106,14 +235,7 @@ func rawChildEnv(t *testing.T, exe string, block []string) []string {
 		t.Fatal(err)
 	}
 	if code != 0 {
-		t.Fatalf("the env helper made by CreateProcessW given %q exited %d: %q", block, code, said)
+		t.Fatalf("%s made by CreateProcessW given %q exited %d: %q", path, block, code, said)
 	}
-	got, ok := strings.CutSuffix(string(said), "\x00")
-	if !ok {
-		t.Fatalf("the env helper made by CreateProcessW given %q printed %q, want its list ended by a NUL", block, said)
-	}
-	if got == "" {
-		return []string{}
-	}
-	return strings.Split(got, "\x00")
+	return said
 }
