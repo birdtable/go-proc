@@ -12,9 +12,10 @@ import (
 )
 
 // cmdlineMax is the most bytes of a cmdline Cmdlines reads: past it, the process is left out, and
-// the read ends one byte past it. A Linux program's arguments are at most a quarter of its stack
-// limit when it execs, which 1 MiB is past for an 8 MiB limit, but a program may set its argument
-// area anywhere in its own memory, of any size, by prctl(PR_SET_MM_MAP), with no capability.
+// the read ends one byte past it. Exec allows a program arguments of up to a quarter of its stack
+// limit, 2 MiB at the usual 8 MiB, so a process started with 1 to 2 MiB of them is an ordinary one,
+// and this cap leaves it out too. A program may also set its argument area anywhere in its own
+// memory, of any size, by prctl(PR_SET_MM_MAP), with no capability.
 const cmdlineMax = 1 << 20
 
 // argvMax is the most arguments of a cmdline Cmdlines splits: past it, the process is left out. It is
@@ -24,7 +25,7 @@ const argvMax = 65536
 // cmdlines is Cmdlines: each process's cmdline below the proc mount procOwn checks, from one listing
 // of it (pidsBelow), each read by readCapped. A cmdline that is refused, gone or empty, as a kernel
 // thread's and a zombie's are, is left out, as is one past cmdlineMax bytes or argvMax arguments
-// (argvOf).
+// (argvOf). The listing ends at cmdlinesBudget, partial, with ErrCmdlinesBudget.
 func cmdlines() (list []Cmdline, err error) {
 	r, err := procOwn(procFS{dir: procMount})
 	if err != nil {
@@ -35,17 +36,13 @@ func cmdlines() (list []Cmdline, err error) {
 	if err != nil {
 		return nil, err
 	}
-	list = make([]Cmdline, 0, len(pids))
-	for _, pid := range pids {
+	return listCmdlines(pids, func(pid int) ([]string, bool) {
 		b, err := r.readCapped(r.fd, strconv.Itoa(pid)+"/cmdline", cmdlineMax)
 		if err != nil {
-			continue
+			return nil, false
 		}
-		if argv, ok := argvOf(b); ok {
-			list = append(list, Cmdline{Pid: pid, Argv: argv})
-		}
-	}
-	return list, nil
+		return argvOf(b)
+	})
 }
 
 // readCapped is the file rel below dir, as read opens it, read by readUpTo: never more than max+1

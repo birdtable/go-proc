@@ -15,16 +15,13 @@ func cmdlines() ([]Cmdline, error) {
 	if err != nil {
 		return nil, fmt.Errorf("proc: listing the processes: %w", err)
 	}
-	list := make([]Cmdline, 0, len(tab))
+	pids := make([]int, 0, len(tab))
 	for pid := range tab {
-		if pid < 1 {
-			continue
-		}
-		if argv, ok := argvOf(pid); ok {
-			list = append(list, Cmdline{Pid: pid, Argv: argv})
+		if pid > 0 {
+			pids = append(pids, pid)
 		}
 	}
-	return list, nil
+	return listCmdlines(pids, argvOf)
 }
 
 // argvOf is pid's arguments by the kern.procargs2 sysctl, read by readTwice, and whether they were

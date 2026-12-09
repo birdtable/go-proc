@@ -10,19 +10,19 @@ import (
 // cmdlines is Cmdlines: the processes eachProcess walks, each read by argvOf. pid 0, the idle
 // process, is no process here.
 func cmdlines() ([]Cmdline, error) {
-	var list []Cmdline
+	var pids []int
 	err := eachProcess(func(e *windows.ProcessEntry32) {
 		if e.ProcessID == 0 {
 			return
 		}
-		if argv, ok := argvOf(e.ProcessID); ok {
-			list = append(list, Cmdline{Pid: int(e.ProcessID), Argv: argv})
-		}
+		pids = append(pids, int(e.ProcessID))
 	})
 	if err != nil {
 		return nil, fmt.Errorf("proc: reading the Toolhelp snapshot: %w", err)
 	}
-	return list, nil
+	return listCmdlines(pids, func(pid int) ([]string, bool) {
+		return argvOf(uint32(pid)) //nolint:gosec // G115: a pid the snapshot gave as a DWORD
+	})
 }
 
 // argvOf is pid's arguments, its command line split by DecomposeCommandLine, and whether they were
