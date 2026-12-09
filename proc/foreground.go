@@ -29,8 +29,8 @@ type Fore struct {
 	Started func(TreeID) error
 	// Forward is the signals this process passes on until Foreground returns (Unix), and does not act
 	// on itself until then: to the tree's process group while the program runs, and during the Left
-	// wait to every process the tree still holds. nil is SIGINT, SIGQUIT, SIGHUP and
-	// SIGTERM, less each this process ignores when Foreground is called, as under nohup, which stays
+	// wait to every process the tree still holds. nil is StopContext's SIGINT, SIGTERM and
+	// SIGHUP, and SIGQUIT, less each this process ignores when Foreground is called, as under nohup, which stays
 	// ignored for it and for the tree; a listed set is taken as given, and an empty, non-nil one is
 	// none, as exec.Cmd.Env tells nil from empty. The tree's group is
 	// not the terminal's foreground group, so the terminal's Ctrl+C (SIGINT), Ctrl+\ (SIGQUIT) and
