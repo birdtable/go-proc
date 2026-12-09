@@ -60,5 +60,30 @@ func lineOf(h windows.Handle) (string, bool) {
 	if windows.NtQueryInformationProcess(h, windows.ProcessCommandLineInformation, unsafe.Pointer(&buf[0]), size, &n) != nil { //nolint:gosec // G103: Windows writes at most size bytes into the buffer, whose address and size it is given
 		return "", false
 	}
-	return (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])).String(), true //nolint:gosec // G103: the buffer begins with the UNICODE_STRING Windows wrote, whose text follows it in the same buffer
+	u, ok := unicodeIn(buf, n)
+	if !ok {
+		return "", false
+	}
+	return u.String(), true
+}
+
+// unicodeIn is the UNICODE_STRING at the start of buf, of which Windows said it wrote n bytes, and
+// whether it lies within them, as String needs it to: Length at most MaximumLength, both even, its
+// text at the address just after it, and MaximumLength bytes of text within the n written, which
+// are within buf. Anything else is no command line, not a read past the block or a panic.
+func unicodeIn(buf []uintptr, n uint32) (*windows.NTUnicodeString, bool) {
+	head := unsafe.Sizeof(windows.NTUnicodeString{})
+	if len(buf) == 0 || uintptr(n) < head || uintptr(n) > uintptr(len(buf))*unsafe.Sizeof(uintptr(0)) {
+		return nil, false
+	}
+	u := (*windows.NTUnicodeString)(unsafe.Pointer(&buf[0])) //nolint:gosec // G103: buf begins with the UNICODE_STRING Windows wrote, and is checked to hold it whole
+	switch {
+	case u.Length > u.MaximumLength, u.Length%2 != 0, u.MaximumLength%2 != 0:
+		return nil, false
+	case uintptr(unsafe.Pointer(u.Buffer)) != uintptr(unsafe.Pointer(&buf[0]))+head: //nolint:gosec // G103: addresses compared, never made into a pointer
+		return nil, false
+	case head+uintptr(u.MaximumLength) > uintptr(n):
+		return nil, false
+	}
+	return u, true
 }
