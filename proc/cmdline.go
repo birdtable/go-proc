@@ -49,8 +49,12 @@ func (e *CmdlinesUnreadError) Error() string {
 	return b.String()
 }
 
-// Is is whether target is ErrCmdlinesUnread, as it is now.
-func (e *CmdlinesUnreadError) Is(target error) bool { return target == ErrCmdlinesUnread }
+// errCmdlinesUnread is ErrCmdlinesUnread as it was given here, so a value stored in it later never
+// changes what a CmdlinesUnreadError matches.
+var errCmdlinesUnread = ErrCmdlinesUnread
+
+// Is is whether target is ErrCmdlinesUnread, the value it was given at init.
+func (e *CmdlinesUnreadError) Is(target error) bool { return target == errCmdlinesUnread }
 
 // Cmdline is one process's command line: its pid, and the arguments it holds, the first the name
 // it was started by.
@@ -91,7 +95,10 @@ type Cmdline struct {
 // unread at once in any listing, with no second read of it begun, and no more than 64 reads run at
 // once (cmdlineReadsMax), in every listing together: past that, each process is unread at once. A
 // listing that meets a read of a process another listing began, still in its second, waits on that
-// read to the same end and takes what it gives.
+// read to the same end and takes what it gives. That read began before this listing's list of pids,
+// so on Linux and macOS, where a process that ended and its pid used again within the second leaves
+// the read with the old process, the new one takes the old one's result; on Windows the read's
+// handle keeps the old pid from being used again.
 //
 // The listing holds at most 64 MiB in all (cmdlinesBudget), counted as each argument's bytes and
 // 16 for its header, which an ordinary system is far under. Processes are read in order of pid,

@@ -34,9 +34,16 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 	late := make(chan read, 1)
 	var root atomic.Int64
 	root.Store(-1)
+	// mount is the proc mount's descriptor's file, as the stalled read holds it: the row tells that
+	// descriptor by its file, not its number alone, which another open can take.
+	var mount atomic.Pointer[unix.Stat_t]
 	stall := func(r procRoot, pid int) ([]string, bool) {
 		if pid != self {
 			return readCmdline(r, pid)
+		}
+		var st unix.Stat_t
+		if unix.Fstat(r.fd, &st) == nil {
+			mount.Store(&st)
 		}
 		root.Store(int64(r.fd))
 		timer := time.NewTimer(10 * time.Second)
@@ -63,8 +70,25 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(plant, strconv.Itoa(self), "cmdline"), []byte("planted\x00"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); errors.Is(err, unix.EBADF) { //nolint:gosec // G115: a descriptor number, not negative
-		t.Errorf("Cmdlines returned with a read of this process left running and closed the proc mount's descriptor %d it reads through", fd)
+	held := mount.Load()
+	if held == nil {
+		close(release)
+		g.ended.Wait()
+		t.Fatalf("the stalled read could not stat the proc mount's descriptor %d it was begun with", fd)
+	}
+	// mountAt is whether fd is the proc mount's descriptor the stalled read held, and fstat's error,
+	// EBADF where fd is closed.
+	mountAt := func() (bool, error) {
+		var st unix.Stat_t
+		if err := unix.Fstat(fd, &st); err != nil {
+			return false, err
+		}
+		return st.Dev == held.Dev && st.Ino == held.Ino, nil
+	}
+	if same, err := mountAt(); !same {
+		t.Errorf("Cmdlines returned with a read of this process left running, and the proc mount's descriptor %d it reads through is not that mount's (%v)", fd, err)
+	}
+	if _, err := mountAt(); errors.Is(err, unix.EBADF) {
 		// The open takes the lowest number free, often fd itself, which Dup3 refuses as EINVAL: there
 		// the folder is planted already.
 		p, err := unix.Open(plant, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
@@ -82,7 +106,7 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 	if !got.ok || !slices.Equal(got.argv, os.Args) {
 		t.Errorf("the left read of this process, once let go, gave %q, %t; want os.Args, %q", got.argv, got.ok, os.Args)
 	}
-	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); !errors.Is(err, unix.EBADF) && !t.Failed() { //nolint:gosec // G115: a descriptor number, not negative
-		t.Errorf("the proc mount's descriptor %d is open once the listing and its left read both ended: %v; want it closed", fd, err)
+	if same, _ := mountAt(); same && !t.Failed() {
+		t.Errorf("the proc mount's descriptor %d is open once the listing and its left read both ended; want it closed", fd)
 	}
 }
