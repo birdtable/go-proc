@@ -3,7 +3,6 @@
 package workflows
 
 import (
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,10 +26,7 @@ func TestTheReleaseTierRefusesACommitNotOnMain(t *testing.T) {
 	t.Parallel()
 	script := stepScript(t, releaseYML, "  tier:", "      - name: the sha is on main")
 	repo := t.TempDir()
-	env := append(testkit.Clean(os.Environ()),
-		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
-		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+	env := gitEnv()
 	git(t, repo, env, "init", "-q", "-b", "main", repo)
 	commit := func(name string) string {
 		t.Helper()

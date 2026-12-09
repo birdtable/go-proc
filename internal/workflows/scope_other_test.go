@@ -72,6 +72,19 @@ func stepScript(t *testing.T, file, job, step string) string {
 	return strings.Join(script, "\n") + "\n"
 }
 
+// gitEnv is the environment of a test's git: no global or system config, a fixed author, and no auto
+// maintenance. After a commit git starts `git maintenance run --auto --detach`, which forks into a
+// session of its own while it still holds git's output, so proc.Run reads a process that left the
+// run's tree still holding its output and fails the commit, now and then, as a busy runner is slow to
+// let it go. maintenance.auto=false keeps git from starting it.
+func gitEnv() []string {
+	return append(testkit.Clean(os.Environ()),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+}
+
 // git runs git with args in repo under env, and fails t unless it exits 0.
 func git(t *testing.T, repo string, env []string, args ...string) {
 	t.Helper()
@@ -239,10 +252,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
-			env := append(testkit.Clean(os.Environ()),
-				"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-				"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
-				"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+			env := gitEnv()
 			git(t, repo, env, "init", "-q", repo)
 			write(t, repo, base)
 			git(t, repo, env, "add", ".")
