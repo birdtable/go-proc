@@ -65,8 +65,10 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 	}
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); errors.Is(err, unix.EBADF) { //nolint:gosec // G115: a descriptor number, not negative
 		t.Errorf("Cmdlines returned with a read of this process left running and closed the proc mount's descriptor %d it reads through", fd)
+		// The open takes the lowest number free, often fd itself, which Dup3 refuses as EINVAL: there
+		// the folder is planted already.
 		p, err := unix.Open(plant, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-		if err == nil {
+		if err == nil && p != fd {
 			err = errors.Join(unix.Dup3(p, fd, unix.O_CLOEXEC), unix.Close(p))
 		}
 		if err != nil {
