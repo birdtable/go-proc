@@ -211,16 +211,20 @@ import (
 // answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
 // 20570 is that 20568 and 2 of Usage's doc: a process Linux hides under hidepid beside one it
 // shows is counted in neither Live nor Unread, so the tree can read as stalled (usage.go 2).
-// 20633 is that 20570 and 63: the Linux probe made under Folders.Probe, a folder the caller names
+// 20638 is that 20570 and 68 of proc: StopContext, the context a stop signal ends, with its doc and
+// the filter of ignored signals it shares with Foreground (stop.go 41); the stop signals on Unix
+// (stop_unix.go 14) and on Windows (stop_windows.go 15); and Foreground's default Forward built
+// from them (foreground_unix.go -2).
+// 20701 is that 20638 and 63: the Linux probe made under Folders.Probe, a folder the caller names
 // outside the folders held, checked as a folder is and refused with ErrUsage beneath them, and a
 // folder whose probe socket paths could outgrow sun_path refused by name and length before
-// anything is made, by Check and the run alike (sandbox.go 49, kernel_linux.go 14). 20699 is that
-// 20633 and 66: on macOS the metadata of each folder above a held folder, by its literal name as a
+// anything is made, by Check and the run alike (sandbox.go 49, kernel_linux.go 14). 20767 is that
+// 20701 and 66: on macOS the metadata of each folder above a held folder, by its literal name as a
 // parameter of its own and no clause when there is none, so a held program resolves a path beneath
 // its folders (sandbox.go 39); and Programs, the system's own programs the block starts, from the
 // constants it starts them by (sandbox.go 18), each system's row in its own file (system_darwin.go,
 // system_linux.go and system_other.go, 3 each).
-const Ceiling = 20699
+const Ceiling = 20767
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

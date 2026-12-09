@@ -78,6 +78,7 @@ proc	TestForegroundEndsALeftoverThatIgnoresTermOnceLeftHasPassed	linux,darwin	A 
 proc	TestForegroundEndsAProcessThatLeftTheGroupWhileItsParentLived	linux,darwin	A process that called setsid while its parent in the tree lived is ended with the leftovers, though no signal to the group reaches it.
 proc	TestForegroundEndsAProgramItKilledWithNoGraceAndANegativeLeft	linux,darwin	With Grace 0 and a negative Left, a program the context's end kills is ended, not reported unended in Held.
 proc	TestForegroundForwardsASignalItIsSent	linux,darwin	With Forward SIGINT, one SIGINT sent to the caller reaches the program once, which exits 0 by itself with nothing left.
+proc	TestForegroundForwardsTheStopSignalsAndSIGQUIT	linux,darwin	The stop signals are SIGINT, SIGTERM and SIGHUP, and Foreground's default Forward is those and SIGQUIT, less what the caller ignores.
 proc	TestForegroundGivesTheTreeGraceOnItsContextsEnd	linux,darwin	The context's end sends the tree SIGTERM and ends it Grace later: Foreground returns 1 s to 3 s after the cancel with Grace 1 s, End EndNone and the context's cause.
 proc	TestForegroundHandsOnThisProcesssOwnStdout	all	A program Foreground runs has its caller's own stdout as its own, the same file by os.SameFile with no pipe between, and all 3 MiB it writes there are in the file, uncapped.
 proc	TestForegroundPassesOnASignalDuringTheLeftWait	linux,darwin	A Forward signal sent during the Left wait reaches the processes the tree still holds.
@@ -117,6 +118,11 @@ proc	TestShellStatusOfARunWithNoEndOfItsOwnIsMinusOne	all	A Run refused before i
 proc	TestStartOfAReapedChildIsErrNoProcess	all	StartOf of a child that was started, waited for and reaped, and of 0 and -1, is ErrNoProcess; where no table is read, errors.ErrUnsupported.
 proc	TestStartOfIsWhatPsGivesToTheSecond	darwin	StartOf of the caller and of launchd, in UTC to the second in ps's lstart layout, is what TZ=UTC ps -o lstart= prints.
 proc	TestStartOfTicksAreStatsTwentySecondField	linux	StartOf of the caller and of pid 1 gives Ticks equal to the twenty-second field of /proc/<pid>/stat, and so does Table's Born.
+proc	TestStopContextEndsOnABreak	windows	CTRL_BREAK_EVENT to a helper's own process group ends StopContext's context, and the helper exits 0 saying so; the close, logoff and shutdown events are not shown.
+proc	TestStopContextEndsOnEachStopSignal	linux,darwin	SIGINT, SIGTERM and SIGHUP each end StopContext's context in a helper, which exits 0 saying so.
+proc	TestStopContextEndsWithItsParent	all	StopContext's context ends with its parent's cancel, with context.Canceled.
+proc	TestStopContextLeavesAnIgnoredSignalIgnored	all	A stop signal the caller ignores when StopContext is called stays ignored.
+proc	TestStopContextsStopGivesASignalBackItsDefault	linux,darwin	After StopContext's stop, SIGTERM ends a helper by the signal, as with no handler.
 proc	TestStopFromAnotherProcessReachesForegroundsLeftoversDuringTheLeftWait	linux,darwin	During the Left wait the program is unreaped, so a Stop of its id from another process returns nil, not ErrStale, and ends the leftovers.
 proc	TestTableGivesAnotherUsersFiguresAsNotReadNotANumber	darwin	To a caller not root, launchd is in Table with its start, its Resident and CPU each 0 with ResidentRead and CPURead false; as root both are read.
 proc	TestTableHoldsThisProcessWithItsParentAndStart	all	Table holds the caller's process with PPID os.Getppid(), a Born Equal to StartOf's from the past hour, a resident set and a name; where no table is read, Table and StartOf are errors.ErrUnsupported and no table.

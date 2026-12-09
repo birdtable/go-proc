@@ -53,6 +53,8 @@ import (
 // and bornModes's, heldModes's, consoleModes's and graceModes's.
 func systemHelper(mode string, args []string) (int, bool) {
 	switch {
+	case mode == "stop-brk" && len(args) == 0:
+		return stopBrk(), true
 	case mode == "pipe-nested" && len(args) == 2:
 		return pipeNested(args[0], args[1]), true
 	case mode == "runner-ok" && len(args) == 0:
@@ -808,3 +810,58 @@ func race(kind, binary string) int {
 
 // namesHeld is whether this system's reading of Left fills Result.Held: Windows' does.
 const namesHeld = true
+
+// stopBrk is the stop-brk helper: it starts stop-ctx in a group of its own on this helper's console,
+// sends that group CTRL_BREAK_EVENT once it writes "up", and writes "reached" when it then writes
+// "ended" and exits 0 within breakSlack, else what it did.
+func stopBrk() int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	child := &process{Path: exe, Args: []string{exe, helperMode + "stop-ctx"}, SysProcAttr: &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_PROCESS_GROUP}}
+	out, err := child.StdoutPipe()
+	if err != nil {
+		return wrote(0, err)
+	}
+	if err := startTestProcess(child); err != nil {
+		return wrote(0, err)
+	}
+	waited := make(chan error, 1)
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		for s := bufio.NewScanner(out); s.Scan(); {
+			lines <- s.Text()
+		}
+		waited <- child.Wait()
+	}()
+	if line := <-lines; line != "up" {
+		_ = endTestProcess(child)
+		return wrote(0, fmt.Errorf("the child wrote %q, want up", line))
+	}
+	said := "not-reached"
+	if err := windows.GenerateConsoleCtrlEvent(windows.CTRL_BREAK_EVENT, uint32(child.Process.Pid)); err != nil {
+		said = "not-sent: " + err.Error()
+	} else {
+		late := time.NewTimer(breakSlack)
+		defer late.Stop()
+		select {
+		case line := <-lines:
+			if line == "ended" {
+				if err := <-waited; err != nil {
+					said = "exited: " + err.Error()
+				} else {
+					said = "reached"
+				}
+			} else {
+				said = fmt.Sprintf("wrote: %q", line)
+			}
+		case <-late.C:
+		}
+	}
+	if said != "reached" {
+		_ = endTestProcess(child)
+	}
+	return wrote(fmt.Fprintln(os.Stdout, said))
+}
