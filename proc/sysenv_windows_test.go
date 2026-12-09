@@ -21,7 +21,11 @@ import (
 // it sets when the block has none, are left out of what it lists. Each block is written raw: a name
 // of the row's own; the same with PROCESSOR_ARCHITECTURE given; none at all; and the row's name with
 // every name the system was seen to change given, each with a value of its own but
-// PROCESSOR_ARCHITEW6432, given PROCESSOR_ARCHITECTURE's.
+// PROCESSOR_ARCHITEW6432, given PROCESSOR_ARCHITECTURE's; then blocks that split those names'
+// pairs: PROCESSOR_ARCHITEW6432 with a value of its own beside PROCESSOR_ARCHITECTURE;
+// PROCESSOR_ARCHITEW6432, ProgramW6432 and ProgramFiles(x86), each without its pair; ProgramW6432
+// alone; ProgramFiles(x86) alone; and CommonProgramW6432 and CommonProgramFiles(x86) without
+// CommonProgramFiles.
 //
 // What it costs when this fails: the system sets a name go-proc cannot keep out of a program's
 // environment, and that Env's and Bare's docs do not name, so a consumer's program holds a name it
@@ -45,6 +49,11 @@ func TestCreateProcessSetsOnlyWhatTheSystemSets(t *testing.T) {
 			"ProgramFiles=GIVEN_PF", "ProgramFiles(x86)=GIVEN_PF86", "ProgramW6432=GIVEN_PW",
 			"CommonProgramFiles=GIVEN_CPF", "CommonProgramFiles(x86)=GIVEN_CPF86", "CommonProgramW6432=GIVEN_CPW",
 		},
+		{"PROC_GIVEN=1", "PROCESSOR_ARCHITECTURE=GIVEN", "PROCESSOR_ARCHITEW6432=GIVEN_W6432"},
+		{"PROC_GIVEN=1", "PROCESSOR_ARCHITEW6432=GIVEN_W6432", "ProgramW6432=GIVEN_PW", "ProgramFiles(x86)=GIVEN_PF86"},
+		{"PROC_GIVEN=1", "ProgramW6432=GIVEN_PW"},
+		{"PROC_GIVEN=1", "ProgramFiles(x86)=GIVEN_PF86"},
+		{"PROC_GIVEN=1", "CommonProgramW6432=GIVEN_CPW", "CommonProgramFiles(x86)=GIVEN_CPF86"},
 	} {
 		for _, made := range []struct {
 			what      string
@@ -62,37 +71,43 @@ func TestCreateProcessSetsOnlyWhatTheSystemSets(t *testing.T) {
 }
 
 // ownHeld is what a program of the system's own architecture holds, made by CreateProcessW given
-// block, as the row has measured it: the block without PROCESSOR_ARCHITEW6432; where it gives
-// ProgramFiles and ProgramW6432, ProgramFiles with ProgramW6432's value, and the same of
+// block, as the row has measured it: the block without PROCESSOR_ARCHITEW6432, and where the block
+// gives it, PROCESSOR_ARCHITECTURE with its value, over the block's or with none; where the block
+// gives ProgramW6432, ProgramFiles with its value, over the block's or with none, and the same of
 // CommonProgramFiles and CommonProgramW6432; and systemSet over that.
 func ownHeld(block []string) []string {
 	env := envOf(block)
-	delete(env, "PROCESSOR_ARCHITEW6432")
+	if v, ok := env["PROCESSOR_ARCHITEW6432"]; ok {
+		env["PROCESSOR_ARCHITECTURE"] = v
+		delete(env, "PROCESSOR_ARCHITEW6432")
+	}
 	takes(env, "ProgramFiles", "ProgramW6432")
 	takes(env, "CommonProgramFiles", "CommonProgramW6432")
 	return setBySystem(listOf(env))
 }
 
 // wow64Held is what a 32-bit x86 program that WOW64 runs holds, made by CreateProcessW given block,
-// as the row has measured it. PROCESSOR_ARCHITEW6432 is the system's own architecture: the value
-// systemSet gives PROCESSOR_ARCHITECTURE where it gives one (ARM64 on Arm64, block or none), else the
-// block's PROCESSOR_ARCHITECTURE where it gives one, else not there. PROCESSOR_ARCHITECTURE is x86
-// where the block gives it, else not there. Where the block gives ProgramFiles and
-// ProgramFiles(x86), ProgramFiles has ProgramFiles(x86)'s value, and the same of CommonProgramFiles
-// and CommonProgramFiles(x86).
+// as the row has measured it. PROCESSOR_ARCHITEW6432 is the value systemSet gives
+// PROCESSOR_ARCHITECTURE where it gives one (ARM64 on Arm64, whatever the block gives); else the
+// block's own PROCESSOR_ARCHITEW6432 where it gives one, else its PROCESSOR_ARCHITECTURE where it
+// gives one, else not there. PROCESSOR_ARCHITECTURE is x86 where the block gives it, else not there.
+// Where the block gives ProgramFiles(x86), ProgramFiles has its value, over the block's or with none,
+// and the same of CommonProgramFiles and CommonProgramFiles(x86).
 func wow64Held(block []string) []string {
 	env := envOf(block)
 	arch, given := env["PROCESSOR_ARCHITECTURE"]
-	own := given
+	w6432, own := env["PROCESSOR_ARCHITEW6432"]
+	if !own && given {
+		w6432, own = arch, true
+	}
 	for _, kv := range systemSet {
 		if v, ok := strings.CutPrefix(kv, "PROCESSOR_ARCHITECTURE="); ok {
-			arch, own = v, true
+			w6432, own = v, true
 		}
 	}
 	delete(env, "PROCESSOR_ARCHITECTURE")
-	delete(env, "PROCESSOR_ARCHITEW6432")
 	if own {
-		env["PROCESSOR_ARCHITEW6432"] = arch
+		env["PROCESSOR_ARCHITEW6432"] = w6432
 	}
 	if given {
 		env["PROCESSOR_ARCHITECTURE"] = "x86"
@@ -102,10 +117,9 @@ func wow64Held(block []string) []string {
 	return listOf(env)
 }
 
-// takes gives name from's value where env holds both.
+// takes gives name from's value where env holds from, over name's own or where it has none.
 func takes(env map[string]string, name, from string) {
-	_, ok := env[name]
-	if v, has := env[from]; ok && has {
+	if v, ok := env[from]; ok {
 		env[name] = v
 	}
 }
