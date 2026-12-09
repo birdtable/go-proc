@@ -23,7 +23,8 @@
 // with the hold: release, or ctx's end, kills its tree. On macOS and Linux it follows the pid by
 // its number, as caffeinate and tail do; on Windows the hold follows the process the pid named
 // when Hold opened it. A Windows power request ends with this process; a macOS or Linux helper
-// outlives it, until the pid ends.
+// outlives it, until the pid ends. OutlivesCaller says which, for the system the program is built
+// for.
 //
 // Paths are fixed: no helper is looked up in PATH.
 package awake
@@ -53,6 +54,10 @@ import (
 // errors.ErrUnsupported: a caller makes that one check and carries on without a hold. On Windows a
 // pid of a process the caller may not open (OpenProcess' access denied) is a third case, an error
 // that matches neither, and nothing is held.
+//
+// A caller that exits before the pid ends, without a release, reads OutlivesCaller and reports the
+// machine unheld where it is false: there the hold ends with the caller. Where it is true the hold
+// runs on until the pid ends.
 func Hold(ctx context.Context, pid int) (release func() error, err error) {
 	h, err := hold(ctx, pid, start)
 	if err != nil {

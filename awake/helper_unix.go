@@ -22,6 +22,12 @@ const forever = 100 * 365 * 24 * time.Hour
 // at most, and a failure's message is short.
 const maxOutput = 4096
 
+// OutlivesCaller is whether a hold outlives a caller of Hold that exits before its pid ends,
+// without a release. It is true here: the helper runs on once the caller is gone, until the pid
+// ends. A caller that exits before its pid reads it, and reports the machine unheld once it has
+// exited where OutlivesCaller is false.
+const OutlivesCaller = true
+
 // start checks the pid names a process, and runs this system's helper for it.
 func start(ctx context.Context, pid int) (*holding, error) {
 	argv, err := helper(pid)

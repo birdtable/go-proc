@@ -23,6 +23,12 @@ const (
 	waitProcess, waitEnd = windows.WAIT_OBJECT_0, windows.WAIT_OBJECT_0 + 1
 )
 
+// OutlivesCaller is whether a hold outlives a caller of Hold that exits before its pid ends,
+// without a release. It is false here: the power request is the caller's own, and ends with it. A
+// caller that exits before its pid reads it, and reports the machine unheld once it has exited
+// where OutlivesCaller is false.
+const OutlivesCaller = false
+
 // reasonContext is minwinbase.h's REASON_CONTEXT with a simple string: its union is as wide as
 // the detailed form's HMODULE, two ULONGs and a pointer, of which the string's pointer is the first.
 type reasonContext struct {
