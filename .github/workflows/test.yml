@@ -1,7 +1,8 @@
 # The pull request's run, the merge gate: what a change is likely to break, aiming at 6 minutes of
 # run time. go test on Linux, macOS and Windows, the race detector on Linux alone (a race is the
-# same race on every system); task ci, every other check, on Linux, each member reading the build
-# for linux, darwin and windows by GOOS; the gragas rulebook's measure; and proc's Contained rows in
+# same race on every system), memory's tests in a darwin/amd64 build under Rosetta in the macOS
+# job; task ci, every other check, on Linux, each member reading the build for linux, darwin and
+# windows by GOOS; the gragas rulebook's measure; and proc's Contained rows in
 # a delegated cgroup. service's and awake's live rows run here on the three systems when the change
 # touches service/, sandbox/, keep/ or awake/. A pull request that changes only the changelog runs
 # none of these, and its verdict passes it. A tag push runs nothing here: the tag is proved by the
@@ -175,6 +176,36 @@ jobs:
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+      # memory's tests in a darwin/amd64 build on the arm64 runner, which Rosetta translates: there
+      # the task's hw.pagesize is 4096 and the kernel's pages are 16384 bytes, so a figure read with
+      # the wrong one is a quarter of vm_stat's and the live rows fail. A step of the macOS test job
+      # rather than a job of its own, so a pull request's run still takes one macOS runner. It runs
+      # with a run by hand's run as well, those tests alone. Red on any failure or skip, on no test
+      # passed, and if an x86_64 program is not translated here.
+      - name: memory under Rosetta
+        timeout-minutes: 15
+        if: ${{ !cancelled() && runner.os == 'macOS' && runner.arch == 'ARM64' }}
+        working-directory: memory
+        env:
+          RUN: ${{ inputs.run }}
+          GOARCH: amd64
+        run: |
+          out="$RUNNER_TEMP/rosetta.log"
+          translated=$(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)
+          echo "an x86_64 program here runs translated: $translated"
+          go env GOARCH
+          status=0
+          go test -count=1 -v -run "${RUN:-.}" . > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          line="rosetta: $passed passed, $failed failed, $skipped skipped, translated $translated"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$translated" != 1 ] || [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
 

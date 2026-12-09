@@ -46,9 +46,10 @@ read is an error.
 - **macOS:** reads `hw.memsize`, the free, speculative, purgeable and file-backed page counts,
   `vm.swapusage`, `kern.memorystatus_vm_pressure_level` and `kern.boottime` by sysctl. `InUse` is
   Activity Monitor's Memory Used: the app, wired and compressed pages of the Mach host's VM
-  statistics, read by libSystem's `host_statistics64` with no cgo, times `hw.pagesize`. It is not
-  `Total` less `Available`, as `Available` there counts the file-backed pages. `Pressure` is the
-  kernel's level: 1, 2 or 4.
+  statistics, read by libSystem's `host_statistics64` with no cgo, times the kernel's page size,
+  `vm.pagesize`, not `hw.pagesize`, so a `darwin/amd64` build under Rosetta reads what a native one
+  does. It is not `Total` less `Available`, as `Available` there counts the file-backed pages.
+  `Pressure` is the kernel's level: 1, 2 or 4.
 - **Windows:** reads `GlobalMemoryStatusEx` for `Total`, `Available` and `InUse`, the page files'
   pages in use by `NtQuerySystemInformation` for `SwapUsed`, and `GetTickCount64` for `Boot`.
   Windows keeps no pressure level, so `Pressure` is never `Known` there, with its line in `Unread`.
