@@ -157,6 +157,50 @@ func TestCmdlinesASecondListingBesideALeftReadNeitherWaitsNorReadsAgain(t *testi
 	}
 }
 
+// TestCmdlinesASecondListingWithinAReadsBoundTakesThatReadsArguments: a listing begun while
+// another's read of pid 3 runs, within its bound, waits on that read and keeps the arguments it
+// gives, as the first listing does, with one read of pid 3 begun between them and no error in
+// either.
+//
+// What it costs when this fails: two listings side by side each begin a read of the same process,
+// so a slow process is read twice over; or the second names unread a process the first read in
+// time, and a caller takes a process that runs for one it can't know.
+func TestCmdlinesASecondListingWithinAReadsBoundTakesThatReadsArguments(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}
+	release := make(chan struct{})
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() { released(); g.ended.Wait() })
+	begun := make(chan struct{})
+	var reads atomic.Int32
+	start := func(int) func() ([]string, bool) {
+		if reads.Add(1) > 1 {
+			return func() ([]string, bool) { return []string{"second"}, true }
+		}
+		read := stalled(release, g.bound, []string{"shared"})
+		return func() ([]string, bool) { close(begun); return read() }
+	}
+	type listing struct {
+		list []Cmdline
+		err  error
+	}
+	var both [2]listing
+	var wg sync.WaitGroup
+	wg.Go(func() { l, err := listCmdlines(g, []int{3}, start); both[0] = listing{l, err} })
+	<-begun
+	time.AfterFunc(g.bound/2, released)
+	wg.Go(func() { l, err := listCmdlines(g, []int{3}, start); both[1] = listing{l, err} })
+	wg.Wait()
+	for i, l := range both {
+		if l.err != nil || len(l.list) != 1 || l.list[0].Pid != 3 || !slices.Equal(l.list[0].Argv, []string{"shared"}) {
+			t.Errorf("listing %d of two, the second begun within the first's read of pid 3, kept %v with %v; want pid 3 with the arguments that read gave, [shared], and no error", i+1, l.list, l.err)
+		}
+	}
+	if n := reads.Load(); n != 1 {
+		t.Errorf("two listings, the second begun within the first's read of pid 3, began %d reads of it; want 1", n)
+	}
+}
+
 // TestCmdlinesBeginNoReadPastTheirCapAndLeaveEachPidPastItUnread: with reads capped at 4, a listing
 // of 8 stalled pids begins 4 reads, one at a time, and names all 8 unread, the last 4 at once; a
 // listing begun while those 4 run names its one pid unread and begins no read; once they return, a
