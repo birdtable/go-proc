@@ -193,19 +193,23 @@ import (
 // counted to 65,536 arguments (cmdline_linux.go 81), Windows' command line by
 // NtQueryInformationProcess, its UNICODE_STRING checked within the bytes written, split by
 // DecomposeCommandLine (cmdline_windows.go 89), and the refusal elsewhere (cmdline_other.go 6).
-// 20514 is that 20380 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
+// 20402 is that 20380 and 22 of awake: OutlivesCaller, true where the helper runs on past its
+// caller (helper_unix.go 6), false where the power request ends with it (awake_windows.go 6) and
+// where no hold is made (awake_other.go 5), and Hold's and the package's docs naming it
+// (awake.go 5).
+// 20536 is that 20402 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
 // Foreground give kept with its members' last CPU reads, and the tree read from one Table as the
 // leader's process group (usage_group.go 106); the refusal on the other Unix systems, apart from
 // JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage, Pids and TreeUsage.CPU
 // (usage.go 11); and the ids kept as Start and Foreground give them (detach_unix.go 1,
 // foreground_unix.go 1).
-// 20516 is that 20514 and 2 of Cmdlines' doc: a caller given ErrCmdlinesBudget can't read a
+// 20538 is that 20536 and 2 of Cmdlines' doc: a caller given ErrCmdlinesBudget can't read a
 // process's absence from the partial list as its end (cmdline.go 2).
-// 20546 is that 20516 and 30 of TreeUsage.Unread and the gone mark: the field, with its doc and
+// 20568 is that 20538 and 30 of TreeUsage.Unread and the gone mark: the field, with its doc and
 // Usage's naming macOS's refusal of another user's CPU and Linux's hidepid (usage.go 9); the
 // count of members whose CPU was refused, and the tree marked gone only when kill(-pgid, 0) also
 // answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
-const Ceiling = 20546
+const Ceiling = 20568
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -50,3 +50,8 @@ What awake holds:
 On macOS and Linux the helper follows the pid by its number, as `caffeinate` and `tail` do. On
 Windows the hold follows the process the pid named when `Hold` opened it. A Windows power request
 ends with your program; a macOS or Linux helper outlives it, until the pid ends.
+
+`awake.OutlivesCaller` says which, for the system your program is built for: `true` on macOS and
+Linux, `false` on Windows, and `false` on any other system, where `Hold` makes no hold at all. A
+program that exits before the pid ends, without calling `release`, reads it and reports the
+machine unheld where it is `false`.
