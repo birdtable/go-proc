@@ -33,6 +33,7 @@ func listCmdlines(g *readGate, pids []int, start func(pid int) func() ([]string,
 	for _, pid := range pids {
 		argv, state := g.argv(pid, start)
 		switch state {
+		case readKept:
 		case readNone:
 			continue
 		case readLate:

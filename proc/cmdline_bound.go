@@ -20,7 +20,7 @@ const cmdlineReadBound = time.Second
 const cmdlineReadsMax = 64
 
 // cmdlineReads is the reads of every Cmdlines listing of this process.
-var cmdlineReads = &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax}
+var cmdlineReads = &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax} //nolint:gochecknoglobals // one gate for the process's life, so a left read counts in every listing
 
 // readState is what a read of one process's command line gave: its arguments, none, as for a
 // process refused, gone or past a cap, or nothing in time.

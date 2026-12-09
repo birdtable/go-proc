@@ -2,6 +2,7 @@ package proc
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,7 +24,7 @@ import (
 // What it costs when this fails: a read Cmdlines left reads through a descriptor number the caller
 // has since given another file, and reads, or writes nothing but holds open, a file the caller never
 // meant it to; or each left read leaks the proc mount's descriptor.
-func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
+func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) { //nolint:paralleltest // serial: it reads which descriptor numbers are open, and plants a folder at one
 	self := os.Getpid()
 	g := &readGate{bound: 100 * time.Millisecond, max: cmdlineReadsMax}
 	release := make(chan struct{})
@@ -81,7 +82,7 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 	mountAt := func() (bool, error) {
 		var st unix.Stat_t
 		if err := unix.Fstat(fd, &st); err != nil {
-			return false, err
+			return false, fmt.Errorf("fstat of descriptor %d: %w", fd, err)
 		}
 		return st.Dev == held.Dev && st.Ino == held.Ino, nil
 	}
@@ -98,7 +99,7 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) {
 		if err != nil {
 			t.Errorf("planting a folder at descriptor %d: %v", fd, err)
 		}
-		t.Cleanup(func() { _ = unix.Close(fd) }) //nolint:errcheck // the planted folder's descriptor, only read
+		t.Cleanup(func() { _ = unix.Close(fd) })
 	}
 	close(release)
 	got := <-late
