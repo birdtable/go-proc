@@ -49,6 +49,8 @@ type Cmdline struct {
 // and past the budget the listing ends: Cmdlines returns the entries read before it, the lowest
 // pids, with ErrCmdlinesBudget. The bound is on the whole listing because one user's forked
 // children share their parent's argument area, so each costs that user a process and no memory.
+// A caller given ErrCmdlinesBudget can't read a process's absence from that partial list as its
+// end: a process past the budget was never read, so what the list leaves out is unknown, not gone.
 //
 // The error is the listing's, or ErrCmdlinesBudget. On a system Table does not read, it is an
 // error that wraps errors.ErrUnsupported.

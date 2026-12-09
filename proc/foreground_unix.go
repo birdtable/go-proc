@@ -58,6 +58,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS, kill func(
 	if err != nil {
 		return res, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait())
 	}
+	given(id)
 	var told error
 	if f.Started != nil {
 		told = f.Started(id)
