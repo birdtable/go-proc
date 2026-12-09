@@ -1,9 +1,11 @@
 package proc
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -60,4 +62,50 @@ func holds(list []Cmdline, pid int) bool {
 		}
 	}
 	return false
+}
+
+// TestCmdlinesCapReadsOneBytePastItAndCountsBeforeTheSplit: readUpTo reads a cmdline of cmdlineMax
+// bytes whole, and of more to cmdlineMax+1 bytes and no further, however large; argvOf keeps the
+// first, leaves out the rest, and keeps argvMax arguments, ended by a NUL or not, and leaves out one
+// more.
+//
+// What it costs when this fails: a process that sets its argument area past the cap has Cmdlines
+// read all of it, or split a cmdline of NULs into a list as long as it is, in the caller's memory.
+func TestCmdlinesCapReadsOneBytePastItAndCountsBeforeTheSplit(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		size, read int
+		kept       bool
+	}{
+		{cmdlineMax, cmdlineMax, true},
+		{cmdlineMax + 1, cmdlineMax + 1, false},
+		{8 * cmdlineMax, cmdlineMax + 1, false},
+	} {
+		src := bytes.Repeat([]byte(strings.Repeat("a", 1023)+"\x00"), c.size/1024+1)[:c.size]
+		r := bytes.NewReader(src)
+		b, err := readUpTo(r, cmdlineMax)
+		if err != nil || len(b) != c.read || len(src)-r.Len() != c.read {
+			t.Errorf("readUpTo of %d bytes: %d bytes, %d read of the source, %v; want %d, %d, nil", c.size, len(b), len(src)-r.Len(), err, c.read, c.read)
+		}
+		if argv, ok := argvOf(b); ok != c.kept || ok && len(argv) != c.size/1024 {
+			t.Errorf("argvOf of %d bytes: %d arguments, %t; want %d, %t", len(b), len(argv), ok, c.size/1024, c.kept)
+		}
+	}
+	for _, c := range []struct {
+		line string
+		n    int
+		kept bool
+	}{
+		{strings.Repeat("\x00", argvMax), argvMax, true},
+		{strings.Repeat("\x00", argvMax+1), 0, false},
+		{"x" + strings.Repeat("\x00x", argvMax-1), argvMax, true},
+		{"x" + strings.Repeat("\x00x", argvMax), 0, false},
+	} {
+		if argv, ok := argvOf([]byte(c.line)); ok != c.kept || len(argv) != c.n {
+			t.Errorf("argvOf of %d bytes: %d arguments, %t; want %d, %t", len(c.line), len(argv), ok, c.n, c.kept)
+		}
+	}
+	if argv, ok := argvOf(nil); ok || argv != nil {
+		t.Errorf("argvOf of no bytes: %q, %t; want none, false", argv, ok)
+	}
 }

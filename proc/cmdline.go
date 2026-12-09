@@ -19,7 +19,19 @@ type Cmdline struct {
 //     protected or another user's process on Windows, or one /proc's hidepid hides on Linux;
 //   - it ends between the listing and the read;
 //   - it holds no command line, as a kernel thread and a zombie do on Linux, and a zombie on macOS;
-//   - or what the system gives is not a command line that splits, which none does but by a fault.
+//   - what the system gives is not a command line that splits, which none does but by a fault, or on
+//     Windows a UNICODE_STRING whose lengths or text do not lie within what the query wrote;
+//   - it is past Cmdlines' bounds: on Linux, a cmdline of more than 1 MiB (cmdlineMax), of which no
+//     more than a byte past it is read, or of more than 65,536 arguments (argvMax), counted before
+//     the split; a program sets its argument area to any size by prctl(PR_SET_MM_MAP);
+//   - or it changed while read: on macOS kern.procargs2 is read twice, and kept only where both reads
+//     give the same bytes.
+//
+// On Linux a read of another process's command line reads that process's memory, and blocks for as
+// long as that process stalls the page: one that registers its argument area with userfaultfd, on a
+// kernel before 5.11, or maps it from a FUSE file system, on a kernel before 4.17, holds Cmdlines
+// for as long as it likes. No bound on that is built: a caller that can't wait reads in a goroutine
+// it can leave.
 //
 // The error is the listing's alone. On a system Table does not read, it is an error that wraps
 // errors.ErrUnsupported.
@@ -30,7 +42,7 @@ type Cmdline struct {
 // its command line: a caller keeps Argv as it would that secret.
 //
 // macOS reads the kern.procargs2 sysctl; Linux each /proc/<pid>/cmdline below the mount procOwn
-// checks, split at each NUL; Windows each process's command line by NtQueryInformationProcess,
+// checks, read to 1 MiB and a byte, split at each NUL; Windows each process's command line by NtQueryInformationProcess,
 // opened for limited query alone, split as CommandLineToArgvW splits it.
 func Cmdlines() ([]Cmdline, error) {
 	if !tableHere {

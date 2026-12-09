@@ -1,14 +1,30 @@
 package proc
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"os"
 	"strconv"
 	"strings"
+
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a cmdline is opened below the proc mount by openat2, in x/sys alone
 )
 
+// cmdlineMax is the most bytes of a cmdline Cmdlines reads: past it, the process is left out, and
+// the read ends one byte past it. A Linux program's arguments are at most a quarter of its stack
+// limit when it execs, which 1 MiB is past for an 8 MiB limit, but a program may set its argument area
+// anywhere in its own memory, of any size, by prctl(PR_SET_MM_MAP), with no capability.
+const cmdlineMax = 1 << 20
+
+// argvMax is the most arguments of a cmdline Cmdlines splits: past it, the process is left out. It is
+// counted before the split, so a cmdline of NULs alone costs its count and no list.
+const argvMax = 65536
+
 // cmdlines is Cmdlines: each process's cmdline below the proc mount procOwn checks, from one listing
-// of it (pidsBelow). A cmdline that is refused, gone or empty, as a kernel thread's and a zombie's
-// are, is left out.
+// of it (pidsBelow), each read by readCapped. A cmdline that is refused, gone or empty, as a kernel
+// thread's and a zombie's are, is left out, as is one past cmdlineMax bytes or argvMax arguments
+// (argvOf).
 func cmdlines() (list []Cmdline, err error) {
 	r, err := procOwn(procFS{dir: procMount})
 	if err != nil {
@@ -21,17 +37,48 @@ func cmdlines() (list []Cmdline, err error) {
 	}
 	list = make([]Cmdline, 0, len(pids))
 	for _, pid := range pids {
-		b, err := r.read(r.fd, strconv.Itoa(pid)+"/cmdline")
-		if err != nil || len(b) == 0 {
+		b, err := r.readCapped(r.fd, strconv.Itoa(pid)+"/cmdline", cmdlineMax)
+		if err != nil {
 			continue
 		}
-		list = append(list, Cmdline{Pid: pid, Argv: splitCmdline(string(b))})
+		if argv, ok := argvOf(b); ok {
+			list = append(list, Cmdline{Pid: pid, Argv: argv})
+		}
 	}
 	return list, nil
 }
 
-// splitCmdline is the arguments of a cmdline that is not empty: each ended by a NUL, so the one NUL
-// that ends the last is dropped, and an empty last argument, ended by its own, is kept.
-func splitCmdline(b string) []string {
-	return strings.Split(strings.TrimSuffix(b, "\x00"), "\x00")
+// readCapped is the file rel below dir, as read opens it, read by readUpTo: never more than max+1
+// bytes, so b past max is a file past it.
+func (r procRoot) readCapped(dir int, rel string, max int) ([]byte, error) {
+	fd, err := r.at(dir, rel, unix.O_RDONLY, below)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), rel)
+	b, err := readUpTo(f, max)
+	return b, errors.Join(err, f.Close())
+}
+
+// readUpTo is what src gives up to its end or max+1 bytes, whichever is first: a read that ends past
+// max is one of a source past max, which is not read further.
+func readUpTo(src io.Reader, max int) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(src, int64(max)+1))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the caller drops the error: an unread cmdline is left out
+	}
+	return b, nil
+}
+
+// argvOf is the arguments of a cmdline read by readUpTo, and whether it holds them: none where it is
+// empty, past cmdlineMax bytes, or past argvMax arguments, counted before it is split.
+func argvOf(b []byte) ([]string, bool) {
+	if len(b) == 0 || len(b) > cmdlineMax {
+		return nil, false
+	}
+	b = bytes.TrimSuffix(b, []byte{0})
+	if bytes.Count(b, []byte{0}) >= argvMax {
+		return nil, false
+	}
+	return strings.Split(string(b), "\x00"), true
 }
