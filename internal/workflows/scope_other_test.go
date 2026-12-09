@@ -3,6 +3,7 @@
 package workflows
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,25 +15,28 @@ import (
 	"github.com/birdtable/go-testkit"
 )
 
-// workflow is the test workflow, from this package's folder.
-const workflow = "../../.github/workflows/test.yml"
+// testYML and releaseYML are the test and release tier workflows, from this package's folder.
+const (
+	testYML    = "../../.github/workflows/test.yml"
+	releaseYML = "../../.github/workflows/release-tier.yml"
+)
 
 // bash is the shell Actions runs a step's script in, given the options Actions gives a bash step where the test runs it.
 const bash = "/bin/bash"
 
-// stepScript returns the script of a step of a job in test.yml, the job by its line and the step by
-// the line that opens it, with the step's own indent taken off, and fails t when the job, the step
+// stepScript returns the script of a step of a job in the workflow file, the job by its line and the
+// step by the line that opens it, with the step's own indent taken off, and fails t when the job, the step
 // or its script is not there as one block.
-func stepScript(t *testing.T, job, step string) string {
+func stepScript(t *testing.T, file, job, step string) string {
 	t.Helper()
-	b, err := os.ReadFile(workflow)
+	b, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(string(b), "\n")
 	at := slices.Index(lines, job)
 	if at < 0 {
-		t.Fatalf("%s has no line %q", workflow, job)
+		t.Fatalf("%s has no line %q", file, job)
 	}
 	open := -1
 	for i := at + 1; i < len(lines) && (lines[i] == "" || strings.HasPrefix(lines[i], "   ")); i++ {
@@ -42,7 +46,7 @@ func stepScript(t *testing.T, job, step string) string {
 		}
 	}
 	if open < 0 {
-		t.Fatalf("%s's %s job has no step %q", workflow, strings.TrimSpace(job), step)
+		t.Fatalf("%s's %s job has no step %q", file, strings.TrimSpace(job), step)
 	}
 	const indent = "          "
 	run := -1
@@ -53,7 +57,7 @@ func stepScript(t *testing.T, job, step string) string {
 		}
 	}
 	if run < 0 {
-		t.Fatalf("%s's step %q has no run: | block", workflow, step)
+		t.Fatalf("%s's step %q has no run: | block", file, step)
 	}
 	var script []string
 	for _, l := range lines[run+1:] {
@@ -63,7 +67,7 @@ func stepScript(t *testing.T, job, step string) string {
 		script = append(script, strings.TrimPrefix(l, indent))
 	}
 	if len(script) == 0 {
-		t.Fatalf("%s's step %q has an empty script", workflow, step)
+		t.Fatalf("%s's step %q has an empty script", file, step)
 	}
 	return strings.Join(script, "\n") + "\n"
 }
@@ -102,10 +106,15 @@ func write(t *testing.T, repo string, files map[string]string) {
 // run does, against the merge commit's first parent, for each row's change, and wants its code and
 // live outputs. A file renamed out of code into .changes/ is a change to that code: git's rename
 // detection, on by default, would print only the new name, so the step reads the diff with
-// --no-renames, which prints both.
+// --no-renames, which prints both. A list of names past what a pipe holds is read as any other: a
+// grep -q behind a pipe, under pipefail, would kill its writer with SIGPIPE and read as no code
+// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z.
+//
+// What it costs when this fails: a pull request that adds a large tree, or a file under a live
+// package with such a name, skips the jobs it needs, and its verdict is green with nothing run.
 func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 	t.Parallel()
-	script := stepScript(t, "  scope:", "      - id: diff")
+	script := stepScript(t, testYML, "  scope:", "      - id: diff")
 	// The same text in every file, so git finds each move a rename.
 	const text = "package x\n\n// one line of text long enough for git to call a moved copy of it a rename\n"
 	base := map[string]string{
@@ -141,6 +150,27 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 			change: func(t *testing.T, repo string, env []string) {
 				t.Helper()
 				git(t, repo, env, "mv", "service/x.go", ".changes/unreleased/x.go")
+			},
+			code: "true", live: "true",
+		},
+		{
+			// 2400 names of 40 bytes, 96 KiB, past the 64 KiB a pipe holds on Linux.
+			name: "files of sandbox/ added, their names past 64 KiB",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				files := make(map[string]string, 2400)
+				for i := range 2400 {
+					files[fmt.Sprintf("sandbox/generated/file_%05d_padding_x.go", i)] = text
+				}
+				write(t, repo, files)
+			},
+			code: "true", live: "true",
+		},
+		{
+			name: "a file of sandbox/ whose name git quotes",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{`sandbox/café "q".go`: text})
 			},
 			code: "true", live: "true",
 		},

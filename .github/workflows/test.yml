@@ -75,17 +75,30 @@ jobs:
         run: |
           code=true
           live=true
+          files=
           if [ "$EVENT" = pull_request ]; then
             # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            # --no-renames prints a moved file's old name too, so code moved into .changes/ is code changed
-            # (internal/workflows).
-            files=$(git diff --name-only --no-renames HEAD^1 HEAD) || files=
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
-              code=false
+            # --no-renames prints a moved file's old name too, so code moved into .changes/ is code changed.
+            # -z prints each name as it is, ended by a NUL, where git would quote a name with a byte past
+            # ASCII, a quote or a backslash and the patterns would miss it. grep reads the list from a file:
+            # behind a pipe, under pipefail, a writer that grep -q leaves at its first match dies of SIGPIPE
+            # once the list outgrows the pipe (64 KiB), and that status would read as no match. Only grep's
+            # no match, exit 1, sets an output false; a failed or empty diff and a grep error leave both
+            # true (internal/workflows).
+            list=$(mktemp)
+            if git diff --name-only --no-renames -z HEAD^1 HEAD > "$list" && [ -s "$list" ]; then
+              found=0
+              grep -qzvE '^(CHANGELOG\.md|\.changes/.+)$' "$list" || found=$?
+              if [ "$found" -eq 1 ]; then
+                code=false
+              fi
+              found=0
+              grep -qzE '^(service|sandbox|keep|awake)/' "$list" || found=$?
+              if [ "$found" -eq 1 ]; then
+                live=false
+              fi
             fi
-            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE '^(service|sandbox|keep|awake)/'; then
-              live=false
-            fi
+            files=$(tr '\0' '\n' < "$list")
           fi
           echo "changed files: ${files:-(not a pull request)}; code=$code; live=$live" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "code=$code" >> "$GITHUB_OUTPUT"

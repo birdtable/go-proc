@@ -25,13 +25,13 @@ import (
 // there, and the pull request can land on that test alone.
 func TestVerdictIsRedForARunByHandWithRunSet(t *testing.T) {
 	t.Parallel()
-	script := stepScript(t, "  verdict:", "      - name: every job of the run is green")
-	b, err := os.ReadFile(workflow)
+	script := stepScript(t, testYML, "  verdict:", "      - name: every job of the run is green")
+	b, err := os.ReadFile(testYML)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, job, ok := strings.Cut(string(b), "\n  verdict:\n"); !ok || !strings.Contains(job, "\n          RUN: ${{ inputs.run }}\n") {
-		t.Errorf("%s's verdict step does not read run from inputs.run as RUN", workflow)
+		t.Errorf("%s's verdict step does not read run from inputs.run as RUN", testYML)
 	}
 	green := map[string]string{
 		"SCOPE": "success", "CODE": "true", "LIVE_WANTED": "true", "RUN": "",

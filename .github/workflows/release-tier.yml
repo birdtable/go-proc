@@ -1,8 +1,9 @@
 # Runs the release tier at one commit, by hand alone: never on a push, a tag or a pull request,
-# aiming at 6 minutes on one Linux runner. It re-runs no test: the suite was run on Linux, macOS and
-# Windows by test.yml's run of the pull request whose head has this commit's tree, and the tier's
-# first check is that such a run is green. Then, on Linux, the build of every system the module is
-# built for (linux, darwin and windows on amd64 and arm64, and solaris, illumos and aix), the
+# aiming at 6 minutes on one Linux runner, at a commit on main alone. It re-runs no test: the suite
+# was run on Linux, macOS and Windows by test.yml's run of the pull request whose head has this
+# commit's tree, and the tier's first checks are that the commit is on main and that such a run is
+# green. Then, on Linux, the build of every system the module is built for (linux, darwin and
+# windows on amd64 and arm64, and solaris, illumos and aix), the
 # changelog, the licences and NOTICE, and the API gate (apidiff against the last tag). It is the
 # release's proof, dispatched at the commit to be tagged, before or after the tag. It publishes
 # nothing, makes no tag, uploads nothing and holds no secret; its token reads the repository's
@@ -76,10 +77,26 @@ jobs:
             echo "the checkout is at $head, not $SHA, so the tier does not run"
             exit 1
           fi
-      # The verdict: a green pull_request run of test.yml whose head commit has this commit's tree, so
-      # the suite this tier does not run was run on the three systems at this very tree. The runs are
-      # read newest first, a page of 100 at a time, up to 1,000; the step names the run it found, or
-      # is red.
+      # A pull request's run tests the merge of its head with main as main stood, so its head's tree is
+      # the tree it tested only when the head held all of main, and a pull request lands only so. On
+      # main, a commit's tree is a landed head's; off main, a head that was behind main at its green run
+      # has a tree no suite ran on. So the tier refuses a commit not on main, before it looks for a run;
+      # an error in git counts as not on main (internal/workflows).
+      - name: the sha is on main
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          on=0
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || on=$?
+          if [ "$on" -ne 0 ]; then
+            echo "$SHA is not on main, so the tier does not run: it proves a commit on main alone"
+            exit 1
+          fi
+      # The verdict: a green pull_request run of test.yml whose head commit has this commit's tree, so,
+      # the commit being on main, the suite this tier does not run was run on the three systems at this
+      # very tree. The runs are read newest first, a page of 100 at a time, up to 1,000; the step names
+      # the run it found, or is red.
       - name: test.yml is green at this tree
         timeout-minutes: 3
         env:
@@ -95,7 +112,7 @@ jobs:
             if [ -z "$got" ]; then
               break
             fi
-            found=$(printf '%s\n' "$got" | awk -v t="$tree" '$1 == t { print; exit }')
+            found=$(awk -v t="$tree" '$1 == t { print; exit }' <<< "$got")
             if [ -n "$found" ]; then
               break
             fi
