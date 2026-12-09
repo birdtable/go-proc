@@ -166,3 +166,25 @@ func TestInUseIsActivityMonitorsMemoryUsed(t *testing.T) {
 	}
 	t.Fatal(miss)
 }
+
+// TestThePageSizeIsTheKernelsAsVmStatGivesIt: kernelPageSize is the page size vm_stat prints, the
+// kernel's, in a native build and in a darwin/amd64 build that Rosetta translates, where the
+// task's hw.pagesize is 4096 and vm_stat still prints 16384.
+//
+// What it costs when this fails: Available and InUse multiply the kernel's page counts by another
+// page size, and under Rosetta read a quarter of the memory the Mac shows.
+func TestThePageSizeIsTheKernelsAsVmStatGivesIt(t *testing.T) {
+	t.Parallel()
+	got, err := kernelPageSize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := run(t, "/usr/bin/vm_stat")
+	m := vmStatPageSize.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("vm_stat printed no page size:\n%s", out)
+	}
+	if want := m[1]; strconv.FormatUint(got, 10) != want {
+		t.Errorf("kernelPageSize = %d; vm_stat gives %s", got, want)
+	}
+}

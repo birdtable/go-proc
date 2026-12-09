@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`memory.Read`''s `Available` and `InUse` on macOS multiply the kernel''s page counts by the kernel''s page size, read by libSystem''s `host_page_size`, not by `hw.pagesize`, which is the calling task''s. A darwin/amd64 build that Rosetta translates on Apple silicon read `hw.pagesize` as 4096 against the kernel''s 16384, so both figures were a quarter of what vm_stat and Activity Monitor show; it now reads what a native build does. The test workflow runs memory''s tests under Rosetta on the macOS runner.'
+time: 2026-12-09T09:00:00.000000+00:00

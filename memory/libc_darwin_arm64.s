@@ -14,3 +14,8 @@ TEXT libc_host_statistics64_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_host_statistics64(SB)
 GLOBL	·hostStatisticsAddr(SB), RODATA, $8
 DATA	·hostStatisticsAddr(SB)/8, $libc_host_statistics64_trampoline<>(SB)
+
+TEXT libc_host_page_size_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_host_page_size(SB)
+GLOBL	·hostPageSizeAddr(SB), RODATA, $8
+DATA	·hostPageSizeAddr(SB)/8, $libc_host_page_size_trampoline<>(SB)
