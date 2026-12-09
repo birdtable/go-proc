@@ -176,10 +176,16 @@ import (
 // (kernel_unix.go 18) and RtlGetVersion on Windows (kernel_windows.go 14), refused elsewhere
 // (kernel_other.go 13); WSL, the "microsoft" check of the running kernel on Linux and false
 // anywhere else (wsl_linux.go 10, wsl_other.go 8); and the package's docs and types (kernel.go 42).
-// 19844 is that 19805 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
+// 19975 is that 19805 and 170 of memory: InUse, the memory in use as each system's own tools count
+// it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
+// trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
+// (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
+// memory_linux.go 1, memory_windows.go 1). 19976 is that 19975 and 1 of memory's doc: a darwin/amd64
+// build that Rosetta translates is not shown to give correct page-count figures (memory.go 1).
+// 20015 is that 19976 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
 // run (shellstatus.go 28), and a signal's 128 and its number on Unix, none on Windows
 // (ending_unix.go 8, ending_windows.go 3).
-const Ceiling = 19844
+const Ceiling = 20015
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

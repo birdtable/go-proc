@@ -98,3 +98,71 @@ func TestReadGivesTheSystemsOwnFigures(t *testing.T) {
 	}
 	t.Fatal(miss)
 }
+
+// vmStatInUse is vm_stat's anonymous pages less its purgeable ones, with its wired-down pages and
+// the pages occupied by the compressor, times its page size, the sum Activity Monitor calls Memory
+// Used, and the wired pages times the page size alone.
+func vmStatInUse(t *testing.T) (inUse, wired uint64) {
+	t.Helper()
+	out := run(t, "/usr/bin/vm_stat")
+	m := vmStatPageSize.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("vm_stat printed no page size:\n%s", out)
+	}
+	size, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]uint64{}
+	for line := range strings.Lines(out) {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "Anonymous pages", "Pages purgeable", "Pages wired down", "Pages occupied by compressor":
+			n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(val), "."), 10, 64)
+			if err != nil {
+				t.Fatalf("vm_stat: %q: %v", line, err)
+			}
+			pages[key] = n
+		}
+	}
+	if len(pages) != 4 {
+		t.Fatalf("vm_stat printed only %v of its anonymous, purgeable, wired and compressor lines:\n%s", pages, out)
+	}
+	sum := pages["Anonymous pages"] - pages["Pages purgeable"] + pages["Pages wired down"] + pages["Pages occupied by compressor"]
+	return sum * size, pages["Pages wired down"] * size
+}
+
+// TestInUseIsActivityMonitorsMemoryUsed: Read's InUse is set, at least the wired pages' bytes and
+// at most the Total, and within 10% of vm_stat's anonymous less purgeable, wired and compressor
+// pages times its page size, read just after. Memory moves between the two reads, so a run that
+// misses tries again, three times in all.
+//
+// What it costs when this fails: InUse on macOS is not the Memory Used the Mac shows, or is unread,
+// and a caller shows another figure, or hides its memory card.
+func TestInUseIsActivityMonitorsMemoryUsed(t *testing.T) {
+	t.Parallel()
+	var miss string
+	for range 3 {
+		r, err := Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.InUse == nil {
+			t.Fatalf("InUse is nil; Unread %q", r.Unread)
+		}
+		want, wired := vmStatInUse(t)
+		got := *r.InUse
+		if got < wired || got > r.Total {
+			miss = "InUse = " + strconv.FormatUint(got, 10) + "; want at least the wired " + strconv.FormatUint(wired, 10) + " and at most the Total " + strconv.FormatUint(r.Total, 10)
+			continue
+		}
+		if diff := max(got, want) - min(got, want); float64(diff) <= 0.10*float64(want) {
+			return
+		}
+		miss = "InUse = " + strconv.FormatUint(got, 10) + "; vm_stat just after gives " + strconv.FormatUint(want, 10)
+	}
+	t.Fatal(miss)
+}
