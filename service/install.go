@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -23,7 +24,12 @@ import (
 // Install again sees the change and runs them again. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
 // schtasks took the task; a caller whose token is elevated without Administrators is refused every
-// install, of either scope, before anything is written or run.
+// install, of either scope, before anything is written or run. On Linux a plan whose unit is
+// <stem>.service and that names no <stem>.socket drops a socket unit of that name in the scope's
+// folders first, as Remove drops a socket unit, so the socket an earlier plan of the Description
+// listened on is closed when the Description no longer names one. When a socket unit is added,
+// its file changed or one dropped, the unit and the socket unit it had are stopped first if they
+// run, so each starts anew on the new socket; the socket unit is then to be active as well.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -31,17 +37,24 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // Remove has the system's tool drop the unit when it holds it, in whatever state it holds it,
 // removes the plan's files, then asks the tool and returns an error if it still holds the unit. On
 // Windows there is no file to remove. On Linux the files are removed even when the tool fails to
-// drop the unit, and that failure is returned; a unit systemctl did not disable has the enable links its [Install] section
-// names removed by the package. On macOS a plist on disk is booted out by its path, so the Label it
-// holds is dropped whatever it is, and a plist whose bootout failed is kept, so a removal again can
-// boot out what it loaded. Removing what is not installed succeeds.
+// drop the unit, and that failure is returned; a unit systemctl did not disable has the enable
+// links its [Install] section names removed by the package. Each socket unit of the plan is dropped
+// before its unit, so no connection starts the program again, and a stop that failed is returned
+// even when the disable ran, as the program may still run. A socket unit <stem>.socket in the scope's
+// folders that a plan for <stem>.service does not name is dropped too, as Install drops it. On macOS
+// a plist on disk is booted out by its path, so the Label it holds is dropped whatever it is, and a
+// plist whose bootout failed is kept, so a removal again can boot out what it loaded. Removing what
+// is not installed succeeds.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
 
 // Query is what the system's tool answers about the unit, read from its machine answers alone:
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
-// code.
+// code. On Linux a plan with a socket unit is Installed and Enabled only when the socket unit is
+// too, and Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
+// the plan writes it, as Stop leaves it, is Installed and Enabled: launchd takes that plist again at
+// the next login, or at boot for a System plan.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -51,6 +64,13 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := socketFree(p.Socket); err != nil {
+		return err
+	}
+	if err := makeLog(p.Log); err != nil {
+		return err
+	}
+	var orphan *tool
 	switch h.goos {
 	case "windows":
 		if err := percentFree(p.Files[0].Body); err != nil {
@@ -58,21 +78,14 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		err = createTask(ctx, h, p, run)
 	case "darwin":
-		old, err := samePlist(p) // the plist on disk before the write; nil when there was none
-		if err != nil {
-			return err
-		}
-		changed, err := write(p.Files)
-		if err != nil {
-			return err
-		}
-		if err = bootstrap(ctx, t, changed, run); err != nil && changed {
-			err = errors.Join(err, putBack(p.Files[0].Path, old))
-		}
-		if err != nil {
-			return err
-		}
+		err = installPlist(ctx, t, p, run)
 	default:
+		if orphan, err = dropOrphan(ctx, h, t, run); err != nil {
+			return err
+		}
+		if err := restage(ctx, t, p, orphan != nil, run); err != nil {
+			return err
+		}
 		if _, err := write(p.Files); err != nil {
 			return err
 		}
@@ -81,14 +94,62 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	now, err := ask(ctx, h.goos, t, run)
+	if err := confirmInstalled(ctx, h.goos, t, p, run); err != nil {
+		return err
+	}
+	return orphanGone(ctx, t, orphan, run)
+}
+
+// installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
+// before when the bootstrap of a changed one fails.
+func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
+	old, err := samePlist(p) // the plist on disk before the write; nil when there was none
 	if err != nil {
 		return err
 	}
-	if !now.Installed || !now.Enabled {
-		return fmt.Errorf("%s took %s, and then answers that it is installed: %t, enabled: %t", t.query[0], p.Name, now.Installed, now.Enabled)
+	changed, err := write(p.Files)
+	if err != nil {
+		return err
+	}
+	if err = bootstrap(ctx, t, changed, run); err != nil && changed {
+		err = errors.Join(err, putBack(p.Files[0].Path, old))
+	}
+	return err
+}
+
+// confirmInstalled fails unless the system answers that the plan's unit, and each of its socket
+// units, is installed and enabled, and that each socket unit is active, so it listens.
+func confirmInstalled(ctx context.Context, goos string, t tool, p Plan, run Runner) error {
+	now, err := askEach(ctx, goos, t, run)
+	if err != nil {
+		return err
+	}
+	for i, st := range now {
+		what := "it"
+		if i > 0 {
+			what = "its socket unit " + t.also[i-1].query[len(t.also[i-1].query)-1]
+		}
+		if !st.Installed || !st.Enabled {
+			return fmt.Errorf("%s took %s, and then answers that %s is installed: %t, enabled: %t", t.query[0], p.Name, what, st.Installed, st.Enabled)
+		}
+		if i > 0 && !st.Active {
+			return fmt.Errorf("%s took %s, and then answers that %s is not active, so nothing listens on its socket", t.query[0], p.Name, what)
+		}
 	}
 	return nil
+}
+
+// askEach is ask of the plan's unit and then of each of its socket units (tool.also).
+func askEach(ctx context.Context, goos string, t tool, run Runner) ([]State, error) {
+	var states []State
+	for _, u := range append([]tool{t}, t.also...) {
+		st, err := ask(ctx, goos, u, run)
+		if err != nil {
+			return nil, err
+		}
+		states = append(states, st)
+	}
+	return states, nil
 }
 
 // createTask has schtasks take the task from its XML, written to a folder made for it alone in the
@@ -144,20 +205,16 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	var errs []error
+	var orphan *tool
 	switch h.goos {
 	case "darwin":
 		if err := dropLaunchd(ctx, t, p, run); err != nil {
 			return fmt.Errorf("%w; the plist %s is kept, so a removal again can boot out what it loaded", err, p.Files[0].Path)
 		}
 	case "linux":
-		disabled, err := dropSystemd(ctx, t, run)
-		if !disabled {
-			gone, lerr := unlink(t.links, p.Files, h.linkReader())
-			if err != nil && len(gone) > 0 {
-				err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
-			}
-			errs = append(errs, err, lerr)
-		}
+		var err error
+		orphan, err = dropOrphan(ctx, h, t, run)
+		errs = append(errs, err, dropUnits(ctx, h, t, p.Files, run))
 	default:
 		errs = append(errs, dropTask(ctx, t, run))
 	}
@@ -175,14 +232,16 @@ func remove(ctx context.Context, h host, p Plan, run Runner) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	now, err := ask(ctx, h.goos, t, run)
+	now, err := askEach(ctx, h.goos, t, run)
 	if err != nil {
 		return err
 	}
-	if now.Installed {
-		return fmt.Errorf("%s dropped %s, and then answers that it still holds it", t.remove[0], p.Name)
+	for _, st := range now {
+		if st.Installed {
+			return fmt.Errorf("%s dropped %s, and then answers that it still holds it", t.remove[0], p.Name)
+		}
 	}
-	return nil
+	return orphanGone(ctx, t, orphan, run)
 }
 
 func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
@@ -190,13 +249,177 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	return ask(ctx, h.goos, t, run)
+	now, err := askEach(ctx, h.goos, t, run)
+	if err != nil {
+		return State{}, err
+	}
+	st := now[0]
+	if h.goos == "darwin" && !st.Installed {
+		ok, err := parked(p)
+		if err != nil {
+			return State{}, err
+		}
+		st = State{Installed: ok, Enabled: ok}
+	}
+	for _, s := range now[1:] {
+		st.Installed = st.Installed && s.Installed
+		st.Enabled = st.Enabled && s.Enabled
+	}
+	return st, nil
+}
+
+// dropUnits drops each of the plan's socket units, then its unit, as dropSystemd does, so no socket
+// starts the unit again once it is stopped; it removes the enable links of each one systemctl did not
+// disable (unlink), a socket unit's from its own file and the plan's unit's from each other file. A
+// stop that failed is returned whether or not the disable ran, as the unit's program may still run.
+func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) error {
+	unitOf := func(u tool) string { return u.remove[len(u.remove)-1] }
+	var sockets []string
+	for _, s := range t.also {
+		sockets = append(sockets, unitOf(s))
+	}
+	var errs []error
+	for i, u := range append(slices.Clone(t.also), t) {
+		disabled, err := dropSystemd(ctx, u, run)
+		if disabled {
+			errs = append(errs, err)
+			continue
+		}
+		var own []File
+		for _, f := range files {
+			base := filepath.Base(f.Path)
+			if (i < len(sockets) && base == sockets[i]) || (i == len(sockets) && !slices.Contains(sockets, base)) {
+				own = append(own, f)
+			}
+		}
+		gone, lerr := unlink(t.links, own, h.linkReader())
+		if err != nil && len(gone) > 0 {
+			err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
+		}
+		errs = append(errs, err, lerr)
+	}
+	return errors.Join(errs...)
+}
+
+// dropOrphan drops the socket unit an earlier plan of the same Description wrote and this plan no
+// longer names (tool.orphan) when a file of its name is in one of the scope's folders: systemd would
+// go on listening on its address and start the service there on a connection, and keep it enabled
+// for the next service of the name. It is stopped and disabled as dropUnits drops a socket unit, its
+// enable links removed by the package where systemctl did not disable it, and its files removed once
+// the stop and the disable succeed, so an Install or a Remove again finds what failed. Only that one
+// name is touched, and nothing is run when no file of it is there. It gives the orphan to ask once the
+// tool has reloaded (orphanGone), and nil when there was none.
+func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) {
+	if t.orphan == nil {
+		return nil, nil
+	}
+	unit := t.orphan.remove[len(t.orphan.remove)-1]
+	var files []File
+	for _, dir := range t.folders {
+		path := filepath.Join(dir, unit)
+		body, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be read: %w", path, err)
+		}
+		files = append(files, File{Path: path, Body: string(body)})
+	}
+	if len(files) == 0 {
+		return nil, nil
+	}
+	disabled, err := dropSystemd(ctx, *t.orphan, run)
+	if !disabled {
+		gone, lerr := unlink(t.links, files, h.linkReader())
+		if err != nil && len(gone) > 0 {
+			err = fmt.Errorf("%w; the package removed the enable links %s itself", err, strings.Join(gone, ", "))
+		}
+		err = errors.Join(err, lerr)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be dropped, and its file is kept: %w", unit, err)
+	}
+	for _, f := range files {
+		if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("the socket unit's file %s, which the plan no longer names, could not be removed: %w", f.Path, err)
+		}
+	}
+	return t.orphan, nil
+}
+
+// restage stops, before a Linux install writes its files, what would keep a socket the plan
+// changes from reaching its program. When the plan's unit is on disk from an earlier install and a
+// socket unit of the plan is new or its file differs, or an earlier plan's was dropped (changed),
+// it stops each socket unit whose file differs and that is active, so it binds the new file's
+// address when started again, and then the plan's unit when it is active: systemd refuses to start
+// a socket unit whose service runs, and a service that runs keeps the socket it was passed. The
+// install's enable --now then starts each anew. A first install, and one that changes no socket,
+// stop nothing.
+func restage(ctx context.Context, t tool, p Plan, changed bool, run Runner) error {
+	if _, err := os.Lstat(fileOf(p, p.Name).Path); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return fmt.Errorf("the unit %s could not be read: %w", p.Name, err)
+	}
+	var stop [][]string
+	for _, u := range t.also {
+		f := fileOf(p, u.query[len(u.query)-1])
+		have, err := os.ReadFile(f.Path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			changed = true
+		case err != nil:
+			return fmt.Errorf("the socket unit %s could not be read: %w", f.Path, err)
+		case !bytes.Equal(have, f.Bytes()):
+			changed = true
+			if st, err := ask(ctx, "linux", u, run); err != nil {
+				return err
+			} else if st.Active {
+				stop = append(stop, u.stop)
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	if st, err := ask(ctx, "linux", t, run); err != nil {
+		return err
+	} else if st.Active {
+		stop = append(stop, t.stop)
+	}
+	if err := mustAll(ctx, run, stop...); err != nil {
+		return fmt.Errorf("a socket of %s changed, and what holds the one it had could not be stopped: %w", p.Name, err)
+	}
+	return nil
+}
+
+// fileOf is the plan's file whose name is unit, and an empty File when it has none.
+func fileOf(p Plan, unit string) File {
+	for _, f := range p.Files {
+		if filepath.Base(f.Path) == unit {
+			return f
+		}
+	}
+	return File{}
+}
+
+// orphanGone fails when the tool, once reloaded, still holds the socket unit dropOrphan dropped.
+func orphanGone(ctx context.Context, t tool, orphan *tool, run Runner) error {
+	if orphan == nil {
+		return nil
+	}
+	st, err := ask(ctx, "linux", *orphan, run)
+	if err == nil && st.Installed {
+		err = fmt.Errorf("%s dropped the socket unit %s, which the plan no longer names, and then answers that it still holds it", t.query[0], orphan.query[len(orphan.query)-1])
+	}
+	return err
 }
 
 // toolOf is the plan's argv on h once the plan is checked for a call that changes the unit or only
 // reads it (changes), and ErrAbsent where there is no tool.
 func toolOf(h host, p Plan, run Runner, changes bool) (tool, error) {
-	if h.goos != "linux" && h.goos != "darwin" && h.goos != "windows" {
+	if managerOf(h.goos) == ManagerNone {
 		return tool{}, errAbsent
 	}
 	if h.err != nil {
@@ -392,6 +615,20 @@ func samePlist(p Plan) ([]byte, error) {
 	return body, nil
 }
 
+// parked is whether the plan's plist is on disk with the very bytes the plan writes, as Stop leaves
+// it when it boots out the label: launchd takes such a plist again at the next login, or at boot
+// for a System plan, and Start bootstraps it. Any other plist at the path is not the plan's unit.
+func parked(p Plan) (bool, error) {
+	body, err := os.ReadFile(p.Files[0].Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
+	}
+	return bytes.Equal(body, p.Files[0].Bytes()), nil
+}
+
 // putBack puts the plist that was on disk before a write changed it back at path, or removes the
 // new one when there was none, after the bootout or bootstrap that should have followed failed: an
 // Install again then finds its plist changed and boots out and bootstraps again, rather than take
@@ -433,17 +670,7 @@ func onDisk(path string) ([]byte, string, error) {
 // Label, has two, gives one that is not a string, or declares a DOCTYPE internal subset (noSubset).
 func plistLabel(body string) (string, error) {
 	var r plistReader
-	err := walkXML(body, "it could not be read as XML", asUTF8, func(d *xml.Decoder, tok xml.Token) error {
-		switch tok := tok.(type) {
-		case xml.StartElement:
-			return r.start(d, tok)
-		case xml.EndElement:
-			r.open = r.open[:len(r.open)-1]
-		case xml.Directive:
-			return noSubset(tok)
-		}
-		return nil
-	})
+	err := walkPlist(body, &r.open, r.start)
 	switch {
 	case err != nil:
 		return "", err
@@ -453,6 +680,23 @@ func plistLabel(body string) (string, error) {
 		return "", fmt.Errorf("its top dict has %d Labels, and launchd takes one", len(r.label))
 	}
 	return r.label[0], nil
+}
+
+// walkPlist reads a plist's body as UTF-8, gives each element that begins to start, which reads
+// one in the top dict whole and pushes any other onto open, pops open at each end, and refuses a
+// DOCTYPE internal subset (noSubset).
+func walkPlist(body string, open *[]string, start func(*xml.Decoder, xml.StartElement) error) error {
+	return walkXML(body, "it could not be read as XML", asUTF8, func(d *xml.Decoder, tok xml.Token) error {
+		switch tok := tok.(type) {
+		case xml.StartElement:
+			return start(d, tok)
+		case xml.EndElement:
+			*open = (*open)[:len(*open)-1]
+		case xml.Directive:
+			return noSubset(tok)
+		}
+		return nil
+	})
 }
 
 // walkXML reads body by a decoder whose CharsetReader is charset, and gives each token to each. It
@@ -715,4 +959,36 @@ func noSubset(d xml.Directive) error {
 		return fmt.Errorf("it declares a DOCTYPE with an internal subset (%q), which the package does not read", bytes.TrimSpace(d))
 	}
 	return nil
+}
+
+// socketFree refuses a socket's path where an entry other than a socket is, read by Lstat so a
+// symbolic link there is refused and never followed: systemd and launchd remove what is at the path
+// to bind there, as root for a System plan. An empty path, and a path with nothing at it, pass.
+func socketFree(path string) error {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("the socket's path %s could not be read: %w", path, err)
+	case info.Mode().Type() != fs.ModeSocket:
+		return refuse("the socket's path %s holds %s, not a socket, and the system would remove it to bind there", path, kindOf(info.Mode()))
+	}
+	return nil
+}
+
+// kindOf names the kind of entry a mode is: a regular file, a folder, a symbolic link, or another.
+func kindOf(m fs.FileMode) string {
+	switch {
+	case m.IsRegular():
+		return "a regular file"
+	case m.IsDir():
+		return "a folder"
+	case m&fs.ModeSymlink != 0:
+		return "a symbolic link"
+	}
+	return "an entry of the kind " + m.Type().String()
 }

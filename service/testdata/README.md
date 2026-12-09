@@ -2,6 +2,10 @@
 
 - `task.xml`, `task.xml.utf16`: a task's XML as `schtasks /query /xml` gives it, as plain text and
   as the 16-bit little-endian text Task Scheduler writes, with its byte order mark.
+- `activated/`: the program of the live socket rows (`go test -tags live`), a module of its own so
+  that go-socket stays out of go-proc's `go.mod`: it takes the socket its system passed it by
+  go-socket's `listen.Activated(Name)`, as a caller's program does, and answers each connection with
+  that name.
 - `launchctl-print-<macOS version>-<case>.txt`: `launchctl print gui/<uid>/<label>` of a job, from a
   live run of `TestLaunchctlPrintsOfEachCaseAreReadAndRecordedOnMacOS` (`go test -tags live`) on
   that version of macOS, decoded from the test's line `record <case> <version> <base64>`. The cases:

@@ -151,13 +151,15 @@ tasks:
   # held to its row too. hatch stops each lint itself, layers plants at 10m and each at its --timeout 9m,
   # and Task's timeout is a minute above each, so on a slow run hatch's own line names what did not end
   # before Task kills it. 10m is for a cold release runner, where golangci-lint loads the module three times
-  # beside the race tests, and 5m was too short.
+  # beside the race tests, and 5m was too short. The module's lint leaves unreported the findings in code
+  # main held at 965ff36, as tools/gate's lintFrom says, and its plants are linted without that, so each
+  # still gives its finding.
   layers:
     desc: depguard's layer rows go red on each planted import, naming the rule, and hold the files behind the live and race tags
     cmds:
       - cmd: CGO_ENABLED=0 {{.TOOL}}/hatch.mod hatch layers plants --table layers.yaml --lint .golangci.yml --plants gate/layers/testdata --golangci-lint "$({{.TOOL}}/golangci-lint.mod -n golangci-lint)"
         timeout: 11m
-      - cmd: CGO_ENABLED=0 {{.TOOL}}/hatch.mod hatch each --system linux --system windows --timeout 9m -- "$({{.TOOL}}/golangci-lint.mod -n golangci-lint)" run --config .golangci.yml --allow-parallel-runners --enable-only depguard --build-tags live,race ./...
+      - cmd: CGO_ENABLED=0 {{.TOOL}}/hatch.mod hatch each --system linux --system windows --timeout 9m -- "$({{.TOOL}}/golangci-lint.mod -n golangci-lint)" run --config .golangci.yml --allow-parallel-runners --enable-only depguard --build-tags live,race --new-from-rev 965ff36b5a5e4d88508b2211d3e67c72a6fd65b7 ./...
         timeout: 10m
 
   # test is judged by hatch tests: a failure, no test run, or any test skipped is red, the

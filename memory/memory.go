@@ -1,13 +1,18 @@
-// Package memory reads the machine's memory: its size, what is available without swapping, the
-// swap in use, the kernel's own memory pressure and when the machine booted. It reads and returns
-// the figures; it sets no threshold and maps no figure to a word, which is the caller's to do.
+// Package memory reads the machine's memory: its size, what is available without swapping, what is
+// in use, the swap in use, the kernel's own memory pressure and when the machine booted. It reads
+// and returns the figures; it sets no threshold and maps no figure to a word, which is the caller's
+// to do.
 //
 // On Linux Read reads /proc/meminfo, /proc/pressure/memory and /proc/stat through
 // github.com/prometheus/procfs, its folder pinned to /proc whatever HOST_PROC says. On macOS it
-// reads sysctls itself (hw.memsize, the page counts, vm.swapusage,
-// kern.memorystatus_vm_pressure_level and kern.boottime), not by gopsutil, whose macOS build's
-// purego takes over the runtime's cgo hooks when cgo is off. On every other system Read returns an
-// error that matches errors.ErrUnsupported. It starts no program.
+// reads sysctls itself (hw.memsize, hw.pagesize, the page counts, vm.swapusage,
+// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
+// libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
+// the runtime's cgo hooks when cgo is off. In a darwin/amd64 build that Rosetta translates on Apple
+// silicon, Available and InUse, page counts times hw.pagesize, are not shown correct: no test runs
+// there. On Windows it calls kernel32's GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
+// and ntdll's NtQuerySystemInformation, each DLL loaded from the system folder alone. On every other system Read returns an error that
+// matches errors.ErrUnsupported. It starts no program.
 //
 // A figure the system did not give is never a zero: a pointer field is nil, Pressure.Known is
 // false and Boot is the zero time, and Unread says why, one line a figure. A Total that cannot be
@@ -22,19 +27,33 @@ import (
 // Reading is the machine's memory when Read was called. Every size is in bytes.
 type Reading struct {
 	// Total is the memory the machine has: MemTotal on Linux, which leaves out what the kernel
-	// keeps for itself at boot, and hw.memsize on macOS.
+	// keeps for itself at boot, hw.memsize on macOS, and MEMORYSTATUSEX's ullTotalPhys on Windows.
 	Total uint64
 	// Available is the memory a program can take without the machine swapping: MemAvailable on
 	// Linux, and on macOS the free, speculative, purgeable and file-backed pages, the figure
-	// vm_stat's lines of those four names add up to. Nil when the system did not give it.
+	// vm_stat's lines of those four names add up to, and MEMORYSTATUSEX's ullAvailPhys on
+	// Windows. Nil when the system did not give it.
 	Available *uint64
+	// InUse is the memory in use, as each system's own tools count it: MemTotal less MemAvailable
+	// on Linux, ullTotalPhys less ullAvailPhys on Windows, and on macOS what Activity Monitor calls
+	// Memory Used: app memory (the anonymous pages less the purgeable ones), wired memory and the
+	// pages the compressor occupies, as host_statistics64's HOST_VM_INFO64 counts them, times
+	// hw.pagesize. On macOS it is not Total less Available: Available there counts the file-backed
+	// pages, which InUse leaves out as Activity Monitor does. Nil when the system did not give it,
+	// and never above Total.
+	InUse *uint64
 	// SwapUsed is the swap in use: SwapTotal less SwapFree on Linux, vm.swapusage's used on
-	// macOS. Nil when the system did not give it; a machine with no swap gives 0.
+	// macOS, and on Windows the pages in use of every page file, as SystemPageFileInformation gives
+	// them, times the page size. Not MEMORYSTATUSEX's page file figures, which are the commit limit
+	// and what is left of it. Nil when the system did not give it; a machine with no swap gives 0.
 	SwapUsed *uint64
-	// Pressure is the kernel's own measure of how short memory is.
+	// Pressure is the kernel's own measure of how short memory is. Windows keeps none, so there
+	// it is never Known.
 	Pressure Pressure
-	// Boot is when the machine booted, to the second on Linux. The zero time when the system did
-	// not give it.
+	// Boot is when the machine booted, to the second on Linux. On Windows it is the tick count's
+	// own reading, the time of the call less GetTickCount64, which moves in steps of the system
+	// timer, 10 to 16 ms, and which a shutdown with Fast Startup, which hibernates the kernel,
+	// does not restart. The zero time when the system did not give it.
 	Boot time.Time
 	// Unread is a line for each figure above the system did not give, naming the field and why.
 	Unread []string

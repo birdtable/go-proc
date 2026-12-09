@@ -1,19 +1,21 @@
 # The pull request's run, the merge gate: what a change is likely to break, aiming at 6 minutes of
 # run time. go test on Linux, macOS and Windows, the race detector on Linux alone (a race is the
-# same race on every system); and task ci, every other check, on Linux, each member reading the build
-# for linux, darwin and windows by GOOS, with proc's Contained rows in a delegated cgroup after it.
-# A tag push runs nothing here: the tag is proved by the green run of its pull request at the same
-# tree, which release-tier.yml checks. service's live rows run here on the three systems when the
-# change touches service/, sandbox/ or keep/. arm64, Intel macOS, the shuffled and repeated runs,
-# fuzzing, the live rows on every day's main, the System row and govulncheck run in daily.yml,
-# every day on main and by hand at any commit.
+# same race on every system); task ci, every other check, on Linux, each member reading the build
+# for linux, darwin and windows by GOOS; the gragas rulebook's measure; and proc's Contained rows in
+# a delegated cgroup. service's and awake's live rows run here on the three systems when the change
+# touches service/, sandbox/, keep/ or awake/. A pull request that changes only the changelog runs
+# none of these, and its verdict passes it. A tag push runs nothing here: the tag is proved by the
+# green run of its pull request at the same tree, which release-tier.yml checks. arm64, Intel macOS,
+# the shuffled and repeated runs, fuzzing, the live rows on every day's main and govulncheck run in
+# daily.yml, every day on main and by hand at any commit.
 # A push to main runs nothing: a pull request lands only at a head up to date with main, so main's
 # tree is the one its pull request's run proved. A push runs no test, build, vet or lint before it
 # leaves (hooks/pre-push is hatch leak and gofmt alone), so this is where a change is tested, and a
 # pull request lands on its verdict job green at its head, which is every job here green, and a
-# review. It holds no secret, and its token
-# reads the repository's contents alone. Every module is fetched through the public Go module proxy,
-# as a program that imports go-proc fetches them, and nothing is kept in the Actions cache.
+# review. A run by hand with its run input set is one system's named tests alone, for a guard's red
+# there. It holds no secret, and its token reads the repository's contents alone. Every module is
+# fetched through the public Go module proxy, as a program that imports go-proc fetches them, and
+# nothing is kept in the Actions cache.
 #
 # Each job's limit is 180 minutes, room for a queue for a hosted runner that still ends a hung setup;
 # the tight limits sit on the steps that run tests or tools, where only running time counts.
@@ -21,32 +23,81 @@ name: test
 
 on:
   pull_request:
+  # A run by hand with run set is one system's tests alone, for a guard's red on the system it is
+  # for: the test job on os, go test -tags live -count=1 -run <run> over the module, and no other
+  # job or step. The live tag only lets run name a live row; -run picks the tests. With run empty,
+  # it is the full run.
   workflow_dispatch:
+    inputs:
+      run:
+        description: a go test -run pattern; set, only these tests run, on os alone
+        type: string
+        default: ''
+      os:
+        description: the runner of a run with run set
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+        default: ubuntu-latest
 
-# A newer push to the same branch or pull request cancels the run it supersedes, so that run's
-# runners go back to the pool.
+# A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
+# runners go back to the pool. A run with run set is one of its own for each system and pattern.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.ref }}${{ inputs.run && format('-{0}-{1}', inputs.os, inputs.run) || '' }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # What the pull request changes, from its merge commit against main: code is false when it changes
+  # only the changelog (CHANGELOG.md, .changes/), as text can't break a build and the release tier
+  # proves the tagged tree on every system, and then no other job runs and verdict passes it. live is
+  # true when it touches service/, sandbox/, keep/ or awake/, the packages whose live rows talk to the
+  # system's own tools. Anything other than a pull request runs every job.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      live: ${{ steps.diff.outputs.live }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          live=true
+          if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
+            files=$(git diff --name-only HEAD^1 HEAD) || files=
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qvE '^(CHANGELOG\.md|\.changes/.+)$'; then
+              code=false
+            fi
+            if [ -n "$files" ] && ! printf '%s\n' "$files" | grep -qE '^(service|sandbox|keep|awake)/'; then
+              live=false
+            fi
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code; live=$live" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' }}
     strategy:
       fail-fast: false
       matrix:
         # One macOS job, as birdtable's macOS runners are five at once across the organisation. The
         # race detector runs on Linux alone; macOS and Windows run the suite without it, as their
-        # own system code is what they prove.
-        include:
-          - os: ubuntu-latest
-            race: true
-          - os: macos-latest
-            race: false
-          - os: windows-latest
-            race: false
+        # own system code is what they prove. A run by hand with run set runs os alone.
+        os: ${{ inputs.run && fromJSON(format('["{0}"]', inputs.os)) || fromJSON('["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, so a go.mod or go.sum
@@ -74,16 +125,23 @@ jobs:
         timeout-minutes: 2
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # go test, never from the test cache, writes its events as JSON for the step after it to count.
-      # Where the matrix asks for the race detector and cgo is off, the step is red rather than
-      # running without it.
+      # On Linux it runs with the race detector, and is red rather than running without it where cgo
+      # is off. A run by hand with run set runs those tests alone, with the live tag and no race
+      # detector.
       - name: go test
         id: test
         timeout-minutes: 20
         env:
-          RACE: ${{ matrix.race }}
+          RUN: ${{ inputs.run }}
         run: |
+          if [ -n "$RUN" ]; then
+            # The input is never written to GITHUB_ENV: a newline in it would set a variable for every later step.
+            echo "GO_TEST_RACE=off, a run by hand's -run" >> "$GITHUB_ENV"
+            go test -json -tags live -count=1 -timeout 15m -run "$RUN" ./... > "$RUNNER_TEMP/go-test.json"
+            exit
+          fi
           race=
-          if [ "$RACE" = true ]; then
+          if [ "$RUNNER_OS" = Linux ]; then
             if [ "$(go env CGO_ENABLED)" != 1 ]; then
               echo "the race detector needs cgo, which is off on this runner, so the suite does not run without it"
               exit 1
@@ -97,8 +155,8 @@ jobs:
       # skips on a runner proves nothing there. No test is left out by -skip: no test of this module
       # runs the repo's own tooling, which lives in tools/gate, a module of its own.
       - name: test counts
+        timeout-minutes: 30
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
-        timeout-minutes: 5
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
         run: |
@@ -118,23 +176,19 @@ jobs:
             exit 1
           fi
 
-  # task ci: every check but the tests and govulncheck. Its members run together: gofmt, the build,
-  # vet and lint for every system, the layer rows, the API gate (apidiff), size, notice-check, the
-  # secret scan over the history, the module, licence and changelog checks (the changelog task parses
-  # every .changes/unreleased fragment), the Taskfile's and the workflows' own checks, the second
-  # consumer, and proc's tests in a namespace under tini. It runs on Linux alone: each member that
+  # task ci: every check the push tier ran before it became hatch leak, and the release tier's, but
+  # the tests, which the test job runs, and govulncheck, daily.yml's. Its members run together: the build,
+  # vet and lint for every system, the layer rows, the API gate, size, notice-check, the secret scan
+  # over the history, the module, licence and changelog checks (the changelog task parses every
+  # .changes/unreleased fragment), the Taskfile's and the workflows' own checks, the second consumer,
+  # and proc's tests in a namespace under tini. It runs on Linux alone: each member that
   # reads the build reads it for linux, darwin and windows by GOOS, licenses included, and the rest
-  # read files that are the same on every system. go-task prints each member's command as it starts
-  # it, so the log names every step, and the first member that fails fails the job.
-  #
-  # Then proc's Contained and shim rows on Linux in a cgroup systemd delegated, which the test job's
-  # runner shell is not in, so there those rows prove only the refusal. A transient service of the
-  # system's manager, as the runner's own account (Contained refuses uid 0), with Delegate=yes and
-  # DelegateSubgroup=app, runs the race-built test binary: the run's cgroups go beside the service's
-  # app leaf, as limits.go says a caller runs. The step is red on any failure or skip, and on any row
-  # that says no cgroup is delegated, so a green step is the healthy runs passing the ready check.
-  # They run whether task ci was green or not, so one red does not hide the other.
+  # read files that are the same on every system. The second consumer's tests run in the test job on
+  # all three. go-task prints each member's command as it starts it, so the log names every step,
+  # and the first member that fails fails the job.
   checks:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     defaults:
@@ -153,26 +207,144 @@ jobs:
           cache: false
       # task namespace runs proc's tests under unshare and tini in a user namespace of their own: the
       # runner has unshare, and tini is Ubuntu's package. As in the test job, the AppArmor rule that
-      # keeps an unprivileged account from mapping itself is lifted on the runner alone; the
-      # Contained rows' shim needs it too.
+      # keeps an unprivileged account from mapping itself is lifted on the runner alone.
       - name: tini, and unprivileged user namespaces
-        timeout-minutes: 5
+        timeout-minutes: 45
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends tini
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: task ci
-        id: ci
         timeout-minutes: 45
         run: go tool -modfile=tools/task.mod task ci
-      - name: build the Contained rows' test binary
-        id: contained-build
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
+
+  # The gragas rulebook's measure: golangci-lint by the preset-based .golangci.yml for each system,
+  # its findings counted by linter, and what gragas check, pinned in tools/gragas.mod, finds against
+  # the rulebook .gragas/pin.yaml names. It lists and counts and fails on none: it is red only when
+  # the lint or the check cannot run. gragas check needs git named in its settings and the
+  # golangci-lint plugin added and approved; the plugin is gragas's own bundle at the commit the
+  # rc.2 tag names, and its approval is by the digest gragas's tools.yaml pins for it, as gragas's
+  # install-run workflow approves it.
+  gragas:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The whole history: gragas check reads it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: birdtable/gragas
+          ref: c2643de52fd6d1d0e2be13d558e92713792b33e7 # v0.1.0-rc.2
+          path: .gragas-src
+          sparse-checkout: plugins/golangci-lint/1.0.2
+          persist-credentials: false
+      - name: golangci-lint for each system, counted by linter
+        timeout-minutes: 45
+        run: |
+          bin=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          for goos in linux darwin windows; do
+            code=0
+            GOOS=$goos "$bin" run --allow-parallel-runners --timeout 20m \
+              --output.json.path="$RUNNER_TEMP/lint-$goos.json" --output.text.path=stdout ./... || code=$?
+            echo "golangci-lint for $goos ended $code"
+            if [ "$code" -gt 1 ]; then echo "golangci-lint for $goos could not run"; exit 1; fi
+          done
+          {
+            echo "### golangci-lint, by linter (a finding on several systems counts once)"
+            echo
+            echo "| linter | findings |"
+            echo "| --- | --- |"
+            jq -s -r '[.[].Issues[]] | unique_by([.FromLinter, .Pos.Filename, .Pos.Line, .Pos.Column, .Text])
+              | group_by(.FromLinter) | map({l: .[0].FromLinter, n: length}) | sort_by(-.n, .l)[]
+              | "| \(.l) | \(.n) |"' "$RUNNER_TEMP"/lint-*.json
+            echo "| all | $(jq -s '[.[].Issues[]] | unique_by([.FromLinter, .Pos.Filename, .Pos.Line, .Pos.Column, .Text]) | length' "$RUNNER_TEMP"/lint-*.json) |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: gragas settings, plugin and approval
+        timeout-minutes: 45
+        env:
+          PIN: "sha256:4f4a86c3f0bbe017410d5b7535aeb4f62f3e091b0f32db4d8fed567c00811570"
+        run: |
+          lint=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
+          version=$(awk '$1 == "github.com/golangci/golangci-lint/v2" {print $2}' tools/golangci-lint.mod)
+          # The bundle leaves the tree, so gragas check reads go-proc's files alone.
+          mv .gragas-src "$RUNNER_TEMP/gragas-src"
+          conf="${XDG_CONFIG_HOME:-$HOME/.config}/gragas"
+          ( umask 022 && mkdir -p "$conf" && printf 'version: 1\nprograms:\n  git: %s\ntool-paths:\n  %s:\n    golangci-lint@%s: %s\n' "$(command -v git)" "$(pwd -P)" "${version#v}" "$lint" > "$conf/settings.yaml" )
+          cat "$conf/settings.yaml"
+          go tool -modfile=tools/gragas.mod gragas fetch --apply
+          go tool -modfile=tools/gragas.mod gragas plugin add "$RUNNER_TEMP/gragas-src/plugins/golangci-lint/1.0.2" --apply
+          shown=$(go tool -modfile=tools/gragas.mod gragas plugin approve golangci-lint@1.0.2)
+          printf '%s\n' "$shown"
+          digest=$(printf '%s\n' "$shown" | tr -d '\r' | tr '\n' ' ' | tr -s ' ' | grep -oE 'golangci-lint@1\.0\.2 --digest sha256:[0-9a-f]{64} --apply' | grep -oE 'sha256:[0-9a-f]{64}' || true)
+          if [ "$digest" != "$PIN" ]; then echo "the screen shows '$digest', and gragas pins $PIN, so nothing is approved"; exit 1; fi
+          go tool -modfile=tools/gragas.mod gragas plugin approve golangci-lint@1.0.2 --digest "$digest" --apply
+      - name: gragas check, counted by kind and rule
+        timeout-minutes: 45
+        run: |
+          code=0
+          go tool -modfile=tools/gragas.mod gragas check --plain || code=$?
+          echo "gragas check ended $code"
+          if [ "$code" -gt 1 ]; then exit 1; fi
+          doc="$RUNNER_TEMP/check.json"
+          go tool -modfile=tools/gragas.mod gragas check --json > "$doc" || true
+          {
+            echo "### gragas check: $(jq -r .word "$doc"), by kind and rule"
+            echo
+            echo "| kind | rule | findings |"
+            echo "| --- | --- | --- |"
+            jq -r '.findings | group_by([.kind, .rule]) | map({k: .[0].kind, r: (.[0].rule // "none"), n: length}) | sort_by(-.n)[]
+              | "| \(.k) | \(.r) | \(.n) |"' "$doc"
+            echo "| all | | $(jq '.findings | length' "$doc") |"
+            echo
+            echo "not checked: $(jq '.not_checked | length' "$doc")"
+            jq -r '.not_checked[] | "- \(tostring)"' "$doc"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "os-files findings, by file:"
+          jq -r '.findings[] | select(.kind == "os-files") | tostring' "$doc"
+
+  # proc's Contained and shim rows on Linux in a cgroup systemd delegated, which the test job's
+  # runner shell is not in, so there those rows prove only the refusal. A transient service of the
+  # system's manager, as the runner's own account (Contained refuses uid 0), with Delegate=yes and
+  # DelegateSubgroup=app, runs the race-built test binary: the run's cgroups go beside the service's
+  # app leaf, as limits.go says a caller runs. The job is red on any failure or skip, and on any row
+  # that says no cgroup is delegated, so a green job is the healthy runs passing the ready check.
+  contained:
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # As in the test job: the shim starts the program in a user namespace of its own.
+      - name: allow unprivileged user namespaces
+        timeout-minutes: 20
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: build the test binary
+        timeout-minutes: 20
         run: go test -c -race -o "$RUNNER_TEMP/proc.test" ./proc/
       - name: Contained and shim rows in a delegated cgroup
-        if: ${{ !cancelled() && steps.contained-build.outcome == 'success' }}
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: |
           out="$RUNNER_TEMP/contained.log"
           status=0
@@ -181,7 +353,7 @@ jobs:
             -p Delegate=yes -p DelegateSubgroup=app \
             -p WorkingDirectory="$PWD/proc" \
             --setenv=HOME="$HOME" --setenv=PATH="$PATH" --setenv=TMPDIR="$RUNNER_TEMP" \
-            "$RUNNER_TEMP/proc.test" -test.v -test.count=1 -test.timeout=12m -test.run 'Contained|Shim' > "$out" 2>&1 || status=$?
+            "$RUNNER_TEMP/proc.test" -test.v -test.count=1 -test.run 'Contained|Shim' > "$out" 2>&1 || status=$?
           cat "$out"
           passed=$(grep -cE '^\s*--- PASS' "$out" || true)
           failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
@@ -194,49 +366,19 @@ jobs:
             exit 1
           fi
 
-  # Whether the pull request touches service/, sandbox/ or keep/, the packages whose live rows talk
-  # to the system's own tool: from the files that differ between its base and its head, read by git
-  # here rather than by an action. By hand (workflow_dispatch) the live rows always run.
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    outputs:
-      live: ${{ steps.paths.outputs.live }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: does the change touch service/, sandbox/ or keep/
-        id: paths
-        timeout-minutes: 2
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          if [ "$EVENT" != pull_request ]; then
-            echo "live=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          touched=$(git diff --name-only "$BASE...$HEAD" -- service/ sandbox/ keep/)
-          if [ -n "$touched" ]; then
-            printf 'live rows run, for:\n%s\n' "$touched" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "live=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "live rows do not run: nothing under service/, sandbox/ or keep/ changed" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "live=false" >> "$GITHUB_OUTPUT"
-          fi
-
   # service's live rows (-tags live) on each system's own tool, in the runner's account, when the
-  # change touches a package they cover: a made-up unit is installed, started, read, restarted and
-  # removed. The System row, as an administrator, is daily.yml's. A runner with no login session for
-  # the unit (no user manager on Linux, no gui domain on macOS) skips those rows with the reason,
-  # which the step prints; a skip is not red here, as it says what the runner lacks, not what the
-  # code does.
+  # change touches service/, sandbox/, keep/ or awake/ (scope's live): a made-up unit is installed,
+  # started, read, restarted and removed, and then, as an administrator, a made-up unit of the
+  # computer's (the System row's step below); and awake's live rows. They settle what the fake tool
+  # of the test job cannot: a plain kickstart on a running job on macOS, and schtasks /end's exit
+  # code for a task that is not running on Windows. A runner with no login session for the unit (no
+  # user manager on Linux, no gui domain on macOS) skips those rows with the reason, which the step
+  # prints; a skip is not red here, as the test job's is, because it says what the runner lacks,
+  # not what the code does. On macOS the log carries each recorded launchctl print, scrubbed, as a
+  # line "record <case> <version> <base64>" for service/testdata. daily.yml runs them every day.
   live:
-    needs: changes
-    if: ${{ needs.changes.outputs.live == 'true' }}
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' && needs.scope.outputs.live == 'true' && !inputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -259,7 +401,7 @@ jobs:
         run: |
           out="$RUNNER_TEMP/live.log"
           status=0
-          go test -tags live -count=1 -timeout 12m -v ./service/ > "$out" 2>&1 || status=$?
+          go test -tags live -count=1 -v ./service/ > "$out" 2>&1 || status=$?
           cat "$out"
           passed=$(grep -cE '^\s*--- PASS' "$out" || true)
           failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
@@ -271,28 +413,104 @@ jobs:
           if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
             exit 1
           fi
+      # service's System row as an administrator: under sudo on Linux and macOS, whose runners take
+      # it with no password, and in the runner's own elevated account on Windows. A made-up unit of
+      # the computer's is installed, started, found running as the identity its body names, and
+      # removed. A skip is red here, as it says the step lacked the rights it exists for.
+      - name: service's System row
+        timeout-minutes: 15
+        if: ${{ !cancelled() }}
+        working-directory: service
+        run: |
+          out="$RUNNER_TEMP/system.log"
+          bin="$RUNNER_TEMP/service.test"
+          as=sudo
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; as=; fi
+          go test -c -tags live -o "$bin" .
+          status=0
+          $as "$bin" -test.run '^TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames$' -test.count=1 -test.v > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
+      # polkit refuses logind's block on sleep to an account with no active local session, as the
+      # runner's is, and Hold is then refused with errors.ErrUnsupported. So on Linux the runner's
+      # account is granted the block on sleep and on idle by a rule of polkit's, and the step fails
+      # unless systemd-inhibit then takes that block, so that awake's live rows prove a real hold.
+      - name: polkit grants the runner logind's sleep and idle block
+        timeout-minutes: 5
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          user=$(id -un)
+          sudo tee /etc/polkit-1/rules.d/50-awake-live.rules <<EOF
+          polkit.addRule(function (action, subject) {
+            if ((action.id == "org.freedesktop.login1.inhibit-block-sleep" ||
+                 action.id == "org.freedesktop.login1.inhibit-block-idle") && subject.user == "$user") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+          sudo systemctl restart polkit
+          /usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=ci --why='the polkit rule' /usr/bin/true
+      # awake's live rows: a hold is found in the system's own list of holds as one against idle
+      # sleep, named for its pid, until its release and until its pid's end: pmset -g assertions on
+      # macOS, systemd-inhibit --list on Linux, and powercfg /requests on Windows, whose runner's
+      # account is the administrator that powercfg needs. The rows skip nothing, so a skip is red.
+      - name: awake's live rows
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/awake.log"
+          status=0
+          go test -tags live -count=1 -v -run '^TestAHold' ./awake/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(awk '/^[[:space:]]*--- PASS/ { n++ } END { print n + 0 }' "$out")
+          echo "awake: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 2 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
 
-  # The one check a merge requires: green only when every job above is green. It runs whatever they
-  # end as, so a red, cancelled or skipped job is a red verdict rather than a verdict never given.
-  # One job is skipped by design: live, when changes says the change touches none of its packages.
-  # A job added to this file goes in its needs.
+  # The one check of this workflow that main's rules require, beside public-text. Red unless every job
+  # is green, but for the skips by design: every job but scope when the pull request changes only the
+  # changelog, live when it touches none of live's packages, and every job but test in a run by hand
+  # with run set. It runs whatever they end as, so a red, cancelled or skipped job is a red verdict
+  # rather than a verdict never given. A job added to this file goes in its needs.
   verdict:
     if: ${{ always() }}
-    needs: [changes, test, checks, live]
+    needs: [scope, test, checks, gragas, contained, live]
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
-      - name: every job is green
-        timeout-minutes: 1
+      - name: every job of the run is green
+        timeout-minutes: 5
+        shell: bash
         env:
-          NEEDS: ${{ toJSON(needs) }}
+          SCOPE: ${{ needs.scope.result }}
+          CODE: ${{ needs.scope.outputs.code }}
+          LIVE_WANTED: ${{ needs.scope.outputs.live }}
+          RUN: ${{ inputs.run }}
+          TEST: ${{ needs.test.result }}
+          CHECKS: ${{ needs.checks.result }}
+          GRAGAS: ${{ needs.gragas.result }}
+          CONTAINED: ${{ needs.contained.result }}
+          LIVE: ${{ needs.live.result }}
         run: |
-          printf '%s' "$NEEDS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"
-          if printf '%s' "$NEEDS" | jq -e '
-              (.changes.outputs.live == "false") as $nolive
-              | to_entries
-              | any(.value.result != "success" and ((.key == "live" and $nolive and .value.result == "skipped") | not))' > /dev/null; then
-            echo "verdict: red"
-            exit 1
+          echo "scope $SCOPE (code $CODE, live $LIVE_WANTED); test $TEST; checks $CHECKS; gragas $GRAGAS; contained $CONTAINED; live $LIVE" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$SCOPE" != success ]; then exit 1; fi
+          if [ "$CODE" = false ]; then
+            echo "only the changelog changed: no other job ran"; exit 0
           fi
-          echo "verdict: green"
+          # A run by hand with run set is the test job alone, on one system: its result is the run's.
+          if [ -n "$RUN" ]; then
+            echo "run $RUN: test $TEST"
+            [ "$TEST" = success ]; exit
+          fi
+          for r in "$TEST" "$CHECKS" "$GRAGAS" "$CONTAINED"; do
+            [ "$r" = success ] || exit 1
+          done
+          if [ "$LIVE_WANTED" = false ]; then
+            [ "$LIVE" = skipped ] || [ "$LIVE" = success ]; exit
+          fi
+          [ "$LIVE" = success ]

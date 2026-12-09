@@ -121,20 +121,110 @@ import (
 // 17946 is that 17891 and 55, all keep.go's: a list with a value == cannot compare refused as a
 // list that cannot be read, so match never panics comparing two (7); a program proc left running,
 // WhyUnkillable, holding its key, with ErrRunsOn and Keep's return naming each such key (44); and
-// the docs of a child's Timeout, MaxOutput and writers (4). 18009 is that 17946 and 63: the Linux
-// probe made under Folders.Probe, a folder the caller names outside the folders held, checked as a
-// folder is and refused with ErrUsage beneath them, and a folder whose probe socket paths could
-// outgrow sun_path refused by name and length before anything is made, by Check and the run alike
-// (sandbox.go 49, kernel_linux.go 14). 18075 is that 18009 and 66: on macOS the metadata of each
-// folder above a held folder, by its literal name as a parameter of its own and no clause when
-// there is none, so a held program resolves a path beneath its folders (sandbox.go 39); and
-// Programs, the system's own programs the block starts, from the constants it starts them by
-// (sandbox.go 18), each system's row in its own file (system_darwin.go, system_linux.go and
-// system_other.go, 3 each).
-const Ceiling = 18075
+// the docs of a child's Timeout, MaxOutput and writers (4).
+// 18381 is that 17946 and 435 of service: a Description's Dir, Log and RestartDelay rendered on
+// each system or refused where it cannot carry them (describe.go 72); Plan.Log and its check
+// (plan.go 21); the log made owner-only before the unit is written (log_unix.go 43, log_other.go
+// 11, install.go 10 with the plist walk the two readers share); and Program, reading a stored
+// unit's ExecStart= or a plist's program back as systemd or launchd reads it (program.go 278).
+// 18579 is that 18381 and 198: memory.Read on Windows, Total and Available by GlobalMemoryStatusEx,
+// SwapUsed by the page files' pages in use and Boot by the tick count, each figure checked
+// (memory_windows.go 164), load.Online on Windows by GetActiveProcessorCount and its refused Read
+// (load_windows.go 25), and memory's and load's docs naming Windows (9).
+// 18778 is that 18579 and 199 of service: a Description's one socket, parsed and rendered as a
+// Name.socket unit or launchd's Sockets, or refused (describe.go 110); the socket unit enabled with
+// its service, asked for with it and dropped before it, a failed stop kept when the disable ran
+// (install.go 60, argv.go 21); and a socket unit's name held to the names the package takes
+// (plan.go 8). 18785 is that 18778 and 7: a Linux unit file's checks moved out of checkFiles into
+// checkUnitFile, its own function, so checkFiles stays within the lint's bound (plan.go). 18810 is
+// that 18785 and 25, for the same bound: render's checks and its plan for each system moved into
+// checkFields and planOn (describe.go 15), and install's plist and its closing check into
+// installPlist and installed (install.go 10). 18910 is that 18810 and 100 of service, in install.go
+// and argv.go: on Linux the socket unit Name.socket that an earlier plan of the Description wrote and
+// the plan no longer names, found in the scope's folders, stopped, disabled and removed by Install and
+// Remove before the reload, and asked for after it (dropOrphan, orphanGone, orphanOf), with their docs.
+// 18971 is that 18910 and 61 of service: Plan.Socket, its check and its doc (plan.go 13), set from
+// the Description's socket, with the sentence that a path's folder is the owner's alone (describe.go
+// 13), and Install's refusal of a socket path where an entry other than a socket is (install.go 35).
+// 19035 is that 18971 and 64 of install.go: on Linux, Install stops a socket unit whose file changed
+// and the service that holds its socket before it starts them anew (restage, fileOf), and holds
+// each socket unit to active after the install.
+// 19433 is that 19035 and 398, the awake package: Hold, its checks of the pid and ctx and its end
+// at ctx's end (awake.go 106); on macOS and Linux the helper, caffeinate -i -w or systemd-inhibit
+// over tail --pid, found by its fixed path and run through proc (helper_unix.go 72,
+// helper_darwin.go 23, helper_linux.go 38); on Windows a power request cleared at the end of a wait
+// on the pid's handle, bound from kernel32 (awake_windows.go 119); the program's name the hold
+// gives (program.go 19); and the refusal where there is no way (awake_other.go 10, noway.go 11).
+// 19493 is that 19433 and 60 of awake: on Linux, Hold returns once systemd-inhibit's shell writes its
+// line, as logind holds the lock, and a helper that ends first is the system's refusal, matching
+// errors.ErrUnsupported (helper_unix.go 39, helper_linux.go 10, helper_darwin.go 4, awake.go 7).
+// 19514 is that 19493 and 21: proc.Elevated, root's effective user id on Unix (elevated_other.go
+// 10) and the token's elevation on Windows (elevated_windows.go 11), moved out of service, whose
+// copy goes (admin_other.go less 3, admin_windows.go 1, host.go 2).
+// 19621 is that 19514 and 107 of service: Stop, launchd's label asked for before its bootout, and
+// Start's not-installed error for a label launchd does not hold (run.go 74); a booted-out label
+// whose plist is the plan's, read as installed and bootstrapped by Start and Restart (install.go
+// 23, plan.go 2); Stop's argv on each system, the plan's socket units stopped and started with
+// its unit on Linux (argv.go 5); and elevated, proc.Elevated asked for the host (host.go 5).
+// 19640 is that 19621 and 19 of the second review: Stop's refusal, booting nothing out, of a label
+// launchd holds whose plist is not the plan's (run.go 6); a timer's service stopped with the timer
+// on Linux (argv.go 11); and Hold's doc naming Windows' access denied (awake.go 2).
+// 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
+// type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
+// (manager.go 60).
+// 19805 is that 19700 and 105, the kernel package: Read's release and version, by uname(2) on Unix
+// (kernel_unix.go 18) and RtlGetVersion on Windows (kernel_windows.go 14), refused elsewhere
+// (kernel_other.go 13); WSL, the "microsoft" check of the running kernel on Linux and false
+// anywhere else (wsl_linux.go 10, wsl_other.go 8); and the package's docs and types (kernel.go 42).
+// 19975 is that 19805 and 170 of memory: InUse, the memory in use as each system's own tools count
+// it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
+// trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
+// (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
+// memory_linux.go 1, memory_windows.go 1). 19976 is that 19975 and 1 of memory's doc: a darwin/amd64
+// build that Rosetta translates is not shown to give correct page-count figures (memory.go 1).
+// 20015 is that 19976 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
+// run (shellstatus.go 28), and a signal's 128 and its number on Unix, none on Windows
+// (ending_unix.go 8, ending_windows.go 3).
+// 20380 is that 20015 and 365 of proc's Cmdlines, each readable process's pid and arguments, from
+// the listing Table's systems already take: its type, refusal, error past its budget and doc, with
+// its bounds and the read that can block (cmdline.go 72), the listing held to 64 MiB in all, read
+// in order of pid (cmdline_budget.go 43), macOS's kern.procargs2 read twice and parsed
+// (cmdline_darwin.go 74), Linux's cmdline below the checked mount, read to 1 MiB and a byte and
+// counted to 65,536 arguments (cmdline_linux.go 81), Windows' command line by
+// NtQueryInformationProcess, its UNICODE_STRING checked within the bytes written, split by
+// DecomposeCommandLine (cmdline_windows.go 89), and the refusal elsewhere (cmdline_other.go 6).
+// 20402 is that 20380 and 22 of awake: OutlivesCaller, true where the helper runs on past its
+// caller (helper_unix.go 6), false where the power request ends with it (awake_windows.go 6) and
+// where no hold is made (awake_other.go 5), and Hold's and the package's docs naming it
+// (awake.go 5).
+// 20536 is that 20402 and 134 of proc: Usage and Pids on Linux and macOS, each id Start and
+// Foreground give kept with its members' last CPU reads, and the tree read from one Table as the
+// leader's process group (usage_group.go 106); the refusal on the other Unix systems, apart from
+// JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage, Pids and TreeUsage.CPU
+// (usage.go 11); and the ids kept as Start and Foreground give them (detach_unix.go 1,
+// foreground_unix.go 1).
+// 20538 is that 20536 and 2 of Cmdlines' doc: a caller given ErrCmdlinesBudget can't read a
+// process's absence from the partial list as its end (cmdline.go 2).
+// 20568 is that 20538 and 30 of TreeUsage.Unread and the gone mark: the field, with its doc and
+// Usage's naming macOS's refusal of another user's CPU and Linux's hidepid (usage.go 9); the
+// count of members whose CPU was refused, and the tree marked gone only when kill(-pgid, 0) also
+// answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
+// 20570 is that 20568 and 2 of Usage's doc: a process Linux hides under hidepid beside one it
+// shows is counted in neither Live nor Unread, so the tree can read as stalled (usage.go 2).
+// 20633 is that 20570 and 63: the Linux probe made under Folders.Probe, a folder the caller names
+// outside the folders held, checked as a folder is and refused with ErrUsage beneath them, and a
+// folder whose probe socket paths could outgrow sun_path refused by name and length before
+// anything is made, by Check and the run alike (sandbox.go 49, kernel_linux.go 14). 20699 is that
+// 20633 and 66: on macOS the metadata of each folder above a held folder, by its literal name as a
+// parameter of its own and no clause when there is none, so a held program resolves a path beneath
+// its folders (sandbox.go 39); and Programs, the system's own programs the block starts, from the
+// constants it starts them by (sandbox.go 18), each system's row in its own file (system_darwin.go,
+// system_linux.go and system_other.go, 3 each).
+const Ceiling = 20699
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory and keep).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
+// awake and kernel).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

@@ -5,6 +5,11 @@ The reference for [`service`](../service). The package doc on
 
 ## What each call runs
 
+HostManager() names the manager every call below drives, from the same choice that picks the tool each call runs:
+ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone
+on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
+or none. A caller branches on it, not on the system's name.
+
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed. On Windows it is schtasks /create /tn <name>
@@ -26,7 +31,7 @@ the computer's as every task is. SystemFolders() gives the folders. The identity
 in its own body: User= in the unit, UserName in the plist, the Principal of the task's XML, and
 root or SYSTEM where the body names none; the package reads none of them.
 
-Install, Remove, Start and Restart of a System plan are refused, before anything is written or run,
+Install, Remove, Start, Stop and Restart of a System plan are refused, before anything is written or run,
 with an error that matches ErrUsage, unless the caller runs as root on Linux and macOS or with an
 elevated token on Windows. Query and Detail of one run for any caller on Linux and macOS, where
 systemctl show and launchctl print answer any account; on Windows they are refused so too, since
@@ -36,8 +41,12 @@ to read the computer's task.
 ## One description, each system's plan (Description)
 
 A Description says one program to keep as a service once for every system: its Name, Scope, Argv
-(an absolute path and its arguments), Env (NAME=value pairs), Restart (RestartNever,
-RestartOnFailure or RestartAlways), OneShot and Account. Plan() renders it as this system's plan,
+(an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
+errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
+RestartAlways), RestartDelay (the least time between two runs), OneShot, Account and Sockets (the
+one socket the system listens on for it). An empty Dir or Log, a zero RestartDelay and no Sockets
+write no key, so the system's own holds. Plan() renders it as this
+system's plan,
 which Install takes as any other:
 
 | | Linux | macOS | Windows |
@@ -50,6 +59,10 @@ which Install takes as any other:
 | Always | Restart=always | KeepAlive true | refused: Task Scheduler restarts on failure alone |
 | OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
 | Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
+| Dir | WorkingDirectory=, its % doubled | WorkingDirectory | the Exec's WorkingDirectory |
+| Log | StandardOutput= and StandardError=, each append: to the one file, its % doubled | StandardOutPath and StandardErrorPath, the one file | refused: Task Scheduler keeps no output of a task |
+| RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task restarts a minute apart |
+| Sockets | Name.socket beside Name.service: ListenStream=, FileDescriptorName=Name, SocketMode=0600 for a path, WantedBy=sockets.target; the service's Sockets=Name.socket | Sockets, keyed Name: SockType stream, SockPathName and SockPathMode 384 (0600), or SockNodeName and SockServiceName | refused: Task Scheduler holds no socket to hand a task |
 
 The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
 quoted first, so a newline or a carriage return in an argument or an environment value is an
@@ -65,13 +78,91 @@ scope that is neither User nor System, an Account for a User plan, a name Instal
 program or one that is not an absolute path on the system (from / on Linux and macOS, from a drive's
 root or a share on Windows), a Restart that is none of the three, OneShot with RestartAlways, and an
 Env entry that is not NAME=value with NAME a letter or '_' and then letters, digits and '_'. On
-Windows a % in the program or its arguments is ErrPercent, as at Install.
+Windows a % in the program or its arguments is ErrPercent, as at Install. So are, with ErrUsage, a
+Dir or Log that is not an absolute path (or, on Linux and macOS, not in its clean form), a
+RestartDelay below zero or not a whole number of seconds (launchd's ThrottleInterval is an integer),
+and a RestartDelay with RestartNever, where nothing waits it out; on Linux a Dir or Log holding a
+control character or a backslash, or ending in whitespace, since systemd takes those paths unquoted
+and ends a line, joins the next or drops the whitespace there; and on Windows a Log or a
+RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
 
-## Start, Restart and Detail
+### The socket (Sockets)
+
+A Description takes one stream socket: a Unix socket's absolute path in its clean form, or a TCP
+address, an IP address and a port (127.0.0.1:8080, [::1]:8080). The system holds it while the
+program is not running, starts the program on a connection, and hands it the socket at its start;
+the program reads it as the socket named Name, as github.com/birdtable/go-socket/listen's
+Activated(Name) does (LISTEN_FDNAMES on Linux, launch_activate_socket on macOS). A path's socket is
+made 0600, so the manager's account's alone: the caller's for a User plan, root's for a System
+plan. The program still starts at load or boot as without Sockets; the socket starts it again on a
+connection after it ends.
+
+Plan refuses with ErrUsage, before anything is written: a second socket (more are a later change),
+a host name, an address with no port, a port of 0 (the system would choose one the program is not
+told), an address with a zone (systemd reads the % as a specifier), a relative path, a path not in
+its clean form, and a path longer than the system's socket address holds, 107 bytes on Linux and
+103 on macOS; on Linux a path holding a control character or a backslash, or ending in whitespace,
+as for Dir and Log; and on Windows any socket, which is never dropped.
+
+On Linux a plan's .socket file other than its unit is a socket unit, and its name is held to the
+names Install takes for a unit. Install enables it with the service in one systemctl enable --now
+and asks for each: a socket unit not installed and enabled fails the install, naming it. Remove
+stops and disables the socket unit before the service, so no connection starts the program while
+it is removed, removes the enable links of each whose disable failed, and fails if either is still
+held. Query answers Installed and Enabled for both together, and Active for the service. Stop
+stops the socket units with the service in one systemctl stop, so nothing listens for it and no
+connection starts it again, and Start starts them with it in one systemctl start.
+
+### The log (Plan.Log)
+
+A Description's Log is its plan's Log too. Plan writes no file of it. Install makes it before the
+unit is written or the tool run: it opens the path read-only with O_CREAT, mode 0600, O_NOFOLLOW,
+O_NONBLOCK and O_NOCTTY, then reads the opened file's own mode. So a log that was absent is made
+owner-only and empty; a regular one already there with no group or other permission bit is kept
+as it is; and a symbolic link (the open fails with ELOOP and follows nothing), a folder, a FIFO
+(which the non-blocking open does not wait on), a device, or a file with any group or other
+permission bit is refused with ErrUsage, with no unit written and no tool run. The file's owner is
+not checked: a 0600 file of another account's that the caller may open is kept. Remove leaves the
+log, so it can be read while the unit is gone. A Plan with Log is refused on Windows.
+
+### Reading the program back (Program)
+
+Program(Plan) reads the program and its arguments from the stored file at the plan's path, as the
+system reads them. On Linux it is the one ExecStart= of [Service] in Name (a service), read by
+go-systemd's unit reader and unquoted as systemd unquotes what Quote writes: words one space apart,
+bare or in double quotes with \\, \", \n and \r as escapes, and % and $ doubled. On macOS it is the
+plist's ProgramArguments, or its Program followed by ProgramArguments after the first, as launchd
+runs them. A file a Description would not write is an error, never a guess: no ExecStart= or two, a
+% or $ not doubled, a single quote, a semicolon, another escape, a prefix such as - on the program,
+a relative program, or a line longer than go-systemd's reader takes (2048 bytes); in a plist,
+neither key, two of one, or a value that is not a string or an array of strings. A plan the tool
+would misread, or whose file is outside its scope's folders, is refused with ErrUsage, and an
+absent file matches fs.ErrNotExist. On Windows Program matches errors.ErrUnsupported: Task
+Scheduler keeps a task in its own store, and the package keeps no file of one.
+
+## Start, Stop, Restart and Detail
 
 Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
 macOS, which runs the job when nothing runs and ends nothing, and schtasks /run /tn <name> on
-Windows. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+Windows. Stop ends the program and keeps the unit installed, so Start runs it again with no
+Install: systemctl --user stop on Linux, launchctl bootout gui/<uid>/<label> on macOS, and
+schtasks /end /tn <name> on Windows. On Linux a timer plan's service, <stem>.service among its
+files, is stopped with the timer, since stopping a timer alone leaves a run of its service in
+flight to its end. On Windows no row shows whether Task Scheduler counts a run /end ended as a
+failure, and so whether a task rendered with RestartOnFailure runs again a minute after Stop.
+On macOS ending the program alone is no stop, since launchd
+runs a KeepAlive job again, so Stop boots the label out and leaves its plist on disk; launchd
+takes that plist again at the next login, or at boot for a System plan. A label launchd does not
+hold whose plist is on disk with the very bytes the plan writes is such a stopped unit: Query reads
+it Installed and Enabled, Detail adds PhaseStopped, a Stop again runs nothing, and Start and
+Restart, whose kickstart exits 113 for it, bootstrap the plist and kickstart once more. Any other
+plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. So
+Stop of a label launchd holds whose plist on disk is not the plan's is an error that names
+Install, which boots out a changed plist and bootstraps the plan's, and nothing is booted out:
+booted out, the label could not be started again. A
+unit whose program does not run is no error to Stop; one the system does not hold is the error
+Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
+print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and
 schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
 was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
 a state other than running, one plain kickstart follows, since code signing can refuse the first

@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // host is the system the calls act on: its name as runtime.GOOS gives it, the account launchctl
@@ -18,7 +20,7 @@ import (
 // runs it only under testing.Testing(). task is what such a test plants for a Windows task's folder
 // as it is read back and removed (taskSeams). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
-// is elevated at all.
+// is elevated at all (proc.Elevated).
 type host struct {
 	goos     string
 	uid      int
@@ -55,6 +57,9 @@ func here() host {
 	h.folders, h.err = foldersOf(h.goos, h.uid)
 	return h
 }
+
+// elevated says whether the caller's token is elevated, or on Unix whether it runs as root.
+func elevated() bool { return proc.Elevated() }
 
 // scope is the folders a plan of scope s may be in on h, or its refusal: a scope that is neither
 // User nor System, or a System plan that a caller who is not an administrator asks to change

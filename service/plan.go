@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -33,11 +34,27 @@ type Plan struct {
 	// Scope is whose unit it is: the user's (User, the zero value) or the computer's (System).
 	Scope Scope
 	// Files are written, in order, before the tool is run, each in one of the scope's folders
-	// (Folders for User, SystemFolders for System). On macOS there is one, the plist that
-	// launchctl bootstraps. On Windows there is one, the task's XML, with an
-	// empty Path: Install writes it to a folder of its own in the system's temp folder, has schtasks
-	// read it there and removes the folder, so the package keeps no file of a task.
+	// (Folders for User, SystemFolders for System). On Linux a file whose name ends .socket, other
+	// than Name, is a socket unit, its name one the package takes: Install enables it with Name,
+	// Remove drops it before Name, and Query answers Installed and Enabled only when it is both. On
+	// macOS there is one, the plist that launchctl bootstraps. On Windows there is one, the task's
+	// XML, with an empty Path: Install writes it to a folder of its own in the system's temp
+	// folder, has schtasks read it there and removes the folder, so the package keeps no file of a
+	// task.
 	Files []File
+	// Log is the file the unit's body appends the program's output to (Description.Log), an
+	// absolute path in its clean form, or empty. Install makes it owner-only (0600) when it is
+	// absent, before the tool takes the unit, and refuses one already there that is not a regular
+	// file, a symbolic link among them, or that grants its group or others any permission, before
+	// anything else is written. Remove leaves it, so it can be read while the unit is gone. On
+	// Windows a Plan with Log is refused.
+	Log string
+	// Socket is the path of the Unix socket the plan's files have the system listen on
+	// (Description.Sockets), an absolute path in its clean form, or empty, as for an address. Install
+	// refuses an entry already at the path that is not a socket, a symbolic link among them, before
+	// anything is written: the system removes what is there to bind its socket. On Windows a Plan with
+	// Socket is refused.
+	Socket string
 }
 
 // Scope is whose unit a plan is, and so which of the system's managers takes it.
@@ -85,10 +102,12 @@ func (f File) Bytes() []byte {
 // State is what the system's tool answers about a unit.
 type State struct {
 	// Installed: the system holds the unit (systemd's LoadState is loaded or masked, launchctl
-	// print finds the label, schtasks finds the task).
+	// print finds the label, schtasks finds the task), or on macOS the plan's plist is on disk as
+	// the plan writes it after Stop booted the label out.
 	Installed bool
 	// Enabled: it will run when its time comes (systemd's UnitFileState is enabled, the task's
-	// Settings say Enabled; on macOS a label launchd holds is enabled).
+	// Settings say Enabled; on macOS a label launchd holds is enabled, and so is one Stop booted
+	// out, as launchd takes its plist again at the next login or boot).
 	Enabled bool
 	// Active: systemd's ActiveState is active. It means something only with ActiveKnown.
 	Active bool
@@ -188,6 +207,26 @@ func (p Plan) check(h host, run Runner, folders []string) error {
 	if run == nil {
 		return refuse("the runner is nil, so no tool can be run")
 	}
+	switch {
+	case p.Log == "":
+	case h.goos == "windows":
+		return refuse("the plan's log is %q, and Task Scheduler keeps no output of a task", p.Log)
+	case !path.IsAbs(p.Log) || path.Clean(p.Log) != p.Log:
+		return refuse("the plan's log %q is not an absolute path in its clean form", p.Log)
+	}
+	switch {
+	case p.Socket == "":
+	case h.goos == "windows":
+		return refuse("the plan's socket is %q, and Task Scheduler holds no socket to hand a task", p.Socket)
+	case !path.IsAbs(p.Socket) || path.Clean(p.Socket) != p.Socket:
+		return refuse("the plan's socket %q is not an absolute path in its clean form", p.Socket)
+	}
+	return p.checkFiles(h, folders)
+}
+
+// checkFiles refuses a plan whose name or files the tool would misread, or whose files are outside
+// folders.
+func (p Plan) checkFiles(h host, folders []string) error {
 	if err := checkName(p.Name); err != nil {
 		return err
 	}
@@ -208,7 +247,7 @@ func (p Plan) check(h host, run Runner, folders []string) error {
 			return refuse("the file %s is not in a folder the package writes units to, which on %s are %q", f.Path, h.goos, folders)
 		}
 		if h.goos == "linux" {
-			if err := oneLineEach(f); err != nil {
+			if err := checkUnitFile(f); err != nil {
 				return err
 			}
 		}
@@ -224,6 +263,18 @@ func (p Plan) check(h host, run Runner, folders []string) error {
 		if label != p.Name {
 			return refuse("the plist's Label is %q and the plan's name %q: launchctl bootstraps the Label, and the package asks for and boots out the name", label, p.Name)
 		}
+	}
+	return nil
+}
+
+// checkUnitFile refuses a unit file systemd would misread: a line of the caller's read as two, or a
+// socket unit under a name the package does not take.
+func checkUnitFile(f File) error {
+	if err := oneLineEach(f); err != nil {
+		return err
+	}
+	if base := filepath.Base(f.Path); strings.HasSuffix(base, ".socket") {
+		return checkName(base)
 	}
 	return nil
 }

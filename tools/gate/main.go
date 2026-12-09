@@ -228,6 +228,13 @@ func report(stdout io.Writer, name string, systems []string, res []result) error
 // go over the module's ./... reads.
 const gateDir = "tools/gate"
 
+// lintFrom is the commit whose findings lint and lint-gate leave unreported: main's when go-proc took
+// gragas's golangci-lint preset, whose first run counted them. Code changed since
+// is held to every rule. It is main's commit, as a squash merge keeps no commit of the branch. It is
+// named on the command line, not in .golangci.yml, as layers lints its planted packages by that file,
+// and a plant unchanged since this commit must still give its finding.
+const lintFrom = "965ff36b5a5e4d88508b2211d3e67c72a6fd65b7"
+
 // lintStep is golangci-lint for each of the three systems, run together, as the lint member was. Its
 // lint's timeout is the member's.
 func lintStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -239,7 +246,7 @@ func lintStep(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	systems := []string{"linux", "darwin", "windows"}
-	return report(stdout, "lint", systems, together(ctx, bin, "", systems, "run", "--allow-parallel-runners", "./..."))
+	return report(stdout, "lint", systems, together(ctx, bin, "", systems, "run", "--allow-parallel-runners", "--new-from-rev", lintFrom, "./..."))
 }
 
 // lintGateStep is golangci-lint of tools/gate for each of the three systems, run together, by the
@@ -259,7 +266,7 @@ func lintGateStep(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	systems := []string{"linux", "darwin", "windows"}
 	return report(stdout, "lint "+gateDir, systems,
-		together(ctx, bin, filepath.FromSlash(gateDir), systems, "run", "--allow-parallel-runners", "--config", cfg, "./..."))
+		together(ctx, bin, filepath.FromSlash(gateDir), systems, "run", "--allow-parallel-runners", "--config", cfg, "--new-from-rev", lintFrom, "./..."))
 }
 
 // buildStep is go build of tools/gate for each system and architecture the build member builds the

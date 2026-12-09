@@ -14,3 +14,11 @@ func endOf(state *os.ProcessState) (EndKind, os.Signal, uint32) {
 	}
 	return EndExited, nil, 0
 }
+
+// shellSignal is what a POSIX shell reports for a program sig ended: 128 and its number.
+func shellSignal(sig os.Signal) int {
+	if n, ok := sig.(syscall.Signal); ok {
+		return 128 + int(n)
+	}
+	return -1
+}

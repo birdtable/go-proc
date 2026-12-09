@@ -228,13 +228,13 @@ jobs:
 
   # service's live rows (-tags live) on each system's own tool, in the runner's account: a made-up
   # unit is installed, started, read, restarted and removed, and then, as an administrator, a made-up
-  # unit of the computer's (the System row's step below). They settle what the fake tool of the
-  # test job cannot: a plain kickstart on a running job on macOS, and schtasks /end's exit code for a
-  # task that is not running on Windows. A runner with no login session for the unit (no user
-  # manager on Linux, no gui domain on macOS) skips those rows with the reason, which the step
-  # prints; a skip is not red here, as the test job's is, because it says what the runner lacks,
-  # not what the code does. On macOS the log carries each recorded launchctl print, scrubbed, as a
-  # line "record <case> <version> <base64>" for service/testdata.
+  # unit of the computer's (the System row's step below); and awake's live rows. They settle what the
+  # fake tool of the test job cannot: a plain kickstart on a running job on macOS, and schtasks
+  # /end's exit code for a task that is not running on Windows. A runner with no login session for
+  # the unit (no user manager on Linux, no gui domain on macOS) skips those rows with the reason,
+  # which the step prints; a skip is not red here, as the test job's is, because it says what the
+  # runner lacks, not what the code does. On macOS the log carries each recorded launchctl print,
+  # scrubbed, as a line "record <case> <version> <base64>" for service/testdata.
   live:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' && !inputs.run }}
@@ -304,6 +304,42 @@ jobs:
           passed=$(grep -cE '^\s*--- PASS' "$out" || true)
           echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
           if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
+      # polkit refuses logind's block on sleep to an account with no active local session, as the
+      # runner's is, and Hold is then refused with errors.ErrUnsupported. So on Linux the runner's
+      # account is granted the block on sleep and on idle by a rule of polkit's, and the step fails
+      # unless systemd-inhibit then takes that block, so that awake's live rows prove a real hold.
+      - name: polkit grants the runner logind's sleep and idle block
+        timeout-minutes: 5
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          user=$(id -un)
+          sudo tee /etc/polkit-1/rules.d/50-awake-live.rules <<EOF
+          polkit.addRule(function (action, subject) {
+            if ((action.id == "org.freedesktop.login1.inhibit-block-sleep" ||
+                 action.id == "org.freedesktop.login1.inhibit-block-idle") && subject.user == "$user") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+          sudo systemctl restart polkit
+          /usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=ci --why='the polkit rule' /usr/bin/true
+      # awake's live rows: a hold is found in the system's own list of holds as one against idle
+      # sleep, named for its pid, until its release and until its pid's end: pmset -g assertions on
+      # macOS, systemd-inhibit --list on Linux, and powercfg /requests on Windows, whose runner's
+      # account is the administrator that powercfg needs. The rows skip nothing, so a skip is red.
+      - name: awake's live rows
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/awake.log"
+          status=0
+          go test -tags live -count=1 -v -run '^TestAHold' ./awake/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(awk '/^[[:space:]]*--- PASS/ { n++ } END { print n + 0 }' "$out")
+          echo "awake: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 2 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
             exit 1
           fi
 

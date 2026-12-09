@@ -735,7 +735,7 @@ func TestAProcessThatLeftTheTreeIsEndedWithTheRunsCgroup(t *testing.T) {
 // MiB that writes its pid to the cgroup.procs of this process's cgroup, beside the run's under the
 // delegated one, and then holds 128 MiB, each page written, runs to its end: the run returns no
 // error and Code 0, not `limit`, and the helper's cgroup after the move is this process's. This is
-// the limit limits.go and the README state for Linux without Contained: TreeMemory holds a program
+// the limit limits.go and docs/proc.md state for Linux without Contained: TreeMemory holds a program
 // that does not move itself to another cgroup (TestAContainedTreeCannotLeaveOrLiftTreeMemory holds
 // one that does). Where no cgroup is delegated, the run is refused and starts nothing.
 //
@@ -772,7 +772,7 @@ func TestAProcessThatMovesItselfToAnotherCgroupIsOutOfTreeMemory(t *testing.T) {
 // TestAProcessThatWritesItsOwnCgroupsMemoryMaxIsOutOfTreeMemory: a helper held to a TreeMemory of 64
 // MiB that writes max to its own cgroup's memory.max, the run's, and then holds 128 MiB, each page
 // written, runs to its end: the run returns no error and Code 0, not `limit`. This is the limit
-// limits.go and the README state for Linux without Contained: TreeMemory holds a program that does
+// limits.go and docs/proc.md state for Linux without Contained: TreeMemory holds a program that does
 // not change its own cgroup, by a move or by a write to the cgroup's files, which are its user's as
 // the run's are (TestAContainedTreeCannotLeaveOrLiftTreeMemory holds one that does). Where no cgroup
 // is delegated, the run is refused and starts nothing.

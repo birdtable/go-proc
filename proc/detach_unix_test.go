@@ -64,6 +64,12 @@ func stillThere(t *testing.T, tree Tree, _ int) {
 	}
 }
 
+// endGroup kills what is left of the process group pgid, by signalPid, its leader gone or not: an
+// error is a group with no process left, which is nothing to end.
+func endGroup(pgid int) {
+	_ = signalPid(syscall.Kill, -pgid, syscall.SIGKILL)
+}
+
 // TestALeaderThatLeadsNoGroupOfItsOwnNamesNoTree: named refuses a leader read in another process
 // group, and one whose start time was not read, with the read's error; a leader of its own group is
 // its pid, a dot and its start time.
