@@ -72,6 +72,19 @@ func stepScript(t *testing.T, file, job, step string) string {
 	return strings.Join(script, "\n") + "\n"
 }
 
+// gitEnv is the environment of a test's git: no global or system config, a fixed author, and no auto
+// maintenance. After a commit git starts `git maintenance run --auto --detach`, which forks into a
+// session of its own while it still holds git's output, so proc.Run reads a process that left the
+// run's tree still holding its output and fails the commit, now and then, as a busy runner is slow to
+// let it go. maintenance.auto=false keeps git from starting it.
+func gitEnv() []string {
+	return append(testkit.Clean(os.Environ()),
+		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=maintenance.auto", "GIT_CONFIG_VALUE_0=false",
+		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
+		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+}
+
 // git runs git with args in repo under env, and fails t unless it exits 0.
 func git(t *testing.T, repo string, env []string, args ...string) {
 	t.Helper()
@@ -108,10 +121,14 @@ func write(t *testing.T, repo string, files map[string]string) {
 // detection, on by default, would print only the new name, so the step reads the diff with
 // --no-renames, which prints both. A list of names past what a pipe holds is read as any other: a
 // grep -q behind a pipe, under pipefail, would kill its writer with SIGPIPE and read as no code
-// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z.
+// changed. A name git quotes, with a byte past ASCII or a quote, is read as it is, by -z. Images
+// outside a testdata/ folder, the marks among them, skip the jobs as the changelog does; an image in
+// a testdata/ folder, a code file renamed to an image, docs/ text and a file of docs/mark/ that is
+// no image are code.
 //
-// What it costs when this fails: a pull request that adds a large tree, or a file under a live
-// package with such a name, skips the jobs it needs, and its verdict is green with nothing run.
+// What it costs when this fails: a pull request that adds a large tree, a test's image input, or a
+// file under a live package with such a name, skips the jobs it needs, and its verdict is green with
+// nothing run; or a pull request of images alone waits on every system's job for nothing.
 func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 	t.Parallel()
 	script := stepScript(t, testYML, "  scope:", "      - id: diff")
@@ -177,6 +194,53 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 			code: "true", live: "true",
 		},
 		{
+			name: "a mark, and images outside testdata/, alone",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{
+					"docs/mark/go-proc-light.svg": "<svg>more</svg>\n",
+					"proc/a.png":                  "png\n",
+					"b.jpg":                       "jpg\n",
+					"proc/c.jpeg":                 "jpeg\n",
+					"d.gif":                       "gif\n",
+					"proc/e.webp":                 "webp\n",
+				})
+			},
+			code: "false", live: "false",
+		},
+		{
+			name: "a Go file of docs/mark/",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"docs/mark/x.go": text})
+			},
+			code: "true", live: "false",
+		},
+		{
+			name: "a code file renamed to an image",
+			change: func(t *testing.T, repo string, env []string) {
+				t.Helper()
+				git(t, repo, env, "mv", "proc/x.go", "proc/x.png")
+			},
+			code: "true", live: "false",
+		},
+		{
+			name: "an image in a testdata/ folder",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"proc/testdata/a.png": "png\n"})
+			},
+			code: "true", live: "false",
+		},
+		{
+			name: "a mark and a text file of docs/",
+			change: func(t *testing.T, repo string, _ []string) {
+				t.Helper()
+				write(t, repo, map[string]string{"docs/mark/go-proc-light.svg": "<svg>more</svg>\n", "docs/x.md": "text\n"})
+			},
+			code: "true", live: "false",
+		},
+		{
 			name: "a code file changed",
 			change: func(t *testing.T, repo string, env []string) {
 				t.Helper()
@@ -188,10 +252,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()
-			env := append(testkit.Clean(os.Environ()),
-				"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
-				"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
-				"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
+			env := gitEnv()
 			git(t, repo, env, "init", "-q", repo)
 			write(t, repo, base)
 			git(t, repo, env, "add", ".")

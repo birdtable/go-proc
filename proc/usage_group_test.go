@@ -20,6 +20,11 @@ const reads = 3000
 
 // startShTree starts /bin/sh -c script as a tree, and once the test ends kills what is left of the
 // tree's group, its leader gone or not, and reaps the leader unless reaped is set.
+//
+// A Detached tree outlives its parent by design, so a test binary killed before its cleanups run (a
+// -timeout panic, a killed run, Ctrl-C) leaves the tree running. Every script given here therefore
+// ends itself within 60 seconds, its spin or sleep bounded in the script, so that such a tree is gone
+// a minute later whether the cleanup ran or not.
 func startShTree(t *testing.T, script string, reaped *bool) Tree {
 	t.Helper()
 	tree, err := Start(Detached{Path: "/bin/sh", Args: []string{"-c", script}})
@@ -58,7 +63,7 @@ func usageUntil(t *testing.T, id TreeID, ok func(TreeUsage) bool) (TreeUsage, bo
 // stops or flags a tree that is running.
 func TestUsageOfABusyTreeGrows(t *testing.T) {
 	t.Parallel()
-	tree := startShTree(t, "while :; do :; done & wait", nil)
+	tree := startShTree(t, "while :; do :; done & sleep 60; kill $!", nil)
 	first, ok := usageUntil(t, tree.ID, func(u TreeUsage) bool { return u.CPU > 0 })
 	if !ok {
 		t.Fatalf("Usage of a busy tree = %+v after %d reads, want a CPU time above zero", first, reads)
@@ -75,7 +80,7 @@ func TestUsageOfABusyTreeGrows(t *testing.T) {
 // that reads the growth between two reads reads a negative or a zero for a tree that worked.
 func TestUsageOfATreeKeepsTheCPUOfAChildThatEnded(t *testing.T) {
 	t.Parallel()
-	tree := startShTree(t, "(i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done) & wait; exec sleep 600", nil)
+	tree := startShTree(t, "(i=0; while [ $i -lt 400000 ]; do i=$((i+1)); done) & wait; exec sleep 60", nil)
 	running, ok := usageUntil(t, tree.ID, func(u TreeUsage) bool { return u.Live == 2 && u.CPU > 0 })
 	if !ok {
 		t.Fatalf("Usage of a tree with a busy child = %+v after %d reads, want 2 live and a CPU time above zero", running, reads)
@@ -96,7 +101,7 @@ func TestUsageOfATreeKeepsTheCPUOfAChildThatEnded(t *testing.T) {
 // pids Pids gives, and misses one of the tree or acts on another program's.
 func TestPidsListsTheTreesLiveProcesses(t *testing.T) {
 	t.Parallel()
-	tree := startShTree(t, "sleep 600 & sleep 600 & wait", nil)
+	tree := startShTree(t, "sleep 60 & sleep 60 & wait", nil)
 	if _, ok := usageUntil(t, tree.ID, func(u TreeUsage) bool { return u.Live == 3 }); !ok {
 		t.Fatalf("the tree never held 3 processes in %d reads", reads)
 	}
@@ -129,7 +134,7 @@ func TestPidsListsTheTreesLiveProcesses(t *testing.T) {
 func TestUsageOfATreeWhoseLeaderExitedReadsTheChildLeft(t *testing.T) {
 	t.Parallel()
 	reaped := false
-	tree := startShTree(t, "sleep 600 &", &reaped)
+	tree := startShTree(t, "sleep 60 &", &reaped)
 	if state, err := tree.Leader.Wait(); err != nil || !state.Success() {
 		t.Fatalf("the leader: %v, %v, want it to exit 0", state, err)
 	}
@@ -158,7 +163,7 @@ func TestUsageOfATreeWhoseLeaderExitedReadsTheChildLeft(t *testing.T) {
 func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 	t.Parallel()
 	reaped := false
-	tree := startShTree(t, "exec sleep 600", &reaped)
+	tree := startShTree(t, "exec sleep 60", &reaped)
 	pid, born, _, ok := parseTreeID(tree.ID)
 	if !ok {
 		t.Fatalf("Start gave %q, which parseTreeID does not read", tree.ID)
@@ -196,7 +201,7 @@ func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 // number, Usage and Pids read that program's processes as the tree's, and a caller acts on them.
 func TestUsageOfATreeWhoseGroupNumberALaterProcessTookIsErrStale(t *testing.T) {
 	t.Parallel()
-	tree := startShTree(t, "exec sleep 600", nil)
+	tree := startShTree(t, "exec sleep 60", nil)
 	parts := strings.Split(string(tree.ID), ".")
 	born, err := strconv.ParseUint(parts[1], 10, 64)
 	if err != nil {
@@ -233,7 +238,7 @@ func TestUsageReadsATreeForegroundGave(t *testing.T) {
 		leader     int
 		uErr, pErr error
 	)
-	_, err := Foreground(ctx, Fore{Path: "/bin/sh", Args: []string{"-c", "exec sleep 600"}, Forward: []os.Signal{}, Left: -time.Second,
+	_, err := Foreground(ctx, Fore{Path: "/bin/sh", Args: []string{"-c", "exec sleep 60"}, Forward: []os.Signal{}, Left: -time.Second,
 		Started: func(id TreeID) error {
 			defer cancel()
 			leader, _, _, _ = parseTreeID(id)
