@@ -11,6 +11,7 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -147,21 +148,21 @@ func trampolineFiles() []string {
 }
 
 // heldDirectives is each file of trampolineFiles that makes no exec, to every //go:linkname and
-// //go:cgo_import_dynamic directive it may carry, each as its first three fields: memory's links
+// //go:cgo_import_dynamic directive it may carry, each as its whole line: memory's links
 // syscall6 alone, not rawSyscall6, and imports mach_host_self and host_statistics64 alone, so it can
 // reach no posix_spawn or execve. The two files that exec are held by the exec rows instead.
 func heldDirectives() map[string][]string {
 	return map[string][]string{
 		"memory/libc_darwin.go": {
 			"//go:linkname syscall6 syscall.syscall6",
-			"//go:cgo_import_dynamic libc_mach_host_self mach_host_self",
-			"//go:cgo_import_dynamic libc_host_statistics64 host_statistics64",
+			`//go:cgo_import_dynamic libc_mach_host_self mach_host_self "/usr/lib/libSystem.B.dylib"`,
+			`//go:cgo_import_dynamic libc_host_statistics64 host_statistics64 "/usr/lib/libSystem.B.dylib"`,
 		},
 	}
 }
 
 // fileDirectives is each //go:linkname and //go:cgo_import_dynamic directive of the Go file at
-// path, as its first three fields, in the order of the file.
+// path, the whole line, a cgo_import_dynamic's library included, in the order of the file.
 func fileDirectives(path string) ([]string, error) {
 	f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution|parser.ParseComments)
 	if err != nil {
@@ -171,7 +172,7 @@ func fileDirectives(path string) ([]string, error) {
 	for _, g := range f.Comments {
 		for _, c := range g.List {
 			if fields := strings.Fields(c.Text); len(fields) > 0 && slices.Contains(trampolineDirectives(), fields[0]) {
-				out = append(out, strings.Join(fields[:min(len(fields), 3)], " "))
+				out = append(out, c.Text)
 			}
 		}
 	}
@@ -180,10 +181,11 @@ func fileDirectives(path string) ([]string, error) {
 
 // TestATrampolineFileThatMakesNoExecCarriesOnlyItsOwnDirectives: memory/libc_darwin.go carries
 // exactly the directives heldDirectives gives it, in that order; a copy with posix_spawn imported
-// besides, or rawSyscall6 linked, is red.
+// besides, rawSyscall6 linked, or host_statistics64 imported from another library, is red.
 //
 // What it costs when this fails: memory's trampoline file, held only as a file that may call libc,
-// imports posix_spawn or links rawSyscall6 and makes an exec the exec rows do not list.
+// imports posix_spawn or links rawSyscall6 and makes an exec the exec rows do not list, or takes
+// host_statistics64 from a library of someone else's making.
 func TestATrampolineFileThatMakesNoExecCarriesOnlyItsOwnDirectives(t *testing.T) {
 	t.Parallel()
 	for file, want := range heldDirectives() {
@@ -199,17 +201,22 @@ func TestATrampolineFileThatMakesNoExecCarriesOnlyItsOwnDirectives(t *testing.T)
 			t.Fatal(err)
 		}
 		top := t.TempDir()
-		for _, extra := range []string{
-			"//go:cgo_import_dynamic libc_posix_spawn posix_spawn \"/usr/lib/libSystem.B.dylib\"",
-			"//go:linkname rawSyscall6 syscall.rawSyscall6",
+		const lib, otherLib = `host_statistics64 "/usr/lib/libSystem.B.dylib"`, `host_statistics64 "/tmp/libSystem.B.dylib"`
+		if !strings.Contains(string(b), lib) {
+			t.Fatalf("%s has no %s to plant another library in", file, lib)
+		}
+		for name, text := range map[string]string{
+			"posix_spawn imported":             string(b) + "\n//go:cgo_import_dynamic libc_posix_spawn posix_spawn \"/usr/lib/libSystem.B.dylib\"\nfunc planted()\n",
+			"rawSyscall6 linked":               string(b) + "\n//go:linkname rawSyscall6 syscall.rawSyscall6\nfunc planted()\n",
+			"host_statistics64 from elsewhere": strings.Replace(string(b), lib, otherLib, 1),
 		} {
-			plant(t, top, file, string(b)+"\n"+extra+"\nfunc planted()\n")
+			plant(t, top, file, text)
 			got, err := fileDirectives(filepath.Join(top, filepath.FromSlash(file)))
 			if err != nil {
 				t.Fatal(err)
 			}
 			if slices.Equal(got, want) {
-				t.Errorf("%s with %q planted carries %q, which passes as its own", file, extra, got)
+				t.Errorf("%s with %s carries %q, which passes as its own", file, name, got)
 			}
 		}
 	}
@@ -623,73 +630,91 @@ func dynamicImports(path string) ([]string, error) {
 	return out, nil
 }
 
-// asmTargets is each symbol the assembly text refers to by (SB) that is neither the file's own, a
-// name<> local to it, nor its package's, a ·name: what a JMP, a CALL, a B or a MOV of an address
-// reaches outside the file and its package. Comments are left out. Sorted, each once.
-func asmTargets(text string) []string {
-	var out []string
-	for line := range strings.Lines(text) {
-		line, _, _ = strings.Cut(line, "//")
-		for rest := line; ; {
-			before, after, ok := strings.Cut(rest, "(SB)")
-			if !ok {
-				break
-			}
-			rest = after
-			sym := before[strings.LastIndexAny(before, " \t$,")+1:]
-			if sym == "" || strings.HasPrefix(sym, "·") || strings.HasSuffix(sym, "<>") {
-				continue
-			}
-			out = append(out, sym)
-		}
+// trampolineShapes is every line a trampoline file may hold, after trimming, besides a blank and a
+// line that begins "//": textflag.h's include, and a trampoline's four lines, its TEXT, its JMP to
+// the libSystem symbol its Go file imports, and its address word's GLOBL and DATA. The JMP's is the
+// one name a shape takes out; any other line, a CALL, a #define, another #include, an SVC or a
+// SYSCALL, a jump spelt with a blank or through a register, is no shape.
+func trampolineShapes() []*regexp.Regexp {
+	const name = `[A-Za-z_][A-Za-z0-9_]*`
+	return []*regexp.Regexp{
+		regexp.MustCompile(`^#include "textflag\.h"$`),
+		regexp.MustCompile(`^TEXT[ \t]+` + name + `_trampoline<>\(SB\),NOSPLIT,\$0-0$`),
+		regexp.MustCompile(`^JMP[ \t]+(` + name + `)\(SB\)$`),
+		regexp.MustCompile(`^GLOBL[ \t]+·` + name + `\(SB\), RODATA, \$8$`),
+		regexp.MustCompile(`^DATA[ \t]+·` + name + `\(SB\)/8, \$` + name + `_trampoline<>\(SB\)$`),
 	}
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
-// trampolineMismatch is what the trampoline file asm under top reaches that its Go file does not
-// import, and what its Go file imports that it has no trampoline for.
-func trampolineMismatch(top, asm string) (stray, missing []string, err error) {
+// asmLines reads the assembly text by trampolineShapes: jumps is each symbol a JMP line reaches,
+// sorted, each once, and odd is each line of no shape, trimmed, in the order of the text.
+func asmLines(text string) (jumps, odd []string) {
+	shapes := trampolineShapes()
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		i := slices.IndexFunc(shapes, func(re *regexp.Regexp) bool { return re.MatchString(line) })
+		switch {
+		case i < 0:
+			odd = append(odd, line)
+		case shapes[i].NumSubexp() == 1:
+			jumps = append(jumps, shapes[i].FindStringSubmatch(line)[1])
+		}
+	}
+	slices.Sort(jumps)
+	return slices.Compact(jumps), odd
+}
+
+// trampolineMismatch is, for the trampoline file asm under top, what it jumps to that its Go file
+// does not import, what its Go file imports that it has no trampoline for, and each line of it that
+// is of no shape trampolineShapes gives.
+func trampolineMismatch(top, asm string) (stray, missing, odd []string, err error) {
 	b, err := os.ReadFile(filepath.Join(top, filepath.FromSlash(asm)))
 	if err != nil {
-		return nil, nil, fmt.Errorf("trampolines of %s: %w", asm, err)
+		return nil, nil, nil, fmt.Errorf("trampolines of %s: %w", asm, err)
 	}
 	imports, err := dynamicImports(filepath.Join(top, filepath.FromSlash(trampolineGo(asm))))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	targets := asmTargets(string(b))
-	for _, s := range targets {
+	jumps, odd := asmLines(string(b))
+	for _, s := range jumps {
 		if !slices.Contains(imports, s) {
 			stray = append(stray, s)
 		}
 	}
 	for _, s := range imports {
-		if !slices.Contains(targets, s) {
+		if !slices.Contains(jumps, s) {
 			missing = append(missing, s)
 		}
 	}
-	return stray, missing, nil
+	return stray, missing, odd, nil
 }
 
-// TestEachTrampolineJumpsOnlyToItsOwnFilesImports: each file of trampolineAsm reaches, by (SB),
-// exactly the symbols its sibling Go file imports by //go:cgo_import_dynamic, sandbox's, proc's and
-// memory's alike: no symbol another package imports, and no import without its trampoline. A copy of
-// the tree whose memory trampoline jumps to libc_posix_spawn, and one whose memory file imports a
-// function no trampoline jumps to, are red.
+// TestEachTrampolineJumpsOnlyToItsOwnFilesImports: each file of trampolineAsm, sandbox's, proc's and
+// memory's alike, is made only of the lines trampolineShapes gives, and its JMPs reach exactly the
+// symbols its sibling Go file imports by //go:cgo_import_dynamic: no symbol another package imports,
+// and no import without its trampoline. Copies of memory's arm64 file are red: one that jumps to
+// libc_posix_spawn; one whose Go file imports a function no trampoline jumps to; and one each with a
+// jump to libc_posix_spawn spelt with a blank before (SB), spelt ( SB ), or through a #define'd
+// register, with an #include of another file, and with a raw SVC.
 //
 // What it costs when this fails: a cgo_import_dynamic symbol is the binary's, not the package's, so
 // memory's trampoline jumps to proc's posix_spawn wherever proc is linked in, and syscall6 at that
-// address is an exec no row lists, while heldDirectives still passes on the Go file.
+// address is an exec no row lists, while heldDirectives still passes on the Go file. The assembler
+// takes each spelling above as that same jump, and an SVC is a syscall no row of Go reads.
 func TestEachTrampolineJumpsOnlyToItsOwnFilesImports(t *testing.T) {
 	t.Parallel()
 	for _, asm := range trampolineAsm() {
-		stray, missing, err := trampolineMismatch(root, asm)
+		stray, missing, odd, err := trampolineMismatch(root, asm)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(stray) != 0 || len(missing) != 0 {
-			t.Errorf("%s reaches %q, which %s does not import, and has no trampoline for %q", asm, stray, trampolineGo(asm), missing)
+		if len(stray) != 0 || len(missing) != 0 || len(odd) != 0 {
+			t.Errorf("%s jumps to %q, which %s does not import, has no trampoline for %q, and has %q, lines of no trampoline's shape",
+				asm, stray, trampolineGo(asm), missing, odd)
 		}
 	}
 	const asm = "memory/libc_darwin_arm64.s"
@@ -702,13 +727,14 @@ func TestEachTrampolineJumpsOnlyToItsOwnFilesImports(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const spawn = "\nTEXT libc_posix_spawn_trampoline<>(SB),NOSPLIT,$0-0\n"
 	for _, tc := range []struct {
-		name, asm, goFile      string
-		wantStray, wantMissing []string
+		name, asm, goFile               string
+		wantStray, wantMissing, wantOdd []string
 	}{
 		{
 			name:      "a jump to proc's posix_spawn",
-			asm:       string(asmText) + "\nTEXT libc_posix_spawn_trampoline<>(SB),NOSPLIT,$0-0\n\tJMP\tlibc_posix_spawn(SB)\n",
+			asm:       string(asmText) + spawn + "\tJMP\tlibc_posix_spawn(SB)\n",
 			goFile:    string(goText),
 			wantStray: []string{"libc_posix_spawn"},
 		},
@@ -718,16 +744,46 @@ func TestEachTrampolineJumpsOnlyToItsOwnFilesImports(t *testing.T) {
 			goFile:      string(goText) + "\n//go:cgo_import_dynamic libc_host_info host_info \"/usr/lib/libSystem.B.dylib\"\n",
 			wantMissing: []string{"libc_host_info"},
 		},
+		{
+			name:    "a jump with a blank before (SB)",
+			asm:     string(asmText) + spawn + "\tJMP\tlibc_posix_spawn (SB)\n",
+			goFile:  string(goText),
+			wantOdd: []string{"JMP\tlibc_posix_spawn (SB)"},
+		},
+		{
+			name:    "a jump spelt ( SB )",
+			asm:     string(asmText) + spawn + "\tJMP\tlibc_posix_spawn( SB )\n",
+			goFile:  string(goText),
+			wantOdd: []string{"JMP\tlibc_posix_spawn( SB )"},
+		},
+		{
+			name:    "a jump through a #define'd register",
+			asm:     "#define BASE SB\n" + string(asmText) + spawn + "\tJMP\tlibc_posix_spawn(BASE)\n",
+			goFile:  string(goText),
+			wantOdd: []string{"#define BASE SB", "JMP\tlibc_posix_spawn(BASE)"},
+		},
+		{
+			name:    "an include of another file",
+			asm:     string(asmText) + "#include \"jump.inc\"\n",
+			goFile:  string(goText),
+			wantOdd: []string{`#include "jump.inc"`},
+		},
+		{
+			name:    "a raw SVC",
+			asm:     string(asmText) + spawn + "\tSVC\t$0x80\n",
+			goFile:  string(goText),
+			wantOdd: []string{"SVC\t$0x80"},
+		},
 	} {
 		top := t.TempDir()
 		plant(t, top, asm, tc.asm)
 		plant(t, top, goFile, tc.goFile)
-		stray, missing, err := trampolineMismatch(top, asm)
+		stray, missing, odd, err := trampolineMismatch(top, asm)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Equal(stray, tc.wantStray) || !slices.Equal(missing, tc.wantMissing) {
-			t.Errorf("%s: stray %q, missing %q; want %q and %q", tc.name, stray, missing, tc.wantStray, tc.wantMissing)
+		if !slices.Equal(stray, tc.wantStray) || !slices.Equal(missing, tc.wantMissing) || !slices.Equal(odd, tc.wantOdd) {
+			t.Errorf("%s: stray %q, missing %q, odd %q; want %q, %q and %q", tc.name, stray, missing, odd, tc.wantStray, tc.wantMissing, tc.wantOdd)
 		}
 	}
 }

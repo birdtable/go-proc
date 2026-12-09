@@ -180,8 +180,9 @@ import (
 // it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
 // trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
 // (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
-// memory_linux.go 1, memory_windows.go 1).
-const Ceiling = 19975
+// memory_linux.go 1, memory_windows.go 1). 19976 is that 19975 and 1 of memory's doc: a darwin/amd64
+// build that Rosetta translates is not shown to give correct page-count figures (memory.go 1).
+const Ceiling = 19976
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

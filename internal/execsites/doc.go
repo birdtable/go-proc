@@ -29,12 +29,17 @@
 // cgo, and a later need for it, or for another such file, is a ruling, not an entry here.
 //
 // A //go:cgo_import_dynamic symbol is the binary's, not its package's: a trampoline could jump to
-// another package's posix_spawn wherever that package is linked in. So each trampoline file
-// reaches, by (SB), exactly the symbols its sibling Go file imports, and each import has its
+// another package's posix_spawn wherever that package is linked in. So the tests read each
+// trampoline file line by line, and want each line, after trimming, to be a blank, a comment
+// beginning "//", textflag.h's #include, or one of a trampoline's four lines: its TEXT, a JMP to
+// a name and (SB), and its address word's GLOBL and DATA. Any other line is red, whether a CALL, a
+// #define, another #include, an SVC or a SYSCALL, or a jump spelt with a blank or through a
+// register. The JMPs reach exactly the symbols the sibling Go file imports, and each import has its
 // trampoline.
 //
 // Not held here, and held by review: a raw execve, Syscall(SYS_EXECVE, ...), which the raw-syscall
-// lint row keeps to a file built for one system; and what the trampolines say, as the tests read
-// no assembly.
+// lint row keeps to a file built for one system; and, in proc's and the block's Go files, which
+// function each import names and from which library. memory's imports are held whole, library
+// included, by heldDirectives.
 // It has no code of its own; its tests read the module's source.
 package execsites

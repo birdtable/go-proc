@@ -8,9 +8,10 @@
 // reads sysctls itself (hw.memsize, hw.pagesize, the page counts, vm.swapusage,
 // kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
 // libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
-// the runtime's cgo hooks when cgo is off. On Windows it calls kernel32's
-// GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64 and ntdll's NtQuerySystemInformation,
-// each DLL loaded from the system folder alone. On every other system Read returns an error that
+// the runtime's cgo hooks when cgo is off. In a darwin/amd64 build that Rosetta translates on Apple
+// silicon, Available and InUse, page counts times hw.pagesize, are not shown correct: no test runs
+// there. On Windows it calls kernel32's GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
+// and ntdll's NtQuerySystemInformation, each DLL loaded from the system folder alone. On every other system Read returns an error that
 // matches errors.ErrUnsupported. It starts no program.
 //
 // A figure the system did not give is never a zero: a pointer field is nil, Pressure.Known is
