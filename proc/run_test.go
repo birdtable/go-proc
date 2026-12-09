@@ -65,8 +65,8 @@ func endedWith(err error, why string) bool {
 
 // TestRunRefusesWhatItCannotBoundAndStartsNothing: an empty Path, a lone -, a Path that holds =, a
 // Path that is a bare name, a zero or negative Timeout or MaxOutput, a negative Grace, a negative
-// Drain, and a Drain that with Grace passes the longest time.Duration are each
-// refused with their own error, wrapping ErrRefused, and Code -1, before anything starts: the
+// Drain, a Drain that with Grace passes the longest time.Duration, and Stream with no writer are
+// each refused with their own error, wrapping ErrRefused, and Code -1, before anything starts: the
 // helper that would make a file makes none. Only a Grace above zero can wrap, so where the system
 // refuses one for a run without Terminal (graceHeld false: Windows), the two that wrap are refused for their Grace (errNoGrace). The control, the same Cmd with nothing wrong, makes it.
 //
@@ -96,6 +96,7 @@ func TestRunRefusesWhatItCannotBoundAndStartsNothing(t *testing.T) {
 		{"a negative Drain", func(c *Cmd) { c.Drain = -time.Nanosecond }, errDrain},
 		{"a Drain that with Grace wraps", func(c *Cmd) { c.Grace, c.Drain = time.Second, math.MaxInt64-time.Second+1 }, wraps},
 		{"a zero Drain, DefaultDrain, that with Grace wraps", func(c *Cmd) { c.Grace = math.MaxInt64 - DefaultDrain + 1 }, wraps},
+		{"Stream with neither Stdout nor Stderr", func(c *Cmd) { c.Stream = true }, errStreamNoWriter},
 	}
 	for _, r := range rows {
 		mark := filepath.Join(t.TempDir(), "started")
@@ -116,7 +117,7 @@ func TestRunRefusesWhatItCannotBoundAndStartsNothing(t *testing.T) {
 	if _, err := os.Stat(mark); err != nil {
 		t.Errorf("the control made no file: %v", err)
 	}
-	if len(rows) != 12 {
+	if len(rows) != 13 {
 		t.Errorf("%d rows", len(rows))
 	}
 }

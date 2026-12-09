@@ -13,17 +13,29 @@ var errWriteLeft = errors.New("its Write did not return: it called runtime.Goexi
 
 // sink gives a caller's writer (Cmd.Stdout, Cmd.Stderr) what Run keeps of each stream that names
 // it, from a goroutine of its own: a pipe's copy only appends to pending, so a writer that is slow
-// holds no read, drain or kill. One writer of both streams has one sink, so one goroutine writes it.
+// holds no read, drain or kill. Under Cmd.Stream a pipe's copy puts its own buffer in pending, with
+// no copy, and waits until the writer has been given it, so the read waits on the writer and what
+// is held is the copy's buffer. One writer of both streams has one sink, so one goroutine writes it.
 type sink struct {
 	w             io.Writer
 	mu            sync.Mutex
-	more          *sync.Cond
+	more          *sync.Cond // broadcast at each change: bytes pending, a Write done, the start, the end, a failure
 	pending       []byte
 	of            [2]bool // the streams pending holds bytes of
 	ended, failed bool
 	started       bool
-	err           error
-	done          chan struct{}
+	// dropped is a sink of a run refused after its start, which is never started: a put returns at
+	// once and gives nothing.
+	dropped bool
+	// waiting is whether a copy of stream i waits in put on the writer.
+	waiting [2]bool
+	// placed counts the puts that placed bytes in pending, and wrote the Writes give made, in order:
+	// a put is done once wrote reaches its own count.
+	placed, wrote uint64
+	// held, a test's seam, is handed what pending holds each time bytes are placed in it.
+	held func(n int)
+	err  error
+	done chan struct{}
 }
 
 // sinksFor are the sinks of a run's two streams, nil for a nil writer, and one sink for both when
@@ -51,14 +63,72 @@ func (s *sink) add(i int, p []byte) {
 	defer s.mu.Unlock()
 	if !s.failed && len(p) > 0 {
 		s.pending, s.of[i] = append(s.pending, p...), true
-		s.more.Signal()
+		s.heldNow()
+		s.more.Broadcast()
 	}
+}
+
+// put hands p, bytes of stream i, to the writer with no copy, under Cmd.Stream, and returns once
+// the writer has been given it, or the sink has failed or been dropped: p is the copy's own buffer,
+// which it reads into again only once put returns. A put waits for the sink's start, and for the
+// bytes of another stream's put to be taken, before it places its own.
+func (s *sink) put(i int, p []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(p) == 0 {
+		return
+	}
+	s.waiting[i] = true
+	defer func() { s.waiting[i] = false }()
+	for !s.dropped && !s.failed && (!s.started || s.pending != nil) {
+		s.more.Wait()
+	}
+	if s.dropped || s.failed {
+		return
+	}
+	s.pending, s.of[i] = p, true
+	s.placed++
+	mine := s.placed
+	s.heldNow()
+	s.more.Broadcast()
+	for !s.failed && s.wrote < mine {
+		s.more.Wait()
+	}
+}
+
+// heldNow hands held, a test's, what pending holds now. s.mu is held.
+func (s *sink) heldNow() {
+	if s.held != nil {
+		s.held(len(s.pending))
+	}
+}
+
+// waits is whether a copy of stream i waits in put on the writer.
+func (s *sink) waits(i int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.waiting[i]
+}
+
+// drop lets go every put of a sink never started, as a run refused after its start gives its
+// writer nothing: each returns at once, and gives nothing.
+func (s *sink) drop() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropped = true
+	s.more.Broadcast()
 }
 
 // start starts the giving, once the run's tree has started as asked: a run refused after its start
 // gives the writer nothing, as its Result holds nothing.
 func (s *sink) start() {
+	s.mu.Lock()
 	s.started = true
+	s.more.Broadcast()
+	s.mu.Unlock()
 	go s.give()
 }
 
@@ -77,7 +147,11 @@ func (s *sink) give() {
 		}
 		p, of := s.pending, s.of
 		s.pending, s.of = nil, [2]bool{}
-		if s.write(p, of) != nil {
+		s.more.Broadcast()
+		err := s.write(p, of)
+		s.wrote++
+		s.more.Broadcast()
+		if err != nil {
 			return
 		}
 	}
@@ -85,7 +159,8 @@ func (s *sink) give() {
 
 // write gives p, bytes of the streams of, to the writer with s.mu let go, and takes s.mu again
 // however Write leaves. A Write that fails, writes short or does not return (runtime.Goexit, a
-// panic) fails the sink, which is given no more; a panic stays the writer's own, not recovered.
+// panic) fails the sink, which is given no more, and lets go every put; a panic stays the
+// writer's own, not recovered.
 func (s *sink) write(p []byte, of [2]bool) (err error) {
 	err = errWriteLeft
 	s.mu.Unlock()
@@ -94,6 +169,7 @@ func (s *sink) write(p []byte, of [2]bool) (err error) {
 		if err != nil {
 			name := map[[2]bool]string{{true, false}: "Stdout", {false, true}: "Stderr", {true, true}: "Stdout and Stderr"}[of]
 			s.failed, s.pending, s.err = true, nil, fmt.Errorf("proc: the writer of %s failed, and was given no more: %w", name, err)
+			s.more.Broadcast()
 		}
 	}()
 	var n int
@@ -111,7 +187,7 @@ func (s *sink) finish() error {
 	}
 	s.mu.Lock()
 	s.ended = true
-	s.more.Signal()
+	s.more.Broadcast()
 	s.mu.Unlock()
 	<-s.done
 	return s.err
