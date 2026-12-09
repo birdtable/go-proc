@@ -3,12 +3,15 @@
 package sandbox
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -56,10 +59,48 @@ func TestAFailedSpawnUnderLoadReturnsItsError(t *testing.T) {
 		if testing.Short() {
 			n = shortSpawns
 		}
-		failSpawnsUnderLoad(t, n)
+		failSpawnsUnderLoad(t, n, spawnFailAt(t))
 		return
 	}
 	t.Parallel()
+	made, stalled, st, said := spawnLoad(t, -1)
+	switch {
+	case stalled:
+		t.Fatalf("the child made no %d more spawns within %v, after %d, failing its spawns under a load: %s", beatEvery, stallBound, made, tail(said))
+	case !st.Success():
+		t.Fatalf("the child failing its spawns under a load: %v, after %d spawns: %s", st, made, tail(said))
+	}
+}
+
+// TestASpawnLoadChildThatFailsSaysAtWhichSpawnAndWhy: the row's child, told to fail its spawn 250
+// as a spawn whose open-file limit cannot be put back fails, ends unsuccessfully, its parent counts
+// the 200 spawns it beat for, no more, and what the child said names spawn 250 and the failure.
+//
+// What it costs when this fails: a row that fails says a wrong count and loses the child's own
+// reason, so the one who reads it chases a hang that is not there.
+func TestASpawnLoadChildThatFailsSaysAtWhichSpawnAndWhy(t *testing.T) {
+	t.Parallel()
+	const at = 250
+	made, stalled, st, said := spawnLoad(t, at)
+	if stalled || st.Success() || made != at/beatEvery*beatEvery ||
+		!bytes.Contains(said, fmt.Appendf(nil, "spawn %d of a program that is not there gave", at)) ||
+		!bytes.Contains(said, []byte(errSpawnFailAt.Error())) {
+		t.Errorf("a child told to fail its spawn %d: stalled %v, %v, after %d spawns, saying %q; want it to fail after %d, naming spawn %d and %q", at, stalled, st, made, tail(said), at/beatEvery*beatEvery, at, errSpawnFailAt)
+	}
+}
+
+// spawnFailAtWord, followed by a spawn's index, makes the row's child fail that spawn with
+// errSpawnFailAt, so that what its parent says of a failing child can be checked.
+const spawnFailAtWord = "sandbox-spawnload-failat="
+
+// errSpawnFailAt is the failure the child gives its spawn spawnFailAtWord names.
+var errSpawnFailAt = errors.New("the failure the row asked the child for")
+
+// spawnLoad starts the test binary as the row's child, failing its spawn failAt when it is 0 or
+// more, and gives how many spawns its beats said were made, whether a beat did not come in time, how
+// the child ended and what it said on stdout and stderr.
+func spawnLoad(t *testing.T, failAt int) (made int, stalled bool, st *os.ProcessState, said []byte) {
+	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -80,6 +121,9 @@ func TestAFailedSpawnUnderLoadReturnsItsError(t *testing.T) {
 		env = append(env, "GORACE="+v)
 	}
 	argv := []string{self, "-test.run=^TestAFailedSpawnUnderLoadReturnsItsError$", "-test.count=1", "-test.short=" + strconv.FormatBool(testing.Short()), spawnLoadWord}
+	if failAt >= 0 {
+		argv = append(argv, spawnFailAtWord+strconv.Itoa(failAt))
+	}
 	p, err := os.StartProcess(self, argv, &os.ProcAttr{Env: env, Files: []*os.File{nil, beat, out}}) //nolint:forbidigo // the row starts the test binary itself, as its child
 	err = errors.Join(err, beat.Close(), out.Close())
 	if err != nil {
@@ -89,23 +133,34 @@ func TestAFailedSpawnUnderLoadReturnsItsError(t *testing.T) {
 		}
 		t.Fatal(err)
 	}
-	made, stalled := heard(beats)
+	made, stalled = heard(beats)
 	if stalled {
 		_ = p.Kill()
 	}
-	st, err := p.Wait()
-	said, rerr := os.ReadFile(outPath)
-	if err == nil {
-		err = rerr
-	}
-	switch {
-	case err != nil:
+	st, err = p.Wait()
+	if err != nil {
 		t.Fatal(err)
-	case stalled:
-		t.Fatalf("the child made no %d more spawns within %v, after %d, failing its spawns under a load: %s", beatEvery, stallBound, made, tail(said))
-	case !st.Success():
-		t.Fatalf("the child failing its spawns under a load: %v, after %d spawns: %s", st, made, tail(said))
 	}
+	said, err = os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return made, stalled, st, said
+}
+
+// spawnFailAt is the spawn the child's arguments tell it to fail, or -1 when they name none.
+func spawnFailAt(t *testing.T) int {
+	t.Helper()
+	for _, a := range os.Args {
+		if v, ok := strings.CutPrefix(a, spawnFailAtWord); ok {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+	}
+	return -1
 }
 
 // heard reads the child's beats from beats until it closes them, waiting stallBound for each, and
@@ -128,9 +183,9 @@ func heard(beats *os.File) (made int, stalled bool) {
 }
 
 // failSpawnsUnderLoad is the row's child: at GOMAXPROCS=1, with 4 goroutines spinning, it fails n
-// spawns of a program that is not there, writes a byte to stdout each beatEvery of them, and fails
-// the test for each that gives anything but ENOENT.
-func failSpawnsUnderLoad(t *testing.T, n int) {
+// spawns of a program that is not there, the one at failAt with errSpawnFailAt, writes a byte to
+// stdout each beatEvery of them, and fails the test for each that gives anything but ENOENT.
+func failSpawnsUnderLoad(t *testing.T, n, failAt int) {
 	t.Helper()
 	runtime.GOMAXPROCS(1)
 	var stop atomic.Bool
@@ -148,8 +203,13 @@ func failSpawnsUnderLoad(t *testing.T, n int) {
 	stdout := os.NewFile(1, "stdout")
 	missing := filepath.Join(t.TempDir(), "no-program")
 	enoent := func(string, []string, []string) error { return syscall.ENOENT }
+	failed := func(string, []string, []string) error { return errSpawnFailAt }
 	for i := range n {
-		if err := spawnExec(enoent, missing, []string{missing}, nil); !errors.Is(err, syscall.ENOENT) {
+		exec := enoent
+		if i == failAt {
+			exec = failed
+		}
+		if err := spawnExec(exec, missing, []string{missing}, nil); !errors.Is(err, syscall.ENOENT) {
 			t.Fatalf("spawn %d of a program that is not there gave %v, want ENOENT", i, err)
 		}
 		if (i+1)%beatEvery == 0 {
