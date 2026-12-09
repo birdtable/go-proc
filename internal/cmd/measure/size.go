@@ -185,14 +185,14 @@ import (
 // 20015 is that 19976 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
 // run (shellstatus.go 28), and a signal's 128 and its number on Unix, none on Windows
 // (ending_unix.go 8, ending_windows.go 3).
-// 20319 is that 20015 and 304 of proc's Cmdlines, each readable process's pid and arguments, from
+// 20325 is that 20015 and 310 of proc's Cmdlines, each readable process's pid and arguments, from
 // the listing Table's systems already take: its type, refusal and doc, with its bounds and the
 // read that can block (cmdline.go 54), macOS's kern.procargs2 read twice and parsed
-// (cmdline_darwin.go 71), Linux's cmdline below the checked mount, read to 1 MiB and a byte and
+// (cmdline_darwin.go 77), Linux's cmdline below the checked mount, read to 1 MiB and a byte and
 // counted to 65,536 arguments (cmdline_linux.go 84), Windows' command line by
 // NtQueryInformationProcess, its UNICODE_STRING checked within the bytes written, split by
 // DecomposeCommandLine (cmdline_windows.go 89), and the refusal elsewhere (cmdline_other.go 6).
-const Ceiling = 20319
+const Ceiling = 20325
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
