@@ -201,7 +201,11 @@ import (
 // foreground_unix.go 1).
 // 20516 is that 20514 and 2 of Cmdlines' doc: a caller given ErrCmdlinesBudget can't read a
 // process's absence from the partial list as its end (cmdline.go 2).
-const Ceiling = 20516
+// 20546 is that 20516 and 30 of TreeUsage.Unread and the gone mark: the field, with its doc and
+// Usage's naming macOS's refusal of another user's CPU and Linux's hidepid (usage.go 9); the
+// count of members whose CPU was refused, and the tree marked gone only when kill(-pgid, 0) also
+// answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
+const Ceiling = 20546
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
