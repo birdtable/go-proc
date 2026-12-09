@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`sandbox.RunHolding` on macOS gives a program behind the block the metadata of each folder above its folders, by its literal name and as a parameter, so it can `lstat` them and resolve a path beneath its folders (`filepath.EvalSymlinks`, its own path among them). No such folder can be listed or read, and nothing beside them is given. A symbolic link above a folder''s real path, such as `/var`, is not given.'
+time: 2026-12-07T15:00:00.000000+00:00
