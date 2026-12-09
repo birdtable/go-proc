@@ -90,6 +90,12 @@ How a program ended, `Result.End`, by system:
 | Windows | an exit, with `Code`, or an exit code of 0xC0000000 and above, an NTSTATUS error such as an access violation, with `Status`; a program ended by `TerminateProcess` with a lower code reads as an exit with that code, as no library can tell the two apart, and so does an unhandled exception of warning severity, such as STATUS_BREAKPOINT (0x80000003) |
 | every system | `EndNone` for a run go-proc refused or ended, its error saying why |
 
+`Result.ShellStatus()`, and `ForeResult`'s, is the status a shell reports for the run, so a caller
+that exits with its program's status names no system's type: `Code` for an exit; on Unix 128 and
+the signal's number for an end by a signal, 143 for SIGTERM and 137 for SIGKILL; on Windows the
+32-bit exit code as an int32, as cmd.exe gives it in ERRORLEVEL, so 0xC000013A is -1073741510; and
+-1 for `EndNone`, the status no shell gives.
+
 What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 
 | System | `Result.Held` |

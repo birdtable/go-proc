@@ -18,3 +18,6 @@ func endOf(state *os.ProcessState) (EndKind, os.Signal, uint32) {
 	}
 	return EndExited, nil, 0
 }
+
+// shellSignal is -1: no signal ends a program here, and End is never EndSignal.
+func shellSignal(os.Signal) int { return -1 }

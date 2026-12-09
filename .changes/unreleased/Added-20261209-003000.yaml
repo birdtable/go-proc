@@ -1,0 +1,3 @@
+kind: Added
+body: '`proc.Result.ShellStatus` and `proc.ForeResult.ShellStatus` give the status a shell reports for a run, so a caller that exits with its program''s status imports no `syscall`: `Code` for an exit; on Unix 128 and the signal''s number for an end by a signal (143 for SIGTERM, 137 for SIGKILL); on Windows the 32-bit exit code as an int32, as cmd.exe gives it in ERRORLEVEL (0xC000013A is -1073741510); and -1 for `EndNone`, a run refused or ended by go-proc.'
+time: 2026-12-09T00:30:00.000000+00:00
