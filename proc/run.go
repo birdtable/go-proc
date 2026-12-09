@@ -276,7 +276,8 @@ type Cmd struct {
 	// MaxOutput a stream. At Drain's end a read waiting on the writer is waited for; past it the
 	// writer is given at most one read more (32 KiB) of a pipe a process still holds, which is then
 	// cut, and on Unix what a pipe no process holds held then, up to the pipe's capacity (64 KiB by
-	// default on Linux, and up to 1 MiB a program sets with F_SETPIPE_SZ). The run's cgroup, on
+	// default on Linux, and what a program sets with F_SETPIPE_SZ, up to pipe-max-size, 1 MiB by
+	// default, which a privileged program or a raised sysctl passes). The run's cgroup, on
 	// Linux, is removed only then. A writer that fails is given no more, and the rest of its
 	// stream is read to its end and dropped, so the program never waits on it. A Write that does not
 	// return holds Run, as Stdout says, since Run never returns with a Write in flight: a writer that
@@ -1263,7 +1264,8 @@ func (d *draining) told(i int) {
 // clock stops wait's clock while a put of either copy waits on the writer, keeping what is left of
 // it, and runs it again for what is left once neither waits. A timer stopped sends nothing after
 // (the timers of Go 1.23 on), so one stopped as it ran out has nothing left, and runs out at once
-// when run again.
+// when run again; a program built with asynctimerchan=1 in GODEBUG keeps the send of a timer that
+// ran out as it was stopped, so its drain runs out then, as on wall time.
 func (d *draining) clock() {
 	waits := d.s.stdout.putting.Load() || d.s.stderr.putting.Load()
 	switch {
@@ -1279,8 +1281,10 @@ func (d *draining) clock() {
 
 // copied takes the end of a copy. Closing a read end ends its copy with ErrClosed, and stopping it
 // with ErrDeadlineExceeded, each the drain's own doing. A stopped pipe is then read for what it
-// holds.
+// holds. The clock is looked at again: a copy that ended in a put's return told back, which the
+// drain no longer takes once the copy is done, and would leave the clock stopped for good.
 func (d *draining) copied(c copied) {
+	defer d.clock()
 	d.done[c.i] = true
 	switch {
 	case d.shut[c.i] && errors.Is(c.err, os.ErrClosed):

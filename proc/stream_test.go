@@ -267,3 +267,29 @@ func TestStreamKillsAtTheTimeoutPastAWriterThatBlocks(t *testing.T) {
 		t.Errorf("%v, Result.Stdout %q, the writer %q: want %q alone, Result.Stdout nil, the writer %q", err, res.Stdout, given, errDeadline, want)
 	}
 }
+
+// TestDrainRunsItsClockAgainOnceACopyEndsFromAPut: a drain whose clock a put of stdout's copy
+// stopped, where the put then returns and the copy ends, and the drain takes the copy's end before
+// the telling, runs the clock again for what was left: it runs out within wait and a margin.
+//
+// What it costs when this fails: a run under Stream whose drain met that order, with a pipe that a
+// process that left the tree still holds, never returns, since nothing cuts that pipe.
+func TestDrainRunsItsClockAgainOnceACopyEndsFromAPut(t *testing.T) {
+	t.Parallel()
+	const wait, margin = 50 * time.Millisecond, time.Second
+	s := &streams{
+		stdout: &capped{stream: true, back: make(chan struct{}, 1)},
+		stderr: &capped{stream: true, back: make(chan struct{}, 1)},
+	}
+	d := &draining{s: s, left: wait, since: time.Now(), timer: time.NewTimer(wait)}
+	defer d.timer.Stop()
+	s.stdout.tell(true)
+	d.clock()
+	s.stdout.tell(false)
+	d.copied(copied{i: 0})
+	select {
+	case <-d.timer.C:
+	case <-time.After(wait + margin):
+		t.Errorf("the clock has not run out %s past a wait of %s: stopped %v, over %v", margin, wait, d.paused, d.over)
+	}
+}

@@ -234,7 +234,9 @@ import (
 // and stops while a put waits on the writer, told by each put's beginning and return, and the docs
 // that give the bound past Drain for a pipe held and one nobody holds (run.go 52); and the sink's
 // own flag of a waiting put, which the copy's now stands for (sink.go -11).
-const Ceiling = 20908
+// 20912 is that 20908 and 4 of the clock looked at again once a copy ends, whose last telling the
+// drain no longer takes, and the clauses for asynctimerchan and Linux's pipe-max-size (run.go 4).
+const Ceiling = 20912
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
