@@ -20,7 +20,7 @@ import (
 // it, or a folder of sockets in the temporary folder, and nobody is told.
 func TestTheReleaseOfTheProbeLeavesNoGoroutineAndNoFolder(t *testing.T) {
 	// serial: reads every goroutine of the process, which a parallel test's would add to
-	h, err := linuxKernel{}.holdOutside()
+	h, err := linuxKernel{}.holdOutside("")
 	if err != nil {
 		t.Fatalf("holding the probe: %v", err)
 	}

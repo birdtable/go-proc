@@ -67,9 +67,10 @@ The package docs say exactly what each bound holds.
 
 ## Systems
 
-Tested, in CI on GitHub's hosted runners: Linux on amd64 (`ubuntu-latest`), Windows on amd64
-(`windows-latest`) and macOS on arm64 (`macos-latest`). Built and vetted, not tested: Linux and
-Windows on arm64, and macOS on amd64. Built, not vetted or tested: Solaris and illumos on amd64,
+Tested, in CI on GitHub's hosted runners, on every pull request: Linux on amd64 (`ubuntu-latest`),
+Windows on amd64 (`windows-latest`) and macOS on arm64 (`macos-latest`). Tested daily on main:
+those three, and Linux and Windows on arm64 (`ubuntu-24.04-arm`, `windows-11-arm`) and macOS on
+amd64 (`macos-26-intel`). Built, not vetted or tested: Solaris and illumos on amd64,
 and AIX on ppc64. FreeBSD and the other Unix systems of the table below are not built in CI. For
 v0.24.0, the full release checks (`task release`) ran on Linux, macOS and
 Windows at the tagged commit, in CI (`.github/workflows/release-tier.yml`), and with them vet, the

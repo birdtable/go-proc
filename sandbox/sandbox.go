@@ -58,7 +58,9 @@
 // the probe adds a file made outside them, read and written before the ruleset, the control, and
 // refused with EACCES behind it, or the program is not run. On macOS the same profile denies every
 // file read and write but beneath the folders, which reach the sandbox as parameters, never in the
-// profile's text. Run names no folders, and the program's files stay open.
+// profile's text, and gives back the metadata alone of each folder above them, by its literal name,
+// so a program can resolve a path beneath its folders. Run names no folders, and the program's files
+// stay open.
 //
 // The folders a program reads to start, its loader's and its libraries', RunHolding grants itself,
 // read-only, every time: it reads the program in the same call, just before it sets the block, and
@@ -215,9 +217,18 @@ func blockOn(goos string) Block {
 // the program of the block's dry run, which reads nothing and exits 0. The folders of its loader
 // and libraries are not the caller's: RunHolding adds them, read from the program's own bytes, and
 // of them only the loader's own folder counts toward holding the program.
+//
+// Probe is the folder the Linux probe makes its own folder under, by its absolute path: empty, it
+// is the temporary folder, os.TempDir(), as it is for Run. It names no folder the program reaches,
+// so it must exist, be a folder and lie outside ReadWrite and ReadOnly, or RunHolding and Check
+// refuse it with ErrUsage. A Unix socket's path holds at most 107 bytes on Linux, and the probe's
+// adds up to 22 to the folder's real path, so a folder of 86 bytes or more is ErrNoBlock naming the
+// length, from Check and from RunHolding, which then runs nothing; Run's temporary folder too. macOS
+// makes no probe folder, and checks Probe alone.
 type Folders struct {
 	ReadWrite []string
 	ReadOnly  []string
+	Probe     string
 }
 
 // RunHolding is Run with the program's files held to folders. It takes at least one folder: Run is
@@ -282,7 +293,7 @@ func (n named) with(dirs []string) named {
 // on macOS Signals and ServiceManager false.
 func Check(f Folders, path string) (Block, error) {
 	var n named
-	if len(f.ReadWrite)+len(f.ReadOnly) > 0 {
+	if len(f.ReadWrite)+len(f.ReadOnly) > 0 || f.Probe != "" {
 		_, err := usage(path, nil)
 		if err == nil {
 			n, err = holding(f)
@@ -300,10 +311,30 @@ func Check(f Folders, path string) (Block, error) {
 	return blockHere(), nil
 }
 
+// Programs is the system's own programs the block starts on this system, each by its absolute path,
+// in the order it starts them, so a caller that holds every program it starts to a trust walk can
+// walk these too, before a run. On macOS they are the system sandbox, /usr/bin/sandbox-exec, which
+// runs the program, and /usr/bin/true, which the sandbox runs first behind the same profile in a dry
+// run; each is started by that path, never looked up. Elsewhere Programs is nil: on Linux the block
+// is set on this process and starts no program of the system's, and where there is no block nothing
+// runs. Each call gives a new slice, the caller's to change.
+func Programs() []string { return programsHere() }
+
+// programsOn is Programs on the system goos names, from the same constants the macOS block starts
+// them by.
+func programsOn(goos string) []string {
+	if goos == "darwin" {
+		return []string{sandboxProgram, macNoop}
+	}
+	return nil
+}
+
 // named is the folders a block holds the files to, each by its real path,
-// with no symbolic link in it: the empty one leaves the files open.
+// with no symbolic link in it: the empty one leaves the files open. probe is
+// the real path of Folders.Probe, "" for the temporary folder.
 type named struct {
 	readWrite, readOnly []string
+	probe               string
 }
 
 // holds says whether n holds the files at all.
@@ -341,6 +372,19 @@ func holding(folders Folders) (named, error) {
 			}
 		}
 	}
+	if folders.Probe == "" {
+		return n, nil
+	}
+	probe, err := realFolder("probe", folders.Probe)
+	if err != nil {
+		return named{}, err
+	}
+	for _, d := range append(slices.Clip(n.readWrite), n.readOnly...) {
+		if beneath(probe, d, string(filepath.Separator)) {
+			return named{}, fmt.Errorf("the probe folder %q is beneath the held folder %q, so the probe's refusal could not be shown: %w", probe, d, errUsage)
+		}
+	}
+	n.probe = probe
 	return n, nil
 }
 
@@ -460,8 +504,26 @@ var (
 	errProbeControl      = errors.New("the probe's Unix sockets could not be reached before the block was set, so a refusal after it would not be the block's")
 	errProbeFileAnswered = errors.New("a file made outside the folders was reached behind the block, so the block does not hold the files")
 	errProbeFileControl  = errors.New("the probe's file could not be read and written before the block was set, so a refusal after it would not be the block's")
-	errProbeInFolder     = errors.New("the probe's folder, made under the temporary folder, is beneath a folder the block grants, so a refusal of its file cannot be shown. Name a temporary folder outside them in TMPDIR")
+	errProbeInFolder     = errors.New("the probe's folder, made under the temporary folder, is beneath a folder the block grants, so a refusal of its file cannot be shown. Name a folder outside them in Folders.Probe, or in TMPDIR")
+	errProbePathLong     = errors.New("the probe's Unix socket path would not fit in a socket address (sun_path)")
 )
+
+// sunPath is the bytes of a Linux socket address's path, sun_path, its closing NUL among them,
+// so a path of sunPath bytes or more cannot be bound. probeAdds is the most the probe adds to the
+// folder it is made under: os.MkdirTemp's "/netblock-" and up to ten random digits, then "/s".
+const (
+	sunPath   = 108
+	probeAdds = len("/netblock-") + 10 + len("/s")
+)
+
+// probeFits refuses under, a real path, when the probe's sockets made under it could outgrow
+// sun_path, naming the length, so the refusal does not hang on the digits os.MkdirTemp draws.
+func probeFits(under string) error {
+	if n := len(under) + probeAdds; n >= sunPath {
+		return fmt.Errorf("%w: under %q it can reach %d bytes, and %d fit. Name a shorter folder in Folders.Probe, or in TMPDIR", errProbePathLong, under, n, sunPath-1)
+	}
+	return nil
+}
 
 // landlockAsker is the kernel's Landlock ABI and errata, which the block and Check both ask.
 type landlockAsker interface {
@@ -500,8 +562,9 @@ type kernel interface {
 	noNewPrivs() error
 	// holdOutside makes the probe's two Unix sockets on a path, a stream
 	// that listens and a datagram socket, and its file, in a folder of their
-	// own, by its real path, before the block is set.
-	holdOutside() (held, error)
+	// own, by its real path, before the block is set: under the folder under,
+	// or the temporary folder when under is "".
+	holdOutside(under string) (held, error)
 	// restrict makes a ruleset that handles the file accesses handledFS, granted only by rules, and
 	// the scopes, and restricts this thread to it.
 	restrict(handledFS, scoped uint64, rules []pathRule) error
@@ -585,7 +648,7 @@ func applyLinux(k kernel, arch string, n named) error {
 	if err != nil {
 		return err
 	}
-	h, err := k.holdOutside()
+	h, err := k.holdOutside(n.probe)
 	if err != nil {
 		return fmt.Errorf("the probe's Unix sockets outside the block could not be made: %w", err)
 	}
@@ -625,8 +688,9 @@ func landlockReady(k landlockAsker) (int, error) {
 }
 
 // checkLinux is Check's ask of the Linux system through k, for the machine arch: the filter, then
-// Landlock, and when n holds folders, /proc/self/fd, which RunHolding needs to name them, and a
-// temporary folder not beneath them, where the probe's folder is made, with nothing set.
+// Landlock, when n holds folders /proc/self/fd, which RunHolding needs to name them, and the folder
+// the probe's folder is made under, n's probe or the temporary folder: short enough for its
+// sockets' paths, and with folders not beneath them, with nothing set.
 func checkLinux(k linuxAsker, arch string, n named) error {
 	if _, err := filterFor(arch); err != nil {
 		return noBlock{err}
@@ -634,15 +698,20 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	if _, err := landlockReady(k); err != nil {
 		return noBlock{err}
 	}
-	if !n.holds() {
-		return nil
+	if n.holds() {
+		if err := k.procFDs(); err != nil {
+			return noBlock{fmt.Errorf("/proc/self/fd is not there, and RunHolding names each folder to go-landlock by it: %w", err)}
+		}
 	}
-	if err := k.procFDs(); err != nil {
-		return noBlock{fmt.Errorf("/proc/self/fd is not there, and RunHolding names each folder to go-landlock by it: %w", err)}
+	temp := n.probe
+	if temp == "" {
+		var err error
+		if temp, err = k.tempFolder(); err != nil {
+			return noBlock{fmt.Errorf("the temporary folder, where the probe's folder is made, cannot be found: %w", err)}
+		}
 	}
-	temp, err := k.tempFolder()
-	if err != nil {
-		return noBlock{fmt.Errorf("the temporary folder, where the probe's folder is made, cannot be found: %w", err)}
+	if err := probeFits(temp); err != nil {
+		return noBlock{err}
 	}
 	for _, d := range append(append([]string{}, n.readWrite...), n.readOnly...) {
 		if beneathSlash(temp, d) {
@@ -807,6 +876,13 @@ const (
 // n's folders. Each folder is a parameter, named by its list and its place alone, which the profile
 // reads by (param ...), so a folder's name is never in the profile's text and no character in it
 // changes the profile. With no folder it is the profile that leaves the files open.
+//
+// Each folder above a folder of n's, as ancestors gives them, is a parameter too, AN and its place,
+// and the profile gives back its metadata alone, by its literal name: a program behind the block
+// lstats each folder above a path it resolves, and without them it cannot say where a file beneath
+// its folders is. No such folder is listed or read, and nothing beside them, a folder's sibling
+// among them, is given anything; nor is a symbolic link above the real path, such as /var or /tmp,
+// so a path through one is resolved outside the block.
 func macosHolding(n named) (string, []string) {
 	if !n.holds() {
 		return macosProfile, nil
@@ -828,8 +904,38 @@ func macosHolding(n named) (string, []string) {
 	}
 	ro := clause("file-read*", "RO", n.readOnly)
 	rw := clause("file-read* file-write*", "RW", n.readWrite)
+	var up strings.Builder
+	for i, d := range n.ancestors() {
+		name := "AN" + strconv.Itoa(i)
+		params = append(params, "-D", name+"="+d)
+		up.WriteString(` (literal (param "` + name + `"))`)
+	}
+	meta := ""
+	if up.Len() > 0 {
+		meta = "(allow file-read-metadata" + up.String() + ")"
+	}
 	exec := macosExec + `(allow process-exec* (literal "` + macNoop + `")` + all.String() + ")"
-	return macosNetwork + macosFiles + macosRoot + ro + rw + exec + macosRest, params
+	return macosNetwork + macosFiles + macosRoot + ro + rw + meta + exec + macosRest, params
+}
+
+// ancestors is each folder above a folder of n's, by the slash, from the root down and once each,
+// but one that is a folder of n's or beneath one, which the profile grants whole already. A folder
+// of n's is a real path, cleaned, so each is the literal name of a folder, never a link.
+func (n named) ancestors() []string {
+	held := slices.Concat(n.readWrite, n.readOnly)
+	var up []string
+	for _, d := range held {
+		for a := path.Dir(d); ; a = path.Dir(a) {
+			if !slices.Contains(up, a) && !slices.ContainsFunc(held, func(h string) bool { return beneathSlash(a, h) }) {
+				up = append(up, a)
+			}
+			if a == "/" || a == "." {
+				break
+			}
+		}
+	}
+	slices.Sort(up)
+	return up
 }
 
 // runMac is Run's macOS block through k, with the files held to n: the

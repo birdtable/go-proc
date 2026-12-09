@@ -236,7 +236,16 @@ import (
 // own flag of a waiting put, which the copy's now stands for (sink.go -11).
 // 20912 is that 20908 and 4 of the clock looked at again once a copy ends, whose last telling the
 // drain no longer takes, and the clauses for asynctimerchan and Linux's pipe-max-size (run.go 4).
-const Ceiling = 20912
+// 20978 is that 20912 and 66: the Linux probe made under Folders.Probe, a folder the caller names
+// outside the folders held, checked as a folder is and refused with ErrUsage beneath them, and a
+// folder whose probe socket paths could outgrow sun_path refused by name and length before
+// anything is made, by Check and the run alike (sandbox.go 49, kernel_linux.go 17). 21044 is that
+// 20978 and 66: on macOS the metadata of each folder above a held folder, by its literal name as a
+// parameter of its own and no clause when there is none, so a held program resolves a path beneath
+// its folders (sandbox.go 39); and Programs, the system's own programs the block starts, from the
+// constants it starts them by (sandbox.go 18), each system's row in its own file (system_darwin.go,
+// system_linux.go and system_other.go, 3 each).
+const Ceiling = 21044
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -1,21 +1,19 @@
-# Runs the release tier, `task release`, at one commit, once on each of Linux, Windows and macOS, by
-# hand alone: never on a push, a tag or a pull request. It is the release's proof that the tier
-# passes on all three systems, dispatched at the commit to be tagged, before or after the tag. It
-# publishes nothing, makes no tag, uploads nothing and holds no secret; its token reads the
-# repository's contents alone. Every module is fetched through the public Go module proxy, as
-# test.yml fetches them, and nothing is kept in the Actions cache.
+# Runs the release tier at one commit, by hand alone: never on a push, a tag or a pull request,
+# aiming at 6 minutes on one Linux runner, at a commit on main alone. It re-runs no test: the suite
+# was run on Linux, macOS and Windows by test.yml's run of the pull request whose head has this
+# commit's tree, and the tier's first checks are that the commit is on main and that such a run is
+# green. Then, on Linux, the build of every system the module is built for (linux, darwin and
+# windows on amd64 and arm64, and solaris, illumos and aix), the
+# changelog, the licences and NOTICE, and the API gate (apidiff against the last tag). It is the
+# release's proof, dispatched at the commit to be tagged, before or after the tag. It publishes
+# nothing, makes no tag, uploads nothing and holds no secret; its token reads the repository's
+# contents and its Actions runs alone. Every module is fetched through the public Go module proxy,
+# as test.yml fetches them, and nothing is kept in the Actions cache. arm64 runners, Intel macOS,
+# the shuffled and repeated runs, fuzzing and govulncheck are daily.yml's.
 #
-# The input sha is the commit, as its full 40-character sha. Anything else is refused by each job's
-# first step, before any checkout, so the three jobs can only run one tree. The value reaches that
-# step through its environment and the checkout through its ref input, and is pasted into no
-# script.
-#
-# The tier's members are as on any host, with two that read nothing here, which each job's log
-# says before the tier runs (the step "what this system cannot run"): secrets-staged, as a fresh
-# checkout has nothing staged; and on Windows and macOS, namespace, which has no pid namespace
-# there and says so itself. On Linux proc's Contained rows run in the runner's own shell, whose
-# cgroup systemd has not delegated, so there they prove the refusal only; test.yml's contained job
-# runs them in a delegated cgroup.
+# The input sha is the commit, as its full 40-character sha. Anything else is refused by the job's
+# first step, before any checkout, so the job can only run one tree. The value reaches that step
+# through its environment and the checkout through its ref input, and is pasted into no script.
 name: release-tier
 
 on:
@@ -32,22 +30,16 @@ concurrency:
   group: release-tier-${{ inputs.sha }}
   cancel-in-progress: true
 
+# actions: read lets the verdict step read test.yml's runs, and nothing else.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   tier:
-    strategy:
-      fail-fast: false
-      matrix:
-        # One job per system, macOS's one of them: the organisation's hosted macOS runners are a
-        # small pool shared by all its repositories.
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
-    # The job's own limit is 180 minutes: a job's limit counts the wait for a runner too, and the
-    # macOS job can wait a long time for one. Each step that runs a test or a tool has the cap on a
-    # hosted runner's tier instead, which has no budget row (budgets.yaml): 35 minutes, three times
-    # the slowest system's tier, Windows' 11 min, in run 46523195127.
+    runs-on: ubuntu-latest
+    # 180 minutes for the job, room for a queue that still ends a hung setup; the tight limits are
+    # the steps'.
     timeout-minutes: 180
     # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, as in test.yml.
     defaults:
@@ -57,7 +49,7 @@ jobs:
       # The whole value is judged, not a line of it, and in the C locale, where a-f names six letters
       # on every runner.
       - name: sha is a full commit sha
-        timeout-minutes: 35
+        timeout-minutes: 1
         env:
           SHA: ${{ inputs.sha }}
           LC_ALL: C
@@ -68,14 +60,14 @@ jobs:
             *) if [ "${#SHA}" -ne 40 ]; then refuse; fi ;;
           esac
       # The whole history and its tags: api compares the tree with its last tag and refuses a shallow
-      # clone, and secrets scans every commit.
+      # clone.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: the tree is the sha's
-        timeout-minutes: 35
+        timeout-minutes: 1
         env:
           SHA: ${{ inputs.sha }}
         run: |
@@ -85,79 +77,63 @@ jobs:
             echo "the checkout is at $head, not $SHA, so the tier does not run"
             exit 1
           fi
+      # A pull request's run tests the merge of its head with main as main stood, so its head's tree is
+      # the tree it tested only when the head held all of main, and a pull request lands only so. On
+      # main, a commit's tree is a landed head's; off main, a head that was behind main at its green run
+      # has a tree no suite ran on. So the tier refuses a commit not on main, before it looks for a run;
+      # an error in git counts as not on main (internal/workflows).
+      - name: the sha is on main
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          on=0
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || on=$?
+          if [ "$on" -ne 0 ]; then
+            echo "$SHA is not on main, so the tier does not run: it proves a commit on main alone"
+            exit 1
+          fi
+      # The verdict: a green pull_request run of test.yml whose head commit has this commit's tree, so,
+      # the commit being on main, the suite this tier does not run was run on the three systems at this
+      # very tree. The runs are read newest first, a page of 100 at a time, up to 1,000; the step names
+      # the run it found, or is red.
+      - name: test.yml is green at this tree
+        timeout-minutes: 3
+        env:
+          SHA: ${{ inputs.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(git rev-parse "$SHA^{tree}")
+          found=
+          for page in 1 2 3 4 5 6 7 8 9 10; do
+            got=$(gh api "repos/$REPO/actions/workflows/test.yml/runs?event=pull_request&status=success&per_page=100&page=$page" \
+              --jq '.workflow_runs[] | "\(.head_commit.tree_id) \(.id) \(.head_sha) \(.html_url)"')
+            if [ -z "$got" ]; then
+              break
+            fi
+            found=$(awk -v t="$tree" '$1 == t { print; exit }' <<< "$got")
+            if [ -n "$found" ]; then
+              break
+            fi
+          done
+          if [ -z "$found" ]; then
+            echo "no green pull request run of test.yml has the tree $tree, $SHA's, so the tier is red"
+            exit 1
+          fi
+          read -r run_tree run_id run_sha run_url <<< "$found"
+          line="verdict: test.yml run $run_id at $run_sha, tree $run_tree, green: $run_url"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
-      # proc's tests, and namespace's unshare, make user namespaces of their own and mount in them.
-      # Ubuntu's runners keep an unprivileged account from doing so (AppArmor's
-      # restrict_unprivileged_userns); this lifts that rule on the runner alone, as in test.yml, and
-      # the tier still runs as the runner's own account. A runner with no such key is red here.
-      - name: allow unprivileged user namespaces
-        timeout-minutes: 35
-        if: runner.os == 'Linux'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # namespace runs proc's tests under unshare (util-linux, on the runner) and tini, which the
-      # runner lacks and Taskfile.yml does not pin.
-      - name: install tini
-        timeout-minutes: 35
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends tini
-      - name: what this system cannot run
-        timeout-minutes: 35
-        env:
-          RUNNER_SYSTEM: ${{ runner.os }}
-        run: |
-          {
-            echo "secrets-staged: a fresh checkout has nothing staged, so it scans no file here; secrets scans every commit"
-            case "$RUNNER_SYSTEM" in
-              Linux) echo "proc's Contained rows: this shell's cgroup is not delegated, so they prove the refusal only; test.yml's contained job runs them delegated" ;;
-              *) echo "namespace: $RUNNER_SYSTEM has no pid namespace, so it has nothing to run" ;;
-            esac
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-      # task release's members each have a time limit sized for a warm cache, and the limit covers
-      # the member's compile. This step does that first build once, outside every member's limit:
-      # the modules, each pinned tool (each tools/<name>.mod is named after its tool), the standard
-      # library for each system vet and build read, and the race test's packages, compiled and not
-      # run, into the runner's temporary folder. Nothing is kept between runs: the caches are this
-      # job's own.
-      #
-      # Each tool is built as the tier starts it, as CGO_ENABLED is part of the cached executable's
-      # key: the shell's for every tool a Taskfile line starts, and CGO_ENABLED=0 for golangci-lint
-      # too, which tools/gate starts so for layers, gate-lint and lint. Left to the tier, those three
-      # members build it at once into one cache entry, and on Windows one starts the .exe while
-      # another still holds it: run 46553485821, lint's three systems refused with "The process
-      # cannot access the file because it is being used by another process". tools/gate's own
-      # executable is cached by go run the same way, and six members start it with CGO_ENABLED=0
-      # (lint, gate-lint, layers, build, namespace, notice-check): the gate is built here by running
-      # it with no step, which it refuses with its usage line and no check run, and go run gives back
-      # as 1. Any other output, as a build error, fails the step. internal/cmd/measure is the same: size
-      # and notice-check start it with CGO_ENABLED=0, and with no word it refuses with its usage line.
-      - name: warm the module and build caches
-        timeout-minutes: 35
-        run: |
-          go mod download
-          go -C tools/gate mod download
-          for m in tools/*.mod; do
-            go tool -modfile="$m" -n "$(basename "$m" .mod)" > /dev/null
-          done
-          CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint > /dev/null
-          gate=$(CGO_ENABLED=0 go -C tools/gate run . 2>&1) || case $gate in "gate: a step is the first argument"*) ;; *) printf '%s\n' "$gate"; exit 1 ;; esac
-          measure=$(CGO_ENABLED=0 go run ./internal/cmd/measure 2>&1) || case $measure in "measure takes one word"*) ;; *) printf '%s\n' "$measure"; exit 1 ;; esac
-          for p in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 linux/mips64le solaris/amd64 illumos/amd64 aix/ppc64; do
-            CGO_ENABLED=0 GOOS=${p%/*} GOARCH=${p#*/} go build std
-          done
-          CGO_ENABLED=1 go test -race -c -o "$RUNNER_TEMP/warm/" ./...
-      # The release tier as the Taskfile spells it, every member of it; --output=prefixed names each
-      # line of the log by its member. The members are one list of deps, so task would start all of
-      # them at once: on a 4-vCPU runner they then compile side by side, and in run 46528668557
-      # layers ran 4 s past its 10m limit on Windows with every check green. --concurrency 3 runs
-      # three members at a time. A task gives back its slot while it waits on its deps, so release
-      # and release-members hold none, and a member's limit starts when its command does, so a
-      # member waiting its turn is not charged for the wait. No limit is raised and no member is
-      # left out.
-      - name: task release
-        timeout-minutes: 35
-        run: go tool -modfile=tools/task.mod task --output=prefixed --concurrency 3 release
+      # The release's own checks, three at a time; --output=prefixed names each line of the log by its
+      # member. build is the module and tools/gate for linux, darwin and windows on amd64 and arm64,
+      # and solaris, illumos and aix; changelog parses every fragment; licenses and notice-check read
+      # each system's build; api is apidiff and the breaks since the last tag. Each member keeps its
+      # own limit in Taskfile.yml.
+      - name: build, changelog, licences, notices and the API
+        timeout-minutes: 15
+        run: go tool -modfile=tools/task.mod task --output=prefixed --parallel --concurrency 3 build changelog licenses notice-check api

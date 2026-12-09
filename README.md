@@ -187,8 +187,9 @@ A figure a system doesn't give is left unset, never a zero. go-proc's own tests 
 
 ## Platforms
 
-Tested in CI on Linux (amd64), macOS (arm64) and Windows (amd64). Built and vetted on Linux and
-Windows on arm64 and macOS on amd64, and built on Solaris, illumos and AIX.
+Tested in CI on Linux (amd64), macOS (arm64) and Windows (amd64) on every pull request, and daily
+on main on those three and on Linux and Windows on arm64 and macOS on amd64. Built on Solaris,
+illumos and AIX.
 
 Where a system can't hold what you ask, you get an error before anything starts. A run this
 system can't make wraps `proc.ErrRefused`, and a call it has no way to make wraps

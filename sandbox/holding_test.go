@@ -282,15 +282,21 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // writing beneath each read-write one, each by a (param ...) the sandbox's
 // -D sets; it denies every exec and gives back the exec of a file beneath
 // any folder, by the same parameters, and of the dry run's /usr/bin/true;
-// the network, ioctl and mach-lookup clauses are kept whole. Without folders
-// the profile is the one that leaves the files open, with no parameter.
+// the network, ioctl and mach-lookup clauses are kept whole. It gives back
+// the metadata alone of each folder above a folder, by its literal name and
+// a parameter, once, from the root down, and of none that is a folder or
+// beneath one; with nothing above, it has no such clause at all. Without
+// folders the profile is the one that leaves the files open, with no
+// parameter.
 //
 // What it costs when this fails: the profile leaves the files open, grants a folder more than its list,
-// carries a folder's name in its text, where a name could change what it allows, or lets a program
-// behind the block start a program outside the folders.
+// carries a folder's name in its text, where a name could change what it allows, lets a program
+// behind the block start a program outside the folders, or gives the metadata of a folder that is not
+// above one, or of every file.
 func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	t.Parallel()
 	head := `(version 1)(allow default)(deny network*)(deny file-read* file-write*)(allow file-read-data (literal "/"))`
+	root := `(allow file-read-metadata (literal (param "AN0")))`
 	exec := `(deny process-exec*)(allow process-exec* (literal "/usr/bin/true")`
 	tail := `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)`
 	rows := []struct {
@@ -301,15 +307,23 @@ func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	}{
 		{"no folder", named{}, `(version 1)(allow default)(deny network*)` + tail, nil},
 		{"read-write and read-only", named{readWrite: []string{"/w1", "/w2"}, readOnly: []string{"/r"}},
-			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` +
+			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + root +
 				exec + ` (subpath (param "RO0")) (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
-			[]string{"-D", "RO0=/r", "-D", "RW0=/w1", "-D", "RW1=/w2"}},
+			[]string{"-D", "RO0=/r", "-D", "RW0=/w1", "-D", "RW1=/w2", "-D", "AN0=/"}},
 		{"read-write alone", named{readWrite: []string{"/w"}},
-			head + `(allow file-read* file-write* (subpath (param "RW0")))` + exec + ` (subpath (param "RW0")))` + tail,
-			[]string{"-D", "RW0=/w"}},
+			head + `(allow file-read* file-write* (subpath (param "RW0")))` + root + exec + ` (subpath (param "RW0")))` + tail,
+			[]string{"-D", "RW0=/w", "-D", "AN0=/"}},
 		{"read-only alone", named{readOnly: []string{"/r1", "/r2"}},
-			head + `(allow file-read* (subpath (param "RO0")) (subpath (param "RO1")))` + exec + ` (subpath (param "RO0")) (subpath (param "RO1")))` + tail,
-			[]string{"-D", "RO0=/r1", "-D", "RO1=/r2"}},
+			head + `(allow file-read* (subpath (param "RO0")) (subpath (param "RO1")))` + root + exec + ` (subpath (param "RO0")) (subpath (param "RO1")))` + tail,
+			[]string{"-D", "RO0=/r1", "-D", "RO1=/r2", "-D", "AN0=/"}},
+		{"nested and shared ancestors", named{readWrite: []string{"/a/b/c", "/x/y/z"}, readOnly: []string{"/a"}},
+			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` +
+				`(allow file-read-metadata (literal (param "AN0")) (literal (param "AN1")) (literal (param "AN2")))` +
+				exec + ` (subpath (param "RO0")) (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
+			[]string{"-D", "RO0=/a", "-D", "RW0=/a/b/c", "-D", "RW1=/x/y/z", "-D", "AN0=/", "-D", "AN1=/x", "-D", "AN2=/x/y"}},
+		{"the root itself, with nothing above it", named{readOnly: []string{"/"}},
+			head + `(allow file-read* (subpath (param "RO0")))` + exec + ` (subpath (param "RO0")))` + tail,
+			[]string{"-D", "RO0=/"}},
 	}
 	for _, r := range rows {
 		k := &fakeKernel{fail: "exec", failWith: errors.New("unused")}
@@ -340,7 +354,13 @@ func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 // grants itself every file on the machine, or the network.
 func TestAFolderNameNeverChangesTheMacProfile(t *testing.T) {
 	t.Parallel()
-	plain, _ := macosHolding(named{readWrite: []string{"/w"}, readOnly: []string{"/r"}})
+	// plain is a plain name with as many folders above it as name has, each its own: a name's
+	// slashes say how many ancestors it has, and the profile carries one parameter for each, so
+	// the count is all a name may change, never the text around them.
+	plain := func(name string) string {
+		up := len(named{readOnly: []string{name}}.ancestors())
+		return "/" + strings.Repeat("d/", up-1) + "x"
+	}
 	names := []string{
 		`/tmp/a"b`,
 		`/tmp/a)(allow file-write* (subpath "/"))(b`,
@@ -350,9 +370,15 @@ func TestAFolderNameNeverChangesTheMacProfile(t *testing.T) {
 		`/tmp/a\"b`,
 	}
 	for _, name := range names {
-		for _, n := range []named{{readWrite: []string{name}, readOnly: []string{"/r"}}, {readWrite: []string{"/w"}, readOnly: []string{name}}} {
+		p := plain(name)
+		for _, r := range []struct{ n, plain named }{
+			{named{readWrite: []string{name}, readOnly: []string{"/r"}}, named{readWrite: []string{p}, readOnly: []string{"/r"}}},
+			{named{readWrite: []string{"/w"}, readOnly: []string{name}}, named{readWrite: []string{"/w"}, readOnly: []string{p}}},
+		} {
+			n := r.n
+			want, _ := macosHolding(r.plain)
 			profile, params := macosHolding(n)
-			if profile != plain {
+			if profile != want {
 				t.Errorf("%q changed the profile to %q", name, profile)
 			}
 			if !slices.Contains(params, "RW0="+name) && !slices.Contains(params, "RO0="+name) {

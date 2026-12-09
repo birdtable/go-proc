@@ -155,13 +155,22 @@ server, so a program can send it a name it chooses: a channel to one server, not
 ## The probe on Linux
 
 Before the ruleset, the block makes two Unix sockets on a path in a folder under
-the temporary folder, a stream that listens and a datagram socket, reaches both (the control), and
+the temporary folder, or under `Folders.Probe` when RunHolding names one, a stream that listens and a datagram socket, reaches both (the control), and
 after the filter is set reaches them again: each must meet the block's own refusal, EACCES from ABI
 9 and EPERM below, or the run is refused, since a host's own refusals (a socket's mode, an AppArmor
 rule) are EACCES too and would hide a block that does not hold. It also makes an AF_INET socket,
 which must be refused with the filter's EPERM on every ABI. With folders the probe's folder holds a
 file as well, read and written before the ruleset and refused behind it. If the temporary folder is
 beneath a folder the block grants, the run is refused, since the probe's refusal could not be
-shown: name a temporary folder outside them in TMPDIR. RunHolding also needs /proc mounted on
+shown: name a folder outside them in `Folders.Probe`, or in TMPDIR. A `Folders.Probe` beneath them
+is ErrUsage before anything is set.
+
+A Unix socket's path (`sun_path`) holds at most 107 bytes on Linux, and the probe adds up to 22 to
+the folder it is made under: `/netblock-`, up to ten random digits, and `/s`. So a folder whose real
+path is 86 bytes or more is refused with ErrNoBlock, by Run, RunHolding and Check alike, and the
+error names the folder and the length it could reach, never the kernel's bare EINVAL. Name a
+shorter folder in `Folders.Probe`, or in TMPDIR for Run.
+
+RunHolding also needs /proc mounted on
 Linux, since it names each folder to go-landlock by its descriptor's /proc/self/fd path; without
 it the run is refused with ErrNoBlock, and Check with folders says so first.

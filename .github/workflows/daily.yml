@@ -1,0 +1,403 @@
+# What the pull request's run leaves out, as it is less likely to break with a change: once a day on
+# main, and by hand at any commit. go test on six runners (Linux and Windows on amd64 and arm64, macOS
+# on arm64 and on Intel), shuffled and three times over, with the race detector on Linux; fuzzing;
+# service's live rows on each system's own tool; and govulncheck for each system. The scheduled run
+# exits at once when main has not moved since the last green scheduled run, but for govulncheck,
+# which runs every day, as an advisory turns a tree red with no change. A red here never holds a
+# merge: the lead reads each run and files what is red. It opens no issue and writes nothing; its
+# token reads the repository's contents, and the gate's job reads its Actions runs. Every module is
+# fetched through the public Go module proxy, and nothing is kept in the Actions cache.
+#
+# By hand (workflow_dispatch), every job runs at the sha given, or main's head when none is; with a
+# test named in run, only go test runs, that test alone, count times on the runner named in os: a
+# flake hunt. The sha is refused unless it is a full 40-character sha, and run and count are refused
+# unless they are a test name and a number, by each job's first step, before any checkout; each
+# reaches its step through the environment, and is pasted into no script.
+#
+# Each job's limit is 180 minutes, room for a queue for a hosted runner that still ends a hung setup;
+# the tight limits sit on the steps that run tests or tools, where only running time counts.
+name: daily
+
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: the commit to run at, as its full 40-character sha; main's head when empty
+        required: false
+        type: string
+      os:
+        description: the runner go test runs on; all six when all
+        required: false
+        type: choice
+        default: all
+        options: [all, ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-26-intel, windows-latest, windows-11-arm]
+      run:
+        description: one test's name, as go test -run takes it, for a flake hunt; empty runs every job
+        required: false
+        type: string
+      count:
+        description: how many times go test runs each test
+        required: false
+        type: string
+        default: '3'
+
+permissions:
+  contents: read
+
+jobs:
+  # The scheduled run's gate: run is false when main's head is the head of the last green scheduled
+  # run of this workflow, so nothing but govulncheck runs; true otherwise, and always by hand. An
+  # answer that cannot be read runs everything.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.moved.outputs.run }}
+    steps:
+      - name: has main moved since the last green daily run
+        id: moved
+        timeout-minutes: 3
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD: ${{ github.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" != schedule ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last=$(gh api "repos/$REPO/actions/workflows/daily.yml/runs?event=schedule&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""') || last=
+          if [ -n "$last" ] && [ "$last" = "$HEAD" ]; then
+            echo "main is at $HEAD, as at the last green daily run, so only govulncheck runs" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "main is at $HEAD; the last green daily run was at ${last:-none}" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  test:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((!inputs.os || inputs.os == 'all') && '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "macos-26-intel", "windows-latest", "windows-11-arm"]' || format('["{0}"]', inputs.os)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: the inputs are a sha, a test name and a number
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+          RUN: ${{ inputs.run }}
+          COUNT: ${{ inputs.count }}
+          LC_ALL: C
+        run: |
+          refuse() { echo "$1, so nothing runs"; exit 1; }
+          case "$SHA" in
+            '') ;;
+            *[!0-9a-f]*) refuse "sha is not a full commit sha (40 lower-case hex digits)" ;;
+            *) if [ "${#SHA}" -ne 40 ]; then refuse "sha is not a full commit sha (40 lower-case hex digits)"; fi ;;
+          esac
+          case "$RUN" in
+            *[!A-Za-z0-9_/]*) refuse "run is not a test name (letters, digits, _ and /)" ;;
+          esac
+          case "$COUNT" in
+            '' | *[!0-9]* | 0*) refuse "count is not a number from 1" ;;
+          esac
+      # The whole history and its tags: internal/contract's tests compare the tree with its last tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # As in test.yml: the Linux tests of proc start a child in a user namespace of its own.
+      - name: allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # Shuffled, count times over, never from the test cache; the race detector on Linux, where it is
+      # red when cgo is off rather than running without it.
+      - name: go test
+        id: test
+        timeout-minutes: 90
+        env:
+          RUN: ${{ inputs.run }}
+          COUNT: ${{ inputs.count || '3' }}
+        run: |
+          race=
+          if [ "$RUNNER_OS" = Linux ]; then
+            if [ "$(go env CGO_ENABLED)" != 1 ]; then
+              echo "the race detector needs cgo, which is off on this runner, so the suite does not run without it"
+              exit 1
+            fi
+            race=-race
+          fi
+          only=()
+          if [ -n "$RUN" ]; then
+            only=(-run "^$RUN\$")
+          fi
+          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
+          go test -json $race -shuffle=on -count="$COUNT" "${only[@]}" -timeout 80m ./... > "$RUNNER_TEMP/go-test.json"
+      # As test.yml's count: red on any failure, and on any skip unless a test was named, as then
+      # every other package's tests are left out by name.
+      - name: test counts
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        timeout-minutes: 5
+        env:
+          TEST_OUTCOME: ${{ steps.test.outcome }}
+          RUN: ${{ inputs.run }}
+        run: |
+          events="$RUNNER_TEMP/go-test.json"
+          count() { jq -R -n --arg a "$1" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' "$events" | tr -d '\r'; }
+          passed=$(count pass)
+          failed=$(count fail)
+          skipped=$(count skip)
+          jq -R -n -r '[inputs | fromjson? | select(.Test != null)] as $e
+            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
+            | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
+          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+          line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+          if [ -z "$RUN" ] && [ "$skipped" -ne 0 ]; then
+            exit 1
+          fi
+
+  # Each fuzz target of the module, found by go test -list, for 3 minutes on Linux. A crash fails
+  # the step, and its input is printed in the log.
+  fuzz:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && !inputs.run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: sha is empty or a full commit sha
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          case "$SHA" in
+            '') ;;
+            *[!0-9a-f]*) echo "sha is not a full commit sha, so nothing runs"; exit 1 ;;
+            *) if [ "${#SHA}" -ne 40 ]; then echo "sha is not a full commit sha, so nothing runs"; exit 1; fi ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: each fuzz target, 3 minutes
+        timeout-minutes: 60
+        run: |
+          found=0
+          for pkg in $(go list ./...); do
+            for f in $(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true); do
+              found=$((found + 1))
+              echo "fuzz $pkg $f"
+              go test -run '^$' -fuzz "^$f\$" -fuzztime 3m "$pkg"
+            done
+          done
+          echo "fuzz: $found targets, 3 minutes each" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$found" -eq 0 ]; then
+            echo "no fuzz target was found, so this proves nothing"
+            exit 1
+          fi
+
+  # service's live rows (-tags live) on each system's own tool, in the runner's account: a made-up
+  # unit is installed, started, read, restarted and removed, and then, as an administrator, a made-up
+  # unit of the computer's (the System row's step below); and awake's live rows. They settle what the
+  # fake tool of the test job cannot: a plain kickstart on a running job on macOS, and schtasks
+  # /end's exit code for a task that is not running on Windows. A runner with no login session for
+  # the unit (no user manager on Linux, no gui domain on macOS) skips those rows with the reason,
+  # which the step prints; a skip is not red here, as the test job's is, because it says what the
+  # runner lacks, not what the code does. On macOS the log carries each recorded launchctl print,
+  # scrubbed, as a line "record <case> <version> <base64>" for service/testdata.
+  live:
+    needs: gate
+    if: ${{ needs.gate.outputs.run == 'true' && !inputs.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: sha is empty or a full commit sha
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          case "$SHA" in
+            '') ;;
+            *[!0-9a-f]*) echo "sha is not a full commit sha, so nothing runs"; exit 1 ;;
+            *) if [ "${#SHA}" -ne 40 ]; then echo "sha is not a full commit sha, so nothing runs"; exit 1; fi ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: service's live rows
+        timeout-minutes: 15
+        run: |
+          out="$RUNNER_TEMP/live.log"
+          status=0
+          go test -tags live -count=1 -timeout 12m -v ./service/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          grep -E -A1 '^\s*--- SKIP' "$out" | tr -d '\r' || true
+          line="live: $passed passed, $failed failed, $skipped skipped"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+      # service's System row as an administrator: under sudo on Linux and macOS, whose runners take
+      # it with no password, and in the runner's own elevated account on Windows. A made-up unit of
+      # the computer's is installed, started, found running as the identity its body names, and
+      # removed. A skip is red here, as it says the step lacked the rights it exists for.
+      - name: service's System row
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        working-directory: service
+        run: |
+          out="$RUNNER_TEMP/system.log"
+          bin="$RUNNER_TEMP/service.test"
+          as=sudo
+          if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; as=; fi
+          go test -c -tags live -o "$bin" .
+          status=0
+          $as "$bin" -test.run '^TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames$' -test.count=1 -test.timeout=10m -test.v > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
+      # polkit refuses logind's block on sleep to an account with no active local session, as the
+      # runner's is, and Hold is then refused with errors.ErrUnsupported. So on Linux the runner's
+      # account is granted the block on sleep and on idle by a rule of polkit's, and the step fails
+      # unless systemd-inhibit then takes that block, so that awake's live rows prove a real hold.
+      - name: polkit grants the runner logind's sleep and idle block
+        timeout-minutes: 5
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          user=$(id -un)
+          sudo tee /etc/polkit-1/rules.d/50-awake-live.rules <<EOF
+          polkit.addRule(function (action, subject) {
+            if ((action.id == "org.freedesktop.login1.inhibit-block-sleep" ||
+                 action.id == "org.freedesktop.login1.inhibit-block-idle") && subject.user == "$user") {
+              return polkit.Result.YES;
+            }
+          });
+          EOF
+          sudo systemctl restart polkit
+          /usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=ci --why='the polkit rule' /usr/bin/true
+      # awake's live rows: a hold is found in the system's own list of holds as one against idle
+      # sleep, named for its pid, until its release and until its pid's end: pmset -g assertions on
+      # macOS, systemd-inhibit --list on Linux, and powercfg /requests on Windows, whose runner's
+      # account is the administrator that powercfg needs. The rows skip nothing, so a skip is red.
+      - name: awake's live rows
+        timeout-minutes: 10
+        if: ${{ !cancelled() }}
+        run: |
+          out="$RUNNER_TEMP/awake.log"
+          status=0
+          go test -tags live -count=1 -v -run '^TestAHold' ./awake/ > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(awk '/^[[:space:]]*--- PASS/ { n++ } END { print n + 0 }' "$out")
+          echo "awake: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ "$passed" -ne 2 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
+            exit 1
+          fi
+
+  # govulncheck over each module of the repo, for each system the module is tested on, every day
+  # whether main moved or not: an advisory turns a tree red with no change. A standard library
+  # advisory can reach one system alone (GO-2026-6604 reached Windows alone), and govulncheck reads
+  # the files of the build go list gives for the GOOS of its environment, so each system is a GOOS of
+  # its own, on Linux.
+  govulncheck:
+    if: ${{ !inputs.run }}
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    # The standard library govulncheck checks is the toolchain's that runs it. With GOTOOLCHAIN
+    # local in its environment, setup-go installs the version of go.mod's go line, never of a
+    # toolchain line go.mod may hold, and local holds every go command here to it, not to one that
+    # tools/govulncheck.mod's own toolchain line would switch to. So this job checks the go line's
+    # standard library, a caller's floor: a fix in a later toolchain clears it only once the go line
+    # moves to that version, and a toolchain line alone does not.
+    env:
+      GOTOOLCHAIN: local
+    steps:
+      - name: sha is empty or a full commit sha
+        timeout-minutes: 1
+        env:
+          SHA: ${{ inputs.sha }}
+          LC_ALL: C
+        run: |
+          case "$SHA" in
+            '') ;;
+            *[!0-9a-f]*) echo "sha is not a full commit sha, so nothing runs"; exit 1 ;;
+            *) if [ "${#SHA}" -ne 40 ]; then echo "sha is not a full commit sha, so nothing runs"; exit 1; fi ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # govulncheck is the version tools/govulncheck.mod pins, as task vuln runs it. It exits
+      # non-zero on any vulnerability the code calls, which fails the job; nothing is allowed past it.
+      # The root module, then tools/gate, the repo's one nested module. go tool -n builds it for the
+      # runner and prints its path; GOOS goes to govulncheck alone, as go tool with GOOS set would
+      # build it for that system and could not start it here.
+      - name: govulncheck for ${{ matrix.goos }}
+        timeout-minutes: 15
+        env:
+          VULN_GOOS: ${{ matrix.goos }}
+        run: |
+          go version
+          bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck)
+          GOOS="$VULN_GOOS" "$bin" ./...
+          GOOS="$VULN_GOOS" "$bin" -C tools/gate ./...
