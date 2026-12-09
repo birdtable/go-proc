@@ -124,9 +124,9 @@ jobs:
       test-timeout: 15m
       # internal/workflows' tests run bash and are !windows, so on Windows it has none.
       no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
-      # No golangci-lint there: task lint, in checks, reports from a baseline commit (tools/gate's
-      # lintFrom), which go-lib has no setting for.
-      lint-modules: '[]'
+      # golangci-lint reports from the commit task lint does (tools/gate's lintFrom). It lints for
+      # Linux alone there, so task lint, in checks, stays for darwin and windows.
+      lint-new-from-rev: 965ff36b5a5e4d88508b2211d3e67c72a6fd65b7
       # The gragas job below measures and fails on no finding.
       gragas: 'off'
       # Nothing from the Actions cache.
@@ -138,10 +138,11 @@ jobs:
   # the task's hw.pagesize is 4096 and the kernel's pages are 16384 bytes, so a figure read with
   # the wrong one is a quarter of vm_stat's and the live rows fail. It runs with a run by hand's run
   # on macOS as well, those tests alone. Red on any failure or skip, on no test passed, and if an
-  # x86_64 program is not translated here.
+  # x86_64 program is not translated here. It follows ci, so the repository holds one macOS runner
+  # at a time, and runs whatever ci answers.
   rosetta:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' && (!inputs.run || inputs.os == 'macos-latest') }}
+    needs: [scope, ci]
+    if: ${{ !cancelled() && needs.scope.outputs.code == 'true' && (!inputs.run || inputs.os == 'macos-latest') }}
     runs-on: macos-latest
     timeout-minutes: 180
     defaults:
