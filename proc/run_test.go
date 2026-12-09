@@ -462,16 +462,17 @@ func environment(t *testing.T, c Cmd) []string {
 	return strings.Split(strings.TrimSuffix(string(res.Stdout), "\x00"), "\x00")
 }
 
-// TestANilEnvGivesTheChildExactlyBare: a nil Env gives the child Bare() and nothing else; a given
-// Env is the child's, with nothing of Bare's added. Bare gives each name once, the bare names first,
-// and drops a kept name that is empty or holds =.
+// TestANilEnvGivesTheChildExactlyBare: a nil Env gives the child Bare() and nothing else but what the
+// system sets in every program's (systemSet); a given Env is the child's, with nothing of Bare's
+// added. Bare gives each name once, the bare names first, and drops a kept name that is empty or
+// holds =.
 //
 // What it costs when this fails: a child is handed this process's whole environment, its tokens
 // with it, by a caller who passed none.
 func TestANilEnvGivesTheChildExactlyBare(t *testing.T) {
 	t.Parallel()
-	if got, want := environment(t, nilEnvHelperCmd(t, "env")), Bare(); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
-		t.Errorf("a nil Env gave the child %q, want Bare(), %q", got, want)
+	if got, want := environment(t, nilEnvHelperCmd(t, "env")), setBySystem(Bare()); !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(want))) {
+		t.Errorf("a nil Env gave the child %q, want Bare() and what the system sets, %q", got, want)
 	}
 	c := helperCmd(t, "env")
 	c.Env = []string{"PROC_GIVEN=1"}
