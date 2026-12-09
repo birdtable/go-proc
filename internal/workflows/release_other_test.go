@@ -5,6 +5,7 @@ package workflows
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,11 +57,12 @@ func TestTheReleaseTierRefusesACommitNotOnMain(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			// env is clipped, so each row's append copies it and no two rows write its spare capacity.
 			r, err := proc.Run(t.Context(), proc.Cmd{
 				Path:      bash,
 				Args:      []string{"--noprofile", "--norc", "-eo", "pipefail", "-c", script},
 				Dir:       repo,
-				Env:       append(env, "SHA="+c.sha, "GITHUB_STEP_SUMMARY="+filepath.Join(t.TempDir(), "summary")),
+				Env:       append(slices.Clip(env), "SHA="+c.sha, "GITHUB_STEP_SUMMARY="+filepath.Join(t.TempDir(), "summary")),
 				Timeout:   time.Minute,
 				MaxOutput: 1 << 20,
 			})
