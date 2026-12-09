@@ -31,15 +31,17 @@ const spawnLoadWord = "sandbox-spawnload"
 // 1 s on a Mac, and 1 to 3 s under -race at load 50, where 10000 took 3 to 10 s. The push tier's
 // -short run fails 1000, under 1 s, to keep its budget, and is no proof.
 //
-// The child says each beatEvery spawns it has made, and its parent waits stallBound for each beat, not
-// a bound on the whole: what the row proves is that each spawn returns, and a hang is a beat that never
-// comes, while a slow runner beats slowly. On macos-26-intel, in the daily run with every package's
+// The child says each beatEvery spawns it has made on its descriptor beatFD, so that its stdout and
+// stderr keep its own messages, and its parent waits stallBound for each beat, not a bound on the
+// whole: what the row proves is that each spawn returns, and a hang is a beat that never comes,
+// while a slow runner beats slowly. On macos-26-intel, in the daily run with every package's
 // tests beside it, the 3000 took 48 s and twice past 60 s, about 16 ms a spawn, so 1.6 s a beat; alone
 // there they passed three times in one step of 72 s, the build with it. stallBound is 30 s, near 20
 // times that slowest beat.
 const (
 	failedSpawns, shortSpawns = 3000, 1000
 	beatEvery                 = 100
+	beatFD                    = 3
 	stallBound                = 30 * time.Second
 )
 
@@ -124,7 +126,7 @@ func spawnLoad(t *testing.T, failAt int) (made int, stalled bool, st *os.Process
 	if failAt >= 0 {
 		argv = append(argv, spawnFailAtWord+strconv.Itoa(failAt))
 	}
-	p, err := os.StartProcess(self, argv, &os.ProcAttr{Env: env, Files: []*os.File{nil, beat, out}}) //nolint:forbidigo // the row starts the test binary itself, as its child
+	p, err := os.StartProcess(self, argv, &os.ProcAttr{Env: env, Files: []*os.File{nil, out, out, beat}}) //nolint:forbidigo // the row starts the test binary itself, as its child
 	err = errors.Join(err, beat.Close(), out.Close())
 	if err != nil {
 		if p != nil {
@@ -184,7 +186,7 @@ func heard(beats *os.File) (made int, stalled bool) {
 
 // failSpawnsUnderLoad is the row's child: at GOMAXPROCS=1, with 4 goroutines spinning, it fails n
 // spawns of a program that is not there, the one at failAt with errSpawnFailAt, writes a byte to
-// stdout each beatEvery of them, and fails the test for each that gives anything but ENOENT.
+// beatFD each beatEvery of them, and fails the test for each that gives anything but ENOENT.
 func failSpawnsUnderLoad(t *testing.T, n, failAt int) {
 	t.Helper()
 	runtime.GOMAXPROCS(1)
@@ -200,7 +202,7 @@ func failSpawnsUnderLoad(t *testing.T, n, failAt int) {
 		stop.Store(true)
 		wg.Wait()
 	}()
-	stdout := os.NewFile(1, "stdout")
+	beat := os.NewFile(beatFD, "beats")
 	missing := filepath.Join(t.TempDir(), "no-program")
 	enoent := func(string, []string, []string) error { return syscall.ENOENT }
 	failed := func(string, []string, []string) error { return errSpawnFailAt }
@@ -213,7 +215,7 @@ func failSpawnsUnderLoad(t *testing.T, n, failAt int) {
 			t.Fatalf("spawn %d of a program that is not there gave %v, want ENOENT", i, err)
 		}
 		if (i+1)%beatEvery == 0 {
-			if _, err := stdout.Write([]byte{'.'}); err != nil {
+			if _, err := beat.Write([]byte{'.'}); err != nil {
 				t.Fatal(err)
 			}
 		}
