@@ -224,7 +224,10 @@ import (
 // asking (run.go 88); the sink's hand-off with no copy that waits until the writer has it, and
 // lets go when the writer fails or a run refused after its start drops it (sink.go 76); and the
 // test seam that is handed what a sink holds (limits.go 2).
-const Ceiling = 20823
+// 20850 is that 20823 and 27 of the drain asking an owed copy's pipe once its put returns, with
+// no look again, so a writer gets at most one read more past wait whoever wins the race to the
+// next put (run.go 27).
+const Ceiling = 20850
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

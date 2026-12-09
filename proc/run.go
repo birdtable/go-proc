@@ -270,10 +270,10 @@ type Cmd struct {
 	// buffer of it fills, and the program waits in its own write; nothing is lost and nothing is held
 	// here. Timeout, ctx and the cap are not held back: the kill comes when it would without a
 	// writer. Drain times reading, not the writer: a read waiting on the writer when Drain is out is
-	// waited for, and a pipe a process still holds is cut once it returns. So Run returns later than
-	// Timeout, Grace and Drain by the time the writer takes for what the pipes still hold, which the
-	// system bounds (64 KiB a pipe by default on Linux), and the Write in flight; the run's cgroup,
-	// on Linux, is removed only then. A writer that fails is given no more, and the rest of its
+	// waited for, and a pipe a process still holds is cut once it returns, with no look again. So Run
+	// returns later than Timeout, Grace and Drain by the time the writer takes for the Write in
+	// flight and at most one read more (32 KiB) a stream, whoever wins the race to the next read; the
+	// run's cgroup, on Linux, is removed only then. A writer that fails is given no more, and the rest of its
 	// stream is read to its end and dropped, so the program never waits on it. A Write that does not
 	// return holds Run, as Stdout says, since Run never returns with a Write in flight: a writer that
 	// can block for ever must be one the caller can end, as an io.PipeWriter closed with
@@ -1194,8 +1194,9 @@ func (s *streams) started() error {
 // asking, as Linux lets a process of the same user open one through /proc/<pid>/fd, adds nothing
 // the drain waits for, and a zero wait cuts no output a tree that left nothing left buffered. On
 // Windows every pipe still being read then is cut, as a held one is (unheldBounded). Under Stream,
-// a copy that waits on its writer when wait is out is owed that asking once its put returns, so the
-// drain times reading, not the writer.
+// a copy that waits on its writer when wait is out is owed that asking once its put returns, and
+// asked then without looking again, so the drain times reading, not the writer, and gives the
+// writer at most one read more past wait.
 func (s *streams) drain(wait time.Duration) (escaped bool, err error) {
 	d := &draining{s: s}
 	d.errs = append(d.errs, s.kept.let())
@@ -1209,9 +1210,9 @@ func (s *streams) drain(wait time.Duration) (escaped bool, err error) {
 		case <-out.C:
 			d.out()
 		case <-d.back(0):
-			d.out()
+			d.settle(0)
 		case <-d.back(1):
-			d.out()
+			d.settle(1)
 		}
 	}
 	return d.escaped, errors.Join(append(d.errs, s.close())...)
@@ -1259,21 +1260,47 @@ func (d *draining) copied(c copied) {
 func (d *draining) out() {
 	for i := range 2 {
 		w := []*capped{d.s.stdout, d.s.stderr}[i]
-		d.owed[i] = false
 		switch {
-		case d.done[i] || d.shut[i] || d.stopped[i]:
+		case d.done[i]:
 		case w.stream && w.to.waits(i):
-			d.owed[i] = true
-		case unheldBounded || d.s.kept.held(d.s.readers[i], i):
-			d.cut(i)
+			d.owe(i, w)
 		default:
-			if err := d.s.readers[i].SetReadDeadline(time.Now()); err != nil {
-				d.errs = append(d.errs, err)
-				d.cut(i)
-				continue
-			}
-			d.stopped[i] = true
+			d.settle(i)
 		}
+	}
+}
+
+// owe marks pipe i's copy, which waits in put, owed the asking once that put returns. A put that
+// returned before this looked has told back already, so back is emptied and the copy looked at
+// again: one no longer waiting is asked now, and one waiting again is asked once that put returns,
+// which back then tells, with no look after it.
+func (d *draining) owe(i int, w *capped) {
+	d.owed[i] = true
+	select {
+	case <-w.back:
+	default:
+	}
+	if !w.to.waits(i) {
+		d.settle(i)
+	}
+}
+
+// settle asks of pipe i, still being read, whether a process holds it: held, or where every such
+// pipe is cut (unheldBounded), it is cut; otherwise its copy is stopped at once by a deadline
+// already past.
+func (d *draining) settle(i int) {
+	d.owed[i] = false
+	switch {
+	case d.done[i] || d.shut[i] || d.stopped[i]:
+	case unheldBounded || d.s.kept.held(d.s.readers[i], i):
+		d.cut(i)
+	default:
+		if err := d.s.readers[i].SetReadDeadline(time.Now()); err != nil {
+			d.errs = append(d.errs, err)
+			d.cut(i)
+			return
+		}
+		d.stopped[i] = true
 	}
 }
 
