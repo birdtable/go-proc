@@ -199,7 +199,9 @@ import (
 // JoinTree's (usage_none.go 21, usage_other.go -6); the docs of Usage, Pids and TreeUsage.CPU
 // (usage.go 11); and the ids kept as Start and Foreground give them (detach_unix.go 1,
 // foreground_unix.go 1).
-const Ceiling = 20514
+// 20516 is that 20514 and 2 of Cmdlines' doc: a caller given ErrCmdlinesBudget can't read a
+// process's absence from the partial list as its end (cmdline.go 2).
+const Ceiling = 20516
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
