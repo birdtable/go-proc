@@ -211,7 +211,11 @@ import (
 // answers ESRCH, the listing and that probe as membersOf's parameters (usage_group.go 21).
 // 20570 is that 20568 and 2 of Usage's doc: a process Linux hides under hidepid beside one it
 // shows is counted in neither Live nor Unread, so the tree can read as stalled (usage.go 2).
-const Ceiling = 20570
+// 20638 is that 20570 and 68 of proc: StopContext, the context a stop signal ends, with its doc and
+// the filter of ignored signals it shares with Foreground (stop.go 41); the stop signals on Unix
+// (stop_unix.go 14) and on Windows (stop_windows.go 15); and Foreground's default Forward built
+// from them (foreground_unix.go -2).
+const Ceiling = 20638
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -19,6 +19,11 @@ The reference for [`proc`](../proc). The package doc on
   group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
   an empty `Forward` passes it none.
+- **Stopping on Ctrl+C.** `proc.StopContext(parent)` gives a context that ends when your process is
+  asked to stop: on Unix by SIGINT, SIGTERM or SIGHUP, the signals a nil `Forward` passes on less
+  SIGQUIT; on Windows by Ctrl+C, Ctrl+Break, or the console's close, logoff and shutdown events. A
+  signal your process ignores stays ignored. Call its stop once the context ends, as with
+  `signal.NotifyContext`, so a second Ctrl+C ends the process.
 - **Running elevated.** `proc.Elevated()` tells you whether your process runs with the system's full
   rights: as root (an effective user id of 0) on Unix, and with a token Windows reads as elevated on
   Windows. On Windows that is not whether the account is in Administrators: a member whose token UAC
