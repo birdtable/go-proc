@@ -244,10 +244,10 @@ import (
 // parameter of its own and no clause when there is none, so a held program resolves a path beneath
 // its folders (sandbox.go 39); and Programs, the system's own programs the block starts, from the
 // constants it starts them by (sandbox.go 18), each system's row in its own file (system_darwin.go,
-// system_linux.go and system_other.go, 3 each). 21055 is that 21044 and the 11 lines in
+// system_linux.go and system_other.go, 3 each). 21057 is that 21044 and the 13 lines in
 // which proc's Bare and the Env fields of Cmd and Detached name the variables Windows changes in
-// every program's environment, as a row has measured them (run.go 10, detach.go 1).
-const Ceiling = 21055
+// every program's environment, as a row has measured them (run.go 12, detach.go 1).
+const Ceiling = 21057
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
