@@ -169,16 +169,32 @@ import (
 // 19640 is that 19621 and 19 of the second review: Stop's refusal, booting nothing out, of a label
 // launchd holds whose plist is not the plan's (run.go 6); a timer's service stopped with the timer
 // on Linux (argv.go 11); and Hold's doc naming Windows' access denied (awake.go 2).
-// 19854 is that 19640 and 214 of proc's Cmdlines, each readable process's pid and arguments, from
+// 19700 is that 19640 and 60 of service: HostManager, the manager every call drives, its Manager
+// type, constants and String, and managerOf, the choice toolOf's ErrAbsent is now made by
+// (manager.go 60).
+// 19805 is that 19700 and 105, the kernel package: Read's release and version, by uname(2) on Unix
+// (kernel_unix.go 18) and RtlGetVersion on Windows (kernel_windows.go 14), refused elsewhere
+// (kernel_other.go 13); WSL, the "microsoft" check of the running kernel on Linux and false
+// anywhere else (wsl_linux.go 10, wsl_other.go 8); and the package's docs and types (kernel.go 42).
+// 19975 is that 19805 and 170 of memory: InUse, the memory in use as each system's own tools count
+// it (memory.go 10); on macOS by host_statistics64 through libSystem with no cgo, its two imports,
+// trampolines' addresses and refusals (libc_darwin.go 86), and its decode at the header's offsets
+// (memory_darwin.go 52); on Linux and Windows as Total less Available (inuse.go 20,
+// memory_linux.go 1, memory_windows.go 1). 19976 is that 19975 and 1 of memory's doc: a darwin/amd64
+// build that Rosetta translates is not shown to give correct page-count figures (memory.go 1).
+// 20015 is that 19976 and 39 of proc: ShellStatus on Result and ForeResult, a shell's status for a
+// run (shellstatus.go 28), and a signal's 128 and its number on Unix, none on Windows
+// (ending_unix.go 8, ending_windows.go 3).
+// 20229 is that 20015 and 214 of proc's Cmdlines, each readable process's pid and arguments, from
 // the listing Table's systems already take: its type, refusal and doc (cmdline.go 42), macOS's
 // kern.procargs2 read and parse (cmdline_darwin.go 65), Linux's cmdline below the checked mount
 // (cmdline_linux.go 37), Windows' command line by NtQueryInformationProcess, split by
 // DecomposeCommandLine (cmdline_windows.go 64), and the refusal elsewhere (cmdline_other.go 6).
-const Ceiling = 19854
+const Ceiling = 20229
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
-// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep and
-// awake).
+// other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
+// awake and kernel).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

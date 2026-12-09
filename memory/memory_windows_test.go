@@ -69,8 +69,29 @@ func TestFromStatusRefusesAZeroTotalAndLeavesAnAvailableAboveItUnread(t *testing
 		t.Errorf("a Total of 0 gives %+v", r)
 	}
 	r, err = fromStatus(memoryStatusEx{totalPhys: 1 << 30, availPhys: 2 << 30})
-	if err != nil || r.Available != nil || len(r.Unread) != 1 || !strings.HasPrefix(r.Unread[0], "Available: ") {
-		t.Errorf("an Available above the Total gives %+v, %v; want Available nil, with its line", r, err)
+	if err != nil || r.Available != nil || r.InUse != nil || len(r.Unread) != 2 ||
+		!strings.HasPrefix(r.Unread[0], "Available: ") || !strings.HasPrefix(r.Unread[1], "InUse: ") {
+		t.Errorf("an Available above the Total gives Available %s, InUse %s, Unread %q, %v; want Available and InUse nil, with a line each",
+			figure(r.Available), figure(r.InUse), r.Unread, err)
+	}
+}
+
+// TestFromStatusGivesInUseAsTotalLessAvailable: a MEMORYSTATUSEX of a ullTotalPhys of 16 GiB and a
+// ullAvailPhys of 9 GiB gives an InUse of 7 GiB, and one whose ullAvailPhys is the whole Total an
+// InUse of 0.
+//
+// What it costs when this fails: InUse on Windows is not what Task Manager counts as in use, and a
+// caller shows a memory used that is not the machine's.
+func TestFromStatusGivesInUseAsTotalLessAvailable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ total, avail, want uint64 }{
+		{16 << 30, 9 << 30, 7 << 30},
+		{16 << 30, 16 << 30, 0},
+	} {
+		r, err := fromStatus(memoryStatusEx{totalPhys: tc.total, availPhys: tc.avail})
+		if err != nil || r.InUse == nil || *r.InUse != tc.want || len(r.Unread) != 0 {
+			t.Errorf("fromStatus(%d, %d) gives InUse %s, Unread %q, %v; want InUse %d", tc.total, tc.avail, figure(r.InUse), r.Unread, err, tc.want)
+		}
 	}
 }
 
