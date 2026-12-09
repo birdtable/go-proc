@@ -58,9 +58,10 @@ func read() (Reading, error) {
 const pageCounts = 4
 
 // available is the pages a program can take without the machine swapping, as vm_stat names
-// them, free, speculative, purgeable and file-backed, added up and multiplied by hw.pagesize.
+// them, free, speculative, purgeable and file-backed, added up and multiplied by the kernel's page
+// size.
 func available() (uint64, error) {
-	size, err := sysctlUint("hw.pagesize")
+	size, err := kernelPageSize()
 	if err != nil {
 		return 0, err
 	}
@@ -89,10 +90,10 @@ func availableBytes(counts [pageCounts]uint64, size uint64) (uint64, error) {
 	return b, nil
 }
 
-// inUse is the memory in use as Activity Monitor counts it, by host_statistics64 and hw.pagesize,
+// inUse is the memory in use as Activity Monitor counts it, by host_statistics64 and the kernel's page size,
 // at most total.
 func inUse(total uint64) (uint64, error) {
-	size, err := sysctlUint("hw.pagesize")
+	size, err := kernelPageSize()
 	if err != nil {
 		return 0, err
 	}
@@ -120,7 +121,7 @@ func decodeInUse(b []byte, size, total uint64) (uint64, error) {
 		return 0, fmt.Errorf("host_statistics64 gives %d bytes, not the %d of struct vm_statistics64", len(b), vmStatistics64Size)
 	}
 	if size == 0 {
-		return 0, errors.New("sysctl hw.pagesize gives 0")
+		return 0, errors.New("a page size of 0")
 	}
 	page := func(off int) uint64 { return uint64(binary.NativeEndian.Uint32(b[off:])) }
 	internal, purgeable := page(internalOffset), page(purgeableOffset)
@@ -145,8 +146,23 @@ func swapUsed() (uint64, error) {
 	return decodeSwap(b)
 }
 
+// kernelPageSize is the kernel's page size, vm.pagesize: the size of the pages the vm.page_*_count
+// sysctls and host_statistics64 count. Not hw.pagesize, which is the calling task's: 4096 in a
+// darwin/amd64 build that Rosetta translates on Apple silicon, whose kernel's pages are 16384
+// bytes. A size of 0 is refused.
+func kernelPageSize() (uint64, error) {
+	size, err := sysctlUint("vm.pagesize")
+	if err != nil {
+		return 0, err
+	}
+	if size == 0 {
+		return 0, errors.New("sysctl vm.pagesize gives 0")
+	}
+	return size, nil
+}
+
 // sysctlUint reads the sysctl name, an unsigned integer of four or eight bytes as the kernel
-// gives it: vm.page_purgeable_count and hw.pagesize are eight bytes, the other page counts four.
+// gives it: vm.page_purgeable_count is eight bytes, the other page counts and vm.pagesize four.
 func sysctlUint(name string) (uint64, error) {
 	b, err := unix.SysctlRaw(name)
 	if err != nil {
