@@ -2,11 +2,13 @@ package awake
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,10 +21,13 @@ import (
 // address after it, dials the address, writes its pid on one line, and holds until the test closes
 // the connection, then exits 0: the process a test holds the machine awake for. helperPid writes
 // its pid to stdout and exits 0: a pid that no process has once its run has returned. helperInhibit
-// is the fake helper of the unit rows on macOS and Linux.
+// is the fake helper of the unit rows on macOS and Linux. helperCaller, with an address and a
+// pid after it, is a caller of Hold that exits before the pid: it holds for the pid as the unit
+// rows do, dials the address, writes one line, and exits 0 without a release.
 const (
 	helperHold    = "awake-helper:hold"
 	helperPid     = "awake-helper:pid"
+	helperCaller  = "awake-helper:caller"
 	helperInhibit = "awake-helper:inhibit"
 )
 
@@ -34,6 +39,8 @@ func TestMain(m *testing.M) {
 		os.Exit(holdOn(os.Args[2]))
 	case len(os.Args) == 4 && os.Args[1] == helperInhibit:
 		os.Exit(fakeHelper(os.Args[2], os.Args[3]))
+	case len(os.Args) == 4 && os.Args[1] == helperCaller:
+		os.Exit(callerExits(os.Args[2], os.Args[3]))
 	case len(os.Args) == 2 && os.Args[1] == helperPid:
 		fmt.Println(os.Getpid()) //nolint:forbidigo // the helper's one line, read by the test that ran it
 		os.Exit(0)
@@ -103,4 +110,53 @@ func fakeHelper(mode, pidText string) int {
 		}
 		time.Sleep(10 * time.Millisecond) //nolint:forbidigo // tests.isolation.6: the fake follows the pid by its number, as tail and caffeinate do, a read of the table at a time
 	}
+}
+
+// callerExits is the caller's exit code: 0 once it has written its line, 2 when its pid is no
+// number or it cannot dial addr, 3 when it cannot write its line. The line is its fake helper's
+// pid, 0 where no helper runs, "unsupported" when the hold is refused with errors.ErrUnsupported,
+// and "error: " and the hold's error for any other refusal. ctx never ends, and nothing is
+// released: the hold is left to the caller's exit.
+func callerExits(addr, pidText string) int {
+	pid, err := strconv.Atoi(pidText)
+	if err != nil {
+		return 2
+	}
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", addr)
+	if err != nil {
+		return 2
+	}
+	defer conn.Close()
+	line := "0"
+	switch _, err := hold(context.Background(), pid, fakeStart(fakeHold)); {
+	case errors.Is(err, errors.ErrUnsupported):
+		line = "unsupported"
+	case err != nil:
+		line = "error: " + strings.ReplaceAll(err.Error(), "\n", " ")
+	case fakeName() != "":
+		line = callersHelper(fakeName())
+	}
+	if _, err := fmt.Fprintln(conn, line); err != nil {
+		return 3
+	}
+	return 0
+}
+
+// callersHelper is the pid of this process's one child named name, by the table, as text, or
+// "error: " and why there is not one.
+func callersHelper(name string) string {
+	table, err := proc.Table()
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	var pids []int
+	for _, p := range table {
+		if p.PPID == os.Getpid() && p.Name == name {
+			pids = append(pids, p.PID)
+		}
+	}
+	if len(pids) != 1 {
+		return fmt.Sprintf("error: %d helpers named %s: %v", len(pids), name, pids)
+	}
+	return strconv.Itoa(pids[0])
 }
