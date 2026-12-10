@@ -82,7 +82,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
     with:
       select: 'off'
       prepare: .github/ci/prepare.sh
@@ -97,7 +97,7 @@ jobs:
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "linux/mips64le", "windows/amd64", "windows/arm64"]'
       checks-os: '["ubuntu-latest", "macos-latest", "windows-latest"]'
       extra-checks: '[{"task":"ci-checks", "paths":["**"]}, {"task":"ci-lint-counts", "paths":["**"]}, {"task":"ci-contained", "paths":["**"]}, {"task":"ci-live", "systems":["ubuntu-latest", "macos-latest", "windows-latest"], "paths":["**"]}]'
-  # rosetta and hunt stay here: go-lib's hunt takes no -tags live, and runs nothing under Rosetta.
+  # rosetta stays here, owed: no go-lib input runs a macOS job under Rosetta.
   rosetta:
     needs: [scope, ci]
     if: ${{ !cancelled() && needs.scope.outputs.code == 'true' && (!inputs.run || inputs.os == 'macos-latest') }}
@@ -138,32 +138,18 @@ jobs:
             exit 1
           fi
 
+  # A run by hand that names tests: those, once, on os alone, with -tags live. Red whatever it finds.
   hunt:
     needs: scope
     if: ${{ inputs.run }}
-    runs-on: ${{ inputs.os }}
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: allow unprivileged user namespaces
-        if: runner.os == 'Linux'
-        timeout-minutes: 2
-        run: bash .github/ci/prepare.sh
-      - name: go test -run
-        timeout-minutes: 20
-        env:
-          RUN: ${{ inputs.run }}
-        run: go test -v -tags live -count=1 -timeout 15m -run "$RUN" ./...
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+    with:
+      test: ${{ inputs.run }}
+      count: '1'
+      systems: ${{ format('["{0}"]', inputs.os) }}
+      tags: live
+      prepare: .github/ci/prepare.sh
+      fetch-depth: 0
 
   verdict:
     if: always()
@@ -172,7 +158,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
+      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","rosetta","hunt"]' || !inputs.run && '["hunt"]' || inputs.os == 'macos-latest' && '["ci"]' || '["ci","rosetta"]' }}
