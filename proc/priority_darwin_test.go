@@ -205,7 +205,8 @@ func TestTheShimGivesTheProgramTheEnvironmentOSExecGives(t *testing.T) {
 		got[i] = "\x00" + string(res.Stdout)
 	}
 	if got[1] != got[0] || !strings.Contains(got[1], "\x00K=b\x00") || strings.Contains(got[1], "\x00K=a\x00") {
-		t.Errorf("the environment of a PriorityLow run with K=a then K=b: %q; want K=b alone, and the PriorityNormal run's %q", got[1], got[0])
+		ks := slices.DeleteFunc(strings.Split(got[1], "\x00"), func(kv string) bool { return !strings.HasPrefix(kv, "K=") })
+		t.Errorf("the environment of a PriorityLow run with K=a then K=b: K is %q, the same as a PriorityNormal run's: %t; want K=b alone and the same", ks, got[1] == got[0])
 	}
 
 	env := []string{"K=a", "L=1", "", "M", "K=b", "M"}
