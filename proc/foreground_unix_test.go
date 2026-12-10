@@ -94,12 +94,28 @@ func TestForegroundsNilForwardPassesOnSIGINT(t *testing.T) {
 
 // TestForegroundsNilForwardLeavesASignalThisProcessIgnores: with Forward nil and SIGINT ignored in the
 // process that calls Foreground, as a shell's background job starts, a SIGINT sent to it is not passed
-// on, and the program, which counts none in 10 s, exits 0: the ignore holds.
+// on, and the program, which counts none in 10 s, exits 0: the ignore holds. Where PriorityLow starts,
+// with SIGQUIT ignored too, the program, a shell, sends itself SIGQUIT and SIGINT, writes "alive" and
+// exits 0: both ignores reach it, on macOS through the shim, a Go program, whose own start keeps
+// only SIGHUP's and SIGINT's (ignoredWord).
+//
+// What it costs when this fails: a program a caller starts at PriorityLow on macOS, the caller
+// ignoring SIGQUIT or SIGTERM, ends at a stray one the same program started at PriorityNormal lives through.
 func TestForegroundsNilForwardLeavesASignalThisProcessIgnores(t *testing.T) {
 	t.Parallel()
 	res, n, err := foreForward(t, "ignored")
 	if string(n) != "0" || err != nil || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
 		t.Errorf("the count %q (%v); result %+v, want 0 and an exit 0", n, err, res)
+	}
+	if !lowHere {
+		return
+	}
+	w, out := foreOut(t)
+	lines := foreRun(t, nil, w, "0s", "0s", "ignored-low", "-", "sh", "-c", "kill -QUIT $$; kill -INT $$; echo alive")
+	foreID(t, lines)
+	res = foreResult(t, lines)
+	if !out.Scan() || out.Text() != "alive" || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
+		t.Errorf("a PriorityLow program sent SIGQUIT and SIGINT, both ignored by its caller: %q (%v), result %+v; want alive and an exit 0", out.Text(), out.Err(), res)
 	}
 }
 

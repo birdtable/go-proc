@@ -269,8 +269,12 @@ import (
 // refusal and the shim built for it on macOS (foreground.go 16), and Foreground's start and check, the
 // group killed on the shim's report (foreground_unix.go 3), and the class around admit
 // (foreground_windows.go 4); and service's Priority, its refusal and each system's keys
-// (describe.go 35).
-const Ceiling = 21859
+// (describe.go 35). 21906 is that 21859 and 47 of the signals a caller ignores, kept through the
+// macOS shim: the caller's word of them (priority_darwin.go 16), its place in the shim's argv
+// (disclaim.go 1), and the shim's read of it, refused where it is not one Run writes, and its ignore
+// of each before the exec (libc_darwin.go 21); each other system names none (priority_linux.go,
+// priority_other.go and priority_windows.go, 3 each).
+const Ceiling = 21906
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

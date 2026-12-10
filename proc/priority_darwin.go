@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"slices"
 	"strconv"
 	"syscall" //nolint:depguard // arch.ports.23: the shim is killed by signalPid, which takes syscall's Kill and signal
@@ -96,6 +97,21 @@ func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed e
 	_ = signalPid(syscall.Kill, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is reaped alike
 	_ = ew.Close()                                                //nolint:errcheck // the writer's end, closed under it so it ends
 	return err
+}
+
+// ignoredWord is the signals this process ignores, as signal.Ignored reads them, for the shim's
+// argv (disclaimed): bit n of a decimal for each signal n from 1 to 31, but SIGKILL and SIGSTOP,
+// which no process ignores. A program started here without the shim keeps each such ignore through
+// its exec; the shim, a Go program, keeps only SIGHUP's and SIGINT's, so it ignores them again
+// (ignoredOf).
+func ignoredWord() string {
+	var bits uint64
+	for n := range syscall.Signal(32) {
+		if n != 0 && n != syscall.SIGKILL && n != syscall.SIGSTOP && signal.Ignored(n) {
+			bits |= 1 << n
+		}
+	}
+	return strconv.FormatUint(bits, 10)
 }
 
 // closeOf is f's close, or nil for no file.

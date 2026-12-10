@@ -57,13 +57,13 @@ func TestDisclaimHandsTheProgramItsArgvEnvironmentAndStreams(t *testing.T) {
 // binary need never set Disclaim, as the shim runs before main.
 func TestTheDisclaimShimStartsNothingInASetIDProcess(t *testing.T) {
 	t.Parallel()
-	args := []string{modeDisclaim, "3", "1", "/bin/echo"}
+	args := []string{modeDisclaim, "0", "3", "1", "/bin/echo"}
 	for _, setID := range []bool{true, false} {
 		execs := 0
 		_, err := disclaimShim(func(string, []string, []string) error {
 			execs++
 			return syscall.EPERM
-		}, func(int) ([]string, error) { return nil, nil }, nice{syscall.Getpriority, syscall.Setpriority}, setID, args)
+		}, func(int) ([]string, error) { return nil, nil }, nice{syscall.Getpriority, syscall.Setpriority}, func(...os.Signal) {}, setID, args)
 		if setID && (err == nil || execs != 0) || !setID && execs != 1 {
 			t.Errorf("the shim with set ids %v: %v, %d execs; want an error and none with them, and the first exec without", setID, err, execs)
 		}

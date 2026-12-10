@@ -18,3 +18,6 @@ func startAt(_ *process, _ Priority, _ []string, start func() error) (func() err
 // idsSet is false: only macOS starts a PriorityLow run through its own binary (lowBySelf), whose
 // shim reads its ids.
 func idsSet() bool { return false }
+
+// ignoredWord is empty: no shim starts a program here (disclaimed).
+func ignoredWord() string { return "" }

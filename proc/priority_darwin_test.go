@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: a process's nice is read by getpriority, which package os does not name
 	"testing"
@@ -24,21 +25,25 @@ func ownPriority() (int, error) {
 // TestTheShimNeverStartsALowProgramItCouldNotLower: the shim, handed an argv Run writes for a
 // PriorityLow start, calls no exec, not even the one of no path, where its nice cannot be read,
 // cannot be set or reads back other than set, where its ids are not its real ones, where its mode
-// word is not one Run writes, where its environment cannot be read from the descriptor after the
-// program's, or where its argv holds more than it counts; it reports to the descriptor after the
-// environment's, which Run reads, but for a mode word it cannot read, which goes to stderr. A nice
-// it lowered as asked goes on to the exec, with the nice set to lowNice of its own and the
-// environment read.
+// word or its word of ignored signals is not one Run writes, where its environment cannot be read
+// from the descriptor after the program's, or where its argv holds more than it counts; it reports
+// to the descriptor after the environment's, which Run reads, but for a mode word it cannot read,
+// which goes to stderr. A nice it lowered as asked goes on to the exec, with the nice set to
+// lowNice of its own, the environment read, and the signals its word names ignored, with no call
+// to ignore where it names none.
 //
 // What it costs when this fails: a shim whose setpriority failed starts the program at the
 // caller's priority, the one thing PriorityLow promises it does not; its failure reads as the
-// program's exit 127 on stderr; or any argv[0] of the mark with a mode word it does not know
-// starts a program.
+// program's exit 127 on stderr; any argv[0] of the mark with a mode word it does not know starts a
+// program; a caller that ignores SIGQUIT or SIGTERM starts a program a stray one ends, as Go's
+// start of the shim puts every ignore but SIGHUP's and SIGINT's back to its default; or a shim
+// handed none ignores every signal, as signal.Ignore of none does, SIGTERM's and SIGINT's too.
 func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 	t.Parallel()
 	failed := syscall.EPERM
+	quit := strconv.Itoa(1 << syscall.SIGQUIT)
 	for name, r := range map[string]struct {
-		mode           string
+		mode, word     string
 		setID          bool
 		getErr, setErr error
 		envErr         error
@@ -47,17 +52,24 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 		report         int
 		execs          int
 	}{
-		"the read fails":      {mode: modeLow, getErr: failed, report: 6},
-		"the set fails":       {mode: modeLow, setErr: failed, report: 6},
-		"it reads back wrong": {mode: modeLow, readsBack: 1, report: 6},
-		"no environment":      {mode: modeLow, envErr: failed, report: 6},
-		"more than counted":   {mode: modeLow, extra: true, report: 6},
-		"set ids":             {mode: modeLow, setID: true, report: 2},
-		"set ids, disclaimed": {mode: modeDisclaim + modeLow, setID: true, report: 2},
-		"no mode":             {mode: "", report: 2},
-		"another mode":        {mode: "x", report: 2},
-		"the modes reversed":  {mode: modeLow + modeDisclaim, report: 2},
-		"lowered":             {mode: modeLow, report: 6, execs: 1},
+		"the read fails":         {mode: modeLow, word: quit, getErr: failed, report: 6},
+		"the set fails":          {mode: modeLow, word: quit, setErr: failed, report: 6},
+		"it reads back wrong":    {mode: modeLow, word: quit, readsBack: 1, report: 6},
+		"no environment":         {mode: modeLow, word: quit, envErr: failed, report: 6},
+		"more than counted":      {mode: modeLow, word: quit, extra: true, report: 6},
+		"set ids":                {mode: modeLow, word: quit, setID: true, report: 2},
+		"set ids, disclaimed":    {mode: modeDisclaim + modeLow, word: quit, setID: true, report: 2},
+		"no mode":                {mode: "", word: quit, report: 2},
+		"another mode":           {mode: "x", word: quit, report: 2},
+		"the modes reversed":     {mode: modeLow + modeDisclaim, word: quit, report: 2},
+		"no signal word":         {mode: modeLow, word: "", report: 6},
+		"a signal word of hex":   {mode: modeLow, word: "0x8", report: 6},
+		"bit 0":                  {mode: modeLow, word: "1", report: 6},
+		"SIGKILL":                {mode: modeLow, word: strconv.Itoa(1 << syscall.SIGKILL), report: 6},
+		"SIGSTOP":                {mode: modeLow, word: strconv.Itoa(1 << syscall.SIGSTOP), report: 6},
+		"past 32 bits":           {mode: modeLow, word: "4294967296", report: 6},
+		"lowered":                {mode: modeLow, word: quit, report: 6, execs: 1},
+		"lowered, ignoring none": {mode: modeLow, word: "0", report: 6, execs: 1},
 	} {
 		nice := 3
 		n := niceFake{get: func(int, int) (int, error) {
@@ -69,7 +81,8 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 			return r.setErr
 		}}
 		execs, envFd := 0, 0
-		args := []string{r.mode, "5", "1", "/bin/echo"}
+		var ignores [][]os.Signal
+		args := []string{r.mode, r.word, "5", "1", "/bin/echo"}
 		if r.extra {
 			args = append(args, "A=1")
 		}
@@ -79,12 +92,19 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 		}, func(fd int) ([]string, error) {
 			envFd = fd
 			return nil, r.envErr
-		}, n.nice(), r.setID, args)
+		}, n.nice(), func(sigs ...os.Signal) { ignores = append(ignores, sigs) }, r.setID, args)
 		if err == nil || report != r.report || execs != r.execs || execs == 1 && envFd != 5 {
 			t.Errorf("%s: %v, to %d, %d execs; want an error to %d and %d execs", name, err, report, execs, r.report, r.execs)
 		}
 		if r.execs == 1 && nice != lowNice(3) {
 			t.Errorf("%s: the shim's nice is %d, want %d", name, nice, lowNice(3))
+		}
+		var want [][]os.Signal
+		if r.execs == 1 && r.word == quit {
+			want = [][]os.Signal{{syscall.SIGQUIT}}
+		}
+		if !slices.EqualFunc(ignores, want, slices.Equal) {
+			t.Errorf("%s: the shim ignored %v, want %v", name, ignores, want)
 		}
 	}
 }

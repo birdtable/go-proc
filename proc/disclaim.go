@@ -9,7 +9,8 @@ import (
 )
 
 // disclaimMark is the argv[0] of the shim a Disclaim run, and on macOS a PriorityLow one, starts its
-// program through, the caller's own binary, then the shim's mode (shimMode), the count of
+// program through, the caller's own binary, then the shim's mode (shimMode), the signals the caller
+// ignores (ignoredWord), which the shim, a Go program, ignores again before its exec, the count of
 // descriptors the program inherits, the count of the program's argv, and that argv, the program's
 // path first. The program's environment is never in it, as any local user can read an argv by ps:
 // the shim reads it from the descriptor after the program's (startAt). The shim starts with no
@@ -72,6 +73,6 @@ func (c Cmd) disclaimRefused() error {
 // mode, handing it files descriptors. Its environment goes on a descriptor (startAt).
 func disclaimed(mode, path string, args []string, files int) (string, []string) {
 	self, _ := os.Executable() //nolint:errcheck // disclaimRefused and priorityRefused refused a run without one
-	head := []string{mode, strconv.Itoa(files), strconv.Itoa(1 + len(args)), path}
+	head := []string{mode, ignoredWord(), strconv.Itoa(files), strconv.Itoa(1 + len(args)), path}
 	return self, slices.Concat(head, args)
 }
