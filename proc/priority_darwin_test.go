@@ -102,7 +102,8 @@ func (f niceFake) nice() nice { return nice(f) }
 // shim cannot exec returns an error that wraps ErrRefused and ErrNotHeld and holds the shim's
 // reason, with Code -1 and nothing on stdout or stderr, where the same run at PriorityNormal with
 // Disclaim ends with code 127, as a shell's does, and a caller's ExtraFiles of spare capacity keeps
-// the file past its length. startAt, handed a shim's start, hands it the environment as envStream
+// the file past its length; a Foreground with Fore.Priority PriorityLow of the same Path returns such
+// an error too, with Code -1 and End EndNone, its group ended. startAt, handed a shim's start, hands it the environment as envStream
 // writes it on the descriptor after the program's, and a pipe after that: a start that writes a
 // reason there and exits gives that reason as its check's error, with the shim killed for Run to
 // reap, while one that writes nothing and exits is a start. Neither writes into the caller's own
@@ -127,6 +128,10 @@ func TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit(t *testing.
 	}
 	if !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the shim's start of the program failed") || res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
 		t.Errorf("a PriorityLow Path the shim cannot exec: %v, Code %d, stdout %q, stderr %q; want a start error wrapping ErrNotHeld with the shim's reason", err, res.Code, res.Stdout, res.Stderr)
+	}
+	fore, err := Foreground(t.Context(), Fore{Path: notExec, Priority: PriorityLow})
+	if !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the shim's start of the program failed") || fore.Code != -1 || fore.End != EndNone {
+		t.Errorf("a PriorityLow Fore of a Path the shim cannot exec: %+v, %v; want a start error wrapping ErrNotHeld with the shim's reason", fore, err)
 	}
 
 	env := []string{"A=1", "B=two words"}

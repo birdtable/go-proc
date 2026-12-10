@@ -738,7 +738,7 @@ func (c Cmd) refused() error {
 	if err := c.disclaimRefused(); err != nil {
 		return err
 	}
-	if err := c.priorityRefused(); err != nil {
+	if err := priorityRefused(c.Priority); err != nil {
 		return err
 	}
 	return c.scriptRefused()

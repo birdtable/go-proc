@@ -43,9 +43,13 @@ func setOwnPriority(class int) error {
 func TestALowStartIsBelowNormalAndNeverAboveAnIdleCaller(t *testing.T) {
 	t.Parallel()
 	for caller, want := range map[int]int{windows.NORMAL_PRIORITY_CLASS: windows.BELOW_NORMAL_PRIORITY_CLASS, windows.IDLE_PRIORITY_CLASS: windows.IDLE_PRIORITY_CLASS} {
-		res, err := Run(t.Context(), helperCmd(t, "priority-from", strconv.Itoa(caller)))
-		if line := fmt.Sprintf("self %d\nchild %d\n", want, want); err != nil || res.Code != 0 || string(res.Stdout) != line {
-			t.Errorf("a PriorityLow run from a caller of class %#x: %v, Code %d, stdout %q, stderr %q; want %q", caller, err, res.Code, res.Stdout, res.Stderr, line)
+		from := strconv.Itoa(caller)
+		// A run, then a Foreground (Fore.Priority), each made by the caller.
+		for _, c := range []Cmd{helperCmd(t, "priority-from", from), helperCmd(t, "fore-priority", strconv.Itoa(int(PriorityLow)), from)} {
+			res, err := Run(t.Context(), c)
+			if line := fmt.Sprintf("self %d\nchild %d\n", want, want); err != nil || res.Code != 0 || string(res.Stdout) != line {
+				t.Errorf("a PriorityLow start by %s from a caller of class %#x: %v, Code %d, stdout %q, stderr %q; want %q", c.Args[0], caller, err, res.Code, res.Stdout, res.Stderr, line)
+			}
 		}
 	}
 }

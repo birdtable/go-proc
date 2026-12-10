@@ -48,6 +48,10 @@ type Fore struct {
 	// Grace is what the context's end gives the tree: one SIGTERM, then the tree ended Grace later or
 	// once it has exited; zero ends it at once. Windows refuses a Grace above zero.
 	Grace time.Duration
+	// Priority is the scheduling priority the program starts at, which every process it starts
+	// inherits, as Cmd.Priority's: each system starts it the same way, on macOS through the same
+	// shim, with its contract and cost, and refuses it alike.
+	Priority Priority
 }
 
 // ForeResult is how a Foreground run ended: End, Code, Signal and Status as Result's say; Left,
@@ -115,11 +119,20 @@ func foreground(ctx context.Context, f Fore, proc procFS, kill func(int, syscall
 	if env == nil {
 		env = Bare()
 	}
-	cmd := exec.Command(f.Path, f.Args...) //nolint:gosec,noctx // a path the caller names, never looked up, with arguments no shell reads; the context's end is foreTree's, which ends the whole tree
+	path, args := f.Path, f.Args
+	mode := shimMode(false, lowBySelf && f.Priority == PriorityLow)
+	if mode != "" {
+		// Through the shim, as Run's start (prepare): the environment goes on a descriptor (startAt).
+		path, args = disclaimed(mode, path, args, 3)
+	}
+	cmd := exec.Command(path, args...) //nolint:gosec,noctx // a path the caller names, never looked up, with arguments no shell reads, or the shim's; the context's end is foreTree's, which ends the whole tree
 	cmd.Dir, cmd.Env = f.Dir, append([]string{}, env...)
+	if mode != "" {
+		cmd.Args[0], cmd.Env = disclaimMark, []string{}
+	}
 	// The program's stdio is this process's own, handed on: nothing is written here.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr //nolint:forbidigo // cli.errors.3: Foreground's contract is the program writing to this process's own stdout and stderr
-	return foreTree(ctx, f, cmd, proc, kill)
+	return foreTree(ctx, f, cmd, env, proc, kill)
 }
 
 // foreRefused is why f is not run here, or nil.
@@ -132,6 +145,9 @@ func foreRefused(f Fore) error {
 		return errForeNegative
 	}
 	if err := pathRefused(f.Path); err != nil {
+		return err
+	}
+	if err := priorityRefused(f.Priority); err != nil {
 		return err
 	}
 	if programsOnly {

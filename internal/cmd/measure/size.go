@@ -253,10 +253,10 @@ import (
 // of the one it said was not built (cmdline.go 59), the unread pids gathered and joined with the
 // budget's error (cmdline_budget.go 24), Linux's proc mount descriptor held by each read begun and
 // closed by the last (cmdline_linux.go 39), and each system's read begun as the gate asks
-// (cmdline_darwin.go 2, cmdline_windows.go 4). 21835 is that 21300 and 535 of the two priorities:
+// (cmdline_darwin.go 2, cmdline_windows.go 4). 21859 is that 21300 and 559 of the two priorities:
 // proc's Priority, its values, its doc of each system's way and the macOS helper's contract and
-// cost, its refusals, a set-id caller's on macOS among them, and the nice it lowers to
-// (priority.go 93); Linux's start on a locked thread that lowers its own nice first
+// cost, its refusals, a set-id caller's on macOS among them, shared by Run and Foreground, and the
+// nice it lowers to (priority.go 94); Linux's start on a locked thread that lowers its own nice first
 // (priority_linux.go 62); Windows' class, given as the program is made and never above an idle
 // caller's, and a start refused where the caller's cannot be read (priority_windows.go 55); the
 // refusal of the other Unix systems (priority_other.go 20); macOS's start through the shim, its
@@ -265,9 +265,12 @@ import (
 // reap (priority_darwin.go 118), the shim's mode word and argv with no environment in it
 // (disclaim.go 23) and its read of the environment, whole or refused, and its lowering of its own
 // nice, read back, before the exec, with a set-id shim refused before it reads its argv
-// (libc_darwin.go 114); the field and its start and check in Run (run.go 15); and service's
-// Priority, its refusal and each system's keys (describe.go 35).
-const Ceiling = 21835
+// (libc_darwin.go 114); the field and its start and check in Run (run.go 15); Fore's Priority, its
+// refusal and the shim built for it on macOS (foreground.go 16), and Foreground's start and check, the
+// group killed on the shim's report (foreground_unix.go 3), and the class around admit
+// (foreground_windows.go 4); and service's Priority, its refusal and each system's keys
+// (describe.go 35).
+const Ceiling = 21859
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

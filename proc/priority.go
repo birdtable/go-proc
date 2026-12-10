@@ -53,14 +53,15 @@ var (
 	errLowSetID   = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones: %w", ErrRefused, errors.ErrUnsupported)}
 )
 
-// priorityRefused is why c's Priority is not run here, or nil: a value that is none of the package's,
-// PriorityLow on a system whose nice is the whole process's, and where the start goes through this
-// binary (lowBySelf), PriorityLow where its path is unknown or its ids are set (lowSelfRefused).
-func (c Cmd) priorityRefused() error {
+// priorityRefused is why a run or a Fore at p is not started here, or nil: a value that is none of
+// the package's, PriorityLow on a system whose nice is the whole process's, and where the start goes
+// through this binary (lowBySelf), PriorityLow where its path is unknown or its ids are set
+// (lowSelfRefused).
+func priorityRefused(p Priority) error {
 	switch {
-	case c.Priority < PriorityNormal || c.Priority > PriorityLow:
+	case p < PriorityNormal || p > PriorityLow:
 		return errPriority
-	case c.Priority == PriorityNormal:
+	case p == PriorityNormal:
 		return nil
 	case !lowHere:
 		return errNoPriority

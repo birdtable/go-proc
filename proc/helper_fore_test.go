@@ -42,7 +42,10 @@ import (
 //     "term" to the FIFO <fifo>, holding while process <binary> lives;
 //   - leader-of <mode> <args...>: starts the helper <mode> <args...> in its own process group, reads
 //     the first line it writes, writes "leader <its own pid> child <the child's pid> <that line>",
-//     and exits 0, leaving the child.
+//     and exits 0, leaving the child;
+//   - fore-priority <p> <from>: sets its own priority to from where it is not "-" (setOwnPriority),
+//     runs the helper priority through Foreground at Priority p, on this helper's own stdout, and
+//     exits 0 where it ran and exited 0.
 func foreModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "fore" && len(args) >= 6:
@@ -61,6 +64,8 @@ func foreModes(mode string, args []string) (int, bool) {
 		return intExit(args[0], args[1]), true
 	case mode == "leader-of" && len(args) >= 1:
 		return leaderOf(args), true
+	case mode == "fore-priority" && len(args) == 2:
+		return forePriority(args[0], args[1]), true
 	}
 	return 0, false
 }
@@ -118,6 +123,32 @@ func foreHelper(control string, opts, child []string) int {
 		end = "none"
 	}
 	return wrote(fmt.Fprintf(ctl, "result %d %s %t %d %d %v\n", res.Code, end, res.Left, time.Since(began), since, err))
+}
+
+// forePriority is the fore-priority helper of p and from.
+func forePriority(p, from string) int {
+	n, err := strconv.Atoi(p)
+	if err != nil {
+		return wrote(0, err)
+	}
+	if from != "-" {
+		class, err := strconv.Atoi(from)
+		if err == nil {
+			err = setOwnPriority(class)
+		}
+		if err != nil {
+			return wrote(0, err)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	res, err := Foreground(context.Background(), Fore{Path: exe, Args: []string{helperMode + "priority"}, Env: Bare("GORACE"), Priority: Priority(n)})
+	if err == nil && res.Code != 0 {
+		err = fmt.Errorf("the priority helper exited %d, ended %s", res.Code, res.End)
+	}
+	return wrote(0, err)
 }
 
 // sameOut is the same-out helper.

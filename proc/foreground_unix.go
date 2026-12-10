@@ -32,7 +32,7 @@ func foreHeld(f Fore) error {
 // is killed with its group and reaped, as Start's is. One the context's end does not end within
 // Grace and the larger of Left and five seconds is left to a goroutine that reaps it, and is in Held.
 // kill sends each signal.
-func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS, kill func(int, syscall.Signal) error) (res ForeResult, err error) {
+func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc procFS, kill func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	root, err := procOwn(proc)
 	if err != nil {
@@ -49,13 +49,16 @@ func foreTree(ctx context.Context, f Fore, cmd *process, proc procFS, kill func(
 		defer signal.Stop(sigs)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
+	check, err := startAt(cmd, f.Priority, env, cmd.Start)
+	if err != nil {
 		return res, err
 	}
 	pid := cmd.Process.Pid
 	pgid, born, err := leader(root, pid)
 	id, err := named(pid, pgid, born, here, err)
-	if err != nil {
+	// A shim's report (startAt) ends the run as a tree that could not be named does: its group is
+	// killed before its leader is reaped.
+	if err = errors.Join(err, check()); err != nil {
 		return res, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait())
 	}
 	given(id)
