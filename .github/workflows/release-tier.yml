@@ -1,139 +1,16 @@
-# Runs the release tier at one commit, by hand alone: never on a push, a tag or a pull request,
-# aiming at 6 minutes on one Linux runner, at a commit on main alone. It re-runs no test: the suite
-# was run on Linux, macOS and Windows by test.yml's run of the pull request whose head has this
-# commit's tree, and the tier's first checks are that the commit is on main and that such a run is
-# green. Then, on Linux, the build of every system the module is built for (linux, darwin and
-# windows on amd64 and arm64, and solaris, illumos and aix), the
-# changelog, the licences and NOTICE, and the API gate (apidiff against the last tag). It is the
-# release's proof, dispatched at the commit to be tagged, before or after the tag. It publishes
-# nothing, makes no tag, uploads nothing and holds no secret; its token reads the repository's
-# contents and its Actions runs alone. Every module is fetched through the public Go module proxy,
-# as test.yml fetches them, and nothing is kept in the Actions cache. arm64 runners, Intel macOS,
-# the shuffled and repeated runs, fuzzing and govulncheck are daily.yml's.
-#
-# The input sha is the commit, as its full 40-character sha. Anything else is refused by the job's
-# first step, before any checkout, so the job can only run one tree. The value reaches that step
-# through its environment and the checkout through its ref input, and is pasted into no script.
+# .github/workflows/release-tier.yml: the go-release-proof preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-release-proof.md
 name: release-tier
-
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
-    inputs:
-      sha:
-        description: the commit to run the release tier at, as its full 40-character sha
-        required: true
-        type: string
-
-# One run at a sha: a second dispatch at the same sha cancels the first, so the run to read for a
-# sha is the last one dispatched at it. Dispatches at different shas run side by side.
-concurrency:
-  group: release-tier-${{ inputs.sha }}
-  cancel-in-progress: true
-
-# actions: read lets the verdict step read test.yml's runs, and nothing else.
 permissions:
   contents: read
   actions: read
-
 jobs:
-  tier:
-    runs-on: ubuntu-latest
-    # 180 minutes for the job, room for a queue that still ends a hung setup; the tight limits are
-    # the steps'.
-    timeout-minutes: 180
-    # No GOFLAGS or GOPROXY: go's defaults, -mod=readonly and the public proxy, as in test.yml.
-    defaults:
-      run:
-        shell: bash
-    steps:
-      # The whole value is judged, not a line of it, and in the C locale, where a-f names six letters
-      # on every runner.
-      - name: sha is a full commit sha
-        timeout-minutes: 1
-        env:
-          SHA: ${{ inputs.sha }}
-          LC_ALL: C
-        run: |
-          refuse() { echo "sha is not a full commit sha (40 lower-case hex digits), so nothing runs"; exit 1; }
-          case "$SHA" in
-            *[!0-9a-f]*) refuse ;;
-            *) if [ "${#SHA}" -ne 40 ]; then refuse; fi ;;
-          esac
-      # The whole history and its tags: api compares the tree with its last tag and refuses a shallow
-      # clone.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: the tree is the sha's
-        timeout-minutes: 1
-        env:
-          SHA: ${{ inputs.sha }}
-        run: |
-          head=$(git rev-parse HEAD)
-          echo "release tier at $head"
-          if [ "$head" != "$SHA" ]; then
-            echo "the checkout is at $head, not $SHA, so the tier does not run"
-            exit 1
-          fi
-      # A pull request's run tests the merge of its head with main as main stood, so its head's tree is
-      # the tree it tested only when the head held all of main, and a pull request lands only so. On
-      # main, a commit's tree is a landed head's; off main, a head that was behind main at its green run
-      # has a tree no suite ran on. So the tier refuses a commit not on main, before it looks for a run;
-      # an error in git counts as not on main (internal/workflows).
-      - name: the sha is on main
-        timeout-minutes: 1
-        env:
-          SHA: ${{ inputs.sha }}
-        run: |
-          on=0
-          git merge-base --is-ancestor "$SHA" refs/remotes/origin/main || on=$?
-          if [ "$on" -ne 0 ]; then
-            echo "$SHA is not on main, so the tier does not run: it proves a commit on main alone"
-            exit 1
-          fi
-      # The verdict: a green pull_request run of test.yml whose head commit has this commit's tree, so,
-      # the commit being on main, the suite this tier does not run was run on the three systems at this
-      # very tree. The runs are read newest first, a page of 100 at a time, up to 1,000; the step names
-      # the run it found, or is red.
-      - name: test.yml is green at this tree
-        timeout-minutes: 3
-        env:
-          SHA: ${{ inputs.sha }}
-          REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tree=$(git rev-parse "$SHA^{tree}")
-          found=
-          for page in 1 2 3 4 5 6 7 8 9 10; do
-            got=$(gh api "repos/$REPO/actions/workflows/test.yml/runs?event=pull_request&status=success&per_page=100&page=$page" \
-              --jq '.workflow_runs[] | "\(.head_commit.tree_id) \(.id) \(.head_sha) \(.html_url)"')
-            if [ -z "$got" ]; then
-              break
-            fi
-            found=$(awk -v t="$tree" '$1 == t { print; exit }' <<< "$got")
-            if [ -n "$found" ]; then
-              break
-            fi
-          done
-          if [ -z "$found" ]; then
-            echo "no green pull request run of test.yml has the tree $tree, $SHA's, so the tier is red"
-            exit 1
-          fi
-          read -r run_tree run_id run_sha run_url <<< "$found"
-          line="verdict: test.yml run $run_id at $run_sha, tree $run_tree, green: $run_url"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      # The release's own checks, three at a time; --output=prefixed names each line of the log by its
-      # member. build is the module and tools/gate for linux, darwin and windows on amd64 and arm64,
-      # and solaris, illumos and aix; changelog parses every fragment; licenses and notice-check read
-      # each system's build; api is apidiff and the breaks since the last tag. Each member keeps its
-      # own limit in Taskfile.yml.
-      - name: build, changelog, licences, notices and the API
-        timeout-minutes: 15
-        run: go tool -modfile=tools/task.mod task --output=prefixed --parallel --concurrency 3 build changelog licenses notice-check api
+  proof:
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@main
+    with:
+      workflow-paths: '[".github/workflows/test.yml", ".github/workflows/daily.yml"]'
+      os-proof-paths: '[".github/workflows/daily.yml"]'
