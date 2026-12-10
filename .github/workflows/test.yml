@@ -5,13 +5,27 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
+    inputs:
+      run:
+        description: a go test -run pattern; set, only these tests run, on os alone
+        type: string
+        default: ''
+      os:
+        description: the runner of a run with run set
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+        default: ubuntu-latest
+
+# A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
+# runners go back to the pool. A run with run set is one of its own for each system and pattern.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.ref }}${{ inputs.run && format('-{0}-{1}', inputs.os, inputs.run) || '' }}
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   ci:
+    if: ${{ !inputs.run }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@main
     with:
       select: 'off'
@@ -19,15 +33,83 @@ jobs:
       test-timeout: 15m
       no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
       lint-new-from-rev: 965ff36b5a5e4d88508b2211d3e67c72a6fd65b7
-      gragas: 'off'
+      # The plugin .gragas/plugins names reads history.
+      gragas: blocking
+      fetch-depth: 0
       cache: 'off'
       draft: full
       build-targets: '["aix/ppc64", "darwin/amd64", "darwin/arm64", "illumos/amd64", "linux/amd64", "linux/arm64", "linux/mips64le", "solaris/amd64", "windows/amd64", "windows/arm64"]'
       checks-os: '["ubuntu-latest", "macos-latest", "windows-latest"]'
-      extra-checks: '[{"task":"ci-rosetta","systems":["macos-latest"]}, "ci-checks", "ci-gragas", "ci-contained", {"task":"ci-live","systems":["ubuntu-latest","macos-latest","windows-latest"]}]'
+      extra-checks: '["ci-checks", "ci-lint-counts", "ci-contained", {"task":"ci-live","systems":["ubuntu-latest","macos-latest","windows-latest"]}]'
+  # rosetta and hunt stay here: go-lib's hunt takes no -tags live, and runs nothing under Rosetta.
+  rosetta:
+    if: ${{ !inputs.run || inputs.os == 'macos-latest' }}
+    runs-on: macos-latest
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: memory under Rosetta
+        timeout-minutes: 15
+        working-directory: memory
+        env:
+          RUN: ${{ inputs.run }}
+          GOARCH: amd64
+        run: |
+          out="$RUNNER_TEMP/rosetta.log"
+          translated=$(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)
+          echo "an x86_64 program here runs translated: $translated"
+          go env GOARCH
+          status=0
+          go test -count=1 -v -run "${RUN:-.}" . > "$out" 2>&1 || status=$?
+          cat "$out"
+          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
+          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
+          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
+          line="rosetta: $passed passed, $failed failed, $skipped skipped, translated $translated"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$translated" != 1 ] || [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
+            exit 1
+          fi
+
+  hunt:
+    if: ${{ inputs.run }}
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        timeout-minutes: 2
+        run: bash .github/ci/prepare.sh
+      - name: go test -run
+        timeout-minutes: 20
+        env:
+          RUN: ${{ inputs.run }}
+        run: go test -v -tags live -count=1 -timeout 15m -run "$RUN" ./...
+
   verdict:
     if: always()
-    needs: [ci]
+    needs: [ci, rosetta, hunt]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -35,3 +117,5 @@ jobs:
       - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
         with:
           needs: ${{ toJSON(needs) }}
+          may-skip: ${{ !inputs.run && '["hunt"]' || inputs.os == 'macos-latest' && '["ci"]' || '["ci","rosetta"]' }}
+          hunt: ${{ inputs.run }}
