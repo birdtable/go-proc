@@ -181,18 +181,26 @@ func (n nice) lower() error {
 	if err := n.set(syscall.PRIO_PROCESS, 0, want); err != nil {
 		return fmt.Errorf("its nice could not be set to %d: %w", want, err)
 	}
-	if got, err := n.get(syscall.PRIO_PROCESS, 0); err != nil || got != want {
-		return fmt.Errorf("its nice, set to %d, reads %d: %w", want, got, err)
+	got, err := n.get(syscall.PRIO_PROCESS, 0)
+	if err != nil {
+		return fmt.Errorf("its nice, set to %d, could not be read back: %w", want, err)
+	}
+	if got != want {
+		return fmt.Errorf("its nice, set to %d, reads %d", want, got)
 	}
 	return nil
 }
 
 // disclaimShim reads the shim's argv, as disclaimed wrote it, lowers the shim's nice by n where its
 // mode says, and execs the program by disclaimExec. Where setID, the process's ids not its real
-// ones, it execs nothing: the program would run with them. It returns only when the exec did not
-// happen, with the descriptor its reason goes to: the one after the program's where the mode
-// lowers the nice, and 2 where not, or where the argv names no mode.
+// ones, it execs nothing and reads none of its argv: no value in it came from a parent that
+// ran Run, so its reason goes to 2. It returns only when the exec did not happen, with the descriptor
+// its reason goes to: the one after the program's where the mode lowers the nice, and 2 where not,
+// where the argv names no mode, or where setID.
 func disclaimShim(exec func(argv0 string, argv, envv []string) error, n nice, setID bool, args []string) (int, error) {
+	if setID {
+		return 2, errors.New("the shim starts nothing in a set-user-id or set-group-id process")
+	}
 	disclaim, low, ok := modeOf(args[0])
 	if !ok {
 		return 2, errors.New("the shim's argv is not one Run wrote")
@@ -204,9 +212,6 @@ func disclaimShim(exec func(argv0 string, argv, envv []string) error, n nice, se
 	report := 2
 	if low {
 		report = files
-	}
-	if setID {
-		return report, errors.New("the shim starts nothing in a set-user-id or set-group-id process")
 	}
 	argc, err := strconv.Atoi(args[2])
 	if err != nil || argc < 1 || argc > len(args)-3 {
@@ -277,7 +282,7 @@ func disclaimExec(exec func(argv0 string, argv, envv []string) error, files int,
 	}
 	if disclaim {
 		if r, _, _ := syscall6(setDisclaim, uintptr(unsafe.Pointer(&attr)), 1, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-			return syscall.Errno(r)
+			return fmt.Errorf("the spawn's disclaim could not be set: %w", syscall.Errno(r))
 		}
 	}
 	for fd := range uintptr(files) {

@@ -1,7 +1,6 @@
 package proc
 
 import (
-	"errors"
 	"fmt"
 	"runtime"
 
@@ -17,7 +16,7 @@ const (
 
 // errLowNice is a start whose thread could not read or lower its nice, err, so nothing was started.
 func errLowNice(err error) error {
-	return notHeld{fmt.Errorf("%w: the thread that starts a PriorityLow run could not lower its nice (%w), so nothing was started: %w", ErrRefused, err, errors.ErrUnsupported)}
+	return notHeld{fmt.Errorf("%w: the thread that starts a PriorityLow run could not lower its nice (%w), so nothing was started", errRefused, err)}
 }
 
 // startAt runs start, the fork and exec of cmd, at p. For PriorityLow it runs on a goroutine locked
