@@ -114,6 +114,7 @@ func TestForegroundsNilForwardLeavesASignalThisProcessIgnores(t *testing.T) {
 	lines := foreRun(t, nil, w, "0s", "0s", "ignored-low", "-", "sh", "-c", "kill -QUIT $$; kill -INT $$; echo alive")
 	foreID(t, lines)
 	res = foreResult(t, lines)
+	_ = w.Close() // the program has ended: a program killed before it wrote reads as no line, not a wait
 	if !out.Scan() || out.Text() != "alive" || res.code != 0 || res.end != string(EndExited) || res.err != "<nil>" {
 		t.Errorf("a PriorityLow program sent SIGQUIT and SIGINT, both ignored by its caller: %q (%v), result %+v; want alive and an exit 0", out.Text(), out.Err(), res)
 	}
