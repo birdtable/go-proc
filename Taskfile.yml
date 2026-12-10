@@ -364,3 +364,35 @@ tasks:
   release-members:
     internal: true
     deps: [ci, test, vuln, secrets-staged]
+
+  # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
+  ci-checks:
+    desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
+    cmds:
+      - |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends tini
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - |
+        go tool -modfile=tools/task.mod task ci
+
+  ci-lint-counts:
+    desc: 'every lint finding of the whole tree, counted by linter for each system; findings do not fail it'
+    cmds:
+      - bash .github/ci/ci-lint-counts.sh
+
+  ci-contained:
+    desc: 'test.yml''s contained job, as birdtable/ci tools/callers moved it'
+    cmds:
+      - |
+        sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - bash .github/ci/ci-contained.sh
+      - bash .github/ci/ci-contained-2.sh
+
+  ci-live:
+    desc: 'test.yml''s live job, as birdtable/ci tools/callers moved it'
+    cmds:
+      - bash .github/ci/ci-live.sh
+      - bash .github/ci/ci-live-2.sh
+      - bash .github/ci/ci-live-3.sh
+      - bash .github/ci/ci-live-4.sh

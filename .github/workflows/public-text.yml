@@ -1,13 +1,11 @@
+# .github/workflows/public-text.yml: birdtable/ci's public-text check, on every edit of the pull request.
+# What it reads and why: birdtable/ci docs/public-text.md
 name: public-text
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
-# A newer run for the same pull request cancels the one it supersedes.
-concurrency:
-  group: public-text-${{ github.ref }}
-  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   public-text:
-    uses: birdtable/.github/.github/workflows/public-text.yml@10f63ab391174f9c2422200d64c53e75faa1af1e
+    uses: birdtable/ci/.github/workflows/public-text.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
