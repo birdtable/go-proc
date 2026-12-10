@@ -105,6 +105,9 @@ func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed e
 	return err
 }
 
+// signalWords is one past the last signal of a word in the shim's argv; typed, never converted.
+const signalWords syscall.Signal = 32
+
 // ignoredWord is the signals this process ignores, as signal.Ignored reads them, for the shim's
 // argv (disclaimed): bit n of a decimal for each signal n from 1 to 31, but SIGKILL and SIGSTOP,
 // which no process ignores. A program started here without the shim keeps each such ignore through
@@ -112,7 +115,7 @@ func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed e
 // (ignoredOf).
 func ignoredWord() string {
 	var bits uint64
-	for n := range syscall.Signal(32) {
+	for n := range signalWords {
 		if n != 0 && n != syscall.SIGKILL && n != syscall.SIGSTOP && signal.Ignored(n) {
 			bits |= 1 << n
 		}

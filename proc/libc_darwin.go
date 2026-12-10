@@ -251,7 +251,7 @@ func ignoredOf(word string) (sigs []os.Signal, ok bool) {
 	if err != nil || bits&(1|1<<syscall.SIGKILL|1<<syscall.SIGSTOP) != 0 {
 		return nil, false
 	}
-	for n := range syscall.Signal(32) {
+	for n := range signalWords {
 		if bits&(1<<n) != 0 {
 			sigs = append(sigs, n)
 		}

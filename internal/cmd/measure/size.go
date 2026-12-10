@@ -277,8 +277,10 @@ import (
 // environment, handed to it as os/exec gives one, the last entry of each name, and refused before
 // any start where an entry holds a NUL (priority_darwin.go 32). 21949 is that 21938 and 11 of a
 // PriorityLow start refused where the caller's binary's file is set-user-id or set-group-id, as the
-// shim, an exec of that file, would start nothing there (priority.go 11).
-const Ceiling = 21949
+// shim, an exec of that file, would start nothing there (priority.go 11). 21952 is that 21949 and 3
+// of the signal word's bound as a typed constant, so that no conversion to syscall.Signal reads as
+// a send of a signal (priority_darwin.go 3).
+const Ceiling = 21952
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
