@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -88,8 +89,9 @@ func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 
 // TestALowStartThroughASetIDBinaryIsRefusedBeforeItStarts: lowSelfRefused, which Run and Holds
 // read through priorityRefused where PriorityLow starts through this binary, refuses a process
-// whose effective ids are not its real ones with an error that wraps ErrNotHeld and ErrRefused, and
-// one whose path is unknown with errLowSelf and the cause; a process with neither is not refused.
+// whose effective ids are not its real ones, or whose binary's file is set-user-id or set-group-id,
+// with an error that wraps ErrNotHeld and ErrRefused, and one whose path is unknown with errLowSelf
+// and the cause; a process with neither is not refused.
 //
 // What it costs when this fails: a set-user-id binary's PriorityLow run reaches the shim, which
 // starts nothing and says why on the run's stderr, so Run returns the program's exit 127 and a nil
@@ -98,13 +100,15 @@ func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 func TestALowStartThroughASetIDBinaryIsRefusedBeforeItStarts(t *testing.T) {
 	t.Parallel()
 	gone := errors.New("no path")
-	if err := lowSelfRefused(nil, true); !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) {
-		t.Errorf("set ids: %v, want an error wrapping ErrNotHeld and ErrRefused", err)
+	for name, mode := range map[string]fs.FileMode{"set ids": 0o755, "a set-user-id file": 0o755 | fs.ModeSetuid, "a set-group-id file": 0o755 | fs.ModeSetgid} {
+		if err := lowSelfRefused(nil, name == "set ids", mode); !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v, want an error wrapping ErrNotHeld and ErrRefused", name, err)
+		}
 	}
-	if err := lowSelfRefused(gone, false); !errors.Is(err, errLowSelf) || !errors.Is(err, gone) {
+	if err := lowSelfRefused(gone, false, 0); !errors.Is(err, errLowSelf) || !errors.Is(err, gone) {
 		t.Errorf("no path: %v, want errLowSelf and the cause", err)
 	}
-	if err := lowSelfRefused(nil, false); err != nil {
+	if err := lowSelfRefused(nil, false, 0o755|fs.ModeSticky); err != nil {
 		t.Errorf("neither: %v, want none", err)
 	}
 }

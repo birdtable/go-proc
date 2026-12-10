@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 )
 
@@ -38,7 +39,8 @@ const (
 	// What the macOS helper asks of the caller and costs: as for Disclaim, the caller's own binary
 	// must be one this package's init runs in, which any program that imports proc is, and it must
 	// still be at the path os.Executable gives; a caller whose effective ids are not its real ones,
-	// as a set-user-id or set-group-id binary's, is refused with ErrNotHeld before anything starts.
+	// as a set-user-id or set-group-id binary's, or whose binary's file carries either bit, as one
+	// that has dropped to its real ids does, is refused with ErrNotHeld before anything starts.
 	// Each start is one more exec, of the caller's binary, whose Go runtime starts before the helper
 	// becomes the program, and two pipes: one the helper reads the program's environment from, so
 	// that no environment is in an argv another local user can read by ps, and one it reports a
@@ -49,14 +51,14 @@ const (
 var (
 	errPriority   = fmt.Errorf("%w: Priority is none of PriorityNormal and PriorityLow", ErrRefused)
 	errNoPriority = notHeld{fmt.Errorf("%w: PriorityLow lowers the program's nice, which this system keeps for the whole process, so the start would lower the caller too: %w", ErrRefused, errors.ErrUnsupported)}
-	errLowSelf    = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path is unknown", ErrRefused)
-	errLowSetID   = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones: %w", ErrRefused, errors.ErrUnsupported)}
+	errLowSelf    = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path or file is unknown", ErrRefused)
+	errLowSetID   = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones, as they are here or as its set-user-id or set-group-id file would make them: %w", ErrRefused, errors.ErrUnsupported)}
 )
 
 // priorityRefused is why a run or a Fore at p is not started here, or nil: a value that is none of
 // the package's, PriorityLow on a system whose nice is the whole process's, and where the start goes
-// through this binary (lowBySelf), PriorityLow where its path is unknown or its ids are set
-// (lowSelfRefused).
+// through this binary (lowBySelf), PriorityLow where its path or file is unknown, or its ids or its
+// file's are set (lowSelfRefused).
 func priorityRefused(p Priority) error {
 	switch {
 	case p < PriorityNormal || p > PriorityLow:
@@ -67,20 +69,29 @@ func priorityRefused(p Priority) error {
 		return errNoPriority
 	}
 	if lowBySelf {
-		_, err := os.Executable()
-		return lowSelfRefused(err, idsSet())
+		var mode fs.FileMode
+		exe, err := os.Executable()
+		if err == nil {
+			var info fs.FileInfo
+			if info, err = os.Stat(exe); err == nil {
+				mode = info.Mode()
+			}
+		}
+		return lowSelfRefused(err, idsSet(), mode)
 	}
 	return nil
 }
 
 // lowSelfRefused is why a PriorityLow start through this binary is refused, or nil: where exeErr,
-// its path is unknown, and where setID, this process's effective ids are not its real ones, so the
-// shim would start nothing (disclaimShim), and the start is refused here before anything runs.
-func lowSelfRefused(exeErr error, setID bool) error {
+// its path or its file is unknown, and where setID, this process's effective ids are not its real
+// ones, or mode, its file's, is set-user-id or set-group-id, so the shim, an exec of that file,
+// would run with ids not its real ones wherever the file's owner is not the caller, and start
+// nothing (disclaimShim): the start is refused here before anything runs.
+func lowSelfRefused(exeErr error, setID bool, mode fs.FileMode) error {
 	switch {
 	case exeErr != nil:
 		return fmt.Errorf("%w: %w", errLowSelf, exeErr)
-	case setID:
+	case setID || mode&(fs.ModeSetuid|fs.ModeSetgid) != 0:
 		return errLowSetID
 	}
 	return nil

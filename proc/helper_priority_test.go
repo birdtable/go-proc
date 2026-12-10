@@ -2,6 +2,7 @@ package proc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -14,6 +15,9 @@ import (
 //   - priority-child: writes "child ", its own priority and a newline, and exits 0.
 //   - priority-from <p>: sets its own priority to p (setOwnPriority), runs priority through Run at
 //     PriorityLow, writes what it wrote to stdout, and exits 0.
+//   - priority-refused: writes "ids " and whether its effective ids are not its real ones (idsSet),
+//     runs priority through Run and through Foreground at PriorityLow, writes "run " and "fore ",
+//     each with whether its error is errLowSetID and its Code, each on a line of its own, and exits 0.
 func priorityModes(mode string, args []string) (int, bool) {
 	if mode == "priority-from" && len(args) == 1 {
 		return priorityFrom(args[0]), true
@@ -22,6 +26,15 @@ func priorityModes(mode string, args []string) (int, bool) {
 		return 0, false
 	}
 	switch mode {
+	case "priority-refused":
+		exe, err := os.Executable()
+		if err != nil {
+			return wrote(0, err), true
+		}
+		args := []string{helperMode + "priority"}
+		run, errR := Run(context.Background(), Cmd{Path: exe, Args: args, Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Priority: PriorityLow})
+		fore, errF := Foreground(context.Background(), Fore{Path: exe, Args: args, Env: Bare("GORACE"), Priority: PriorityLow})
+		return wrote(fmt.Fprintf(os.Stdout, "ids %t\nrun %t %d\nfore %t %d\n", idsSet(), errors.Is(errR, errLowSetID), run.Code, errors.Is(errF, errLowSetID), fore.Code)), true
 	case "priority":
 		if code := priorityLine("self"); code != 0 {
 			return code, true

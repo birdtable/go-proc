@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -224,6 +225,52 @@ func TestTheShimGivesTheProgramTheEnvironmentOSExecGives(t *testing.T) {
 	nul.Args[0] = disclaimMark
 	if _, err := startAt(nul, PriorityLow, []string{"K=a\x00b"}, func() error { started = true; return nil }); !errors.Is(err, errNUL) || started {
 		t.Errorf("an entry with a NUL: %v, started %v; want errNUL and no start", err, started)
+	}
+}
+
+// TestALowStartFromASetIDFileIsRefusedThoughItsIdsAreItsOwn: a copy of the test binary, owned by
+// the test's user, in the group its folder gives it, with its set-user-id bit set, or its
+// set-group-id bit, reads its mode back with the bit, runs with its effective ids its real ones
+// (ids false), as a set-id binary that has dropped to them does, and its Run and its Foreground at
+// PriorityLow are each refused with errLowSetID, Code -1, before anything starts. Where the
+// folder's group is not one the test's user runs as, the copy's ids are set and the row fails on
+// ids true: it never passes on the refusal of the ids alone.
+//
+// What it costs when this fails: a set-id binary that dropped its ids passes the refusal, and its
+// shim, an exec of the same file, runs with the file's ids where its owner is not the caller,
+// starts nothing and exits 127: the caller reads a program that failed, not a start refused.
+func TestALowStartFromASetIDFileIsRefusedThoughItsIdsAreItsOwn(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bit := range []fs.FileMode{fs.ModeSetuid, fs.ModeSetgid} {
+		copied := filepath.Join(t.TempDir(), "proc.test")
+		err := os.WriteFile(copied, binary, 0o700)
+		if err == nil {
+			err = os.Chmod(copied, 0o755|bit)
+		}
+		var info fs.FileInfo
+		if err == nil {
+			info, err = os.Stat(copied)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode()&bit == 0 {
+			t.Fatalf("the copy's mode is %v after a chmod to %v: the system cleared the bit", info.Mode(), 0o755|bit)
+		}
+		c := helperCmd(t, "priority-refused")
+		c.Path = copied
+		res, err := Run(t.Context(), c)
+		if err != nil || res.Code != 0 || string(res.Stdout) != "ids false\nrun true -1\nfore true -1\n" {
+			t.Errorf("a PriorityLow Run and Foreground from a copy %v: %v, Code %d, stdout %q, stderr %q; want each refused with errLowSetID before it starts", bit, err, res.Code, res.Stdout, res.Stderr)
+		}
 	}
 }
 
