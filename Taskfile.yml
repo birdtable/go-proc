@@ -379,110 +379,20 @@ tasks:
   ci-lint-counts:
     desc: 'every lint finding of the whole tree, counted by linter for each system; findings do not fail it'
     cmds:
-      - |
-        bin=$(CGO_ENABLED=0 go tool -modfile=tools/golangci-lint.mod -n golangci-lint)
-        for goos in linux darwin windows; do
-          code=0
-          GOOS=$goos "$bin" run --allow-parallel-runners --timeout 20m \
-            --output.json.path="$RUNNER_TEMP/lint-$goos.json" --output.text.path=stdout ./... || code=$?
-          echo "golangci-lint for $goos ended $code"
-          if [ "$code" -gt 1 ]; then echo "golangci-lint for $goos could not run"; exit 1; fi
-        done
-        {
-          echo "### golangci-lint, by linter (a finding on several systems counts once)"
-          echo
-          echo "| linter | findings |"
-          echo "| --- | --- |"
-          jq -s -r '[.[].Issues[]] | unique_by([.FromLinter, .Pos.Filename, .Pos.Line, .Pos.Column, .Text])
-            | group_by(.FromLinter) | map({l: .[0].FromLinter, n: length}) | sort_by(-.n, .l)[]
-            | "| \(.l) | \(.n) |"' "$RUNNER_TEMP"/lint-*.json
-          echo "| all | $(jq -s '[.[].Issues[]] | unique_by([.FromLinter, .Pos.Filename, .Pos.Line, .Pos.Column, .Text]) | length' "$RUNNER_TEMP"/lint-*.json) |"
-        } | tee -a "$GITHUB_STEP_SUMMARY"
+      - bash .github/ci/ci-lint-counts.sh
 
   ci-contained:
     desc: 'test.yml''s contained job, as birdtable/ci tools/callers moved it'
     cmds:
       - |
         sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - |
-        go test -c -race -o "$RUNNER_TEMP/proc.test" ./proc/
-      - |
-        out="$RUNNER_TEMP/contained.log"
-        status=0
-        # The log is the runner account's file, so the redirect is meant to be outside sudo.
-        # shellcheck disable=SC2024
-        sudo systemd-run --quiet --wait --pipe --collect \
-          --uid="$(id -u)" --gid="$(id -g)" \
-          -p Delegate=yes -p DelegateSubgroup=app \
-          -p WorkingDirectory="$PWD/proc" \
-          --setenv=HOME="$HOME" --setenv=PATH="$PATH" --setenv=TMPDIR="$RUNNER_TEMP" \
-          "$RUNNER_TEMP/proc.test" -test.v -test.count=1 -test.run 'Contained|Shim' > "$out" 2>&1 || status=$?
-        cat "$out"
-        passed=$(grep -cE '^\s*--- PASS' "$out" || true)
-        failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
-        skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
-        refused=$(grep -c 'no cgroup is delegated here' "$out" || true)
-        line="contained: $passed passed, $failed failed, $skipped skipped, $refused proved only the refusal"
-        echo "$line"
-        echo "$line" >> "$GITHUB_STEP_SUMMARY"
-        if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$refused" -ne 0 ] || [ "$passed" -eq 0 ]; then
-          exit 1
-        fi
+      - bash .github/ci/ci-contained.sh
+      - bash .github/ci/ci-contained-2.sh
 
   ci-live:
     desc: 'test.yml''s live job, as birdtable/ci tools/callers moved it'
     cmds:
-      - |
-        out="$RUNNER_TEMP/live.log"
-        status=0
-        go test -tags live -count=1 -v ./service/ > "$out" 2>&1 || status=$?
-        cat "$out"
-        passed=$(grep -cE '^\s*--- PASS' "$out" || true)
-        failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
-        skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
-        grep -E -A1 '^\s*--- SKIP' "$out" | tr -d '\r' || true
-        line="live: $passed passed, $failed failed, $skipped skipped"
-        echo "$line"
-        echo "$line" >> "$GITHUB_STEP_SUMMARY"
-        if [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$passed" -eq 0 ]; then
-          exit 1
-        fi
-      - |
-        cd service
-        out="$RUNNER_TEMP/system.log"
-        bin="$RUNNER_TEMP/service.test"
-        as=sudo
-        if [ "$RUNNER_OS" = Windows ]; then bin="$bin.exe"; as=; fi
-        go test -c -tags live -o "$bin" .
-        status=0
-        $as "$bin" -test.run '^TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames$' -test.count=1 -test.v > "$out" 2>&1 || status=$?
-        cat "$out"
-        passed=$(grep -cE '^\s*--- PASS' "$out" || true)
-        echo "system: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
-        if [ "$status" -ne 0 ] || [ "$passed" -ne 1 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
-          exit 1
-        fi
-      - |
-        if [ "$RUNNER_OS" = Linux ]; then
-        user=$(id -un)
-        sudo tee /etc/polkit-1/rules.d/50-awake-live.rules <<EOF
-        polkit.addRule(function (action, subject) {
-          if ((action.id == "org.freedesktop.login1.inhibit-block-sleep" ||
-               action.id == "org.freedesktop.login1.inhibit-block-idle") && subject.user == "$user") {
-            return polkit.Result.YES;
-          }
-        });
-        EOF
-        sudo systemctl restart polkit
-        /usr/bin/systemd-inhibit --what=sleep:idle --mode=block --who=ci --why='the polkit rule' /usr/bin/true
-        fi
-      - |
-        out="$RUNNER_TEMP/awake.log"
-        status=0
-        go test -tags live -count=1 -v -run '^TestAHold' ./awake/ > "$out" 2>&1 || status=$?
-        cat "$out"
-        passed=$(awk '/^[[:space:]]*--- PASS/ { n++ } END { print n + 0 }' "$out")
-        echo "awake: $passed passed, exit $status" >> "$GITHUB_STEP_SUMMARY"
-        if [ "$status" -ne 0 ] || [ "$passed" -ne 2 ] || grep -qE '^\s*--- (FAIL|SKIP)' "$out"; then
-          exit 1
-        fi
+      - bash .github/ci/ci-live.sh
+      - bash .github/ci/ci-live-2.sh
+      - bash .github/ci/ci-live-3.sh
+      - bash .github/ci/ci-live-4.sh
