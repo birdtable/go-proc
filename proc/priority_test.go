@@ -86,6 +86,29 @@ func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 	}
 }
 
+// TestALowStartThroughASetIDBinaryIsRefusedBeforeItStarts: lowSelfRefused, which Run and Holds
+// read through priorityRefused where PriorityLow starts through this binary, refuses a process
+// whose effective ids are not its real ones with an error that wraps ErrNotHeld and ErrRefused, and
+// one whose path is unknown with errLowSelf and the cause; a process with neither is not refused.
+//
+// What it costs when this fails: a set-user-id binary's PriorityLow run reaches the shim, which
+// starts nothing and says why on the run's stderr, so Run returns the program's exit 127 and a nil
+// error, and Holds says the run holds: the caller sees a program that failed, not a start this
+// binary cannot make.
+func TestALowStartThroughASetIDBinaryIsRefusedBeforeItStarts(t *testing.T) {
+	t.Parallel()
+	gone := errors.New("no path")
+	if err := lowSelfRefused(nil, true); !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) {
+		t.Errorf("set ids: %v, want an error wrapping ErrNotHeld and ErrRefused", err)
+	}
+	if err := lowSelfRefused(gone, false); !errors.Is(err, errLowSelf) || !errors.Is(err, gone) {
+		t.Errorf("no path: %v, want errLowSelf and the cause", err)
+	}
+	if err := lowSelfRefused(nil, false); err != nil {
+		t.Errorf("neither: %v, want none", err)
+	}
+}
+
 // TestLowNiceIsTenBelowAndNeverPastNineteen: lowNice gives ten more than the caller's nice, and 19,
 // the lowest a nice goes, where that would pass it.
 //

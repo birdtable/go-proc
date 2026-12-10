@@ -10,14 +10,15 @@ import (
 
 // disclaimMark is the argv[0] of the shim a Disclaim run, and on macOS a PriorityLow one, starts its
 // program through, the caller's own binary, then the shim's mode (shimMode), the count of
-// descriptors the program inherits, the count of the program's argv, that argv, the program's path
-// first, and the program's environment. The shim starts with no environment of its own
-// (disclaimShim).
+// descriptors the program inherits, the count of the program's argv, and that argv, the program's
+// path first. The program's environment is never in it, as any local user can read an argv by ps:
+// the shim reads it from the descriptor after the program's (startAt). The shim starts with no
+// environment of its own (disclaimShim).
 const disclaimMark = "go-proc-disclaim-shim"
 
 // The shim's modes, each a letter of its mode word: modeDisclaim sets the spawn's disclaim, and
 // modeLow lowers the shim's nice (lowNice) before it, and reports a start it could not make on the
-// descriptor after the program's, which the program does not inherit.
+// descriptor after its environment's, which the program does not inherit.
 const (
 	modeDisclaim = "d"
 	modeLow      = "l"
@@ -67,10 +68,10 @@ func (c Cmd) disclaimRefused() error {
 	return nil
 }
 
-// disclaimed is the path, argv and environment that start the program at path, with args and env,
-// through the shim in mode, handing it files descriptors.
-func disclaimed(mode, path string, args, env []string, files int) (string, []string, []string) {
+// disclaimed is the path and argv that start the program at path, with args, through the shim in
+// mode, handing it files descriptors. Its environment goes on a descriptor (startAt).
+func disclaimed(mode, path string, args []string, files int) (string, []string) {
 	self, _ := os.Executable() //nolint:errcheck // disclaimRefused and priorityRefused refused a run without one
 	head := []string{mode, strconv.Itoa(files), strconv.Itoa(1 + len(args)), path}
-	return self, slices.Concat(head, args, env), []string{}
+	return self, slices.Concat(head, args)
 }

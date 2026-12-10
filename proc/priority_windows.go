@@ -36,16 +36,20 @@ func lowClass(caller uint32) uint32 {
 // startAt runs start, the start of cmd, at p. For PriorityLow, the program is made, suspended, in
 // lowClass of the caller's class, so it runs no instruction above it, and every process it starts
 // is in it too, unless it asks for its own. A caller whose class cannot be read starts nothing.
-func startAt(cmd *process, p Priority, start func() error) error {
+func startAt(cmd *process, p Priority, _ []string, start func() error) (func() error, error) {
 	if p == PriorityLow {
 		caller, err := windows.GetPriorityClass(windows.CurrentProcess())
 		if err != nil {
-			return errLowClass(err)
+			return nil, errLowClass(err)
 		}
 		if cmd.SysProcAttr == nil {
 			cmd.SysProcAttr = &syscall.SysProcAttr{}
 		}
 		cmd.SysProcAttr.CreationFlags |= lowClass(caller)
 	}
-	return start()
+	return noReport, start()
 }
+
+// idsSet is false: only macOS starts a PriorityLow run through its own binary (lowBySelf), whose
+// shim reads its ids.
+func idsSet() bool { return false }

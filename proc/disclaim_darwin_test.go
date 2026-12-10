@@ -63,7 +63,7 @@ func TestTheDisclaimShimStartsNothingInASetIDProcess(t *testing.T) {
 		_, err := disclaimShim(func(string, []string, []string) error {
 			execs++
 			return syscall.EPERM
-		}, nice{syscall.Getpriority, syscall.Setpriority}, setID, args)
+		}, func(int) ([]string, error) { return nil, nil }, nice{syscall.Getpriority, syscall.Setpriority}, setID, args)
 		if setID && (err == nil || execs != 0) || !setID && execs != 1 {
 			t.Errorf("the shim with set ids %v: %v, %d execs; want an error and none with them, and the first exec without", setID, err, execs)
 		}

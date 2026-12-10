@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: a process's nice is read by getpriority, which package os does not name
 	"testing"
@@ -22,10 +23,12 @@ func ownPriority() (int, error) {
 
 // TestTheShimNeverStartsALowProgramItCouldNotLower: the shim, handed an argv Run writes for a
 // PriorityLow start, calls no exec, not even the one of no path, where its nice cannot be read,
-// cannot be set or reads back other than set, where its ids are not its real ones, or where its
-// mode word is not one Run writes; it reports to the descriptor after the program's, which Run
-// reads, but for a mode word it cannot read, which goes to stderr. A nice it lowered as asked goes
-// on to the exec, with the nice set to lowNice of its own.
+// cannot be set or reads back other than set, where its ids are not its real ones, where its mode
+// word is not one Run writes, where its environment cannot be read from the descriptor after the
+// program's, or where its argv holds more than it counts; it reports to the descriptor after the
+// environment's, which Run reads, but for a mode word it cannot read, which goes to stderr. A nice
+// it lowered as asked goes on to the exec, with the nice set to lowNice of its own and the
+// environment read.
 //
 // What it costs when this fails: a shim whose setpriority failed starts the program at the
 // caller's priority, the one thing PriorityLow promises it does not; its failure reads as the
@@ -38,19 +41,23 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 		mode           string
 		setID          bool
 		getErr, setErr error
+		envErr         error
+		extra          bool
 		readsBack      int
 		report         int
 		execs          int
 	}{
-		"the read fails":      {mode: modeLow, getErr: failed, report: 5},
-		"the set fails":       {mode: modeLow, setErr: failed, report: 5},
-		"it reads back wrong": {mode: modeLow, readsBack: 1, report: 5},
+		"the read fails":      {mode: modeLow, getErr: failed, report: 6},
+		"the set fails":       {mode: modeLow, setErr: failed, report: 6},
+		"it reads back wrong": {mode: modeLow, readsBack: 1, report: 6},
+		"no environment":      {mode: modeLow, envErr: failed, report: 6},
+		"more than counted":   {mode: modeLow, extra: true, report: 6},
 		"set ids":             {mode: modeLow, setID: true, report: 2},
 		"set ids, disclaimed": {mode: modeDisclaim + modeLow, setID: true, report: 2},
 		"no mode":             {mode: "", report: 2},
 		"another mode":        {mode: "x", report: 2},
 		"the modes reversed":  {mode: modeLow + modeDisclaim, report: 2},
-		"lowered":             {mode: modeLow, report: 5, execs: 1},
+		"lowered":             {mode: modeLow, report: 6, execs: 1},
 	} {
 		nice := 3
 		n := niceFake{get: func(int, int) (int, error) {
@@ -61,12 +68,19 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 			}
 			return r.setErr
 		}}
-		execs := 0
+		execs, envFd := 0, 0
+		args := []string{r.mode, "5", "1", "/bin/echo"}
+		if r.extra {
+			args = append(args, "A=1")
+		}
 		report, err := disclaimShim(func(string, []string, []string) error {
 			execs++
 			return syscall.EPERM
-		}, n.nice(), r.setID, []string{r.mode, "5", "1", "/bin/echo"})
-		if err == nil || report != r.report || execs != r.execs {
+		}, func(fd int) ([]string, error) {
+			envFd = fd
+			return nil, r.envErr
+		}, n.nice(), r.setID, args)
+		if err == nil || report != r.report || execs != r.execs || execs == 1 && envFd != 5 {
 			t.Errorf("%s: %v, to %d, %d execs; want an error to %d and %d execs", name, err, report, execs, r.report, r.execs)
 		}
 		if r.execs == 1 && nice != lowNice(3) {
@@ -87,41 +101,102 @@ func (f niceFake) nice() nice { return nice(f) }
 // TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit: a PriorityLow run of a Path the
 // shim cannot exec returns an error that wraps ErrRefused and ErrNotHeld and holds the shim's
 // reason, with Code -1 and nothing on stdout or stderr, where the same run at PriorityNormal with
-// Disclaim ends with code 127, as a shell's does; and startAt, handed a start that writes a reason
-// on the descriptor after the program's and exits, gives that reason as its error and leaves no
-// process unwaited for, while one that writes nothing and exits is a start.
+// Disclaim ends with code 127, as a shell's does, and a caller's ExtraFiles of spare capacity keeps
+// the file past its length. startAt, handed a shim's start, hands it the environment as envStream
+// writes it on the descriptor after the program's, and a pipe after that: a start that writes a
+// reason there and exits gives that reason as its check's error, with the shim killed for Run to
+// reap, while one that writes nothing and exits is a start. Neither writes into the caller's own
+// ExtraFiles.
 //
 // What it costs when this fails: a shim that could not lower its nice or start the program reads as
-// a program that ran and exited 127, so a caller retries or blames the program; or a shim that
-// failed is left unreaped.
+// a program that ran and exited 127, so a caller retries or blames the program; the shim's ends are
+// written over a file the caller holds past its slice's length; or the program's environment, with
+// any credential in it, is in an argv another local user reads by ps.
 func TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit(t *testing.T) {
 	t.Parallel()
 	notExec := filepath.Join(t.TempDir(), "not-a-program")
 	if err := os.WriteFile(notExec, []byte("nothing to run\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	spare, kept := devNulls(t)
 	c := helperCmd(t, "argv")
-	c.Path, c.Priority = notExec, PriorityLow
+	c.Path, c.Priority, c.ExtraFiles = notExec, PriorityLow, spare[:1]
 	res, err := Run(t.Context(), c)
+	if spare[1] != kept {
+		t.Errorf("Run wrote over the file past ExtraFiles' length")
+	}
 	if !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the shim's start of the program failed") || res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
 		t.Errorf("a PriorityLow Path the shim cannot exec: %v, Code %d, stdout %q, stderr %q; want a start error wrapping ErrNotHeld with the shim's reason", err, res.Code, res.Stdout, res.Stderr)
 	}
 
-	for script, want := range map[string]string{"printf 'it failed' >&3; exit 127": "it failed", "exit 0": ""} {
+	env := []string{"A=1", "B=two words"}
+	for script, want := range map[string]string{"cat <&4; printf 'it failed' >&5; exit 127": "it failed", "cat <&4; exit 0": ""} {
 		cmd := exec.Command("/bin/sh", "-c", script) //nolint:noctx,gosec // G204: one of the test's two scripts, in a shell the test waits for at once
-		err := startAt(cmd, PriorityLow, cmd.Start)
+		var out strings.Builder
+		cmd.Args[0], cmd.Stdout = disclaimMark, &out
+		spare, kept := devNulls(t)
+		cmd.ExtraFiles = spare[:1]
+		check, err := startAt(cmd, PriorityLow, env, cmd.Start)
+		if err == nil {
+			err = check()
+		}
+		waited := cmd.Wait()
+		if spare[1] != kept || len(cmd.ExtraFiles) != 1 {
+			t.Errorf("%q: ExtraFiles %d, the file past their length kept %v; want them as they were", script, len(cmd.ExtraFiles), spare[1] == kept)
+		}
 		if want == "" {
-			if err != nil {
-				t.Errorf("a start that reports nothing: %v, want none", err)
-			}
-			if err := cmd.Wait(); err != nil {
-				t.Errorf("waiting for the start that reported nothing: %v", err)
+			if err != nil || waited != nil || out.String() != string(envStream(env)) {
+				t.Errorf("a start that reports nothing: %v, waited %v, read %q; want none, and the environment as envStream writes it", err, waited, out.String())
 			}
 			continue
 		}
-		if !errors.Is(err, ErrNotHeld) || !strings.Contains(fmtErr(err), want) || cmd.ProcessState == nil || len(cmd.ExtraFiles) != 0 {
-			t.Errorf("a start that reports %q: %v, waited for %v, ExtraFiles %d; want the report as an error wrapping ErrNotHeld, the shell waited for, and ExtraFiles as they were", want, err, cmd.ProcessState != nil, len(cmd.ExtraFiles))
+		if !errors.Is(err, ErrNotHeld) || !strings.Contains(fmtErr(err), want) {
+			t.Errorf("a start that reports %q: %v; want the report as an error wrapping ErrNotHeld", want, err)
 		}
+	}
+}
+
+// devNulls is a slice of two files of the null device, and its second: a caller's ExtraFiles of
+// spare capacity is its first alone.
+func devNulls(t *testing.T) ([]*os.File, *os.File) {
+	t.Helper()
+	files := make([]*os.File, 2)
+	for i := range files {
+		f, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		files[i] = f
+	}
+	return files, files[1]
+}
+
+// TestTheShimsEnvironmentIsReadWholeOrNotAtAll: envFrom reads back what envStream wrote, an empty
+// environment and entries with spaces, equals signs and newlines included, and refuses a stream cut
+// short anywhere, one with more entries than it counts, and one past envMax.
+//
+// What it costs when this fails: a program the shim starts gets part of its environment, or another,
+// when the caller's write was cut short, and runs with a setting it was never given or without one
+// it was.
+func TestTheShimsEnvironmentIsReadWholeOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for _, env := range [][]string{{}, {"A=1"}, {"A=a b=c", "B=\nline", "C="}} {
+		stream := envStream(env)
+		if got, err := envFrom(stream); err != nil || !slices.Equal(got, env) {
+			t.Errorf("%q: read back %q, %v", env, got, err)
+		}
+		for cut := range len(stream) {
+			if got, err := envFrom(stream[:cut]); err == nil {
+				t.Errorf("%q cut at %d: read %q, want an error", env, cut, got)
+			}
+		}
+		if got, err := envFrom(append(stream, "D=1\x00"...)); err == nil {
+			t.Errorf("%q with one more than counted: read %q, want an error", env, got)
+		}
+	}
+	if _, err := envFrom(envStream([]string{strings.Repeat("x", envMax)})); err == nil {
+		t.Errorf("a stream past envMax: read, want an error")
 	}
 }
 

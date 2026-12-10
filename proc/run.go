@@ -424,7 +424,9 @@ type Cmd struct {
 	// The program starts through the caller's own binary: Run starts that with go-proc's shim mark
 	// as its argv[0], and the shim, before main, becomes the program by posix_spawn with
 	// POSIX_SPAWN_SETEXEC and responsibility_spawnattrs_setdisclaim, keeping its pid and its
-	// group; only the standard streams and ExtraFiles reach the program. A program the shim
+	// group; only the standard streams and ExtraFiles reach the program. The shim reads the
+	// program's environment from a pipe Run hands it, never from its argv, which another local user
+	// can read by ps. A program the shim
 	// cannot start ends the run with code 127 and why on its stderr, as a shell's does. In a
 	// set-user-id or set-group-id binary the shim starts nothing, and the run ends so too: whoever
 	// execs a binary chooses its argv[0], so the mark proves nothing about who started it.
@@ -924,7 +926,9 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 	}
 	mode := shimMode(c.Disclaim, lowBySelf && c.Priority == PriorityLow)
 	if mode != "" {
-		path, args, env = disclaimed(mode, path, args, env, 3+len(extra))
+		// The shim starts with no environment: the program's goes on a descriptor (startAt).
+		path, args = disclaimed(mode, path, args, 3+len(extra))
+		env = []string{}
 	}
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // a path the caller names, absolute or resolved against Dir, never a name looked up, or File's descriptor, with arguments no shell reads, on Windows a program file alone (programsOnly)
 	if c.File != nil {
@@ -997,10 +1001,12 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, out.close(), g.stop(), tree.end(false))
 	}
-	if err := startAt(cmd, c.Priority, func() error { return g.start(ctx) }); err != nil {
+	report, err := startAt(cmd, c.Priority, env, func() error { return g.start(ctx) })
+	if err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
-	started := []error{in.started(), out.started(), tree.started()}
+	// A shim's report (startAt) goes out as the tree's does: the group is stopped before its leader is reaped.
+	started := []error{in.started(), out.started(), tree.started(), report()}
 	if errors.Join(started...) != nil {
 		// The writers are given nothing, so a read waiting on one under Stream is let go.
 		out.drop()

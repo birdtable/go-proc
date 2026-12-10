@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strconv"
 	"syscall" //nolint:depguard // arch.ports.23: the shim is killed by signalPid, which takes syscall's Kill and signal
 )
 
@@ -20,48 +22,97 @@ const (
 // the reason the shim gave follows it.
 var errLowHelper = notHeld{fmt.Errorf("%w: the shim that starts the program at PriorityLow could not: %w", ErrRefused, errors.ErrUnsupported)}
 
-// reportMax is the most of a shim's report startAt reads: a reason is a line.
+// reportMax is the most of a shim's report the check of its start reads: a reason is a line.
 const reportMax = 4096
 
-// startAt runs start, the start of cmd, at p. For PriorityLow, cmd is the shim (prepare), and startAt
-// hands it a pipe's write end after the program's descriptors, which the program does not inherit,
-// then reads the pipe: the shim writes why it could not lower its nice or start the program, then
-// exits, and at its exec the pipe closes with nothing written. A reason read is the start's error,
-// which wraps ErrRefused and ErrNotHeld, and the shim, which started nothing, is waited for here.
-func startAt(cmd *process, p Priority, start func() error) error {
-	if p != PriorityLow {
-		return start()
+// startAt starts cmd by start at p, and gives the check of that start, which Run makes with its
+// other starts. Only a shim's start has one: cmd with disclaimMark as its argv[0], which starts the
+// program of a Disclaim run or a PriorityLow one. startAt hands the shim, after the program's
+// descriptors and never to the program, a pipe it reads env, the program's environment, from, as
+// envStream writes it, so no environment is in an argv another local user can read by ps; and for
+// PriorityLow a pipe's write end it reports on. ExtraFiles is clipped first, so neither end is
+// written into the caller's own slice.
+func startAt(cmd *process, p Priority, env []string, start func() error) (func() error, error) {
+	if len(cmd.Args) == 0 || cmd.Args[0] != disclaimMark {
+		return noReport, start()
 	}
-	r, w, err := os.Pipe()
+	er, ew, err := os.Pipe()
 	if err != nil {
-		return fmt.Errorf("proc: making the pipe the shim reports on: %w", err)
+		return nil, fmt.Errorf("proc: making the pipe the shim reads its environment from: %w", err)
 	}
-	defer r.Close() //nolint:errcheck // the read end, read to its end below or not at all
+	var rr, rw *os.File
+	if p == PriorityLow {
+		if rr, rw, err = os.Pipe(); err != nil {
+			return nil, errors.Join(fmt.Errorf("proc: making the pipe the shim reports on: %w", err), er.Close(), ew.Close())
+		}
+	}
 	n := len(cmd.ExtraFiles)
-	cmd.ExtraFiles = append(cmd.ExtraFiles, w)
+	cmd.ExtraFiles = append(slices.Clip(cmd.ExtraFiles), er)
+	if rw != nil {
+		cmd.ExtraFiles = append(cmd.ExtraFiles, rw)
+	}
 	err = start()
 	cmd.ExtraFiles = cmd.ExtraFiles[:n:n]
-	if err := errors.Join(err, w.Close()); err != nil {
-		return reaped(cmd, err)
+	closed := errors.Join(er.Close(), closeOf(rw))
+	if err != nil {
+		return nil, errors.Join(err, closed, ew.Close(), closeOf(rr))
 	}
-	report, err := io.ReadAll(io.LimitReader(r, reportMax))
-	switch {
-	case err != nil:
-		return reaped(cmd, fmt.Errorf("%w: its report could not be read: %w", errLowHelper, err))
-	case len(report) > 0:
-		return reaped(cmd, fmt.Errorf("%w: %s", errLowHelper, report))
-	}
-	return nil
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		_, _ = ew.Write(envStream(env)) //nolint:errcheck // a stream cut short is the shim's to refuse (envFrom)
+		_ = ew.Close()                  //nolint:errcheck // see above
+	}()
+	return func() error { return shimStarted(cmd, rr, ew, written, closed) }, nil
 }
 
-// reaped is err, after cmd, if it started, is killed by signalPid, as every signal the package
-// sends, and waited for: a shim that reported its failure, or that is not known to have started the
-// program, runs nothing more.
-func reaped(cmd *process, err error) error {
-	if cmd.Process == nil {
-		return err
+// shimStarted is the check of a shim's start: the reason r, the read end of the pipe it reports
+// on, carries (nil but for PriorityLow), and closed, the parent's close of the ends it handed on.
+// The shim writes why it could not lower its nice or start the program, then exits, and at its
+// exec the pipe closes with nothing written. A reason is the check's error, which wraps ErrRefused
+// and ErrNotHeld; the shim, which started nothing, is then killed by signalPid, and ew closed, so
+// the writer of the environment ends, and Run reaps the shim after its group is stopped (g.wait).
+// With no reason, the check waits for that writer, which ends when the shim has read the whole
+// environment or has exited.
+func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed error) error {
+	var err error
+	if closed != nil {
+		err = fmt.Errorf("%w: the ends handed to it could not be closed here: %w", errLowHelper, closed)
 	}
-	_ = signalPid(syscall.Kill, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is waited for alike
-	_ = cmd.Wait()                                                //nolint:errcheck // the shim's own end, which is err
+	if r != nil {
+		report, readErr := io.ReadAll(io.LimitReader(r, reportMax))
+		_ = r.Close() //nolint:errcheck // the read end, read to its end or as far as it could be
+		switch {
+		case readErr != nil:
+			err = errors.Join(err, fmt.Errorf("%w: its report could not be read: %w", errLowHelper, readErr))
+		case len(report) > 0:
+			err = errors.Join(err, fmt.Errorf("%w: %s", errLowHelper, report))
+		}
+	}
+	if err == nil {
+		<-written
+		return nil
+	}
+	_ = signalPid(syscall.Kill, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is reaped alike
+	_ = ew.Close()                                                //nolint:errcheck // the writer's end, closed under it so it ends
 	return err
+}
+
+// closeOf is f's close, or nil for no file.
+func closeOf(f *os.File) error {
+	if f == nil {
+		return nil
+	}
+	return f.Close() //nolint:wrapcheck // the close's own error, joined by its caller
+}
+
+// envStream is env as the shim reads it from its descriptor (envFrom): the count of its entries,
+// then each entry, each ended by a NUL, so that a stream cut short reads as one.
+func envStream(env []string) []byte {
+	b := strconv.AppendInt(nil, int64(len(env)), 10)
+	b = append(b, 0)
+	for _, e := range env {
+		b = append(append(b, e...), 0)
+	}
+	return b
 }

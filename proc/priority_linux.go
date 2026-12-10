@@ -30,9 +30,9 @@ func errLowNice(err error) error {
 // its tree, is lowered before its first instruction, and no other thread of the caller is. The
 // goroutine ends still locked, so Go ends the thread with it, and nothing else ever runs at that
 // nice: Go starts no thread from a locked one, but through a thread of its own, so none inherits it.
-func startAt(_ *process, p Priority, start func() error) error {
+func startAt(_ *process, p Priority, _ []string, start func() error) (func() error, error) {
 	if p != PriorityLow {
-		return start()
+		return noReport, start()
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -40,7 +40,7 @@ func startAt(_ *process, p Priority, start func() error) error {
 		runtime.LockOSThread()
 		done <- lowered(unix.Gettid(), unix.Getpriority, unix.Setpriority, start)
 	}()
-	return <-done
+	return noReport, <-done
 }
 
 // lowered sets thread tid's nice to lowNice of its own by get and set, then runs start: an error of
@@ -56,3 +56,7 @@ func lowered(tid int, get func(which, who int) (int, error), set func(which, who
 	}
 	return start()
 }
+
+// idsSet is false: only macOS starts a PriorityLow run through its own binary (lowBySelf), whose
+// shim reads its ids.
+func idsSet() bool { return false }

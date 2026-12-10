@@ -37,9 +37,12 @@ const (
 	//
 	// What the macOS helper asks of the caller and costs: as for Disclaim, the caller's own binary
 	// must be one this package's init runs in, which any program that imports proc is, and it must
-	// still be at the path os.Executable gives; a set-user-id or set-group-id binary starts
-	// nothing. Each start is one more exec, of the caller's binary, whose Go runtime starts before
-	// the helper becomes the program, and one pipe the helper reports a failure on.
+	// still be at the path os.Executable gives; a caller whose effective ids are not its real ones,
+	// as a set-user-id or set-group-id binary's, is refused with ErrNotHeld before anything starts.
+	// Each start is one more exec, of the caller's binary, whose Go runtime starts before the helper
+	// becomes the program, and two pipes: one the helper reads the program's environment from, so
+	// that no environment is in an argv another local user can read by ps, and one it reports a
+	// failure on.
 	PriorityLow
 )
 
@@ -47,11 +50,12 @@ var (
 	errPriority   = fmt.Errorf("%w: Priority is none of PriorityNormal and PriorityLow", ErrRefused)
 	errNoPriority = notHeld{fmt.Errorf("%w: PriorityLow lowers the program's nice, which this system keeps for the whole process, so the start would lower the caller too: %w", ErrRefused, errors.ErrUnsupported)}
 	errLowSelf    = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path is unknown", ErrRefused)
+	errLowSetID   = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones: %w", ErrRefused, errors.ErrUnsupported)}
 )
 
 // priorityRefused is why c's Priority is not run here, or nil: a value that is none of the package's,
 // PriorityLow on a system whose nice is the whole process's, and where the start goes through this
-// binary (lowBySelf), PriorityLow where its path is unknown.
+// binary (lowBySelf), PriorityLow where its path is unknown or its ids are set (lowSelfRefused).
 func (c Cmd) priorityRefused() error {
 	switch {
 	case c.Priority < PriorityNormal || c.Priority > PriorityLow:
@@ -62,12 +66,27 @@ func (c Cmd) priorityRefused() error {
 		return errNoPriority
 	}
 	if lowBySelf {
-		if _, err := os.Executable(); err != nil {
-			return fmt.Errorf("%w: %w", errLowSelf, err)
-		}
+		_, err := os.Executable()
+		return lowSelfRefused(err, idsSet())
 	}
 	return nil
 }
+
+// lowSelfRefused is why a PriorityLow start through this binary is refused, or nil: where exeErr,
+// its path is unknown, and where setID, this process's effective ids are not its real ones, so the
+// shim would start nothing (disclaimShim), and the start is refused here before anything runs.
+func lowSelfRefused(exeErr error, setID bool) error {
+	switch {
+	case exeErr != nil:
+		return fmt.Errorf("%w: %w", errLowSelf, exeErr)
+	case setID:
+		return errLowSetID
+	}
+	return nil
+}
+
+// noReport is the check of a start that has no shim to report (startAt): none.
+func noReport() error { return nil }
 
 // lowNice is the nice a PriorityLow start gives the program whose caller's nice is nice: ten more,
 // at most 19, the lowest a nice goes.

@@ -11,4 +11,10 @@ const (
 )
 
 // startAt runs start: a PriorityLow run is refused here before it.
-func startAt(_ *process, _ Priority, start func() error) error { return start() }
+func startAt(_ *process, _ Priority, _ []string, start func() error) (func() error, error) {
+	return noReport, start()
+}
+
+// idsSet is false: only macOS starts a PriorityLow run through its own binary (lowBySelf), whose
+// shim reads its ids.
+func idsSet() bool { return false }

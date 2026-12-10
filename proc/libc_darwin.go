@@ -5,10 +5,12 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -153,14 +155,20 @@ var responsible = sync.OnceValue(func() uintptr { return symbol(responsibleSymbo
 // becomes the program before main. Whoever execs a binary chooses its argv[0], so in a set-user-id
 // or set-group-id binary the shim starts nothing (disclaimShim). A shim that starts nothing exits
 // 127 and writes why: to the descriptor it reports on where its mode lowers its nice, which Run
-// reads as a start that failed, and to its stderr where not, as a shell's does.
+// reads as a start that failed, and to its stderr where not, as a shell's does. It reads the
+// program's environment from a descriptor of its own (readEnv), never from its argv.
 func init() { //nolint:gochecknoinits // the shim runs before main, in the caller's own binary
 	if len(os.Args) > 4 && os.Args[0] == disclaimMark {
-		setID := syscall.Getuid() != syscall.Geteuid() || syscall.Getgid() != syscall.Getegid()
-		report, err := disclaimShim(syscall.Exec, nice{syscall.Getpriority, syscall.Setpriority}, setID, os.Args[1:]) //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
-		_, _ = syscall.Write(report, []byte("go-proc: the shim's start of the program failed: "+err.Error()+"\n"))    //nolint:errcheck // the shim exits 127 whether or not its reason was written
-		os.Exit(127)                                                                                                  //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
+		report, err := disclaimShim(syscall.Exec, readEnv, nice{syscall.Getpriority, syscall.Setpriority}, idsSet(), os.Args[1:]) //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
+		_, _ = syscall.Write(report, []byte("go-proc: the shim's start of the program failed: "+err.Error()+"\n"))                //nolint:errcheck // the shim exits 127 whether or not its reason was written
+		os.Exit(127)                                                                                                              //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
 	}
+}
+
+// idsSet is whether this process's effective ids are not its real ones, as a set-user-id or
+// set-group-id binary's: its shim starts nothing (disclaimShim), so priorityRefused refuses first.
+func idsSet() bool {
+	return syscall.Getuid() != syscall.Geteuid() || syscall.Getgid() != syscall.Getegid()
 }
 
 // nice is the shim's read and write of its own nice: getpriority and setpriority, or a test's.
@@ -191,13 +199,14 @@ func (n nice) lower() error {
 	return nil
 }
 
-// disclaimShim reads the shim's argv, as disclaimed wrote it, lowers the shim's nice by n where its
-// mode says, and execs the program by disclaimExec. Where setID, the process's ids not its real
-// ones, it execs nothing and reads none of its argv: no value in it came from a parent that
-// ran Run, so its reason goes to 2. It returns only when the exec did not happen, with the descriptor
-// its reason goes to: the one after the program's where the mode lowers the nice, and 2 where not,
-// where the argv names no mode, or where setID.
-func disclaimShim(exec func(argv0 string, argv, envv []string) error, n nice, setID bool, args []string) (int, error) {
+// disclaimShim reads the shim's argv, as disclaimed wrote it, and the program's environment by
+// env from the descriptor after the program's, lowers the shim's nice by n where its mode says, and
+// execs the program by disclaimExec. Where setID, the process's ids not its real ones, it execs
+// nothing and reads none of its argv: no value in it came from a parent that ran Run, so its reason
+// goes to 2. It returns only when the exec did not happen, with the descriptor its reason goes to:
+// the one after the environment's where the mode lowers the nice, and 2 where not, where the argv
+// names no mode, or where setID.
+func disclaimShim(exec func(argv0 string, argv, envv []string) error, env func(fd int) ([]string, error), n nice, setID bool, args []string) (int, error) {
 	if setID {
 		return 2, errors.New("the shim starts nothing in a set-user-id or set-group-id process")
 	}
@@ -206,23 +215,61 @@ func disclaimShim(exec func(argv0 string, argv, envv []string) error, n nice, se
 		return 2, errors.New("the shim's argv is not one Run wrote")
 	}
 	files, err := strconv.Atoi(args[1])
-	if err != nil || files < 3 || files > math.MaxInt32 {
+	if err != nil || files < 3 || files > math.MaxInt32-1 {
 		return 2, errors.New("the shim's argv is not one Run wrote")
 	}
 	report := 2
 	if low {
-		report = files
+		report = files + 1
 	}
 	argc, err := strconv.Atoi(args[2])
-	if err != nil || argc < 1 || argc > len(args)-3 {
+	if err != nil || argc < 1 || argc != len(args)-3 {
 		return report, errors.New("the shim's argv is not one Run wrote")
+	}
+	envv, err := env(files)
+	if err != nil {
+		return report, err
 	}
 	if low {
 		if err := n.lower(); err != nil {
 			return report, err
 		}
 	}
-	return report, disclaimExec(exec, files, disclaim, args[3:3+argc], args[3+argc:])
+	return report, disclaimExec(exec, files, disclaim, args[3:], envv)
+}
+
+// envMax is the most of an environment the shim reads, as envStream writes it: macOS takes no more
+// argv and environment together in an exec (ARG_MAX).
+const envMax = 1 << 20
+
+// readEnv is the environment the shim reads from fd, as envStream wrote it, to the pipe's end.
+func readEnv(fd int) ([]string, error) {
+	f := os.NewFile(uintptr(fd), "the shim's environment")
+	if f == nil {
+		return nil, errors.New("the shim has no environment to read")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, envMax+1))
+	_ = f.Close() //nolint:errcheck // read to its end or as far as it could be; the exec closes it in any case
+	if err != nil {
+		return nil, fmt.Errorf("its environment could not be read: %w", err)
+	}
+	return envFrom(b)
+}
+
+// envFrom is the environment in b, as envStream wrote it: its count, then each entry, each ended by
+// a NUL. A stream cut short, with more than it counts, or past envMax is refused, so the program
+// never starts with part of its environment.
+func envFrom(b []byte) ([]string, error) {
+	bad := errors.New("its environment is not one Run wrote")
+	if len(b) > envMax || len(b) == 0 || b[len(b)-1] != 0 {
+		return nil, bad
+	}
+	fields := strings.Split(string(b[:len(b)-1]), "\x00")
+	count, err := strconv.Atoi(fields[0])
+	if err != nil || count != len(fields)-1 {
+		return nil, bad
+	}
+	return fields[1:], nil
 }
 
 // modeOf is what the shim's mode word asks: the disclaim, the lowered nice, or both, in shimMode's
