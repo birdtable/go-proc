@@ -2,6 +2,8 @@
 # earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
 on:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_dispatch:
@@ -16,11 +18,12 @@ on:
         options: [ubuntu-latest, windows-latest, macos-latest]
         default: ubuntu-latest
 
-# A newer push to the same branch, pull request or tag cancels the run it supersedes, so that run's
-# runners go back to the pool. A run with run set is one of its own for each system and pattern.
+# A newer push to a pull request's branch cancels the run it supersedes, so that run's runners go
+# back to the pool; a push to main is never cancelled, as the release proves its tree from that run.
+# A run with run set is one of its own for each system and pattern.
 concurrency:
-  group: test-${{ github.ref }}${{ inputs.run && format('-{0}-{1}', inputs.os, inputs.run) || '' }}
-  cancel-in-progress: true
+  group: test-${{ github.event_name == 'push' && github.run_id || github.ref }}${{ inputs.run && format('-{0}-{1}', inputs.os, inputs.run) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 permissions:
   contents: read
 jobs:

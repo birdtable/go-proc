@@ -15,11 +15,8 @@ import (
 	"github.com/birdtable/go-testkit"
 )
 
-// testYML and releaseYML are the test and release tier workflows, from this package's folder.
-const (
-	testYML    = "../../.github/workflows/test.yml"
-	releaseYML = "../../.github/workflows/release-tier.yml"
-)
+// testYML is the test workflow, from this package's folder.
+const testYML = "../../.github/workflows/test.yml"
 
 // bash is the shell Actions runs a step's script in, given the options Actions gives a bash step where the test runs it.
 const bash = "/bin/bash"

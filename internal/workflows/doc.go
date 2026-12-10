@@ -13,7 +13,6 @@
 //     .changes/, or a file of service/ renamed out of it, runs them, as git's rename detection
 //     would otherwise print only the new name; so do a list of names past what a pipe holds and a
 //     name git would quote.
-//   - the release tier's on-main step: a commit off main is refused.
 //
 // go test ./... runs them on CI.
 //
