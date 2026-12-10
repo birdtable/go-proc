@@ -18,7 +18,7 @@ const (
 
 // errLowHelper is a shim that could not lower its nice or start the program, which then never ran:
 // the reason the shim gave follows it.
-var errLowHelper = notHeld{fmt.Errorf("%w: the shim that starts the program at PriorityLow could not", ErrRefused)}
+var errLowHelper = notHeld{fmt.Errorf("%w: the shim that starts the program at PriorityLow could not: %w", ErrRefused, errors.ErrUnsupported)}
 
 // reportMax is the most of a shim's report startAt reads: a reason is a line.
 const reportMax = 4096

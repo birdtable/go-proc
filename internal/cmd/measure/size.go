@@ -253,17 +253,17 @@ import (
 // of the one it said was not built (cmdline.go 59), the unread pids gathered and joined with the
 // budget's error (cmdline_budget.go 24), Linux's proc mount descriptor held by each read begun and
 // closed by the last (cmdline_linux.go 39), and each system's read begun as the gate asks
-// (cmdline_darwin.go 2, cmdline_windows.go 4). 21687 is that 21300 and 387 of the two priorities:
+// (cmdline_darwin.go 2, cmdline_windows.go 4). 21697 is that 21300 and 397 of the two priorities:
 // proc's Priority, its values, its doc of each system's way and the macOS helper's contract and
 // cost, its refusals and the nice it lowers to (priority.go 74); Linux's start on a locked thread
-// that lowers its own nice first (priority_linux.go 53); Windows' class, given as the program is
+// that lowers its own nice first (priority_linux.go 58); Windows' class, given as the program is
 // made and never above an idle caller's, and a start refused where the caller's cannot be read
-// (priority_windows.go 46); the refusal of the other Unix systems (priority_other.go 14); macOS's
+// (priority_windows.go 51); the refusal of the other Unix systems (priority_other.go 14); macOS's
 // start through the shim, its report pipe read and the shim reaped by signalPid (priority_darwin.go 67), the
 // shim's mode word (disclaim.go 22) and its lowering of its own nice, read back, before the exec,
 // with a set-id shim refused before it reads its argv (libc_darwin.go 67); the field and its start in Run (run.go 9); and service's Priority, its
 // refusal and each system's keys (describe.go 35).
-const Ceiling = 21687
+const Ceiling = 21697
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

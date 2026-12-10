@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"syscall" //nolint:depguard // arch.ports.23: the SysProcAttr whose CreationFlags carry the class, which package os does not name
 
@@ -14,9 +15,13 @@ const (
 	lowBySelf = false
 )
 
-// errLowClass is a start whose caller's class could not be read, err, so nothing was started.
+// errLowClassBase is a start whose caller's class could not be read, so nothing was started, built
+// at init; errLowClass adds the cause.
+var errLowClassBase = notHeld{fmt.Errorf("%w: the class of the caller of a PriorityLow run could not be read, so nothing was started: %w", ErrRefused, errors.ErrUnsupported)}
+
+// errLowClass is errLowClassBase with its cause, err.
 func errLowClass(err error) error {
-	return notHeld{fmt.Errorf("%w: the class of the caller of a PriorityLow run could not be read (%w), so nothing was started", errRefused, err)}
+	return fmt.Errorf("%w: %w", errLowClassBase, err)
 }
 
 // lowClass is the class a PriorityLow program of a caller of class caller is made in: below normal,
