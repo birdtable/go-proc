@@ -181,6 +181,52 @@ func TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit(t *testing.
 	}
 }
 
+// TestTheShimGivesTheProgramTheEnvironmentOSExecGives: a PriorityLow run, which macOS starts through
+// the shim, of a program that writes its environment, with an Env that names K twice, K=a then K=b,
+// gives it K=b alone, and the whole environment a PriorityNormal run gives, which os/exec starts.
+// startAt, handed a shim's start, writes on its descriptor the environment os/exec's Environ gives
+// for one with a name twice, an empty entry and a name with no "=" twice; one with an entry that
+// holds a NUL is errNUL, and its start is never called.
+//
+// What it costs when this fails: a program started at PriorityLow on macOS holds a variable twice,
+// and reads the value its caller overrode, as getenv takes the first; or an entry with a NUL in it
+// reaches the program cut at the NUL, where os/exec refuses it.
+func TestTheShimGivesTheProgramTheEnvironmentOSExecGives(t *testing.T) {
+	t.Parallel()
+	var got [2]string
+	for i, p := range []Priority{PriorityNormal, PriorityLow} {
+		c := helperCmd(t, "env")
+		c.Env, c.Priority = append(c.Env, "K=a", "K=b"), p
+		res, err := Run(t.Context(), c)
+		if err != nil || res.Code != 0 {
+			t.Fatalf("a run at %d of the env helper: %v, Code %d, stderr %q", p, err, res.Code, res.Stderr)
+		}
+		got[i] = "\x00" + string(res.Stdout)
+	}
+	if got[1] != got[0] || !strings.Contains(got[1], "\x00K=b\x00") || strings.Contains(got[1], "\x00K=a\x00") {
+		t.Errorf("the environment of a PriorityLow run with K=a then K=b: %q; want K=b alone, and the PriorityNormal run's %q", got[1], got[0])
+	}
+
+	env := []string{"K=a", "L=1", "", "M", "K=b", "M"}
+	cmd := exec.Command("/bin/sh", "-c", "cat <&3") //nolint:noctx // a shell the test waits for at once
+	var out strings.Builder
+	cmd.Args[0], cmd.Stdout = disclaimMark, &out
+	check, err := startAt(cmd, PriorityLow, env, cmd.Start)
+	if err == nil {
+		err = check()
+	}
+	want := envStream((&exec.Cmd{Env: env}).Environ())
+	if waited := cmd.Wait(); err != nil || waited != nil || out.String() != string(want) {
+		t.Errorf("the shim's environment of %q: %v, waited %v, read %q; want %q, as os/exec gives it", env, err, waited, out.String(), want)
+	}
+	started := false
+	nul := exec.Command("/bin/sh", "-c", "exit 0") //nolint:noctx // a command never started
+	nul.Args[0] = disclaimMark
+	if _, err := startAt(nul, PriorityLow, []string{"K=a\x00b"}, func() error { started = true; return nil }); !errors.Is(err, errNUL) || started {
+		t.Errorf("an entry with a NUL: %v, started %v; want errNUL and no start", err, started)
+	}
+}
+
 // devNulls is a slice of two files of the null device, and its second: a caller's ExtraFiles of
 // spare capacity is its first alone.
 func devNulls(t *testing.T) ([]*os.File, *os.File) {

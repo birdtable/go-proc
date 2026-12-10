@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: the shim is killed by signalPid, which takes syscall's Kill and signal
 )
 
@@ -32,10 +33,15 @@ const reportMax = 4096
 // descriptors and never to the program, a pipe it reads env, the program's environment, from, as
 // envStream writes it, so no environment is in an argv another local user can read by ps; and for
 // PriorityLow a pipe's write end it reports on. ExtraFiles is clipped first, so neither end is
-// written into the caller's own slice.
+// written into the caller's own slice. The environment is the one os/exec gives a program it starts
+// (shimEnv), and one it refuses is refused before anything starts.
 func startAt(cmd *process, p Priority, env []string, start func() error) (func() error, error) {
 	if len(cmd.Args) == 0 || cmd.Args[0] != disclaimMark {
 		return noReport, start()
+	}
+	env, err := shimEnv(env)
+	if err != nil {
+		return nil, err
 	}
 	er, ew, err := os.Pipe()
 	if err != nil {
@@ -120,6 +126,32 @@ func closeOf(f *os.File) error {
 		return nil
 	}
 	return f.Close() //nolint:wrapcheck // the close's own error, joined by its caller
+}
+
+// shimEnv is env as os/exec gives it to a program it starts, which the shim, started with none,
+// cannot: the last entry of each name, in the order of those entries, an entry with no "=" kept as
+// it is and an empty one dropped. An entry holding a NUL is errNUL, as os/exec refuses one.
+func shimEnv(env []string) ([]string, error) {
+	saw := make(map[string]bool, len(env))
+	out := make([]string, 0, len(env))
+	for _, kv := range slices.Backward(env) {
+		if strings.IndexByte(kv, 0) >= 0 {
+			return nil, errNUL
+		}
+		i := strings.Index(kv, "=")
+		if i == 0 { // a name that starts with "=", as Windows writes some, is os/exec's too
+			i = strings.Index(kv[1:], "=") + 1
+		}
+		switch {
+		case i < 0 && kv != "":
+			out = append(out, kv)
+		case i >= 0 && !saw[kv[:i]]:
+			saw[kv[:i]] = true
+			out = append(out, kv)
+		}
+	}
+	slices.Reverse(out)
+	return out, nil
 }
 
 // envStream is env as the shim reads it from its descriptor (envFrom): the count of its entries,
