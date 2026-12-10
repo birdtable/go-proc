@@ -141,9 +141,9 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 		"service/x.go":             text,
 	}
 	for _, c := range []struct {
-		name       string
-		change     func(t *testing.T, repo string, env []string)
-		code       string
+		name   string
+		change func(t *testing.T, repo string, env []string)
+		code   string
 	}{
 		{
 			name: "the changelog alone",
