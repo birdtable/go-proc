@@ -116,8 +116,8 @@ func write(t *testing.T, repo string, files map[string]string) {
 }
 
 // TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone runs scope's diff step as a pull request's
-// run does, against the merge commit's first parent, for each row's change, and wants its code and
-// live outputs. A file renamed out of code into .changes/ is a change to that code: git's rename
+// run does, against the merge commit's first parent, for each row's change, and wants its code
+// output. A file renamed out of code into .changes/ is a change to that code: git's rename
 // detection, on by default, would print only the new name, so the step reads the diff with
 // --no-renames, which prints both. A list of names past what a pipe holds is read as any other: a
 // grep -q behind a pipe, under pipefail, would kill its writer with SIGPIPE and read as no code
@@ -143,7 +143,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 	for _, c := range []struct {
 		name       string
 		change     func(t *testing.T, repo string, env []string)
-		code, live string
+		code       string
 	}{
 		{
 			name: "the changelog alone",
@@ -152,7 +152,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				write(t, repo, map[string]string{"CHANGELOG.md": "# Changelog\n\nmore\n"})
 				git(t, repo, env, "mv", ".changes/unreleased/a.md", ".changes/unreleased/b.md")
 			},
-			code: "false", live: "false",
+			code: "false",
 		},
 		{
 			name: "a code file renamed into .changes/",
@@ -160,7 +160,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				git(t, repo, env, "mv", "proc/x.go", ".changes/unreleased/x.go")
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 		{
 			name: "a file of service/ renamed into .changes/",
@@ -168,7 +168,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				git(t, repo, env, "mv", "service/x.go", ".changes/unreleased/x.go")
 			},
-			code: "true", live: "true",
+			code: "true",
 		},
 		{
 			// 2400 names of 434 bytes, 1 MiB: many times the 64 KiB a pipe holds on Linux, so a
@@ -183,7 +183,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				}
 				write(t, repo, files)
 			},
-			code: "true", live: "true",
+			code: "true",
 		},
 		{
 			name: "a file of sandbox/ whose name git quotes",
@@ -191,7 +191,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{`sandbox/café "q".go`: text})
 			},
-			code: "true", live: "true",
+			code: "true",
 		},
 		{
 			name: "a mark, and images outside testdata/, alone",
@@ -206,7 +206,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 					"proc/e.webp":                 "webp\n",
 				})
 			},
-			code: "false", live: "false",
+			code: "false",
 		},
 		{
 			name: "a Go file of docs/mark/",
@@ -214,7 +214,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{"docs/mark/x.go": text})
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 		{
 			name: "a code file renamed to an image",
@@ -222,7 +222,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				git(t, repo, env, "mv", "proc/x.go", "proc/x.png")
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 		{
 			name: "an image in a testdata/ folder",
@@ -230,7 +230,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{"proc/testdata/a.png": "png\n"})
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 		{
 			name: "a mark and a text file of docs/",
@@ -238,7 +238,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{"docs/mark/go-proc-light.svg": "<svg>more</svg>\n", "docs/x.md": "text\n"})
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 		{
 			name: "a code file changed",
@@ -246,7 +246,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 				t.Helper()
 				write(t, repo, map[string]string{"proc/x.go": text + "// more\n"})
 			},
-			code: "true", live: "false",
+			code: "true",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -278,7 +278,7 @@ func TestScopeSkipsTheJobsOnlyForAChangeToTheChangelogAlone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := "code=" + c.code + "\nlive=" + c.live + "\n"
+			want := "code=" + c.code + "\n"
 			if string(got) != want {
 				t.Errorf("%s: scope's diff step wrote %q, want %q; it printed %q", c.name, got, want, r.Stdout)
 			}

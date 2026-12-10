@@ -1,8 +1,8 @@
 // Package workflows holds CI's workflows to what they skip and what they pass. A pull request's run
 // skips every job but scope when the pull request changes only the changelog (CHANGELOG.md and
-// .changes/), and skips the live rows when it touches none of service/, sandbox/, keep/ and awake/;
-// its verdict passes both skips (birdtable/ci's verdict
-// action, by test.yml's may-skip). So scope's diff step decides which jobs prove a change, and a path
+// .changes/); its verdict passes that skip (birdtable/ci's verdict
+// action, by test.yml's may-skip). The live rows run on every code change: their extra-check
+// entry is paths ["**"], wider than the service/, sandbox/, keep/ and awake/ gate the old job had. So scope's diff step decides which jobs prove a change, and a path
 // it does not print is a change no job tests. The verdict is the check main's rules require, and the
 // release tier takes a green run at a commit's tree as the suite's proof for the tag.
 //

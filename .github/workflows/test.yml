@@ -29,7 +29,6 @@ jobs:
     timeout-minutes: 180
     outputs:
       code: ${{ steps.diff.outputs.code }}
-      live: ${{ steps.diff.outputs.live }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ github.event_name == 'pull_request' }}
@@ -43,7 +42,6 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           code=true
-          live=true
           files=
           if [ "$EVENT" = pull_request ]; then
             # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
@@ -67,17 +65,11 @@ jobs:
                   code=false
                 fi
               fi
-              found=0
-              grep -qzE '^(service|sandbox|keep|awake)/' "$list" || found=$?
-              if [ "$found" -eq 1 ]; then
-                live=false
-              fi
             fi
             files=$(tr '\0' '\n' < "$list")
           fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code; live=$live" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "changed files: ${files:-(not a pull request)}; code=$code" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "live=$live" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: scope
