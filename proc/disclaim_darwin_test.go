@@ -43,7 +43,7 @@ func TestDisclaimHandsTheProgramItsArgvEnvironmentAndStreams(t *testing.T) {
 	c = helperCmd(t, "argv")
 	c.Path, c.Disclaim = notExec, true
 	res, err := Run(t.Context(), c)
-	if err != nil || res.Code != 127 || !strings.Contains(string(res.Stderr), "the disclaimed start of the program failed") || len(res.Stdout) != 0 {
+	if err != nil || res.Code != 127 || !strings.Contains(string(res.Stderr), "the shim's start of the program failed") || len(res.Stdout) != 0 {
 		t.Errorf("a Path the shim cannot exec: %v, Code %d, stdout %q, stderr %q; want code 127 and the shim's reason", err, res.Code, res.Stdout, res.Stderr)
 	}
 }
@@ -57,13 +57,13 @@ func TestDisclaimHandsTheProgramItsArgvEnvironmentAndStreams(t *testing.T) {
 // binary need never set Disclaim, as the shim runs before main.
 func TestTheDisclaimShimStartsNothingInASetIDProcess(t *testing.T) {
 	t.Parallel()
-	args := []string{"3", "1", "/bin/echo"}
+	args := []string{modeDisclaim, "0", "3", "1", "/bin/echo"}
 	for _, setID := range []bool{true, false} {
 		execs := 0
-		err := disclaimShim(func(string, []string, []string) error {
+		_, err := disclaimShim(func(string, []string, []string) error {
 			execs++
 			return syscall.EPERM
-		}, setID, args)
+		}, func(int) ([]string, error) { return nil, nil }, nice{syscall.Getpriority, syscall.Setpriority}, func(...os.Signal) {}, setID, args)
 		if setID && (err == nil || execs != 0) || !setID && execs != 1 {
 			t.Errorf("the shim with set ids %v: %v, %d execs; want an error and none with them, and the first exec without", setID, err, execs)
 		}

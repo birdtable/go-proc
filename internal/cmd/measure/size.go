@@ -253,8 +253,34 @@ import (
 // of the one it said was not built (cmdline.go 59), the unread pids gathered and joined with the
 // budget's error (cmdline_budget.go 24), Linux's proc mount descriptor held by each read begun and
 // closed by the last (cmdline_linux.go 39), and each system's read begun as the gate asks
-// (cmdline_darwin.go 2, cmdline_windows.go 4).
-const Ceiling = 21300
+// (cmdline_darwin.go 2, cmdline_windows.go 4). 21859 is that 21300 and 559 of the two priorities:
+// proc's Priority, its values, its doc of each system's way and the macOS helper's contract and
+// cost, its refusals, a set-id caller's on macOS among them, shared by Run and Foreground, and the
+// nice it lowers to (priority.go 94); Linux's start on a locked thread that lowers its own nice first
+// (priority_linux.go 62); Windows' class, given as the program is made and never above an idle
+// caller's, and a start refused where the caller's cannot be read (priority_windows.go 55); the
+// refusal of the other Unix systems (priority_other.go 20); macOS's start through the shim, its
+// ends handed after a clipped ExtraFiles, the program's environment written on a pipe, and the
+// report read by a check Run makes with its other starts, the shim killed by signalPid for Run to
+// reap (priority_darwin.go 118), the shim's mode word and argv with no environment in it
+// (disclaim.go 23) and its read of the environment, whole or refused, and its lowering of its own
+// nice, read back, before the exec, with a set-id shim refused before it reads its argv
+// (libc_darwin.go 114); the field and its start and check in Run (run.go 15); Fore's Priority, its
+// refusal and the shim built for it on macOS (foreground.go 16), and Foreground's start and check, the
+// group killed on the shim's report (foreground_unix.go 3), and the class around admit
+// (foreground_windows.go 4); and service's Priority, its refusal and each system's keys
+// (describe.go 35). 21906 is that 21859 and 47 of the signals a caller ignores, kept through the
+// macOS shim: the caller's word of them (priority_darwin.go 16), its place in the shim's argv
+// (disclaim.go 1), and the shim's read of it, refused where it is not one Run writes, and its ignore
+// of each before the exec (libc_darwin.go 21); each other system names none (priority_linux.go,
+// priority_other.go and priority_windows.go, 3 each). 21938 is that 21906 and 32 of the shim's
+// environment, handed to it as os/exec gives one, the last entry of each name, and refused before
+// any start where an entry holds a NUL (priority_darwin.go 32). 21949 is that 21938 and 11 of a
+// PriorityLow start refused where the caller's binary's file is set-user-id or set-group-id, as the
+// shim, an exec of that file, would start nothing there (priority.go 11). 21952 is that 21949 and 3
+// of the signal word's bound as a typed constant, so that no conversion to syscall.Signal reads as
+// a send of a signal (priority_darwin.go 3).
+const Ceiling = 21952
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

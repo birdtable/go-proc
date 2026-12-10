@@ -5,8 +5,10 @@ package proc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -70,6 +72,7 @@ func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 		{"a bare name", Fore{Path: "go"}, ErrRefused},
 		{"a Grace", Fore{Path: exe, Grace: time.Second}, nil},
 		{"a Forward of SIGKILL", Fore{Path: exe, Forward: []os.Signal{os.Kill}}, errForeSignal},
+		{"a Priority none of the package's", Fore{Path: exe, Priority: PriorityLow + 1}, errPriority},
 	} {
 		if c.want == nil && !unsupported {
 			continue
@@ -81,6 +84,33 @@ func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 		res, err := Foreground(context.Background(), c.f)
 		if !errors.Is(err, want) || !errors.Is(err, ErrRefused) || res.End != EndNone || res.Code != -1 {
 			t.Errorf("%s: %+v, %v, want a refusal matching %v and ErrRefused", c.name, res, err, want)
+		}
+	}
+}
+
+// TestForePriorityLowStartsTheProgramAndItsChildBelowTheCaller: a Foreground with Fore.Priority
+// PriorityLow gives its program, and the child the program starts, the priority below the caller's
+// that the value says, read back by each from inside (getpriority, GetPriorityClass), as a run's
+// (TestPriorityLowStartsTheProgramAndItsChildBelowTheCaller), on macOS through the same shim; the
+// same Foreground with PriorityNormal gives both the caller's own.
+//
+// What it costs when this fails: a job a person starts in the foreground, asking it to yield, a
+// build or a test run, takes the machine at their shell's priority, or its children do, while the
+// rest of the machine waits; or one they did not ask to lower is lowered.
+func TestForePriorityLowStartsTheProgramAndItsChildBelowTheCaller(t *testing.T) {
+	t.Parallel()
+	caller, err := ownPriority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []Priority{PriorityNormal, PriorityLow} {
+		res, err := Run(t.Context(), helperCmd(t, "fore-priority", strconv.Itoa(int(p)), "-"))
+		want := caller
+		if p == PriorityLow {
+			want = lowPriority(caller)
+		}
+		if line := fmt.Sprintf("self %d\nchild %d\n", want, want); err != nil || res.Code != 0 || string(res.Stdout) != line {
+			t.Errorf("a Foreground at %d from a caller at %d: %v, Code %d, stdout %q, stderr %q; want %q", p, caller, err, res.Code, res.Stdout, res.Stderr, line)
 		}
 	}
 }

@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'On macOS, a program `Run` starts with `Disclaim`, through the caller''s own binary, keeps the signals its caller ignores, as one started without it does: SIGQUIT and SIGTERM among them, where it had kept only SIGHUP and SIGINT ignored. A `PriorityLow` start through the same helper, by `Run` or `Foreground`, keeps them alike.'
+time: 2026-12-10T15:15:00.000000+00:00

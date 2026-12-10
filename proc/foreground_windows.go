@@ -30,7 +30,7 @@ func foreHeld(f Fore) error {
 // it to its end: the context's end ends the tree, and once the leader has exited what the tree
 // holds is ended as EndTreeID ends it. This process holds the job open until then, so its name, the
 // tree's id, outlives the leader.
-func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, syscall.Signal) error) (res ForeResult, err error) {
+func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS, _ func(int, syscall.Signal) error) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	name := jobName()
 	id, err := sessionTree(name)
@@ -44,11 +44,15 @@ func foreTree(ctx context.Context, f Fore, cmd *process, _ procFS, _ func(int, s
 	defer func() { err = errors.Join(err, windows.CloseHandle(job)) }()
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	var l *Leader
-	guard, err := killingJob("leader's guard job")
-	if err == nil {
-		l, err = admit(guard, job, cmd, nil)
-		err = errors.Join(err, windows.CloseHandle(guard))
-	}
+	// The class goes in the creation flags, which admit keeps (startAt); Windows has no shim to check.
+	_, err = startAt(cmd, f.Priority, env, func() error {
+		guard, err := killingJob("leader's guard job")
+		if err == nil {
+			l, err = admit(guard, job, cmd, nil)
+			err = errors.Join(err, windows.CloseHandle(guard))
+		}
+		return err
+	})
 	if err != nil {
 		return res, err
 	}

@@ -70,9 +70,66 @@ func TestADescriptionIsRenderedAsEachSystemsBody(t *testing.T) {
 	}
 }
 
+// TestEachPriorityIsWrittenAsItsSystemsKeys: a description with PriorityDefault renders with no key
+// of a priority; with PriorityInteractive and PriorityBackground it renders as the same body with
+// exactly that value's keys added, in their place: on Linux CPUWeight=200 and IOWeight=200, or
+// Nice=10, CPUWeight=20 and IOWeight=20, after Restart= and before User=; on macOS ProcessType
+// Interactive or Background, before UserName; on Windows Settings/Priority 4 or 7, the last setting.
+//
+// What it costs when this fails: a service the caller asked to run in the background competes with
+// the person's own programs at their priority, or one asked to be interactive is throttled as
+// background work, or a default description changes what the system already gave it.
+func TestEachPriorityIsWrittenAsItsSystemsKeys(t *testing.T) {
+	t.Parallel()
+	rows := []struct {
+		goos, name, at string
+		argv           []string
+		keys           [3]string
+	}{
+		{"linux", "app", "User=app\n", []string{"/usr/bin/app"}, [3]string{"", "CPUWeight=200\nIOWeight=200\n", "Nice=10\nCPUWeight=20\nIOWeight=20\n"}},
+		{"darwin", "com.example.app", "<key>UserName</key>", []string{"/usr/bin/app"}, [3]string{"", "<key>ProcessType</key><string>Interactive</string>\n", "<key>ProcessType</key><string>Background</string>\n"}},
+		{"windows", "app", "</Settings>", []string{`C:\app.exe`}, [3]string{"", "<Priority>4</Priority>", "<Priority>7</Priority>"}},
+	}
+	for _, r := range rows {
+		h := systemHost(r.goos, t.TempDir(), t.TempDir(), true)
+		d := Description{Name: r.name, Scope: System, Argv: r.argv, Restart: RestartOnFailure, Account: "app"}
+		if r.goos == "windows" {
+			d.Account = "S-1-5-19"
+		}
+		base, err := render(h, d)
+		if err != nil {
+			t.Fatalf("%s, PriorityDefault: %v", r.goos, err)
+		}
+		for _, key := range []string{"Nice=", "CPUWeight=", "IOWeight=", "ProcessType", "<Priority>"} {
+			if strings.Contains(base.Files[0].Body, key) {
+				t.Errorf("%s, PriorityDefault writes %s:\n%s", r.goos, key, base.Files[0].Body)
+			}
+		}
+		if strings.Count(base.Files[0].Body, r.at) != 1 {
+			t.Fatalf("%s: the default body holds %q %d times, want once:\n%s", r.goos, r.at, strings.Count(base.Files[0].Body, r.at), base.Files[0].Body)
+		}
+		for _, p := range []Priority{PriorityInteractive, PriorityBackground} {
+			d.Priority = p
+			got, err := render(h, d)
+			want := strings.Replace(base.Files[0].Body, r.at, r.keys[p]+r.at, 1)
+			if err != nil || got.Files[0].Body != want {
+				t.Errorf("%s, priority %d: %v, renders\n%s\nwant\n%s", r.goos, p, err, bodyOf(got), want)
+			}
+		}
+	}
+}
+
+// bodyOf is p's first file's body, or "" for a plan with none.
+func bodyOf(p Plan) string {
+	if len(p.Files) == 0 {
+		return ""
+	}
+	return p.Files[0].Body
+}
+
 // TestADescriptionTheSystemCannotRenderIsRefused: a description with no program, a program that
-// is not an absolute path on its system, a name the package refuses, a scope or restart that is
-// none of the package's, an account for a User plan, a one-shot that restarts always, or an
+// is not an absolute path on its system, a name the package refuses, a scope, restart or priority
+// that is none of the package's, an account for a User plan, a one-shot that restarts always, or an
 // environment entry that is not NAME=value is refused with ErrUsage on every system; on Linux so
 // is an account with whitespace, a control character, a quote, a backslash or a %; on Windows so
 // is any environment and a restart always, and a % in the program or its arguments is ErrPercent.
@@ -97,6 +154,8 @@ func TestADescriptionTheSystemCannotRenderIsRefused(t *testing.T) {
 			"a scope of 2":               {Name: "app", Scope: 2, Argv: ok[goos]},
 			"a restart of 3":             {Name: "app", Argv: ok[goos], Restart: 3},
 			"a restart of -1":            {Name: "app", Argv: ok[goos], Restart: -1},
+			"a priority of 3":            {Name: "app", Argv: ok[goos], Priority: 3},
+			"a priority of -1":           {Name: "app", Argv: ok[goos], Priority: -1},
 			"an account for a User plan": {Name: "app", Argv: ok[goos], Account: "nobody"},
 			"a one-shot always":          {Name: "app", Argv: ok[goos], OneShot: true, Restart: RestartAlways},
 			"an entry with no =":         {Name: "app", Argv: ok[goos], Env: []string{"HOME"}},
@@ -118,7 +177,7 @@ func TestADescriptionTheSystemCannotRenderIsRefused(t *testing.T) {
 				t.Errorf("%s, %s: %v, want ErrUsage", goos, what, err)
 			}
 		}
-		if len(refused) != 13+2*boolInt(goos == "windows")+10*boolInt(goos == "linux") {
+		if len(refused) != 15+2*boolInt(goos == "windows")+10*boolInt(goos == "linux") {
 			t.Fatalf("%s: %d refusals", goos, len(refused))
 		}
 	}
