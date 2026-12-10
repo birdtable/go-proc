@@ -1,6 +1,8 @@
 package proc
 
 import (
+	"errors"
+	"fmt"
 	"syscall" //nolint:depguard // arch.ports.23: the SysProcAttr whose CreationFlags carry the class, which package os does not name
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: a process's priority class is a creation flag x/sys alone names
@@ -13,15 +15,33 @@ const (
 	lowBySelf = false
 )
 
+// errLowClass is a start whose caller's class could not be read, err, so nothing was started.
+func errLowClass(err error) error {
+	return notHeld{fmt.Errorf("%w: the class of the caller of a PriorityLow run could not be read (%w), so nothing was started: %w", ErrRefused, err, errors.ErrUnsupported)}
+}
+
+// lowClass is the class a PriorityLow program of a caller of class caller is made in: below normal,
+// or idle for an idle caller, whom below normal would pass.
+func lowClass(caller uint32) uint32 {
+	if caller == windows.IDLE_PRIORITY_CLASS {
+		return caller
+	}
+	return windows.BELOW_NORMAL_PRIORITY_CLASS
+}
+
 // startAt runs start, the start of cmd, at p. For PriorityLow, the program is made, suspended, in
-// BELOW_NORMAL_PRIORITY_CLASS, so it runs no instruction at the caller's class, and every process it
-// starts is below normal too, unless it asks for its own.
+// lowClass of the caller's class, so it runs no instruction above it, and every process it starts
+// is in it too, unless it asks for its own. A caller whose class cannot be read starts nothing.
 func startAt(cmd *process, p Priority, start func() error) error {
 	if p == PriorityLow {
+		caller, err := windows.GetPriorityClass(windows.CurrentProcess())
+		if err != nil {
+			return errLowClass(err)
+		}
 		if cmd.SysProcAttr == nil {
 			cmd.SysProcAttr = &syscall.SysProcAttr{}
 		}
-		cmd.SysProcAttr.CreationFlags |= windows.BELOW_NORMAL_PRIORITY_CLASS
+		cmd.SysProcAttr.CreationFlags |= lowClass(caller)
 	}
 	return start()
 }

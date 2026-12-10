@@ -15,8 +15,10 @@ const (
 	PriorityNormal Priority = iota
 	// PriorityLow is below the caller's, for a run that may wait for the caller and the rest of the
 	// system. On Unix the program's nice is the caller's plus 10, at most 19; on Windows its priority
-	// class is BELOW_NORMAL_PRIORITY_CLASS. The program runs no instruction at the caller's
-	// priority. On Linux the thread that starts it lowers its own nice before the start and ends
+	// class is BELOW_NORMAL_PRIORITY_CLASS, or IDLE_PRIORITY_CLASS for an idle caller, whom below
+	// normal would pass. A start is never raised above its caller, and one at the lowest already, a
+	// nice of 19 or idle, stays there. The program runs no instruction at a priority above the one
+	// it is given. On Linux the thread that starts it lowers its own nice before the start and ends
 	// after it, so nothing else ever runs at the lowered nice; on Windows the class is given as the
 	// program is made, suspended. On macOS, where nice is the whole process's, the program starts
 	// through the caller's own binary, as Disclaim's does: that helper lowers its own nice and then
