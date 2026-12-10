@@ -24,8 +24,64 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      live: ${{ steps.diff.outputs.live }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ github.event_name == 'pull_request' }}
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        timeout-minutes: 2
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          code=true
+          live=true
+          files=
+          if [ "$EVENT" = pull_request ]; then
+            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
+            # --no-renames prints a moved file's old name too, so code moved into .changes/ is code changed.
+            # -z prints each name as it is, ended by a NUL, where git would quote a name with a byte past
+            # ASCII, a quote or a backslash and the patterns would miss it. grep reads the list from a file:
+            # behind a pipe, under pipefail, a writer that grep -q leaves at its first match dies of SIGPIPE
+            # once the list outgrows the pipe (64 KiB), and that status would read as no match. Only grep's
+            # no match, exit 1, sets an output false; a failed or empty diff and a grep error leave both
+            # true (internal/workflows). An image in a testdata/ folder is a test's input, so code: the second
+            # grep reads any name in one as code, after the first has found every name the changelog's or
+            # an image's.
+            list=$(mktemp)
+            if git diff --name-only --no-renames -z HEAD^1 HEAD > "$list" && [ -s "$list" ]; then
+              found=0
+              grep -qzvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' "$list" || found=$?
+              if [ "$found" -eq 1 ]; then
+                found=0
+                grep -qzE '(^|/)testdata/' "$list" || found=$?
+                if [ "$found" -eq 1 ]; then
+                  code=false
+                fi
+              fi
+              found=0
+              grep -qzE '^(service|sandbox|keep|awake)/' "$list" || found=$?
+              if [ "$found" -eq 1 ]; then
+                live=false
+              fi
+            fi
+            files=$(tr '\0' '\n' < "$list")
+          fi
+          echo "changed files: ${files:-(not a pull request)}; code=$code; live=$live" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "live=$live" >> "$GITHUB_OUTPUT"
+
   ci:
-    if: ${{ !inputs.run }}
+    needs: scope
+    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
     uses: birdtable/ci/.github/workflows/go-lib.yml@7edaf14b085603bf34c7c2fd045fd44cfe067d5a # main
     with:
       select: 'off'
@@ -43,7 +99,8 @@ jobs:
       extra-checks: '["ci-checks", "ci-lint-counts", "ci-contained", {"task":"ci-live","systems":["ubuntu-latest","macos-latest","windows-latest"]}]'
   # rosetta and hunt stay here: go-lib's hunt takes no -tags live, and runs nothing under Rosetta.
   rosetta:
-    if: ${{ !inputs.run || inputs.os == 'macos-latest' }}
+    needs: [scope, ci]
+    if: ${{ !cancelled() && needs.scope.outputs.code == 'true' && (!inputs.run || inputs.os == 'macos-latest') }}
     runs-on: macos-latest
     timeout-minutes: 180
     defaults:
@@ -82,6 +139,7 @@ jobs:
           fi
 
   hunt:
+    needs: scope
     if: ${{ inputs.run }}
     runs-on: ${{ inputs.os }}
     timeout-minutes: 180
@@ -109,7 +167,7 @@ jobs:
 
   verdict:
     if: always()
-    needs: [ci, rosetta, hunt]
+    needs: [scope, ci, rosetta, hunt]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -117,5 +175,5 @@ jobs:
       - uses: birdtable/ci/actions/verdict@077c7642edae75468549a600da9e600842b5730e # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ !inputs.run && '["hunt"]' || inputs.os == 'macos-latest' && '["ci"]' || '["ci","rosetta"]' }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","rosetta","hunt"]' || !inputs.run && '["hunt"]' || inputs.os == 'macos-latest' && '["ci"]' || '["ci","rosetta"]' }}
           hunt: ${{ inputs.run }}
