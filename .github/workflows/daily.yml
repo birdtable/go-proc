@@ -14,6 +14,7 @@ jobs:
     with:
       no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
       prepare: .github/ci/prepare.sh
+      vuln-goos: '["darwin", "linux", "windows"]'
   verdict:
     if: always()
     needs: nightly
