@@ -8,11 +8,33 @@ import (
 	"strconv"
 )
 
-// disclaimMark is the argv[0] of the shim a Disclaim run starts its program through, the caller's
-// own binary, then the count of descriptors the program inherits, the count of the program's argv,
-// that argv, the program's path first, and the program's environment. The shim starts with no
-// environment of its own (disclaimShim).
+// disclaimMark is the argv[0] of the shim a Disclaim run, and on macOS a PriorityLow one, starts its
+// program through, the caller's own binary, then the shim's mode (shimMode), the count of
+// descriptors the program inherits, the count of the program's argv, that argv, the program's path
+// first, and the program's environment. The shim starts with no environment of its own
+// (disclaimShim).
 const disclaimMark = "go-proc-disclaim-shim"
+
+// The shim's modes, each a letter of its mode word: modeDisclaim sets the spawn's disclaim, and
+// modeLow lowers the shim's nice (lowNice) before it, and reports a start it could not make on the
+// descriptor after the program's, which the program does not inherit.
+const (
+	modeDisclaim = "d"
+	modeLow      = "l"
+)
+
+// shimMode is the shim's mode word for a run with disclaim and low, or "" for a run the shim does
+// not start.
+func shimMode(disclaim, low bool) string {
+	mode := ""
+	if disclaim {
+		mode += modeDisclaim
+	}
+	if low {
+		mode += modeLow
+	}
+	return mode
+}
 
 // disclaimSymbol is the private libSystem function a Disclaim run's shim sets its spawn's
 // disclaim with.
@@ -45,10 +67,10 @@ func (c Cmd) disclaimRefused() error {
 	return nil
 }
 
-// disclaimed is the path, argv and environment that start a Disclaim run's program at path, with
-// args and env, through the shim, handing it files descriptors.
-func disclaimed(path string, args, env []string, files int) (string, []string, []string) {
-	self, _ := os.Executable() //nolint:errcheck // disclaimRefused refused a run without one
-	head := []string{strconv.Itoa(files), strconv.Itoa(1 + len(args)), path}
+// disclaimed is the path, argv and environment that start the program at path, with args and env,
+// through the shim in mode, handing it files descriptors.
+func disclaimed(mode, path string, args, env []string, files int) (string, []string, []string) {
+	self, _ := os.Executable() //nolint:errcheck // disclaimRefused and priorityRefused refused a run without one
+	head := []string{mode, strconv.Itoa(files), strconv.Itoa(1 + len(args)), path}
 	return self, slices.Concat(head, args, env), []string{}
 }

@@ -432,6 +432,11 @@ type Cmd struct {
 	// macOS update can take away: where it is missing, and on every other system, a run with
 	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.
 	Disclaim bool
+	// Priority is the scheduling priority the program starts at, which every process it starts
+	// inherits: PriorityNormal, the zero value, the caller's own, or PriorityLow, below it, as each
+	// value says. Any other value is refused. A system that cannot start a PriorityLow run without
+	// lowering the caller refuses it, with an error that wraps ErrRefused and ErrNotHeld.
+	Priority Priority
 	// Memory samples the memory of the run's process set while it runs, as Sampling says, into
 	// Result.Memory. A zero Memory samples nothing.
 	Memory Sampling
@@ -731,6 +736,9 @@ func (c Cmd) refused() error {
 	if err := c.disclaimRefused(); err != nil {
 		return err
 	}
+	if err := c.priorityRefused(); err != nil {
+		return err
+	}
 	return c.scriptRefused()
 }
 
@@ -914,14 +922,15 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 		extra = append(slices.Clip(extra), c.File)
 		path = c.procDir() + "/self/fd/" + strconv.Itoa(3+len(c.ExtraFiles))
 	}
-	if c.Disclaim {
-		path, args, env = disclaimed(path, args, env, 3+len(extra))
+	mode := shimMode(c.Disclaim, lowBySelf && c.Priority == PriorityLow)
+	if mode != "" {
+		path, args, env = disclaimed(mode, path, args, env, 3+len(extra))
 	}
 	cmd := exec.CommandContext(ctx, path, args...) //nolint:gosec // a path the caller names, absolute or resolved against Dir, never a name looked up, or File's descriptor, with arguments no shell reads, on Windows a program file alone (programsOnly)
 	if c.File != nil {
 		cmd.Args[0] = c.File.Name()
 	}
-	if c.Disclaim {
+	if mode != "" {
 		cmd.Args[0] = disclaimMark
 	}
 	cmd.Dir, cmd.Env = c.Dir, env
@@ -988,7 +997,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, out.close(), g.stop(), tree.end(false))
 	}
-	if err := g.start(ctx); err != nil {
+	if err := startAt(cmd, c.Priority, func() error { return g.start(ctx) }); err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
 	started := []error{in.started(), out.started(), tree.started()}

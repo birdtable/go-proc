@@ -45,6 +45,11 @@ type Description struct {
 	// OneShot: the program runs to its end each time it is started (systemd's Type=oneshot), and
 	// a start does not count it as running until then. It is refused with RestartAlways.
 	OneShot bool
+	// Priority is how the system schedules the program against the others it runs. PriorityDefault,
+	// the zero value, writes no key, so the system's own holds. On macOS it is the plist's
+	// ProcessType, on Linux the unit's Nice=, CPUWeight= and IOWeight=, and on Windows the task's
+	// Settings/Priority, as each value says. A value that is none of the three is refused.
+	Priority Priority
 	// Account is who the program runs as: an account name on Linux and macOS, and on Windows an
 	// account or a SID, the service SIDs S-1-5-18 (SYSTEM), S-1-5-19 and S-1-5-20 as service
 	// accounts and any other with no password, as a task that runs whether or not one is logged
@@ -129,6 +134,25 @@ const (
 	RestartAlways
 )
 
+// Priority is how the system schedules a service's program against the others it runs.
+type Priority int
+
+const (
+	// PriorityDefault is the system's own scheduling: the plan writes no key for it.
+	PriorityDefault Priority = iota
+	// PriorityInteractive is a program a person waits on. On macOS it is ProcessType Interactive,
+	// which launchd runs without the resource limits it puts on a job that names none. On Linux it
+	// is CPUWeight=200 and IOWeight=200, twice the default share, and no Nice=, since a nice below
+	// zero needs a privilege a user's manager lacks. On Windows it is the task's Priority 4, a
+	// normal priority class, where a task that names none runs at 7, below normal.
+	PriorityInteractive
+	// PriorityBackground is a program that may wait for the others. On macOS it is ProcessType
+	// Background, which launchd throttles in CPU and I/O. On Linux it is Nice=10, CPUWeight=20 and
+	// IOWeight=20, a fifth of the default share. On Windows it is the task's Priority 7, below
+	// normal, written though it is Task Scheduler's own default.
+	PriorityBackground
+)
+
 // Plan is d rendered as this system's plan: on Linux a unit Name.service in the scope's first
 // folder, wanted by default.target (User) or multi-user.target (System), and with Sockets a unit
 // Name.socket beside it, wanted by sockets.target; on macOS a plist in the
@@ -170,14 +194,16 @@ func render(h host, d Description) (Plan, error) {
 	return planOn(h.goos, folders, d, sock)
 }
 
-// checkFields refuses a description whose program, restart, folder, log, environment or count of
-// sockets goos cannot take, in that order.
+// checkFields refuses a description whose program, restart, priority, folder, log, environment or
+// count of sockets goos cannot take, in that order.
 func checkFields(goos string, d Description) error {
 	switch {
 	case len(d.Argv) == 0 || !absolute(goos, d.Argv[0]):
 		return refuse("the description's program %q is not an absolute path", d.Argv)
 	case d.Restart < RestartNever || d.Restart > RestartAlways:
 		return refuse("the description's restart is %d, which is none of RestartNever, RestartOnFailure and RestartAlways", d.Restart)
+	case d.Priority < PriorityDefault || d.Priority > PriorityBackground:
+		return refuse("the description's priority is %d, which is none of PriorityDefault, PriorityInteractive and PriorityBackground", d.Priority)
 	case d.OneShot && d.Restart == RestartAlways:
 		return refuse("the description is one-shot and restarts always, so its program would never be done")
 	case d.RestartDelay < 0 || d.RestartDelay%time.Second != 0:
@@ -290,6 +316,13 @@ func unitFile(d Description) (string, error) {
 	if d.RestartDelay > 0 {
 		opts = append(opts, service("RestartSec", strconv.FormatInt(int64(d.RestartDelay/time.Second), 10)))
 	}
+	switch d.Priority {
+	case PriorityDefault:
+	case PriorityInteractive:
+		opts = append(opts, service("CPUWeight", "200"), service("IOWeight", "200"))
+	case PriorityBackground:
+		opts = append(opts, service("Nice", "10"), service("CPUWeight", "20"), service("IOWeight", "20"))
+	}
 	if strings.ContainsFunc(d.Account, unquotable) {
 		return "", refuse("the description's account %q holds whitespace, a control character, a quote, a backslash or a %%, and systemd's User= takes its value as written, unquoted, but for %% specifiers", d.Account)
 	}
@@ -370,6 +403,7 @@ func launchdPlist(d Description, sock *socket) string {
 	if d.RestartDelay > 0 {
 		b.WriteString("<key>ThrottleInterval</key><integer>" + strconv.FormatInt(int64(d.RestartDelay/time.Second), 10) + "</integer>\n")
 	}
+	b.WriteString([...]string{"", "<key>ProcessType</key><string>Interactive</string>\n", "<key>ProcessType</key><string>Background</string>\n"}[d.Priority])
 	if d.Account != "" {
 		b.WriteString("<key>UserName</key><string>" + Quote("darwin", d.Account) + "</string>\n")
 	}
@@ -427,6 +461,7 @@ func task(d Description) (string, error) {
 	if d.Restart == RestartOnFailure {
 		b.WriteString("<RestartOnFailure><Interval>PT1M</Interval><Count>999</Count></RestartOnFailure>")
 	}
+	b.WriteString([...]string{"", "<Priority>4</Priority>", "<Priority>7</Priority>"}[d.Priority])
 	args := make([]string, len(d.Argv)-1)
 	for i, a := range d.Argv[1:] {
 		args[i] = Quote("windows", a)

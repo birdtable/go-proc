@@ -1,0 +1,72 @@
+package proc
+
+import (
+	"errors"
+	"fmt"
+	"os"
+)
+
+// Priority is the scheduling priority a run's program starts at. Every process the program starts
+// inherits its parent's, so the whole tree runs at it, unless a process of it sets its own.
+type Priority int
+
+const (
+	// PriorityNormal is the caller's own priority, as a run had before Priority: the zero value.
+	PriorityNormal Priority = iota
+	// PriorityLow is below the caller's, for a run that may wait for the caller and the rest of the
+	// system. On Unix the program's nice is the caller's plus 10, at most 19; on Windows its priority
+	// class is BELOW_NORMAL_PRIORITY_CLASS. The program runs no instruction at the caller's
+	// priority. On Linux the thread that starts it lowers its own nice before the start and ends
+	// after it, so nothing else ever runs at the lowered nice; on Windows the class is given as the
+	// program is made, suspended. On macOS, where nice is the whole process's, the program starts
+	// through the caller's own binary, as Disclaim's does: that helper lowers its own nice and then
+	// becomes the program by posix_spawn with POSIX_SPAWN_SETEXEC, keeping its pid, so the program
+	// is the path and argv the Cmd gives. A helper that cannot lower its nice or start the program
+	// starts nothing, and Run returns its reason as an error that wraps ErrRefused and ErrNotHeld,
+	// never as the program's exit. Every other system refuses it, with the same wrapping, as its
+	// nice is the whole process's, and a start lowered there would lower the caller.
+	//
+	// A priority is how the scheduler weighs the tree against other processes, not a limit. On Linux
+	// with the scheduler's autogroup on, as most distributions ship, nice weighs only among the
+	// processes of one session. A run without Terminal leads a session of its own, so there its tree
+	// is weighed against each other session as one group, whatever its nice; a run with Terminal is
+	// in the caller's session, where its nice weighs against the caller's. getpriority reads the
+	// lowered nice either way.
+	//
+	// What the macOS helper asks of the caller and costs: as for Disclaim, the caller's own binary
+	// must be one this package's init runs in, which any program that imports proc is, and it must
+	// still be at the path os.Executable gives; a set-user-id or set-group-id binary starts
+	// nothing. Each start is one more exec, of the caller's binary, whose Go runtime starts before
+	// the helper becomes the program, and one pipe the helper reports a failure on.
+	PriorityLow
+)
+
+var (
+	errPriority   = fmt.Errorf("%w: Priority is none of PriorityNormal and PriorityLow", ErrRefused)
+	errNoPriority = notHeld{fmt.Errorf("%w: PriorityLow lowers the program's nice, which this system keeps for the whole process, so the start would lower the caller too: %w", ErrRefused, errors.ErrUnsupported)}
+	errLowSelf    = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path is unknown", ErrRefused)
+)
+
+// priorityRefused is why c's Priority is not run here, or nil: a value that is none of the package's,
+// PriorityLow on a system whose nice is the whole process's, and where the start goes through this
+// binary (lowBySelf), PriorityLow where its path is unknown.
+func (c Cmd) priorityRefused() error {
+	switch {
+	case c.Priority < PriorityNormal || c.Priority > PriorityLow:
+		return errPriority
+	case c.Priority == PriorityNormal:
+		return nil
+	case !lowHere:
+		return errNoPriority
+	}
+	if lowBySelf {
+		if _, err := os.Executable(); err != nil {
+			return fmt.Errorf("%w: %w", errLowSelf, err)
+		}
+	}
+	return nil
+}
+
+// lowNice is the nice a PriorityLow start gives the program whose caller's nice is nice: ten more,
+// at most 19, the lowest a nice goes.
+func lowNice(nice int) int { return min(nice+10, 19) }
