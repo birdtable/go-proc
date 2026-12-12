@@ -1,3 +1,0 @@
-kind: Added
-body: '`proc.Fore.Priority`: `Foreground` takes the same `Priority` as `Cmd.Priority`, with the same values and meaning, started the same way on each system, the program and every process it starts at the priority given. On macOS the program starts through the same helper, which reads its environment from a pipe, never its argv, and whose failure is a start error wrapping `ErrNotHeld`, with the tree''s group ended. A value that is none of the package''s is refused before anything starts.'
-time: 2026-12-10T14:45:00.000000+00:00
