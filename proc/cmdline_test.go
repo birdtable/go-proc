@@ -94,3 +94,44 @@ func TestCmdlinesReadsThisProcessAndARunsChildArgumentForArgument(t *testing.T) 
 		t.Errorf("Cmdlines of the run's helper, %d: %q (listed %v); want %q", o.pid, child, ok, want)
 	}
 }
+
+// TestCmdlinesContextListsThisProcessWithItsArguments: CmdlinesContext with a minute's deadline holds
+// this test binary with os.Args, each pid once, in order of pid, with no error; with a context
+// already cancelled, it is no list and context.Canceled. On a system Table does not read, it is an
+// error that wraps errors.ErrUnsupported, and no list.
+//
+// What it costs when this fails: a caller that bounds its listing by its own context, as skein's
+// start does, misses its own launches, or reads a context that ended as a listing that held every
+// process.
+func TestCmdlinesContextListsThisProcessWithItsArguments(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if !tableHere {
+		if list, err := CmdlinesContext(ctx); !errors.Is(err, errors.ErrUnsupported) || list != nil {
+			t.Errorf("CmdlinesContext where no table is read: %d entries, %v; want errors.ErrUnsupported and none", len(list), err)
+		}
+		return
+	}
+	list, err := CmdlinesContext(ctx)
+	if err != nil {
+		t.Fatalf("CmdlinesContext with a minute's deadline: %v", err)
+	}
+	var me []string
+	for i, e := range list {
+		if i > 0 && e.Pid <= list[i-1].Pid {
+			t.Errorf("CmdlinesContext's entry %d is pid %d after pid %d; want each pid once, in order", i, e.Pid, list[i-1].Pid)
+		}
+		if e.Pid == os.Getpid() {
+			me = e.Argv
+		}
+	}
+	if !slices.Equal(me, os.Args) {
+		t.Errorf("CmdlinesContext of this process, %d: %q; want os.Args, %q", os.Getpid(), me, os.Args)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if list, err := CmdlinesContext(ended); list != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("CmdlinesContext with a context already cancelled: %d entries, %v; want none and context.Canceled", len(list), err)
+	}
+}

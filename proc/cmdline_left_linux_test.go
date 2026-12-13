@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -57,7 +58,7 @@ func TestCmdlinesALeftReadReadsNoOtherFileOnceCmdlinesReturns(t *testing.T) { //
 		late <- read{argv, ok}
 		return argv, ok
 	}
-	list, err := cmdlinesBelow(procFS{dir: procMount}, g, stall)
+	list, err := cmdlinesBelow(context.Background(), procFS{dir: procMount}, g, stall)
 	fd := int(root.Load())
 	if pids, ok := unreadOf(err); !ok || !slices.Contains(pids, self) || holds(list, self) || fd < 0 {
 		close(release)

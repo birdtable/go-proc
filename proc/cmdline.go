@@ -2,6 +2,7 @@ package proc
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"slices"
 	"strconv"
@@ -20,10 +21,12 @@ var ErrCmdlinesBudget = errors.New(
 var ErrCmdlinesUnread = errors.New(
 	"proc: a process's command line was not read in time; the entries returned leave it out unread")
 
-// CmdlinesUnreadError is Cmdlines' error where it left a process unread: its read ran past a
-// second, or a read of it still ran from an earlier listing past that time, or 64 reads already
-// ran. It matches ErrCmdlinesUnread by errors.Is. The entries returned with it are each process
-// read, and a process of Pids, unread, is unknown, not absent: it may run, with any arguments.
+// CmdlinesUnreadError is Cmdlines' and CmdlinesContext's error where the listing left a process
+// unread: its read, or the read of it an earlier listing began, had not ended when the listing did,
+// or 64 reads ran until then, so none of it began. It matches ErrCmdlinesUnread by errors.Is, and
+// where CmdlinesContext's context ended the listing, the error it comes in also matches that
+// context's error. The entries returned with it are each process read, and a process of Pids,
+// unread, is unknown, not absent: it may run, with any arguments.
 type CmdlinesUnreadError struct {
 	// Pids is each unread process's pid, in order of pid.
 	Pids []int
@@ -87,30 +90,32 @@ type Cmdline struct {
 // process's command line reads that process's memory, and blocks for as long as that process stalls
 // the page, as one does that registers its argument area with userfaultfd, on a kernel before 5.11
 // or from 5.11 on where vm.unprivileged_userfaultfd is 1, or maps it from a FUSE file system, on a
-// kernel before 4.17. So each process is read in a goroutine Cmdlines can leave, and waited on for a
-// second (cmdlineReadBound): past it, the process is unread, and the listing goes on to the next
-// pid. A stalled process holds Cmdlines a second at most, and each stalled one a second more, read in
-// order of pid. The read left runs on, holding its own descriptor of the proc mount on Linux and its
-// own handle of the process on Windows, and what it gives is dropped. While it runs, a process is
-// unread at once in any listing, with no second read of it begun, and no more than 64 reads run at
-// once (cmdlineReadsMax), in every listing together: past that, each process is unread at once. A
-// listing that meets a read of a process another listing began, still in its second, waits on that
-// read to the same end and takes what it gives. That read began before this listing's list of pids,
-// so on Linux and macOS, where a pid can be used again within the second, the joined pid's new
-// process takes the old one's result: its arguments, or left out as the old one was, not named
-// unread. On Windows the read's handle keeps the old pid from being used again.
+// kernel before 4.17. So each process is read in a goroutine the listing can leave, the reads begun
+// in order of pid with none waiting on another's end, and waited on for a second from the listing's
+// start (cmdlineReadBound), or until CmdlinesContext's context ends. Then the listing returns at
+// once, and a process not read by then is unread: a stalled process holds the listing to its end and
+// holds no other process. The read left runs on, holding its own descriptor of the proc mount on
+// Linux and its own handle of the process on Windows, and what it gives is dropped. No more than 64
+// reads run at once (cmdlineReadsMax), in every listing together, a read left among them: past that,
+// a process waits for one to end, until the listing's end. A listing that meets a read of a process
+// another listing began, left or not, waits on that read until its own end, with no second read of
+// it begun, and takes what it gives. That read may have begun before this listing's list of pids, so
+// on Linux and macOS, where a pid can be used again, the joined pid's new process takes the old
+// one's result: its arguments, or left out as the old one was, not named unread. On Windows the
+// read's handle keeps the old pid from being used again.
 //
 // The listing holds at most 64 MiB in all (cmdlinesBudget), counted as each argument's bytes and
-// 16 for its header, which an ordinary system is far under. Processes are read in order of pid,
-// and past the budget the listing ends: Cmdlines returns the entries read before it, the lowest
-// pids, with ErrCmdlinesBudget. The bound is on the whole listing because one user's forked
+// 16 for its header, which an ordinary system is far under. The budget is counted in order of pid,
+// whatever order the reads end in, and past it the listing ends: Cmdlines returns the entries of the
+// lowest pids, up to the budget, with ErrCmdlinesBudget, and a pid past it is neither kept nor named
+// unread. An unread process costs nothing. The bound is on the whole listing because one user's forked
 // children share their parent's argument area, so each costs that user a process and no memory.
 // A caller given ErrCmdlinesBudget can't read a process's absence from that partial list as its
 // end: a process past the budget was never read, so what the list leaves out is unknown, not gone.
 //
 // The error is the listing's, ErrCmdlinesBudget, a *CmdlinesUnreadError naming each process left
-// unread, or both of the last two joined, where the listing left a process unread before it ended at
-// the budget. With either, the entries returned are each process read, and what the list leaves out
+// unread, or both of the last two joined, where the listing left a process unread below the pid the
+// budget ended it at. With either, the entries returned are each process read, and what the list leaves out
 // is unknown, not absent. On a system Table does not read, it is an error that wraps
 // errors.ErrUnsupported.
 //
@@ -124,10 +129,25 @@ type Cmdline struct {
 // NtQueryInformationProcess, opened for limited query alone, split as CommandLineToArgvW splits
 // it.
 func Cmdlines() ([]Cmdline, error) {
+	return CmdlinesContext(context.Background())
+}
+
+// CmdlinesContext is Cmdlines, its listing bounded by ctx: where ctx has a deadline, each process's
+// read is waited on until that deadline, which may be past Cmdlines' second, and where it has none,
+// for that second, as Cmdlines waits. When ctx ends, by its deadline or a cancel, the listing returns
+// at once: each entry read, in order of pid, and a *CmdlinesUnreadError naming each process not read,
+// in an error that also matches ctx's error by errors.Is. A ctx already ended when it is called
+// begins no read, and is nil and ctx's error. A ctx that ends once every process was read changes
+// nothing. The budget, ErrCmdlinesBudget and each other part of the result are Cmdlines'. On a
+// system Table does not read, it is an error that wraps errors.ErrUnsupported, as Cmdlines is.
+func CmdlinesContext(ctx context.Context) ([]Cmdline, error) {
 	if !tableHere {
 		return nil, errNoTable
 	}
-	list, err := cmdlines()
+	if err := ctx.Err(); err != nil {
+		return nil, err //nolint:wrapcheck // the caller's own ctx error, as an ended ctx gives it
+	}
+	list, err := cmdlines(ctx)
 	slices.SortFunc(list, func(a, b Cmdline) int { return cmp.Compare(a.Pid, b.Pid) })
 	return list, err
 }
