@@ -25,10 +25,12 @@ var errCmdlinesBudget = ErrCmdlinesBudget
 
 // listCmdlines is each of pids whose read gives arguments, read through g and kept in order of pid,
 // held to cmdlinesBudget. A ctx already ended begins no read and is its error. Where ctx has no
-// deadline, the pids are read one after another, each read waited on until g.bound of its start, and
-// a pid that finds max reads running is unread at once; where it has one, each
-// pid's read is begun in order of pid, none waiting on another's end, a pid that finds max running
-// waits for one to end, and each read is waited on until ctx ends. A cancel of ctx ends the listing
+// deadline, the pids are read one after another, each read waited on until g.bound of its start, a
+// pid that finds max reads running, max of them stalled, is unread at once, and one that finds a read
+// of it it can't join is unread at once; where it has one, each pid's read is begun in order of pid,
+// none waiting on another's end, a pid that finds max running waits for one to end, one that finds a
+// read of it it can't join waits for that read to end and then begins its own, and each read is
+// waited on until ctx ends. A cancel of ctx ends the listing
 // at once, and the listing leaves each read it no longer waits on before it returns. start begins the
 // read of a pid, as begin says.
 //
@@ -51,11 +53,11 @@ func listCmdlines(ctx context.Context, g *readGate, pids []int, start func(pid i
 		if !l.wants(i) || wait.Err() != nil {
 			break
 		}
-		switch p := g.begin(wait, pid, start, timed); {
-		case p == nil:
+		switch p, prior := g.begin(wait, pid, start, timed); {
+		case p == nil && prior == nil:
 			l.late(i)
 		case timed:
-			waits.Go(func() { l.await(wait, g, i, p, false) })
+			waits.Go(func() { l.follow(wait, g, i, p, prior, start) })
 		default:
 			l.await(wait, g, i, p, true)
 		}
@@ -67,6 +69,28 @@ func listCmdlines(ctx context.Context, g *readGate, pids []int, start func(pid i
 	cancel()
 	waits.Wait()
 	return l.end(ctx)
+}
+
+// follow is the listing's wait on pids[i] under a deadline, until ctx ends: on p; or, where p is nil,
+// for prior, a read of pids[i] it can't join, to end, taking nothing from it, and then on a read
+// begin gives it, its own or one it joins.
+func (l *listing) follow(ctx context.Context, g *readGate, i int, p *pidRead, prior <-chan struct{}, start func(pid int) func() ([]string, bool)) {
+	for p == nil {
+		select {
+		case <-prior:
+		case <-ctx.Done():
+			l.late(i)
+			return
+		}
+		if !l.wants(i) {
+			return
+		}
+		if p, prior = g.begin(ctx, l.pids[i], start, true); p == nil && prior == nil {
+			l.late(i)
+			return
+		}
+	}
+	l.await(ctx, g, i, p, false)
 }
 
 // await is the listing's wait on pids[i]'s read p, until p ends, ctx does, or, where bounded, p's

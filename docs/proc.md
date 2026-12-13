@@ -39,16 +39,20 @@ The reference for [`proc`](../proc). The package doc on
   Past a budget of 64 MiB for the whole list, it returns the lowest pids it read with an error
   matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
   The budget is counted in pid order whatever order the reads end in, and the list never holds past it.
-  Each process's read is waited on for a second at most, one after another, and at most 64 run at
-  once across every list: a pid that finds 64 running is unread at once. A process unread is left
+  Each process's read is waited on for a second at most, one after another. Reads are capped at 64
+  across every list: a pid that finds 64 running, all of them stalled (left, or past their second),
+  is unread at once, and one that finds any of them still waited on within its second, as a
+  deadline list's are, begins its read past the cap. A process unread is left
   out, and the rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which
   matches `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone.
   `proc.CmdlinesContext(ctx)` with no deadline reads the same way. With a deadline, its reads begin
   in pid order, none waiting on another, each waited on until the deadline, and a pid that finds 64
   running waits for one to end, until the deadline; the deadline bounds the whole list. When `ctx`
   ends, the list returns at once, its error matching `ctx.Err()` too, and a `ctx` already ended
-  begins no read: no list and `ctx.Err()`. A read that every list waiting on it has left runs on,
-  gives its result to no list, and while it runs that process is unread at once in any list. A list
+  begins no read: no list and `ctx.Err()`. A read that every list waiting on it has left runs on and
+  gives its result to no list. While it runs, or while a read is past its second, that process is
+  unread at once in a list with no deadline; a list with one waits for that read to end, until its
+  deadline, takes nothing from it, and then reads the process itself. A list
   that meets another list's read still in its second, and still waited on, takes what that read
   gives, and that read began before this list's pids: on Linux and macOS, where a pid can be used
   again meanwhile, a new process at that pid takes the old one's result, its arguments or left out
