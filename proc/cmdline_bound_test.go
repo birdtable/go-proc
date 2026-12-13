@@ -328,10 +328,11 @@ func TestCmdlinesWithNoDeadlineReadsPastACapFullOfLiveReads(t *testing.T) {
 
 // TestCmdlinesWithNoDeadlineLeavesAPidUnreadBesideAReadPastItsBoundThatOnlyADeadlineListingJoined:
 // with reads capped at 1 and a bound of an hour, a listing of pid 1 with no deadline begins its read,
-// held, and a listing of pid 1 with a deadline joins it. Where that read is past its bound, as a read
-// past a second is, a listing of pid 9 with no deadline names it unread at once and begins no read,
-// 1 begun in all: a read begun with no deadline is live only within its bound, whoever joined it.
-// Once the read is let end, both listings of pid 1 keep it.
+// held, and a listing of pid 1 with a deadline joins it; the first is then cancelled, leaving pid 1
+// unread with context.Canceled, so that the deadline listing alone waits on the read. Where that read
+// is past its bound, as a read past a second is, a listing of pid 9 with no deadline names it unread
+// at once and begins no read, 1 begun in all: a read begun with no deadline is live only within its
+// bound, whoever joined it. Once the read is let end, the deadline listing keeps pid 1.
 //
 // What it costs when this fails: each listing with a deadline keeps live, until its deadline, the
 // reads begun with none it joined, so reads past the cap begin beside them without a bound, and a
@@ -354,31 +355,44 @@ func TestCmdlinesWithNoDeadlineLeavesAPidUnreadBesideAReadPastItsBoundThatOnlyAD
 		}
 		return func() ([]string, bool) { <-held; return []string{"p1"}, true }
 	}
+	untimedCtx, untimedCancel := context.WithCancel(t.Context())
+	t.Cleanup(untimedCancel)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	t.Cleanup(cancel)
 	var untimed, timed []Cmdline
 	var untimedErr, timedErr error
-	var wg sync.WaitGroup
-	wg.Go(func() { untimed, untimedErr = listCmdlines(t.Context(), g, []int{1}, start) })
+	untimedDone := make(chan struct{})
+	go func() {
+		defer close(untimedDone)
+		untimed, untimedErr = listCmdlines(untimedCtx, g, []int{1}, start)
+	}()
 	<-oneBegun
+	var wg sync.WaitGroup
 	wg.Go(func() { timed, timedErr = listCmdlines(ctx, g, []int{1}, start) })
 	for joined := false; !joined; {
 		runtime.Gosched()
 		g.mu.Lock()
-		if p := g.running[1]; p.waiters == 2 {
-			// The bound's end moved to the past, not waited out.
-			p.end, joined = time.Time{}, true
-		}
+		joined = g.running[1].waiters == 2
 		g.mu.Unlock()
 	}
+	untimedCancel()
+	<-untimedDone
+	if pids, ok := unreadOf(untimedErr); !ok || !slices.Equal(pids, []int{1}) || len(untimed) != 0 || !errors.Is(untimedErr, context.Canceled) {
+		t.Errorf("the listing of pid 1 with no deadline, cancelled while its read is held, kept %v with %v; want pid 1 unread, and context.Canceled", cmdlinePids(untimed), untimedErr)
+	}
+	// The bound's end moved to the past, not waited out, once the listing that began the read, the one
+	// whose wait reads that end, has returned.
+	g.mu.Lock()
+	g.running[1].end = time.Time{}
+	g.mu.Unlock()
 	list, err := listCmdlines(t.Context(), g, []int{9}, start)
 	if pids, ok := unreadOf(err); !ok || !slices.Equal(pids, []int{9}) || len(list) != 0 || begun.Load() != 1 {
 		t.Errorf("a listing of pid 9 with no deadline, beside a cap of 1 full of a read begun with none, past its bound, that a deadline listing joined, kept %v with %v, %d reads begun in all; want pid 9 unread, and 1", cmdlinePids(list), err, begun.Load())
 	}
 	free()
 	wg.Wait()
-	if untimedErr != nil || !slices.Equal(cmdlinePids(untimed), []int{1}) || timedErr != nil || !slices.Equal(cmdlinePids(timed), []int{1}) {
-		t.Errorf("the listings of pid 1 with no deadline and with one, their shared read let end, kept %v with %v, and %v with %v; want pid 1 and no error, each", cmdlinePids(untimed), untimedErr, cmdlinePids(timed), timedErr)
+	if timedErr != nil || !slices.Equal(cmdlinePids(timed), []int{1}) {
+		t.Errorf("the listing of pid 1 with a deadline, its joined read let end, kept %v with %v; want pid 1 and no error", cmdlinePids(timed), timedErr)
 	}
 }
 
