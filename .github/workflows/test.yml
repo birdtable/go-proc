@@ -27,62 +27,13 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  scope:
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    outputs:
-      code: ${{ steps.diff.outputs.code }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ github.event_name == 'pull_request' }}
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - id: diff
-        timeout-minutes: 2
-        shell: bash
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          code=true
-          files=
-          if [ "$EVENT" = pull_request ]; then
-            # The pull request's merge commit against its first parent, main: exactly what the pull request changes.
-            # --no-renames prints a moved file's old name too, so code moved into .changes/ is code changed.
-            # -z prints each name as it is, ended by a NUL, where git would quote a name with a byte past
-            # ASCII, a quote or a backslash and the patterns would miss it. grep reads the list from a file:
-            # behind a pipe, under pipefail, a writer that grep -q leaves at its first match dies of SIGPIPE
-            # once the list outgrows the pipe (64 KiB), and that status would read as no match. Only grep's
-            # no match, exit 1, sets an output false; a failed or empty diff and a grep error leave both
-            # true (internal/workflows). An image in a testdata/ folder is a test's input, so code: the second
-            # grep reads any name in one as code, after the first has found every name the changelog's or
-            # an image's.
-            list=$(mktemp)
-            if git diff --name-only --no-renames -z HEAD^1 HEAD > "$list" && [ -s "$list" ]; then
-              found=0
-              grep -qzvE '^(CHANGELOG\.md|\.changes/.+|.+\.(svg|png|jpe?g|gif|webp))$' "$list" || found=$?
-              if [ "$found" -eq 1 ]; then
-                found=0
-                grep -qzE '(^|/)testdata/' "$list" || found=$?
-                if [ "$found" -eq 1 ]; then
-                  code=false
-                fi
-              fi
-            fi
-            files=$(tr '\0' '\n' < "$list")
-          fi
-          echo "changed files: ${files:-(not a pull request)}; code=$code" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-
   ci:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+    if: ${{ !inputs.run }}
+    uses: birdtable/ci/.github/workflows/go-lib.yml@65664bd4b22e7b209abd900cf3ddfd1c20b6430f # main
     with:
       select: 'off'
       prepare: .github/ci/prepare.sh
       test-timeout: 15m
-      no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
       lint-new-from-rev: 965ff36b5a5e4d88508b2211d3e67c72a6fd65b7
       # The plugin .gragas/plugins names reads history.
       gragas: blocking
@@ -91,53 +42,14 @@ jobs:
       draft: full
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64", "linux/mips64le", "windows/amd64", "windows/arm64"]'
       checks-os: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+      # Package memory's tests under Rosetta, in macos-latest's first os leg.
+      leg-script: '{"macos-latest": ".github/ci/rosetta.sh"}'
       extra-checks: '[{"task":"ci-checks", "paths":["**"]}, {"task":"ci-lint-counts", "paths":["**"]}, {"task":"ci-contained", "paths":["**"]}, {"task":"ci-live", "systems":["ubuntu-latest", "macos-latest", "windows-latest"], "paths":["**"]}]'
-  # rosetta stays here, owed: no go-lib input runs a macOS job under Rosetta.
-  rosetta:
-    needs: [scope, ci]
-    if: ${{ !cancelled() && needs.scope.outputs.code == 'true' && (!inputs.run || inputs.os == 'macos-latest') }}
-    runs-on: macos-latest
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: memory under Rosetta
-        timeout-minutes: 15
-        working-directory: memory
-        env:
-          RUN: ${{ inputs.run }}
-          GOARCH: amd64
-        run: |
-          out="$RUNNER_TEMP/rosetta.log"
-          translated=$(arch -x86_64 /usr/sbin/sysctl -n sysctl.proc_translated)
-          echo "an x86_64 program here runs translated: $translated"
-          go env GOARCH
-          status=0
-          go test -count=1 -v -run "${RUN:-.}" . > "$out" 2>&1 || status=$?
-          cat "$out"
-          passed=$(grep -cE '^\s*--- PASS' "$out" || true)
-          failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
-          skipped=$(grep -cE '^\s*--- SKIP' "$out" || true)
-          line="rosetta: $passed passed, $failed failed, $skipped skipped, translated $translated"
-          echo "$line"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$translated" != 1 ] || [ "$status" -ne 0 ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || [ "$passed" -eq 0 ]; then
-            exit 1
-          fi
 
   # A run by hand that names tests: those, once, on os alone, with -tags live. Red whatever it finds.
   hunt:
-    needs: scope
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@65664bd4b22e7b209abd900cf3ddfd1c20b6430f # main
     with:
       test: ${{ inputs.run }}
       count: '1'
@@ -151,14 +63,14 @@ jobs:
   # A hunt dispatch's verdict is red whatever its jobs end as; the hunt's result is its own gate job.
   verdict:
     if: always()
-    needs: [scope, ci, rosetta]
+    needs: [ci]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      # A commit of birdtable/ci's main, which Dependabot moves on.
-      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
+      - uses: birdtable/ci/actions/verdict@65664bd4b22e7b209abd900cf3ddfd1c20b6430f # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","rosetta"]' || !inputs.run && '[]' || inputs.os == 'macos-latest' && '["ci"]' || '["ci","rosetta"]' }}
+          own-ci: true
+          may-skip: ${{ inputs.run && '["ci"]' || '[]' }}
           hunt: ${{ inputs.run }}
