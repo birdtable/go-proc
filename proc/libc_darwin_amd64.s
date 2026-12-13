@@ -54,3 +54,8 @@ TEXT libc_posix_spawn_file_actions_destroy_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_posix_spawn_file_actions_destroy(SB)
 GLOBL	·actionsDestroyAddr(SB), RODATA, $8
 DATA	·actionsDestroyAddr(SB)/8, $libc_posix_spawn_file_actions_destroy_trampoline<>(SB)
+
+TEXT libc_sysctl_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sysctl(SB)
+GLOBL	·sysctlAddr(SB), RODATA, $8
+DATA	·sysctlAddr(SB)/8, $libc_sysctl_trampoline<>(SB)

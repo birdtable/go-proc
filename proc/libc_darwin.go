@@ -27,7 +27,9 @@ import (
 //     for Table (rusage);
 //   - proc_pidpath, the path of the file a process execs, whose base name is Table's Name (pidPath);
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
-//     exec (disclaimExec).
+//     exec (disclaimExec);
+//   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
+//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two.
 //
 // The private functions, which libSystem re-exports from libquarantine and no public header
 // declares: responsibility_get_pid_responsible_for_pid, a process's responsible process, and
@@ -56,12 +58,13 @@ func afterExec()
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_init posix_spawn_file_actions_init "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_addinherit_np posix_spawn_file_actions_addinherit_np "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
-	pidPathAddr                                                              uintptr //nolint:gochecknoglobals // set by the assembly's DATA line, the libc function's trampoline
+	pidPathAddr, sysctlAddr                                                  uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 )
 
 const (
@@ -120,6 +123,15 @@ func rusage(pid int) ([rusageV4Size / 8]uint64, figureState) {
 		return [rusageV4Size / 8]uint64{}, figureGone
 	}
 	return [rusageV4Size / 8]uint64{}, figureUnread
+}
+
+// sysctlInto is sysctl(3) of the name mib into buf, whose size in bytes is *n, which it sets to the
+// bytes it wrote; with buf nil, it is the probe, which sets *n to the bytes a listing would need. It
+// gives the call's errno, 0 where it succeeded.
+func sysctlInto(mib []int32, buf unsafe.Pointer, n *uintptr) syscall.Errno {
+	// sysctl takes its name, its buffer and its size by address (G103).
+	_, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(buf), uintptr(unsafe.Pointer(n)), 0, 0) //nolint:gosec // see above
+	return errno
 }
 
 // pidPath is the path of the file pid execs, by proc_pidpath, and whether macOS gave one.
