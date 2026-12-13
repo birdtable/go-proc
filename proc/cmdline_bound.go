@@ -17,12 +17,14 @@ const cmdlineReadBound = time.Second
 // cmdlineReadsMax is the cap on reads of command lines that run at once, in every listing together,
 // a read a listing left among them. A pid of a listing whose context has a deadline begins its read
 // only while fewer than max run, and otherwise waits for one to end, until that deadline. A pid of a
-// listing with none is unread at once only where max run and max of them are stalled: left by every
-// listing that waited on them, or past their bound, so that no listing can join them. Otherwise it
-// begins its read past the cap, so that a deadline listing's live reads never leave it unread. A read
-// blocked in the kernel can't be ended, so this bounds the goroutines and memory such reads hold: at
-// most max begun by listings with a deadline, and fewer than max more, and one for each listing with
-// no deadline in flight, begun by those with none.
+// listing with none is unread at once only where max run and max of them are stalled, no listing
+// still waiting on them within its own bound. A read begun under a deadline is live while a listing
+// with one waits on it, past bound or not, and any read is live within bound of its start while a
+// listing waits on it. Otherwise the pid begins its read past the cap, so that a deadline listing's
+// live reads never leave it unread. A read blocked in the kernel can't be ended, so this bounds the
+// goroutines and memory such reads hold: at most max begun by listings with a deadline, and fewer
+// than max more, left past their bound, and one for each listing with no deadline in flight, begun by
+// those with none.
 const cmdlineReadsMax = 64
 
 // cmdlineReads is the reads of every Cmdlines listing of this process.
@@ -51,22 +53,33 @@ type readGate struct {
 	full func(pid int)
 }
 
-// pidRead is one read of a pid's command line: the end of its bound, the listings that wait on it,
-// whether every one has left it, and, once done is closed, whether it ended and what it gave.
+// pidRead is one read of a pid's command line: the end of its bound, whether a listing with a
+// deadline began it, the listings that wait on it and how many of them have a deadline, whether every
+// one has left it, and, once done is closed, whether it ended and what it gave.
 type pidRead struct {
-	end     time.Time
-	waiters int
-	left    bool
-	ended   bool
-	done    chan struct{}
-	argv    []string
-	ok      bool
+	end      time.Time
+	deadline bool
+	waiters  int
+	timed    int
+	left     bool
+	ended    bool
+	done     chan struct{}
+	argv     []string
+	ok       bool
 }
 
 // joinable, with the gate held, is whether a listing may join p at now: a listing still waits on it,
 // and its bound has not passed.
 func (p *pidRead) joinable(now time.Time) bool {
 	return !p.left && now.Before(p.end)
+}
+
+// live, with the gate held, is whether a listing still waits on p at now within its own bound: p was
+// begun under a deadline and a listing with one still waits on it, or p is joinable. A read begun
+// with no deadline is live only within bound, whoever joined it, so that no more than max reads past
+// bound are live by a deadline: those begun under one, which begin only below max.
+func (p *pidRead) live(now time.Time) bool {
+	return (p.deadline && p.timed > 0) || p.joinable(now)
 }
 
 // begin is the read of pid for a listing to wait on: the one running, as take joins it, or one start
@@ -112,6 +125,9 @@ func (g *readGate) take(ctx context.Context, pid int, start func(pid int) func()
 		switch {
 		case p.joinable(now):
 			p.waiters++
+			if timed {
+				p.timed++
+			}
 			return p, nil, nil
 		case timed:
 			return nil, nil, p.done
@@ -129,18 +145,21 @@ func (g *readGate) take(ctx context.Context, pid int, start func(pid int) func()
 		g.running = map[int]*pidRead{}
 	}
 	p := &pidRead{end: now.Add(g.bound), waiters: 1, done: make(chan struct{})}
+	if timed {
+		p.deadline, p.timed = true, 1
+	}
 	g.running[pid] = p
 	g.ended.Add(1)
 	go g.run(pid, p, start(pid))
 	return p, nil, nil
 }
 
-// stalled, with g held, is how many reads running no listing can join at now: each left by every
-// listing that waited on it, or past its bound.
+// stalled, with g held, is how many reads running no listing still waits on at now within its own
+// bound: each that is not live.
 func (g *readGate) stalled(now time.Time) int {
 	n := 0
 	for _, p := range g.running {
-		if !p.joinable(now) {
+		if !p.live(now) {
 			n++
 		}
 	}
@@ -148,15 +167,18 @@ func (g *readGate) stalled(now time.Time) int {
 }
 
 // leave is a listing's end of its wait on p: where p has ended, what it gave and true; otherwise
-// false, and the listing no longer waits on p, which once no listing does is left, its result for
-// none.
-func (g *readGate) leave(p *pidRead) ([]string, bool, bool) {
+// false, and the listing, timed where it has a deadline, no longer waits on p, which once no listing
+// does is left, its result for none.
+func (g *readGate) leave(p *pidRead, timed bool) ([]string, bool, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if p.ended {
 		return p.argv, p.ok, true
 	}
 	p.waiters--
+	if timed {
+		p.timed--
+	}
 	if p.waiters == 0 {
 		p.left = true
 	}

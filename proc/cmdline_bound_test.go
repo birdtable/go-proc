@@ -266,18 +266,19 @@ func TestCmdlinesBeginNoReadPastTheirCapAndLeaveEachPidPastItUnread(t *testing.T
 // TestCmdlinesWithNoDeadlineReadsPastACapFullOfLiveReads: with reads capped at 4 and a bound of an
 // hour, a listing with a deadline whose reads of pids 1 to 4 are held, and waited on, fills the cap;
 // a listing of pid 9 with no deadline, begun then, begins its read past the cap and keeps pid 9 with
-// no error, 5 reads begun in all; once the 4 are let end, the first listing keeps pids 1 to 4. With a
-// bound of 0, so that the 4 held reads are past it from their start and stalled, the listing of pid 9
-// names it unread at once and begins no read, 4 begun in all.
+// no error, 5 reads begun in all. The same holds where the 4 held reads are past their bound, as a
+// read past a second is, the deadline listing still waiting on them. Once that listing is cancelled,
+// leaving the 4 held reads, a listing of pid 10 with no deadline names it unread at once and begins no
+// read, 5 begun in all.
 //
 // What it costs when this fails: Cmdlines beside a CmdlinesContext listing with a deadline names
-// unread, at once, each process that finds the cap full of that listing's live reads, where v0.36.0
-// read it, and skein refuses a start for a process it could have known; or reads past the cap begin
-// beside reads stalled past their bound, and gather without a bound.
+// unread, at once, each process that finds the cap full of that listing's live reads, slower than a
+// second or not, where v0.36.0 read it, and skein refuses a start for a process it could have known;
+// or reads past the cap begin beside reads every listing has left, and gather without a bound.
 func TestCmdlinesWithNoDeadlineReadsPastACapFullOfLiveReads(t *testing.T) {
 	t.Parallel()
-	for _, bound := range []time.Duration{time.Hour, 0} {
-		g := &readGate{bound: bound, max: 4}
+	for _, pastBound := range []bool{false, true} {
+		g := &readGate{bound: time.Hour, max: 4}
 		held := make(chan struct{})
 		free := sync.OnceFunc(func() { close(held) })
 		t.Cleanup(func() { free(); g.ended.Wait() })
@@ -287,7 +288,7 @@ func TestCmdlinesWithNoDeadlineReadsPastACapFullOfLiveReads(t *testing.T) {
 			if begun.Add(1) == 4 {
 				close(fourBegun)
 			}
-			if pid == 9 {
+			if pid > 4 {
 				return at(pid)
 			}
 			return func() ([]string, bool) { <-held; return []string{"p" + strconv.Itoa(pid)}, true }
@@ -299,19 +300,27 @@ func TestCmdlinesWithNoDeadlineReadsPastACapFullOfLiveReads(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Go(func() { first, firstErr = listCmdlines(ctx, g, []int{1, 2, 3, 4}, start) })
 		<-fourBegun
-		list, err := listCmdlines(t.Context(), g, []int{9}, start)
-		n := begun.Load()
-		free()
-		wg.Wait()
-		pids, unread := unreadOf(err)
-		switch {
-		case bound == time.Hour && (err != nil || !slices.Equal(cmdlinePids(list), []int{9}) || n != 5):
-			t.Errorf("bound %v: a listing of pid 9 with no deadline, beside a deadline listing's 4 live reads filling a cap of 4, kept %v with %v, %d reads begun in all; want pid 9, no error, and 5", bound, cmdlinePids(list), err, n)
-		case bound == 0 && (!unread || !slices.Equal(pids, []int{9}) || len(list) != 0 || n != 4):
-			t.Errorf("bound %v: a listing of pid 9 with no deadline, beside 4 reads past their bound filling a cap of 4, kept %v with %v, %d reads begun in all; want pid 9 unread, and 4", bound, cmdlinePids(list), err, n)
+		if pastBound {
+			// The bound's end moved to the past, not waited out, so pid 9's own read, begun
+			// after, keeps its hour.
+			g.mu.Lock()
+			for _, p := range g.running {
+				p.end = time.Time{}
+			}
+			g.mu.Unlock()
 		}
-		if firstErr != nil || !slices.Equal(cmdlinePids(first), []int{1, 2, 3, 4}) {
-			t.Errorf("bound %v: the deadline listing of pids 1 to 4, its reads held until the listing of pid 9 ended, kept %v with %v; want all 4 and no error", bound, cmdlinePids(first), firstErr)
+		list, err := listCmdlines(t.Context(), g, []int{9}, start)
+		if n := begun.Load(); err != nil || !slices.Equal(cmdlinePids(list), []int{9}) || n != 5 {
+			t.Errorf("past bound %t: a listing of pid 9 with no deadline, beside a deadline listing's 4 live reads filling a cap of 4, kept %v with %v, %d reads begun in all; want pid 9, no error, and 5", pastBound, cmdlinePids(list), err, n)
+		}
+		cancel()
+		wg.Wait()
+		if len(first) != 0 || !errors.Is(firstErr, context.Canceled) {
+			t.Errorf("past bound %t: the deadline listing of pids 1 to 4, cancelled while its reads are held, kept %v with %v; want none, and context.Canceled", pastBound, cmdlinePids(first), firstErr)
+		}
+		list, err = listCmdlines(t.Context(), g, []int{10}, start)
+		if pids, ok := unreadOf(err); !ok || !slices.Equal(pids, []int{10}) || len(list) != 0 || begun.Load() != 5 {
+			t.Errorf("past bound %t: a listing of pid 10 with no deadline, beside 4 left reads filling a cap of 4, kept %v with %v, %d reads begun in all; want pid 10 unread, and 5", pastBound, cmdlinePids(list), err, begun.Load())
 		}
 	}
 }

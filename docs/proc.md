@@ -40,9 +40,10 @@ The reference for [`proc`](../proc). The package doc on
   matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
   The budget is counted in pid order whatever order the reads end in, and the list never holds past it.
   Each process's read is waited on for a second at most, one after another. Reads are capped at 64
-  across every list: a pid that finds 64 running, all of them stalled (left, or past their second),
-  is unread at once, and one that finds any of them still waited on within its second, as a
-  deadline list's are, begins its read past the cap. A process unread is left
+  across every list: a pid that finds 64 running, all of them stalled (left, or past their second
+  with no deadline list waiting on a read it began), is unread at once, and one that finds any of
+  them still waited on, within its second or until a deadline list's deadline, begins its read past
+  the cap. A process unread is left
   out, and the rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which
   matches `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone.
   `proc.CmdlinesContext(ctx)` with no deadline reads the same way. With a deadline, its reads begin

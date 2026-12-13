@@ -107,7 +107,7 @@ func (l *listing) await(ctx context.Context, g *readGate, i int, p *pidRead, bou
 	case <-late:
 	case <-ctx.Done():
 	}
-	if argv, ok, read := g.leave(p); read {
+	if argv, ok, read := g.leave(p, !bounded); read {
 		l.put(i, argv, ok)
 		return
 	}
