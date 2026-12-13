@@ -466,15 +466,16 @@ func TestCmdlinesALeftReadGivesItsResultToNoLaterListing(t *testing.T) {
 
 // TestCmdlinesContextJoinsAReadAnotherListingWaitsOnWithinItsBoundAlone: with deadlines, a listing
 // of pids 3 and 4 begun while another listing waits on its read of pid 3 joins that read, and both
-// keep the [shared] it gives, with one read of pid 3 begun; with a bound of a nanosecond, so that
-// read is past it, the second listing names pid 3 unread and begins no read of it, and the first
-// alone keeps [shared].
+// keep the [shared] it gives, with one read of pid 3 begun; with a bound of 0, so that read is past
+// it from its start, the second listing names pid 3 unread and begins no read of it, and the first
+// alone keeps [shared]. The bound is 0, not a nanosecond: Windows' clock moves at its timer's tick,
+// so a nanosecond may not have passed when the second listing meets the read.
 //
 // What it costs when this fails: two listings side by side each begin a read of the same process; or
 // a listing keeps arguments read more than a second before it began, which a pid's new process takes.
 func TestCmdlinesContextJoinsAReadAnotherListingWaitsOnWithinItsBoundAlone(t *testing.T) {
 	t.Parallel()
-	for _, bound := range []time.Duration{time.Hour, time.Nanosecond} {
+	for _, bound := range []time.Duration{time.Hour, 0} {
 		g := &readGate{bound: bound, max: cmdlineReadsMax}
 		held := make(chan struct{})
 		free := sync.OnceFunc(func() { close(held) })
@@ -506,7 +507,7 @@ func TestCmdlinesContextJoinsAReadAnotherListingWaitsOnWithinItsBoundAlone(t *te
 			t.Errorf("bound %v: two listings of pid 3 began %d reads of it; want 1", bound, reads.Load())
 		case bound == time.Hour && (err != nil || !slices.Equal(cmdlinePids(second), []int{3, 4}) || !slices.Equal(second[0].Argv, []string{"shared"})):
 			t.Errorf("bound %v: a listing that joined pid 3's read within its bound kept %v with %v; want 3, [shared], and 4, and no error", bound, second, err)
-		case bound == time.Nanosecond && (!unread || !slices.Equal(pids, []int{3}) || !slices.Equal(cmdlinePids(second), []int{4})):
+		case bound == 0 && (!unread || !slices.Equal(pids, []int{3}) || !slices.Equal(cmdlinePids(second), []int{4})):
 			t.Errorf("bound %v: a listing beside pid 3's read past its bound kept %v with %v; want pid 4 alone, and pid 3 unread", bound, second, err)
 		}
 	}
