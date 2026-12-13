@@ -179,5 +179,5 @@ func pgrpInto(pgid int, buf []unix.KinfoProc, tries int) ([]unix.KinfoProc, erro
 		}
 		buf = make([]unix.KinfoProc, max(n/unix.SizeofKinfoProc, uintptr(len(buf))+1))
 	}
-	return unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
+	return unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid) //nolint:wrapcheck // the errno is the listing's answer, as each call above gives it
 }

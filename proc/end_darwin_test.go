@@ -133,8 +133,8 @@ func TestAGroupPastItsBufferIsListedWhole(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("groupMembers of a group past its buffer: %v, want %v", got, want)
 	}
-	if one, err := pgrpInto(pgid, make([]unix.KinfoProc, 1), listTries); err != nil || !slices.Equal(pidsOf(one), want) {
-		t.Errorf("pgrpInto from a buffer of one: %v (%v), want %v", pidsOf(one), err, want)
+	if one, err := pgrpInto(pgid, make([]unix.KinfoProc, 1), listTries); err != nil || !slices.Equal(kinfoPids(one), want) {
+		t.Errorf("pgrpInto from a buffer of one: %v (%v), want %v", kinfoPids(one), err, want)
 	}
 }
 
@@ -149,8 +149,8 @@ func TestAListingPastItsTriesIsListedAsXSysListsIt(t *testing.T) {
 	t.Parallel()
 	pgid, want := grownGroup(t)
 	procs, err := pgrpInto(pgid, make([]unix.KinfoProc, 1), 1)
-	if err != nil || !slices.Equal(pidsOf(procs), want) {
-		t.Errorf("pgrpInto past its one try: %v (%v), want %v and no error", pidsOf(procs), err, want)
+	if err != nil || !slices.Equal(kinfoPids(procs), want) {
+		t.Errorf("pgrpInto past its one try: %v (%v), want %v and no error", kinfoPids(procs), err, want)
 	}
 }
 
@@ -193,11 +193,11 @@ func grownGroup(t *testing.T) (int, []int) {
 	if err != nil || len(procs) != groupFits+3 {
 		t.Fatalf("the two-call listing of the group: %d processes (%v), want the shell and its %d sleeps", len(procs), err, groupFits+2)
 	}
-	return pgid, pidsOf(procs)
+	return pgid, kinfoPids(procs)
 }
 
-// pidsOf is the pids of procs, sorted.
-func pidsOf(procs []unix.KinfoProc) []int {
+// kinfoPids is the pids of procs, sorted.
+func kinfoPids(procs []unix.KinfoProc) []int {
 	pids := make([]int, 0, len(procs))
 	for i := range procs {
 		pids = append(pids, int(procs[i].Proc.P_pid))
