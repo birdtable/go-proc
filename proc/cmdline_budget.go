@@ -24,13 +24,12 @@ const cmdlineHeader = 16
 var errCmdlinesBudget = ErrCmdlinesBudget
 
 // listCmdlines is each of pids whose read gives arguments, read through g and kept in order of pid,
-// held to cmdlinesBudget. A ctx already ended begins no read and is its error. Each pid's read is
-// begun in order of pid, none waiting on another's end, as g.begin begins it. Where ctx has a
-// deadline, a pid waits for a slot, and its read is waited on, until ctx ends. Where it has none, a
-// pid waits at most g.bound for a slot, and its read, begun or joined, is waited on for g.bound from
-// then, so no pid's second is spent on another's; once a pid has waited a whole g.bound with no read
-// ending, each read running began past its own bound, and the pids after it wait for no slot. The
-// listing returns once each pid is read or past its bound, or at once when ctx ends. start begins the
+// held to cmdlinesBudget. A ctx already ended begins no read and is its error. Where ctx has no
+// deadline, the pids are read one after another, each read waited on until g.bound of its start, and
+// a pid that finds max reads running is unread at once; where it has one, each
+// pid's read is begun in order of pid, none waiting on another's end, a pid that finds max running
+// waits for one to end, and each read is waited on until ctx ends. A cancel of ctx ends the listing
+// at once, and the listing leaves each read it no longer waits on before it returns. start begins the
 // read of a pid, as begin says.
 //
 // A pid whose read gives none is left out. One not read by the end is left out and named in a
@@ -42,53 +41,53 @@ func listCmdlines(ctx context.Context, g *readGate, pids []int, start func(pid i
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // the caller's own ctx error, as an ended ctx gives it
 	}
+	_, timed := ctx.Deadline()
 	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
-	bound := time.Duration(-1)
-	if _, ok := ctx.Deadline(); !ok {
-		bound = g.bound
-	}
-	patience := bound
 	slices.Sort(pids)
 	l := newListing(pids)
+	var waits sync.WaitGroup
 	for i, pid := range pids {
-		if !l.wants(i) {
+		if !l.wants(i) || wait.Err() != nil {
 			break
 		}
-		p := g.begin(wait, pid, start, patience)
-		if p == nil {
-			if wait.Err() != nil {
-				break
-			}
-			patience = 0
+		switch p := g.begin(wait, pid, start, timed); {
+		case p == nil:
 			l.late(i)
-			continue
+		case timed:
+			waits.Go(func() { l.await(wait, g, i, p, false) })
+		default:
+			l.await(wait, g, i, p, true)
 		}
-		go l.await(wait, i, p, bound)
 	}
 	select {
 	case <-l.all:
 	case <-wait.Done():
 	}
+	cancel()
+	waits.Wait()
 	return l.end(ctx)
 }
 
-// await is the wait of the listing on pids[i]'s read p: what it gives once it ends, or pids[i] unread
-// once bound has passed where bound is not negative, or nothing once ctx ends.
-func (l *listing) await(ctx context.Context, i int, p *pidRead, bound time.Duration) {
+// await is the listing's wait on pids[i]'s read p, until p ends, ctx does, or, where bounded, p's
+// bound passes: what p gave, where it ended; otherwise pids[i] unread, and the listing leaves p.
+func (l *listing) await(ctx context.Context, g *readGate, i int, p *pidRead, bounded bool) {
 	var late <-chan time.Time
-	if bound >= 0 {
-		t := time.NewTimer(bound)
+	if bounded {
+		t := time.NewTimer(time.Until(p.end))
 		defer t.Stop()
 		late = t.C
 	}
 	select {
 	case <-p.done:
-		l.put(i, p.argv, p.ok)
 	case <-late:
-		l.late(i)
 	case <-ctx.Done():
 	}
+	if argv, ok, read := g.leave(p); read {
+		l.put(i, argv, ok)
+		return
+	}
+	l.late(i)
 }
 
 // pidState is what a listing has of one of its pids.
@@ -176,7 +175,7 @@ func (l *listing) put(i int, argv []string, ok bool) {
 	l.settle()
 }
 
-// late is pids[i] unread: its bound passed before its read ended, or before a slot for it did.
+// late is pids[i] unread: its read had not ended when the listing's wait on it did, or none began.
 func (l *listing) late(i int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

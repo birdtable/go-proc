@@ -39,20 +39,21 @@ The reference for [`proc`](../proc). The package doc on
   Past a budget of 64 MiB for the whole list, it returns the lowest pids it read with an error
   matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
   The budget is counted in pid order whatever order the reads end in, and the list never holds past it.
-  Reads begin in pid order, none waiting on another, at most 64 at once across every list: a pid past
-  that waits for a read to end, for a second. A list waits on each read for a second from that read's
-  own start, or, with `proc.CmdlinesContext(ctx)` and a deadline, until the deadline, in place of
-  each second. Once a pid has waited a whole second for a slot with no read ending, each read running
-  is past its own second, and the pids after it wait for none. A process unread then is left out,
-  and the list returns once each pid is read or unread, or at once when `ctx` ends, in pid order, with a
-  `*proc.CmdlinesUnreadError` naming each unread pid, which matches `proc.ErrCmdlinesUnread`, and
-  also `ctx.Err()` when `ctx` ended. An unread process is unknown too, not gone. A `ctx` already
-  ended begins no read: no list and `ctx.Err()`. A read left past its second runs on, and a list
-  that meets it waits on it for a second from then, or until the deadline, and takes what it gives;
-  that read began before this
-  list's pids: on Linux and macOS, where a pid can be used again meanwhile, a new process at that pid
-  takes the old one's result, its arguments or left out as the old one was. On Windows the read's
-  handle keeps the pid from being used again.
+  Each process's read is waited on for a second at most, one after another, and at most 64 run at
+  once across every list: a pid that finds 64 running is unread at once. A process unread is left
+  out, and the rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which
+  matches `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone.
+  `proc.CmdlinesContext(ctx)` with no deadline reads the same way. With a deadline, its reads begin
+  in pid order, none waiting on another, each waited on until the deadline, and a pid that finds 64
+  running waits for one to end, until the deadline; the deadline bounds the whole list. When `ctx`
+  ends, the list returns at once, its error matching `ctx.Err()` too, and a `ctx` already ended
+  begins no read: no list and `ctx.Err()`. A read that every list waiting on it has left runs on,
+  gives its result to no list, and while it runs that process is unread at once in any list. A list
+  that meets another list's read still in its second, and still waited on, takes what that read
+  gives, and that read began before this list's pids: on Linux and macOS, where a pid can be used
+  again meanwhile, a new process at that pid takes the old one's result, its arguments or left out
+  as the old one was, not named unread. On Windows the read's handle keeps the pid from being used
+  again.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
