@@ -33,7 +33,7 @@ permissions:
 jobs:
   ci:
     if: ${{ !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@2e0297273e59374bf76f8d15ae58c274c8b42cd6 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
     with:
       select: 'off'
       prepare: .github/ci/prepare.sh
@@ -53,7 +53,7 @@ jobs:
   # A run by hand that names tests: those, once, on os alone, with -tags live. Red whatever it finds.
   hunt:
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@2e0297273e59374bf76f8d15ae58c274c8b42cd6 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
     with:
       test: ${{ inputs.run }}
       count: '1'
@@ -71,7 +71,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@2e0297273e59374bf76f8d15ae58c274c8b42cd6 # main
+      - uses: birdtable/ci/actions/verdict@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true

@@ -8,22 +8,22 @@ on:
         description: 'the commit to run the release tier at, as its full 40-character sha'
         required: true
         type: string
-# birdtable/ci's standard concurrency block: a pull request or a dispatch cancels this file's older run
-# on the same ref, and no other run is ever cancelled. What it reads: birdtable/ci docs/own-ci.md
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
 concurrency:
   group: >-
-    ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
-    && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/drain-')
-    && !startsWith(github.head_ref, 'drain-') && !startsWith(github.ref, 'refs/tags/')
-    && !(github.event.action == 'synchronize' && github.event.pull_request.draft)
-    && github.workflow_ref || github.run_id }}
-  cancel-in-progress: true
+    ${{ github.event_name != 'pull_request' && format('release-tier-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('release-tier-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('release-tier-ci-full-{0}', github.ref)
+    || format('release-tier-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
 permissions:
   contents: read
   actions: read
 jobs:
   proof:
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@2e0297273e59374bf76f8d15ae58c274c8b42cd6 # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
     with:
       tag-sha: ${{ inputs.sha }}
       workflow-paths: '[".github/workflows/test.yml"]'
