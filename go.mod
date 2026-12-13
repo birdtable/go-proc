@@ -2,6 +2,8 @@ module github.com/birdtable/go-proc
 
 go 1.27.4
 
+toolchain go1.27.5
+
 require (
 	github.com/birdtable/go-testkit v0.3.1
 	github.com/coreos/go-systemd/v22 v22.7.0
