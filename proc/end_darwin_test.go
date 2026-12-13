@@ -94,7 +94,7 @@ func sleepers(b *testing.B, want int) int {
 			b.Fatal(err)
 		}
 		b.Cleanup(func() {
-			_ = s.Process.Kill()
+			_ = endTestProcess(s)
 			_ = s.Wait()
 		})
 	}
