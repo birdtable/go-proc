@@ -422,6 +422,11 @@ func TestCmdlinesALeftReadGivesItsResultToNoLaterListing(t *testing.T) {
 		g := &readGate{bound: time.Hour, max: cmdlineReadsMax}
 		old := make(chan struct{})
 		free := sync.OnceFunc(func() { close(old) })
+		// A listing that joins the left read, the fault this guards, would wait on it for the
+		// bound, an hour: a minute on, the read is let return, so the fault fails, with the
+		// result dropped, and does not hang. A listing that does not join it never waits on it.
+		failsafe := time.AfterFunc(time.Minute, free)
+		t.Cleanup(func() { failsafe.Stop() })
 		first, cancelFirst := context.WithCancel(t.Context())
 		var reads atomic.Int32
 		start := func(pid int) func() ([]string, bool) {
