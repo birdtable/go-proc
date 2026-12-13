@@ -1,0 +1,35 @@
+# A run by hand that names tests: those, once, on os alone, with -tags live. Red whatever it finds. A long
+# run starts on a dispatch alone, never on a pull request. What each job does and every setting:
+# birdtable/ci docs/go-flake-hunt.md
+name: hunt
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: a go test -run pattern, the tests to run
+        type: string
+        required: true
+      os:
+        description: the runner of the run
+        type: choice
+        options: [ubuntu-latest, windows-latest, macos-latest]
+        default: ubuntu-latest
+concurrency:
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('hunt-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('hunt-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('hunt-ci-full-{0}', github.ref)
+    || format('hunt-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+permissions:
+  contents: read
+jobs:
+  hunt:
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
+    with:
+      test: ${{ inputs.run }}
+      count: '1'
+      systems: ${{ format('["{0}"]', inputs.os) }}
+      tags: live
+      prepare: .github/ci/prepare.sh
+      fetch-depth: 0
