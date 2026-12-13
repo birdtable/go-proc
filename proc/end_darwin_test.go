@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the benchmarks read the table by the kern.proc.all sysctl, whose struct is in x/sys alone
@@ -95,7 +94,7 @@ func sleepers(b *testing.B, want int) int {
 			b.Fatal(err)
 		}
 		b.Cleanup(func() {
-			_ = signalPid(syscall.Kill, s.Process.Pid, syscall.SIGKILL)
+			_ = s.Process.Kill()
 			_ = s.Wait()
 		})
 	}
@@ -121,6 +120,45 @@ func tableSize(b *testing.B) int {
 // one past them is in no listing: never killed again where a kill misses it, nor read as left.
 func TestAGroupPastItsBufferIsListedWhole(t *testing.T) {
 	t.Parallel()
+	pgid, want := grownGroup(t)
+	members, err := groupMembers(pgid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]int, 0, len(members))
+	for _, m := range members {
+		got = append(got, m.pid)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("groupMembers of a group past its buffer: %v, want %v", got, want)
+	}
+	if one, err := pgrpInto(pgid, make([]unix.KinfoProc, 1), listTries); err != nil || !slices.Equal(pidsOf(one), want) {
+		t.Errorf("pgrpInto from a buffer of one: %v (%v), want %v", pidsOf(one), err, want)
+	}
+}
+
+// TestAListingPastItsTriesIsListedAsXSysListsIt: a listing that runs out of its tries, here one
+// try from a buffer of one, which the kernel answers ENOMEM, gives the group whole, by x/sys's
+// listing, which asks again with no end, and no error.
+//
+// What it costs when this fails: a group a member keeps growing during the end, by forking hard,
+// gives a listing that fails, and seenIn, which reads a failed listing as adding nothing, adds no
+// process to seen at the stop or the kill: a process mid-exec there is not killed again.
+func TestAListingPastItsTriesIsListedAsXSysListsIt(t *testing.T) {
+	t.Parallel()
+	pgid, want := grownGroup(t)
+	procs, err := pgrpInto(pgid, make([]unix.KinfoProc, 1), 1)
+	if err != nil || !slices.Equal(pidsOf(procs), want) {
+		t.Errorf("pgrpInto past its one try: %v (%v), want %v and no error", pidsOf(procs), err, want)
+	}
+}
+
+// grownGroup starts a group past groupMembers' buffer, a shell and groupFits+2 sleeps it started,
+// ends it as t ends, and gives its pgid and its pids, sorted, as x/sys's two-call listing gives
+// them.
+func grownGroup(t *testing.T) (int, []int) {
+	t.Helper()
 	script := strings.Repeat("sleep 600 & ", groupFits+2) + "echo ready; read x || :"
 	cmd := prepare(t.Context(), Cmd{Path: "/bin/sh", Args: []string{"-c", script}}, Bare())
 	if _, err := grouped(cmd, 0, drainWait, Limits{}, nil, false); err != nil {
@@ -139,7 +177,7 @@ func TestAGroupPastItsBufferIsListedWhole(t *testing.T) {
 	}
 	pgid := cmd.Process.Pid
 	t.Cleanup(func() {
-		_ = signalPid(syscall.Kill, -pgid, syscall.SIGKILL)
+		endGroup(pgid)
 		_ = in.Close()
 		_ = cmd.Wait()
 	})
@@ -151,29 +189,19 @@ func TestAGroupPastItsBufferIsListedWhole(t *testing.T) {
 	if t.Failed() {
 		t.FailNow()
 	}
-	want, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
-	if err != nil || len(want) != groupFits+3 {
-		t.Fatalf("the two-call listing of the group: %d processes (%v), want the shell and its %d sleeps", len(want), err, groupFits+2)
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
+	if err != nil || len(procs) != groupFits+3 {
+		t.Fatalf("the two-call listing of the group: %d processes (%v), want the shell and its %d sleeps", len(procs), err, groupFits+2)
 	}
-	wantPids := make([]int, 0, len(want))
-	for i := range want {
-		wantPids = append(wantPids, int(want[i].Proc.P_pid))
+	return pgid, pidsOf(procs)
+}
+
+// pidsOf is the pids of procs, sorted.
+func pidsOf(procs []unix.KinfoProc) []int {
+	pids := make([]int, 0, len(procs))
+	for i := range procs {
+		pids = append(pids, int(procs[i].Proc.P_pid))
 	}
-	slices.Sort(wantPids)
-	members, err := groupMembers(pgid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := make([]int, 0, len(members))
-	for _, m := range members {
-		got = append(got, m.pid)
-	}
-	slices.Sort(got)
-	if !slices.Equal(got, wantPids) {
-		t.Errorf("groupMembers of a group past its buffer: %v, want %v", got, wantPids)
-	}
-	one, err := pgrpInto(pgid, make([]unix.KinfoProc, 1))
-	if err != nil || len(one) != len(wantPids) {
-		t.Errorf("pgrpInto from a buffer of one: %d processes (%v), want %d", len(one), err, len(wantPids))
-	}
+	slices.Sort(pids)
+	return pids
 }

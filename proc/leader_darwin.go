@@ -46,7 +46,7 @@ func place(procRoot) (string, error) { return "", nil }
 // (pgrpInto), as an end's group does: its leader, exited and not yet reaped, alone.
 func groupMembers(pgid int) ([]member, error) {
 	var buf [groupFits]unix.KinfoProc
-	procs, err := pgrpInto(pgid, buf[:])
+	procs, err := pgrpInto(pgid, buf[:], listTries)
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +146,9 @@ const (
 // 648 bytes each.
 const groupFits = 4
 
-// listTries is how many times a listing is asked again of a group that outgrew its buffer
-// between two calls before it fails.
+// listTries is how many times groupMembers asks for a group in one call before it lists the group
+// as x/sys does, which asks again with no end: a group that outgrew its buffer between the probe
+// and the call that many times, a member forking hard, is still listed.
 const listTries = 8
 
 // pgrpInto lists group pgid by kern.proc.pgrp into buf, in one call where the group fits it: the
@@ -155,14 +156,15 @@ const listTries = 8
 // bsd/kern/kern_sysctl.c:925, proc_iterate in bsd/kern/kern_proc.c:4232), and x/sys's
 // SysctlKinfoProcSlice makes two, a size probe then the fetch. A group that does not fit is
 // answered ENOMEM, with no partial listing taken as whole (kern_sysctl.c:938); it is then probed,
-// buf grown to the size the probe gives, and asked again, each answer one call's, one walk's. buf
-// must hold at least one entry.
-func pgrpInto(pgid int, buf []unix.KinfoProc) ([]unix.KinfoProc, error) {
-	mib := [4]int32{ctlKern, kernProc, kernProcPgrp, int32(pgid)} //nolint:gosec // G115: a group the package started is a pid, which fits a pid_t
-	for range listTries {
+// buf grown to the size the probe gives, and asked again, each answer one call's, one walk's. Past
+// tries such calls, it is SysctlKinfoProcSlice's listing, so a listing never fails on a group that
+// keeps growing. buf must hold at least one entry.
+func pgrpInto(pgid int, buf []unix.KinfoProc, tries int) ([]unix.KinfoProc, error) {
+	mib := []int32{ctlKern, kernProc, kernProcPgrp, int32(pgid)} //nolint:gosec // G115: a group the package started is a pid, which fits a pid_t
+	for range tries {
 		n := uintptr(len(buf)) * unix.SizeofKinfoProc
-		// sysctl takes its name and its buffer by address (G103), with the size by address too.
-		_, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&n)), 0, 0) //nolint:gosec // see above
+		// sysctlInto writes the listing into buf by its address (G103).
+		errno := sysctlInto(mib, unsafe.Pointer(&buf[0]), &n) //nolint:gosec // see above
 		switch {
 		case errno == 0 && n%unix.SizeofKinfoProc == 0:
 			return buf[:n/unix.SizeofKinfoProc], nil
@@ -172,10 +174,10 @@ func pgrpInto(pgid int, buf []unix.KinfoProc) ([]unix.KinfoProc, error) {
 			return nil, errno
 		}
 		n = 0
-		if _, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), 0, uintptr(unsafe.Pointer(&n)), 0, 0); errno != 0 { //nolint:gosec // see above
+		if errno := sysctlInto(mib, nil, &n); errno != 0 {
 			return nil, errno
 		}
 		buf = make([]unix.KinfoProc, max(n/unix.SizeofKinfoProc, uintptr(len(buf))+1))
 	}
-	return nil, syscall.ENOMEM
+	return unix.SysctlKinfoProcSlice("kern.proc.pgrp", pgid)
 }

@@ -29,7 +29,7 @@ import (
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec);
 //   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
-//     (pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two.
+//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two.
 //
 // The private functions, which libSystem re-exports from libquarantine and no public header
 // declares: responsibility_get_pid_responsible_for_pid, a process's responsible process, and
@@ -123,6 +123,15 @@ func rusage(pid int) ([rusageV4Size / 8]uint64, figureState) {
 		return [rusageV4Size / 8]uint64{}, figureGone
 	}
 	return [rusageV4Size / 8]uint64{}, figureUnread
+}
+
+// sysctlInto is sysctl(3) of the name mib into buf, whose size in bytes is *n, which it sets to the
+// bytes it wrote; with buf nil, it is the probe, which sets *n to the bytes a listing would need. It
+// gives the call's errno, 0 where it succeeded.
+func sysctlInto(mib []int32, buf unsafe.Pointer, n *uintptr) syscall.Errno {
+	// sysctl takes its name, its buffer and its size by address (G103).
+	_, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(buf), uintptr(unsafe.Pointer(n)), 0, 0) //nolint:gosec // see above
+	return errno
 }
 
 // pidPath is the path of the file pid execs, by proc_pidpath, and whether macOS gave one.
