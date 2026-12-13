@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 
@@ -9,8 +10,8 @@ import (
 )
 
 // cmdlines is Cmdlines: the processes of one kern.proc.all sysctl (processTable), each read by
-// argvOf through cmdlineReads. pid 0, the kernel's, is no process here.
-func cmdlines() ([]Cmdline, error) {
+// argvOf through cmdlineReads until ctx ends. pid 0, the kernel's, is no process here.
+func cmdlines(ctx context.Context) ([]Cmdline, error) {
 	tab, err := processTable(procRoot{})
 	if err != nil {
 		return nil, fmt.Errorf("proc: listing the processes: %w", err)
@@ -21,7 +22,7 @@ func cmdlines() ([]Cmdline, error) {
 			pids = append(pids, pid)
 		}
 	}
-	return listCmdlines(cmdlineReads, pids, func(pid int) func() ([]string, bool) {
+	return listCmdlines(ctx, cmdlineReads, pids, func(pid int) func() ([]string, bool) {
 		return func() ([]string, bool) { return argvOf(pid) }
 	})
 }

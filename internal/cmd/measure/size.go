@@ -279,8 +279,18 @@ import (
 // PriorityLow start refused where the caller's binary's file is set-user-id or set-group-id, as the
 // shim, an exec of that file, would start nothing there (priority.go 11). 21952 is that 21949 and 3
 // of the signal word's bound as a typed constant, so that no conversion to syscall.Signal reads as
-// a send of a signal (priority_darwin.go 3).
-const Ceiling = 21952
+// a send of a signal (priority_darwin.go 3). 22278 is that 21952 and 326 of CmdlinesContext, a
+// listing bounded by the caller's context, which reads as Cmdlines does where there is no deadline
+// and with its reads begun in pid order, none waiting on another, until a deadline: 196 of the
+// listing that keeps the budget in pid order whatever order its reads end in, waits on each read to
+// its second, one after another, or each to the deadline, and under a deadline waits for a read it
+// can't join to end before it begins its own (cmdline_budget.go), 33 of CmdlinesContext itself and
+// its doc, and of how the cap counts (cmdline.go), 91 of the read gate's wait for a slot under a
+// deadline, of a left read, which gives its result to no later listing, and of the cap that stops a
+// listing with no deadline only where its reads are stalled (cmdline_bound.go), and 6 of the context
+// handed to each system's listing (cmdline_darwin.go, cmdline_linux.go, cmdline_other.go,
+// cmdline_windows.go).
+const Ceiling = 22278
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

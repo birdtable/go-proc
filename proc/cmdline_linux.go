@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -24,18 +25,19 @@ const cmdlineMax = 1 << 20
 const argvMax = 65536
 
 // cmdlines is Cmdlines: each process's cmdline below the proc mount procOwn checks, from one listing
-// of it (pidsBelow), each read by readCmdline through cmdlineReads. A cmdline that is refused, gone
-// or empty, as a kernel thread's and a zombie's are, is left out, as is one past cmdlineMax bytes or
-// argvMax arguments (argvOf). The listing ends at cmdlinesBudget, partial, with ErrCmdlinesBudget.
-func cmdlines() ([]Cmdline, error) {
-	return cmdlinesBelow(procFS{dir: procMount}, cmdlineReads, readCmdline)
+// of it (pidsBelow), each read by readCmdline through cmdlineReads until ctx ends. A cmdline that is
+// refused, gone or empty, as a kernel thread's and a zombie's are, is left out, as is one past
+// cmdlineMax bytes or argvMax arguments (argvOf). The listing ends at cmdlinesBudget, partial, with
+// ErrCmdlinesBudget.
+func cmdlines(ctx context.Context) ([]Cmdline, error) {
+	return cmdlinesBelow(ctx, procFS{dir: procMount}, cmdlineReads, readCmdline)
 }
 
-// cmdlinesBelow is cmdlines below p's mount, each pid read by read through g. The mount's
-// descriptor is held by the listing and by each read begun, and closed by the last of them to end:
-// a read the listing left past its bound reads through the descriptor it was begun with, never one
+// cmdlinesBelow is cmdlines below p's mount, each pid read by read through g until ctx ends. The
+// mount's descriptor is held by the listing and by each read begun, and closed by the last of them to
+// end: a read the listing left past its end reads through the descriptor it was begun with, never one
 // whose number a later open took once the listing returned. A close by a left read fails nothing.
-func cmdlinesBelow(p procFS, g *readGate, read func(r procRoot, pid int) ([]string, bool)) (list []Cmdline, err error) {
+func cmdlinesBelow(ctx context.Context, p procFS, g *readGate, read func(r procRoot, pid int) ([]string, bool)) (list []Cmdline, err error) {
 	r, err := procOwn(p)
 	if err != nil {
 		return nil, err
@@ -51,7 +53,7 @@ func cmdlinesBelow(p procFS, g *readGate, read func(r procRoot, pid int) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	return listCmdlines(g, pids, func(pid int) func() ([]string, bool) {
+	return listCmdlines(ctx, g, pids, func(pid int) func() ([]string, bool) {
 		h.refs.Add(1)
 		return func() ([]string, bool) {
 			defer h.drop() //nolint:errcheck // a left read's close has no caller to fail

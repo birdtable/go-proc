@@ -2,5 +2,7 @@
 
 package proc
 
-// cmdlines reads nothing here: Cmdlines refuses first.
-func cmdlines() ([]Cmdline, error) { return nil, errNoTable }
+import "context"
+
+// cmdlines reads nothing here: CmdlinesContext refuses first.
+func cmdlines(context.Context) ([]Cmdline, error) { return nil, errNoTable }

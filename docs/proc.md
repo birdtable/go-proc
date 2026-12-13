@@ -38,14 +38,27 @@ The reference for [`proc`](../proc). The package doc on
   they can hold a secret a program was handed, which `proc.Table` never reads.
   Past a budget of 64 MiB for the whole list, it returns the lowest pids it read with an error
   matching `proc.ErrCmdlinesBudget`: a process that list leaves out is unknown, not gone.
-  Each process's read is waited on for a second at most: one past it is left out unread, and the
-  rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which matches
-  `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone. The read left past its
-  second runs on, and while it runs that process is unread at once in any list. A list that meets
-  another list's read still in its second takes what that read gives, and that read began before
-  this list's pids: on Linux and macOS, where a pid can be used again within the second, a new
-  process at that pid takes the old one's result, its arguments or left out as the old one was, not
-  named unread. On Windows the read's handle keeps the pid from being used again.
+  The budget is counted in pid order whatever order the reads end in, and the list never holds past it.
+  Each process's read is waited on for a second at most, one after another. Reads are capped at 64
+  across every list: a pid that finds 64 running, all of them stalled (left, or past their second
+  with no deadline list waiting on a read it began), is unread at once, and one that finds any of
+  them still waited on, within its second or until a deadline list's deadline, begins its read past
+  the cap. A process unread is left
+  out, and the rest are returned with a `*proc.CmdlinesUnreadError` naming each unread pid, which
+  matches `proc.ErrCmdlinesUnread`. An unread process is unknown too, not gone.
+  `proc.CmdlinesContext(ctx)` with no deadline reads the same way. With a deadline, its reads begin
+  in pid order, none waiting on another, each waited on until the deadline, and a pid that finds 64
+  running waits for one to end, until the deadline; the deadline bounds the whole list. When `ctx`
+  ends, the list returns at once, its error matching `ctx.Err()` too, and a `ctx` already ended
+  begins no read: no list and `ctx.Err()`. A read that every list waiting on it has left runs on and
+  gives its result to no list. While it runs, or while a read is past its second, that process is
+  unread at once in a list with no deadline; a list with one waits for that read to end, until its
+  deadline, takes nothing from it, and then reads the process itself. A list
+  that meets another list's read still in its second, and still waited on, takes what that read
+  gives, and that read began before this list's pids: on Linux and macOS, where a pid can be used
+  again meanwhile, a new process at that pid takes the old one's result, its arguments or left out
+  as the old one was, not named unread. On Windows the read's handle keeps the pid from being used
+  again.
 
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
@@ -96,7 +109,7 @@ never quietly gives you less. What each system refuses, by name:
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
 | Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
-| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines`, `CmdlinesContext` and `Footprint`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
