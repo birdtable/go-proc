@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 )
 
 // cmdlinesBudget is the most a Cmdlines listing holds in all: each argument's bytes and a
@@ -24,9 +25,13 @@ var errCmdlinesBudget = ErrCmdlinesBudget
 
 // listCmdlines is each of pids whose read gives arguments, read through g and kept in order of pid,
 // held to cmdlinesBudget. A ctx already ended begins no read and is its error. Each pid's read is
-// begun in order of pid, none waiting on another's end, as g.begin begins it, and waited on until ctx
-// ends, or where ctx has no deadline, until g.bound has passed since the listing began, or ctx is
-// cancelled before. Then the listing returns at once. start begins the read of a pid, as begin says.
+// begun in order of pid, none waiting on another's end, as g.begin begins it. Where ctx has a
+// deadline, a pid waits for a slot, and its read is waited on, until ctx ends. Where it has none, a
+// pid waits at most g.bound for a slot, and its read, begun or joined, is waited on for g.bound from
+// then, so no pid's second is spent on another's; once a pid has waited a whole g.bound with no read
+// ending, each read running began past its own bound, and the pids after it wait for no slot. The
+// listing returns once each pid is read or past its bound, or at once when ctx ends. start begins the
+// read of a pid, as begin says.
 //
 // A pid whose read gives none is left out. One not read by the end is left out and named in a
 // *CmdlinesUnreadError, joined with ctx's error where ctx has ended. Where the entries of the lowest
@@ -37,37 +42,53 @@ func listCmdlines(ctx context.Context, g *readGate, pids []int, start func(pid i
 	if err := ctx.Err(); err != nil {
 		return nil, err //nolint:wrapcheck // the caller's own ctx error, as an ended ctx gives it
 	}
-	var wait context.Context
-	var cancel context.CancelFunc
-	if _, ok := ctx.Deadline(); ok {
-		wait, cancel = context.WithCancel(ctx)
-	} else {
-		wait, cancel = context.WithTimeout(ctx, g.bound)
-	}
+	wait, cancel := context.WithCancel(ctx)
 	defer cancel()
+	bound := time.Duration(-1)
+	if _, ok := ctx.Deadline(); !ok {
+		bound = g.bound
+	}
+	patience := bound
 	slices.Sort(pids)
 	l := newListing(pids)
 	for i, pid := range pids {
 		if !l.wants(i) {
 			break
 		}
-		p := g.begin(wait, pid, start)
+		p := g.begin(wait, pid, start, patience)
 		if p == nil {
-			break
-		}
-		go func() {
-			select {
-			case <-p.done:
-				l.put(i, p.argv, p.ok)
-			case <-wait.Done():
+			if wait.Err() != nil {
+				break
 			}
-		}()
+			patience = 0
+			l.late(i)
+			continue
+		}
+		go l.await(wait, i, p, bound)
 	}
 	select {
 	case <-l.all:
 	case <-wait.Done():
 	}
 	return l.end(ctx)
+}
+
+// await is the wait of the listing on pids[i]'s read p: what it gives once it ends, or pids[i] unread
+// once bound has passed where bound is not negative, or nothing once ctx ends.
+func (l *listing) await(ctx context.Context, i int, p *pidRead, bound time.Duration) {
+	var late <-chan time.Time
+	if bound >= 0 {
+		t := time.NewTimer(bound)
+		defer t.Stop()
+		late = t.C
+	}
+	select {
+	case <-p.done:
+		l.put(i, p.argv, p.ok)
+	case <-late:
+		l.late(i)
+	case <-ctx.Done():
+	}
 }
 
 // pidState is what a listing has of one of its pids.
@@ -77,6 +98,7 @@ const (
 	pidPending pidState = iota
 	pidKept
 	pidNone
+	pidLate
 )
 
 // listing is what one listCmdlines holds of its pids, in order of pid, as their reads end in any
@@ -148,9 +170,21 @@ func (l *listing) put(i int, argv []string, ok bool) {
 			l.argv[l.cut] = nil
 		case pidPending:
 			l.left--
-		case pidNone:
+		case pidNone, pidLate:
 		}
 	}
+	l.settle()
+}
+
+// late is pids[i] unread: its bound passed before its read ended, or before a slot for it did.
+func (l *listing) late(i int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.ended || i >= l.cut || l.state[i] != pidPending {
+		return
+	}
+	l.left--
+	l.state[i] = pidLate
 	l.settle()
 }
 
@@ -179,7 +213,7 @@ func (l *listing) end(ctx context.Context) ([]Cmdline, error) {
 		switch l.state[i] {
 		case pidKept:
 			list = append(list, Cmdline{Pid: pid, Argv: slices.Clone(l.argv[i])})
-		case pidPending:
+		case pidPending, pidLate:
 			unread = append(unread, pid)
 		case pidNone:
 		}

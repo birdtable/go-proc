@@ -9,16 +9,17 @@ import (
 	"time"
 )
 
-// cmdlineReadBound is how long a listing whose context has no deadline waits on its reads, from its
-// start: past it, each pid not yet read is unread. The slowest read a probe saw on a loaded Mac took
-// 73 ms, an idle agent's argument pages paged back in; a loaded hosted macOS runner took past a
-// second, which a caller's deadline gives room for.
+// cmdlineReadBound is how long a listing whose context has no deadline waits on each pid's read, from
+// that read's own start, or from when the listing joins it: past it, that pid is unread. A pid that
+// finds the cap full waits as long for a read to end, and its read then has its own bound. The
+// slowest read a probe saw on a loaded Mac took 73 ms, an idle agent's argument pages paged back in;
+// a loaded hosted macOS runner took past a second, which a caller's deadline gives room for.
 const cmdlineReadBound = time.Second
 
 // cmdlineReadsMax is the most reads of command lines that run at once, in every listing together,
 // a read a listing left past its end among them: a pid that would begin one more waits for one to
-// end, until its listing's end. A read blocked in the kernel can't be ended, so this bounds the
-// goroutines and memory such reads hold.
+// end, for a bound or until its listing's deadline. A read blocked in the kernel can't be ended, so
+// this bounds the goroutines and memory such reads hold.
 const cmdlineReadsMax = 64
 
 // cmdlineReads is the reads of every Cmdlines listing of this process.
@@ -28,7 +29,7 @@ var cmdlineReads = &readGate{bound: cmdlineReadBound, max: cmdlineReadsMax} //no
 // until its own end and leaves there past it. At most one read of a pid runs at once: a listing that
 // finds one running joins it and takes its result, so a listing beside one that left a read starts no
 // second read of that pid. At most max reads run at once: a pid that would begin one more waits for
-// one to end. bound is how long a listing given no deadline waits.
+// one to end. bound is how long a listing given no deadline waits on each read, and for a slot.
 type readGate struct {
 	bound time.Duration
 	max   int
@@ -52,10 +53,18 @@ type pidRead struct {
 }
 
 // begin is the read of pid: the one running, or one start begins where fewer than max run. Where max
-// run, it waits for one to end, until ctx ends. Once ctx has ended it is nil, with no read begun.
-// start is called, with g held, only where a read is begun, so what it takes for the read is taken
-// before the read can begin.
-func (g *readGate) begin(ctx context.Context, pid int, start func(pid int) func() ([]string, bool)) *pidRead {
+// run, it waits for one to end: at most patience where that is positive, not at all where it is 0,
+// and until ctx ends where it is negative. Once ctx has ended, or the wait has, it is nil, with no
+// read begun. start is called, with g held, only where a read is begun, so what it takes for the read
+// is taken before the read can begin.
+func (g *readGate) begin(ctx context.Context, pid int, start func(pid int) func() ([]string, bool), patience time.Duration) *pidRead {
+	var waited <-chan time.Time
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	for {
 		g.mu.Lock()
 		if ctx.Err() != nil {
@@ -77,6 +86,10 @@ func (g *readGate) begin(ctx context.Context, pid int, start func(pid int) func(
 			g.mu.Unlock()
 			return p
 		}
+		if patience == 0 {
+			g.mu.Unlock()
+			return nil
+		}
 		if g.freed == nil {
 			g.freed = make(chan struct{})
 		}
@@ -85,8 +98,14 @@ func (g *readGate) begin(ctx context.Context, pid int, start func(pid int) func(
 		if testing.Testing() && g.full != nil {
 			g.full(pid)
 		}
+		if timer == nil && patience > 0 {
+			timer = time.NewTimer(patience)
+			waited = timer.C
+		}
 		select {
 		case <-freed:
+		case <-waited:
+			return nil
 		case <-ctx.Done():
 			return nil
 		}

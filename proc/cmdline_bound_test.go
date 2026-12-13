@@ -216,9 +216,10 @@ func TestCmdlinesASecondListingWithinAReadsBoundTakesThatReadsArguments(t *testi
 }
 
 // TestCmdlinesBeginNoReadPastTheirCapAndNameEachPidStillWaitingUnread: with reads capped at 4, a
-// listing of 8 stalled pids begins 4 reads, the 5th pid waiting for one to end, and at its end names
-// all 8 unread; a listing begun while those 4 run waits for one to end, names its one pid unread and
-// begins no read; once they return, a listing reads that pid.
+// listing of 8 stalled pids begins 4 reads, the 5th pid waiting its bound for one to end and the
+// pids after it, once it has, waiting for none, and at its end names all 8 unread; a listing begun
+// while those 4 run waits for one to end, names its one pid unread and begins no read; once they
+// return, a listing reads that pid.
 //
 // What it costs when this fails: each stalled process, or each listing beside one, begins a read
 // that a kernel holds with no end, so a process whose callers list often gathers goroutines and
@@ -272,6 +273,35 @@ func TestCmdlinesBeginNoReadPastTheirCapAndNameEachPidStillWaitingUnread(t *test
 	list, err = listCmdlines(context.Background(), g, []int{9}, start)
 	if err != nil || !slices.Equal(cmdlinePids(list), []int{9}) {
 		t.Errorf("a listing of pid 9 once the stalled reads returned kept %v with %v; want pid 9 read", cmdlinePids(list), err)
+	}
+}
+
+// TestCmdlinesReadsMoreSlowPidsThanTheCapEachWithinItsOwnSecond: with reads capped at 4 and no
+// deadline, a listing of 12 pids, each read taking 0.4 s, three rounds of the cap and 1.2 s in all,
+// past Cmdlines' second, keeps all 12 with no error: each read's second runs from its own start, and
+// a pid's wait for a slot is not taken from its read's.
+//
+// What it costs when this fails: on a loaded machine with a few hundred processes, a listing whose
+// reads take past a second in all, each well within its own, leaves unread a process v0.36.0 read,
+// one after another, and a caller refuses a start for a process it could have known.
+func TestCmdlinesReadsMoreSlowPidsThanTheCapEachWithinItsOwnSecond(t *testing.T) {
+	t.Parallel()
+	g := &readGate{bound: cmdlineReadBound, max: 4}
+	t.Cleanup(g.ended.Wait)
+	start := func(pid int) func() ([]string, bool) {
+		return func() ([]string, bool) {
+			time.Sleep(cmdlineReadBound * 2 / 5)
+			return []string{"p" + strconv.Itoa(pid)}, true
+		}
+	}
+	var pids, want []int
+	for pid := 12; pid >= 1; pid-- {
+		pids = append(pids, pid)
+		want = append([]int{pid}, want...)
+	}
+	list, err := listCmdlines(context.Background(), g, pids, start)
+	if err != nil || !slices.Equal(cmdlinePids(list), want) {
+		t.Errorf("a listing of 12 pids capped at 4 reads, each taking 0.4 s, kept %v with %v; want all 12 and no error", cmdlinePids(list), err)
 	}
 }
 

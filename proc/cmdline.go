@@ -22,8 +22,8 @@ var ErrCmdlinesUnread = errors.New(
 	"proc: a process's command line was not read in time; the entries returned leave it out unread")
 
 // CmdlinesUnreadError is Cmdlines' and CmdlinesContext's error where the listing left a process
-// unread: its read, or the read of it an earlier listing began, had not ended when the listing did,
-// or 64 reads ran until then, so none of it began. It matches ErrCmdlinesUnread by errors.Is, and
+// unread: its read, or the read of it an earlier listing began, had not ended within its bound or
+// when the listing ended, or 64 reads ran for as long, so none of it began. It matches ErrCmdlinesUnread by errors.Is, and
 // where CmdlinesContext's context ended the listing, the error it comes in also matches that
 // context's error. The entries returned with it are each process read, and a process of Pids,
 // unread, is unknown, not absent: it may run, with any arguments.
@@ -91,15 +91,19 @@ type Cmdline struct {
 // the page, as one does that registers its argument area with userfaultfd, on a kernel before 5.11
 // or from 5.11 on where vm.unprivileged_userfaultfd is 1, or maps it from a FUSE file system, on a
 // kernel before 4.17. So each process is read in a goroutine the listing can leave, the reads begun
-// in order of pid with none waiting on another's end, and waited on for a second from the listing's
-// start (cmdlineReadBound), or until CmdlinesContext's context ends. Then the listing returns at
-// once, and a process not read by then is unread: a stalled process holds the listing to its end and
-// holds no other process. The read left runs on, holding its own descriptor of the proc mount on
-// Linux and its own handle of the process on Windows, and what it gives is dropped. No more than 64
-// reads run at once (cmdlineReadsMax), in every listing together, a read left among them: past that,
-// a process waits for one to end, until the listing's end. A listing that meets a read of a process
-// another listing began, left or not, waits on that read until its own end, with no second read of
-// it begun, and takes what it gives. That read may have begun before this listing's list of pids, so
+// in order of pid with none waiting on another's end, each waited on for a second from its own start
+// (cmdlineReadBound), or until CmdlinesContext's deadline. A process not read by then is unread: a
+// stalled process holds the listing a second and holds no other process. The read left runs on,
+// holding its own descriptor of the proc mount on Linux and its own handle of the process on
+// Windows, and what it gives is dropped. No more than 64 reads run at once (cmdlineReadsMax), in
+// every listing together, a read left among them: past that, a process waits for one to end, for a
+// second or until the deadline, and its read then has its own second; once a process has waited a
+// whole second with none ending, each read running is past its own second, and the processes after
+// it in the listing are unread at once where no read ends meanwhile. A listing that meets a read of a
+// process another listing began, left or not, waits on that read for a second from then, or until
+// the deadline, with no second read of it begun, and takes what it gives. The listing returns once
+// each process is read or unread, or at once when CmdlinesContext's context ends. That joined read
+// may have begun before this listing's list of pids, so
 // on Linux and macOS, where a pid can be used again, the joined pid's new process takes the old
 // one's result: its arguments, or left out as the old one was, not named unread. On Windows the
 // read's handle keeps the old pid from being used again.
@@ -133,8 +137,8 @@ func Cmdlines() ([]Cmdline, error) {
 }
 
 // CmdlinesContext is Cmdlines, its listing bounded by ctx: where ctx has a deadline, each process's
-// read is waited on until that deadline, which may be past Cmdlines' second, and where it has none,
-// for that second, as Cmdlines waits. When ctx ends, by its deadline or a cancel, the listing returns
+// read, and its wait for a slot, is waited on until that deadline, which may be past Cmdlines'
+// second, and where it has none, for a second from its own start, as Cmdlines waits. When ctx ends, by its deadline or a cancel, the listing returns
 // at once: each entry read, in order of pid, and a *CmdlinesUnreadError naming each process not read,
 // in an error that also matches ctx's error by errors.Is. A ctx already ended when it is called
 // begins no read, and is nil and ctx's error. A ctx that ends once every process was read changes
