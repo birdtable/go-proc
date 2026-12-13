@@ -289,8 +289,11 @@ import (
 // deadline, of a left read, which gives its result to no later listing, and of the cap that stops a
 // listing with no deadline only where its reads are stalled (cmdline_bound.go), and 6 of the context
 // handed to each system's listing (cmdline_darwin.go, cmdline_linux.go, cmdline_other.go,
-// cmdline_windows.go).
-const Ceiling = 22278
+// cmdline_windows.go). 22330 is that 22278 and 52 of a darwin group's listing in one sysctl, one
+// walk of the kernel's process list where x/sys's listing makes two, into a buffer of four that
+// is probed for its size and grown only where the group outgrows it (leader_darwin.go 49), and of
+// the libSystem sysctl it calls (libc_darwin.go 3).
+const Ceiling = 22330
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
