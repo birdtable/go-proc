@@ -12,7 +12,6 @@ jobs:
   nightly:
     uses: birdtable/ci/.github/workflows/go-nightly.yml@65664bd4b22e7b209abd900cf3ddfd1c20b6430f # main
     with:
-      no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
       fetch-depth: 0
       prepare: .github/ci/prepare.sh
       vuln-goos: '["darwin", "linux", "windows"]'

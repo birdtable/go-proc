@@ -34,7 +34,6 @@ jobs:
       select: 'off'
       prepare: .github/ci/prepare.sh
       test-timeout: 15m
-      no-test-packages: '["github.com/birdtable/go-proc/internal/workflows"]'
       lint-new-from-rev: 965ff36b5a5e4d88508b2211d3e67c72a6fd65b7
       # The plugin .gragas/plugins names reads history.
       gragas: blocking
