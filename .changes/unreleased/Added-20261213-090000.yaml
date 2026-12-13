@@ -1,0 +1,3 @@
+kind: Added
+body: '`proc.CmdlinesContext(ctx)`: `Cmdlines` with its listing bounded by `ctx`. With a deadline, each process''s read is waited on until that deadline in place of `Cmdlines''` second; with none, the second holds. When `ctx` ends, the listing returns at once with the processes read, in pid order, and a `*CmdlinesUnreadError` naming every pid still unread, which also matches `ctx.Err()` by `errors.Is`. A `ctx` already ended begins no read and returns no list and `ctx.Err()`. `ErrCmdlinesBudget` keeps its meaning, and on a system `Table` does not read the error wraps `errors.ErrUnsupported`, as for `Cmdlines`.'
+time: 2026-12-13T09:00:00.000000+00:00
