@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"fmt"
 	"time"
 	"unsafe"
 
@@ -19,7 +20,7 @@ func threadCPU() (time.Duration, error) {
 		uintptr(unsafe.Pointer(&user)),    //nolint:gosec // G103: as above
 	)
 	if r == 0 {
-		return 0, err
+		return 0, fmt.Errorf("GetThreadTimes of this thread: %w", err)
 	}
 	return time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100, nil
 }

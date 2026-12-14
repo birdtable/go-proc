@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"fmt"
 	"time"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the test reads its own thread's CPU clock by clock_gettime, through x/sys
@@ -14,7 +15,7 @@ import (
 func threadCPU() (time.Duration, error) {
 	var ts unix.Timespec
 	if err := unix.ClockGettime(unix.CLOCK_THREAD_CPUTIME_ID, &ts); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("clock_gettime of this thread's CPU clock: %w", err)
 	}
 	return time.Duration(ts.Nano()), nil
 }

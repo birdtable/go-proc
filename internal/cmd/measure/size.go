@@ -295,8 +295,9 @@ import (
 // past its tries (leader_darwin.go 51), and of the libSystem sysctl it calls and its wrapper
 // (libc_darwin.go 12). 22408 is that 22341 and 67 of OwnCPU, this process's own CPU time, user
 // and system, its children left out: the name and its doc (own.go 14), getrusage(RUSAGE_SELF) on
-// Unix (own_unix.go 19), GetProcessTimes of this process's pseudo-handle on Windows (own_windows.go
-// 18), and the refusal of every other system (own_other.go 16).
+// Unix (own_unix.go 14) through a getrusage read it shares with ChildrenCPU (children_unix.go 5),
+// GetProcessTimes of this process's pseudo-handle on Windows (own_windows.go 18), and the refusal
+// of every other system (own_other.go 16).
 const Ceiling = 22408
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
