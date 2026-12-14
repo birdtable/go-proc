@@ -30,14 +30,48 @@ const burnFor = 200 * time.Millisecond
 //     burn has not been waited for, waits for it and reads ChildrenCPU again; then writes "before ",
 //     "running " and "after " and each figure in nanoseconds, or the read's error, quoted, each
 //     ended by a newline, then the burn's line.
+//   - own-children: reads OwnCPU, starts burn, reads its line, waits for it and reads OwnCPU again;
+//     then writes "before " and "after " and each figure in nanoseconds, or the read's error, quoted,
+//     each ended by a newline, then the burn's line.
 func childrenModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "burn" && len(args) == 0:
 		return burn(), true
 	case mode == "children-cpu" && len(args) == 0:
 		return childrenCPURead(), true
+	case mode == "own-children" && len(args) == 0:
+		return ownAroundChild(), true
 	}
 	return 0, false
+}
+
+// ownAroundChild reads OwnCPU around a burn it waits for, as the own-children mode says.
+func ownAroundChild() int {
+	figure := func() string {
+		d, err := OwnCPU()
+		if err != nil {
+			return strconv.Quote(err.Error())
+		}
+		return strconv.FormatInt(int64(d), 10)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	before := figure()
+	child := &process{Path: exe, Args: []string{exe, helperMode + "burn"}, Stderr: os.Stderr}
+	out, err := child.StdoutPipe()
+	if err != nil {
+		return wrote(0, err)
+	}
+	if err := startTestProcess(child); err != nil {
+		return wrote(0, err)
+	}
+	line, readErr := bufio.NewReader(out).ReadString('\n')
+	if err := errors.Join(readErr, child.Wait()); err != nil {
+		return wrote(0, err)
+	}
+	return wrote(fmt.Fprintf(os.Stdout, "before %s\nafter %s\n%s", before, figure(), line))
 }
 
 // burn takes CPU time, as the burn mode says: user time by arithmetic, which it checks against its own

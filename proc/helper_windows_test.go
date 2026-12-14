@@ -205,20 +205,6 @@ func busy() int {
 	}
 }
 
-// ownCPU is the CPU time, user and kernel, this process has used.
-func ownCPU() (time.Duration, error) {
-	var created, exited, kernel, user windows.Filetime
-	if err := windows.GetProcessTimes(windows.CurrentProcess(), &created, &exited, &kernel, &user); err != nil {
-		return 0, err
-	}
-	return (ticks(kernel) + ticks(user)) * 100, nil
-}
-
-// ticks is a FILETIME that holds a span, not a date, in its 100-nanosecond units.
-func ticks(f windows.Filetime) time.Duration {
-	return time.Duration(uint64(f.HighDateTime)<<32 | uint64(f.LowDateTime))
-}
-
 // busyTree is the busytree helper. Its children have no console, so none opens and no console host
 // joins the tree.
 func busyTree() int {
@@ -238,7 +224,7 @@ func busyTree() int {
 	var x uint64
 	for {
 		x = burn(x, 1<<20)
-		cpu, err := ownCPU()
+		cpu, err := OwnCPU()
 		if err != nil {
 			return wrote(0, err)
 		}
