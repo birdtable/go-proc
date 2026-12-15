@@ -14,5 +14,5 @@ func ownCPU() (time.Duration, error) {
 	if err := windows.GetProcessTimes(windows.CurrentProcess(), &created, &exited, &kernel, &user); err != nil {
 		return 0, fmt.Errorf("proc: GetProcessTimes of this process: %w", err)
 	}
-	return time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100, nil
+	return time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 1000, nil
 }
