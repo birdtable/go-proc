@@ -53,7 +53,7 @@ jobs:
       # The report writes, so it runs at a full commit, passed again as ref.
       - uses: birdtable/ci/actions/nightly-report@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
         with:
-          ref: 27e84d60bf2d3e7150e82be7c9997fae58aeba2b
+          ref: 4fd87015dc8c24fac38f2cf29ba79f15dc496982
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}
