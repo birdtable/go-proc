@@ -402,7 +402,9 @@ func (g *group) signalled(sig syscall.Signal) error {
 	// process mid-exec is for a moment in no listing of the group and no kill of it reaches it: while a process a listing before one of the signals held is live in the group
 	// once its exec is through, the group (never the pid) is killed again, and past killTries kills
 	// the end says so, whatever the group answered.
-	g.seen = seenIn(g.list, g.seen, pid)
+	if sig != syscall.SIGSTOP {
+		g.seen = seenIn(g.list, g.seen, pid)
+	}
 	err := signalGroup(g.signal, g.pause, pid, sig, killAgain, nil)
 	for pass := 0; sig == syscall.SIGKILL && gone(err) == nil && liveIn(g.signal, pid, g.seen); pass++ {
 		if pass == killTries {
