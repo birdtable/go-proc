@@ -11,6 +11,30 @@ import (
 // spinFor is the CPU time a thread of the test spins for, by its own thread's clock.
 const spinFor = 200 * time.Millisecond
 
+// spin spins the calling thread on arithmetic until the system's CPU clock of that thread alone has
+// counted spinFor since its first read, and gives what the clock counted. The caller locks its
+// goroutine to its thread first, so the clock read is that of the thread that spins.
+func spin() (time.Duration, error) {
+	start, err := threadCPU()
+	if err != nil {
+		return 0, err
+	}
+	spent := time.Duration(0)
+	x := uint64(1)
+	for spent < spinFor {
+		for range 1 << 16 {
+			x = x*6364136223846793005 + 1442695040888963407
+		}
+		now, err := threadCPU()
+		if err != nil {
+			return 0, err
+		}
+		spent = now - start
+	}
+	runtime.KeepAlive(x)
+	return spent, nil
+}
+
 // TestOwnCPURisesByWhatOneOfItsThreadsSpends: with the test's goroutine locked to its thread, OwnCPU
 // is read, the thread spins on arithmetic until the system's CPU clock of that thread alone has
 // counted spinFor, and OwnCPU is read again. Neither read is an error, and the second is at least the
@@ -31,23 +55,10 @@ func TestOwnCPURisesByWhatOneOfItsThreadsSpends(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OwnCPU() before the spin: %v, want no error", err)
 	}
-	start, err := threadCPU()
+	spent, err := spin()
 	if err != nil {
 		t.Fatalf("the thread's CPU clock: %v", err)
 	}
-	spent := time.Duration(0)
-	x := uint64(1)
-	for spent < spinFor {
-		for range 1 << 16 {
-			x = x*6364136223846793005 + 1442695040888963407
-		}
-		now, err := threadCPU()
-		if err != nil {
-			t.Fatalf("the thread's CPU clock: %v", err)
-		}
-		spent = now - start
-	}
-	runtime.KeepAlive(x)
 	after, err := OwnCPU()
 	if err != nil || after-before < spent*3/4 {
 		t.Errorf("OwnCPU() = %v, %v after %v before a spin of %v by the thread's clock, want no error and a rise of at least %v", after, err, before, spent, spent*3/4)
