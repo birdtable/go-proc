@@ -92,9 +92,13 @@ func TestAProcessListedBeforeTheStopIsLeft(t *testing.T) {
 // listing before the stop can hold it. The new process holds while the test binary runs, so only
 // the end's kill ends it.
 //
-// What it costs when this fails: an end that lists fewer times, or reads a table taken before the
-// fork, misses a process the group made as it ended: a caller that fails closed is told nothing
-// was left, and the process runs on outside every kill of its group.
+// The new process is in the listings at the stop and at the kill, and the listing before the stop
+// already holds the worker, so this row is green while either of those two listings runs; a row for
+// each listing alone is TestAnEndReadsItsListing*.
+//
+// What it costs when this fails: an end that lists neither at the stop nor at the kill, or reads a
+// table taken before the fork, misses a process the group made as it ended: a caller that fails
+// closed is told nothing was left, and the process runs on outside every kill of its group.
 func TestAMemberThatForksDuringTheEndIsFound(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()

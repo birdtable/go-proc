@@ -297,8 +297,9 @@ import (
 // and system, its children left out: the name and its doc (own.go 14), getrusage(RUSAGE_SELF) on
 // Unix (own_unix.go 14) through a getrusage read it shares with ChildrenCPU (children_unix.go 5),
 // GetProcessTimes of this process's pseudo-handle on Windows (own_windows.go 18), and the refusal
-// of every other system (own_other.go 16).
-const Ceiling = 22408
+// of every other system (own_other.go 16). 22410 is that 22408 and 2 of the group's
+// listing function, which a test of the package adds to one listing of an end (proc_unix.go 2).
+const Ceiling = 22410
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
