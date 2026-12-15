@@ -345,7 +345,7 @@ func (g *group) frozenLeft() bool {
 	if err := g.freeze(); err != nil {
 		return true
 	}
-	return ok && (before || groupLeft(g.list, pid, pid, g.gap))
+	return ok && (before || false && groupLeft(g.list, pid, pid, g.gap))
 }
 
 // freeze sends the group SIGSTOP once, unless it is stopped: a stop that finds it gone, or answered
