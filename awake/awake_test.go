@@ -183,14 +183,10 @@ func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:para
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := proc.Run(t.Context(), proc.Cmd{Path: exe, Args: []string{helperPid}, Timeout: time.Minute, MaxOutput: 64})
-	if err != nil || res.Code != 0 {
-		t.Fatalf("the helper: code %d, %v", res.Code, err)
-	}
-	reaped, err := strconv.Atoi(strings.TrimSpace(string(res.Stdout)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	reaped, end := running(t)
+	keep(t, reaped)
+	end()
+	ran := time.Now().UTC()
 	pids := []int{0, -1, math.MinInt32, reaped}
 	if strconv.IntSize == 64 {
 		pids = append(pids, wide()...)
@@ -198,7 +194,8 @@ func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:para
 	for _, pid := range pids {
 		release, err := Hold(t.Context(), pid)
 		if !errors.Is(err, proc.ErrNoProcess) || release != nil {
-			t.Errorf("Hold(%d) = release %v, %v; want nil and an error matching proc.ErrNoProcess", pid, release != nil, err)
+			t.Errorf("Hold(%d) = release %v, %v; want nil and an error matching proc.ErrNoProcess (the helper %s ended by %s; the pid opens to: %s)",
+				pid, release != nil, err, exe, ran.Format(time.RFC3339Nano), whose(pid))
 		}
 		if release != nil {
 			_ = release()
