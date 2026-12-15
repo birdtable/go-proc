@@ -338,7 +338,7 @@ func (g *group) stopNested() bool {
 // in a test of the package, runs between that listing and the stop.
 func (g *group) frozenLeft() bool {
 	pid, ok := g.leaderPid()
-	before := ok && listsBeforeStop && groupLeft(g.list, pid, pid, nil)
+	before := ok && listsBeforeStop && false && groupLeft(g.list, pid, pid, nil)
 	if listsBeforeStop && g.gap != nil {
 		g.gap()
 	}
