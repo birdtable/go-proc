@@ -97,8 +97,8 @@ func pidNames(names []string) []int {
 // the group first. A proc mount procOwn refuses, or a scan that fails, is true. A process this one is
 // not shown, as one of another user under hidepid, is not seen. gap, in a test of the package, runs
 // between the listing and the stats, and widens the time between them as a /proc of thousands of
-// processes does.
-func groupLeft(pgid, except int, gap func()) (left bool) {
+// processes does. The listing function macOS reads is not read here: the scan is the listing.
+func groupLeft(_ func(int) ([]member, error), pgid, except int, gap func()) (left bool) {
 	r, err := procOwn(procFS{dir: procMount})
 	if err != nil {
 		return true

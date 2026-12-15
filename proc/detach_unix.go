@@ -132,7 +132,7 @@ func stopAt(id TreeID, r procRoot, here string, k killer) error {
 	if err != nil {
 		return err
 	}
-	seen, err := freeze(k, pid, still, seenIn(nil, pid))
+	seen, err := freeze(k, pid, still, seenIn(groupMembers, nil, pid))
 	if err == nil {
 		err = signalGroup(k.signal, k.pause, pid, syscall.SIGKILL, killAgain, still)
 	}
