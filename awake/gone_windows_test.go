@@ -2,6 +2,7 @@ package awake
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 	"time"
 
@@ -26,6 +27,16 @@ func keep(t *testing.T, pid int) {
 			t.Errorf("CloseHandle of the helper's process: %v", err)
 		}
 	})
+}
+
+// noProcess is a pid no process has while t runs: the id of the thread the test runs on, locked to
+// it until t ends. Windows numbers threads and processes from one table, so OpenProcess of it is
+// ERROR_INVALID_PARAMETER, as of a pid nothing has.
+func noProcess(t *testing.T) []int {
+	t.Helper()
+	runtime.LockOSThread()
+	t.Cleanup(runtime.UnlockOSThread)
+	return []int{int(windows.GetCurrentThreadId())}
 }
 
 // whose names the process pid opens to, as a failing row reports it: its image, whether it has

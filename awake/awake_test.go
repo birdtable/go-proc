@@ -187,7 +187,7 @@ func TestAPidNoProcessHasIsRefusedAndNothingIsHeld(t *testing.T) { //nolint:para
 	keep(t, reaped)
 	end()
 	ran := time.Now().UTC()
-	pids := []int{0, -1, math.MinInt32, reaped}
+	pids := append([]int{0, -1, math.MinInt32, reaped}, noProcess(t)...)
 	if strconv.IntSize == 64 {
 		pids = append(pids, wide()...)
 	}
