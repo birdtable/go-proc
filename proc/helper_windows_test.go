@@ -50,7 +50,7 @@ import (
 //   - lift-hog <mib>: tries to lift the memory limit of each job it is in, by the job handles its
 //     parent holds, then allocates mib MiB (liftHog).
 //
-// and bornModes's, heldModes's, consoleModes's and graceModes's.
+// and bornModes's, heldModes's, consoleModes's, graceModes's and ownModes's.
 func systemHelper(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "stop-brk" && len(args) == 0:
@@ -203,6 +203,25 @@ func busy() int {
 	for {
 		x = burn(x, 1<<20)
 	}
+}
+
+// ownAroundSpin reads OwnCPU around a spin of one locked thread, as the own-spin mode says.
+func ownAroundSpin() int {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	figure := func() string {
+		d, err := OwnCPU()
+		if err != nil {
+			return strconv.Quote(err.Error())
+		}
+		return strconv.FormatInt(int64(d), 10)
+	}
+	before := figure()
+	spent, err := spin()
+	if err != nil {
+		return wrote(0, err)
+	}
+	return wrote(fmt.Fprintf(os.Stdout, "before %s\nafter %s\nspent %d\n", before, figure(), spent))
 }
 
 // busyTree is the busytree helper. Its children have no console, so none opens and no console host
@@ -516,7 +535,8 @@ func lifted(job windows.Handle) string {
 	return "lifted from " + was
 }
 
-// graceModes runs the helper modes of a Grace on Windows, and says whether mode is one:
+// graceModes runs the helper modes of a Grace on Windows, and ownModes's, and says whether mode is
+// one:
 //
 //   - brk-run <how> <grace>: runs brk-child <how> under Run with Terminal and a Grace of grace,
 //     a Go duration, and ends the run's context once the child writes "up"; then writes "out " and
@@ -545,6 +565,19 @@ func graceModes(mode string, args []string) (int, bool) {
 		return brkRefused(args[0]), true
 	case mode == "brk-nowindow" && len(args) == 0:
 		return brkNoWindow(), true
+	}
+	return ownModes(mode, args)
+}
+
+// ownModes runs the helper mode of OwnCPU on Windows, and says whether mode is it:
+//
+//   - own-spin: with its goroutine locked to its thread, reads OwnCPU, spins that thread until its
+//     own CPU clock has counted spinFor (spin), and reads OwnCPU again; then writes "before " and
+//     "after " and each figure in nanoseconds, or the read's error, quoted, and "spent " and what the
+//     thread's clock counted in nanoseconds, each ended by a newline.
+func ownModes(mode string, args []string) (int, bool) {
+	if mode == "own-spin" && len(args) == 0 {
+		return ownAroundSpin(), true
 	}
 	return 0, false
 }

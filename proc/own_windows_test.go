@@ -2,6 +2,9 @@ package proc
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
+	"testing"
 	"time"
 	"unsafe"
 
@@ -23,4 +26,37 @@ func threadCPU() (time.Duration, error) {
 		return 0, fmt.Errorf("GetThreadTimes of this thread: %w", err)
 	}
 	return time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100, nil
+}
+
+// spinSlack is what OwnCPU may rise by past what the helper's one spinning thread counted: the
+// scheduler's tick, at which Windows charges both figures, and what the helper's other threads,
+// the runtime's own, spend meanwhile.
+const spinSlack = 100 * time.Millisecond
+
+// TestOwnCPURisesByNoMoreThanAHelperSpinsOnOneThread: a helper, with its goroutine locked to its
+// thread, reads OwnCPU, spins that thread until its own CPU clock has counted spinFor, and reads
+// OwnCPU again. Neither read is an error, and the second is no less than the first and at most it
+// plus what the thread's clock counted and spinSlack: the helper does nothing else, so the spin is
+// nearly all of its figure's rise. It runs in a helper, as there no other test runs beside it to add
+// to the figure. The thread's clock converts GetThreadTimes' 100 ns units by its own product, so a
+// wrong unit in OwnCPU's read of GetProcessTimes gives a rise many times the spin.
+//
+// What it costs when this fails: a caller that bills or bounds its own work by OwnCPU reads more
+// than it spent, as a figure in the wrong unit, and its own work reads as many times what it did.
+func TestOwnCPURisesByNoMoreThanAHelperSpinsOnOneThread(t *testing.T) {
+	t.Parallel()
+	res, err := Run(t.Context(), helperCmd(t, "own-spin"))
+	got := map[string]int64{}
+	for line := range strings.Lines(string(res.Stdout)) {
+		f := strings.Fields(line)
+		if len(f) == 2 {
+			if n, err := strconv.ParseInt(f[1], 10, 64); err == nil {
+				got[f[0]] = n
+			}
+		}
+	}
+	before, after, spent := got["before"], got["after"], got["spent"]
+	if err != nil || len(got) != 3 || after < before || spent < int64(spinFor) || after-before > spent+int64(spinSlack) {
+		t.Errorf("a helper that read OwnCPU around a spin of one thread: %v, stdout %q, stderr %q, want before, after and spent, spent at least %v, and after no less than before and at most it plus spent and %v", err, res.Stdout, res.Stderr, spinFor, spinSlack)
+	}
 }
