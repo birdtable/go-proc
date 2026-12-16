@@ -73,7 +73,7 @@ func startInTestsJob(c *process) error {
 func resumeProcess(h windows.Handle) error {
 	r, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess").Call(uintptr(h))
 	if r != 0 {
-		return fmt.Errorf("NtResumeProcess: %w", windows.NTStatus(r)) //nolint:gosec // G115: an NTSTATUS is 32 bits, returned in the register's low half
+		return fmt.Errorf("NtResumeProcess: %w", windows.NTStatus(r))
 	}
 	return nil
 }
