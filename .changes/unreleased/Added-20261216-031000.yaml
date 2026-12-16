@@ -1,8 +1,0 @@
-kind: Added
-body: |-
-  `proc.SwitchesOf(pid)` reads a process's context switches, the times the system switched its threads off a CPU, from its start. Two reads over a window tell how often the process waited and woke in it. Each figure has a `Read` field, and one the system doesn't give is unread and 0, never a stand-in. It lists no process and leaves `Table` as it was.
-    - On Linux it gives `Voluntary`, `Involuntary` and their `Total`, summed over the process's living threads from each one's status below `/proc/<pid>/task`, since `/proc/<pid>/status` counts the first thread alone. A thread that ends while it is read is left out, and a thread that has ended takes its count with it, so a later read can give less.
-    - On macOS it gives `Total` alone, `proc_pidinfo`'s `pti_csw`: threads that have ended are included, and the count stops at `math.MaxInt32`. Another user's process, to a caller not root, is an error wrapping `os.ErrPermission`.
-    - On Windows it gives `Total` alone, the sum of each living thread's switches from `NtQuerySystemInformation`'s `SystemProcessInformation`, so a later read can give less.
-    - A pid no process has is `proc.ErrNoProcess`. FreeBSD and every system other than Linux, macOS and Windows refuse it with an error wrapping `errors.ErrUnsupported`.
-time: 2026-12-16T03:10:00.000000+00:00
