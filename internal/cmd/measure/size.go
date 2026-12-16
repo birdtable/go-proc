@@ -300,17 +300,17 @@ import (
 // of every other system (own_other.go 16). 22419 is that 22408, 2 of the group's listing
 // function, which a test of the package adds to one listing of an end (proc_unix.go 2), and 9 of
 // Hold's refusal, on Windows, of a pid whose process has exited though a handle keeps it
-// (awake_windows.go 8), and its doc (awake.go 1). 23266 is that 22419, 828 of WatchExits, one
+// (awake_windows.go 8), and its doc (awake.go 1). 23262 is that 22419, 825 of WatchExits, one
 // event for each watched process's exit, with no polling loop: the watcher, its delivery, its two
 // reads of each start, the refusals of the zero Born and of a pid read as none that answers, and
-// their docs (exitwatch.go 286), kqueue's NOTE_EXIT and the kill of 0 that waits out an exec on
+// their docs (exitwatch.go 284), kqueue's NOTE_EXIT and the kill of 0 that waits out an exec on
 // macOS (exitwatch_bsd.go 124), a pidfd for each process in one epoll set and the refusal of a
 // thread's id on Linux (exitwatch_linux.go 161), process handles waited on in groups of 63 on
-// Windows (exitwatch_windows.go 237), no exec to wait out elsewhere (exitwatch_noexec.go 7), and
-// the refusal of every other system (exitwatch_other.go 13), and 19 of the one open of a pid on
+// Windows (exitwatch_windows.go 237), no exec to wait out elsewhere (exitwatch_noexec.go 6), and
+// the refusal of every other system (exitwatch_other.go 13), and 18 of the one open of a pid on
 // Windows, which refuses the handle of pid+1 to pid+3 whose own pid is another, for StartOf, the
-// table's reads, Attach and WatchExits alike (table_windows.go 19).
-const Ceiling = 23266
+// table's reads, Attach and WatchExits alike (table_windows.go 18).
+const Ceiling = 23262
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

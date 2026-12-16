@@ -42,12 +42,10 @@ type Exit struct {
 // nothing. It reaps nothing, so a child of the caller that it reports is still the caller's to wait
 // for. It ends at the end of the context WatchExits took.
 type ExitWatcher struct {
-	k     exitKernel
-	out   chan Exit
-	start func(int) (Born, error) // StartOf; a test of the package stands in for it
-	// execWindow is whether a pid read as none still answers, once an exec in it is through: on
-	// macOS, execWindow's kill of 0; false elsewhere. A test of the package stands in for it.
-	execWindow func(int) bool
+	k          exitKernel
+	out        chan Exit
+	start      func(int) (Born, error) // StartOf; a test of the package stands in for it
+	execWindow func(int) bool          // whether a pid read as none answers a kill of 0 (macOS); a test stands in for it
 
 	mu      sync.Mutex
 	watched map[int]Born // each pid the kernel watches and whose Exit is not yet queued

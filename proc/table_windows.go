@@ -116,11 +116,10 @@ func openPid(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
 		return 0, fmt.Errorf("OpenProcess: %w", err)
 	}
 	got, err := windows.GetProcessId(h)
-	if err == nil && got != pid {
+	if err == nil && got == pid {
+		return h, nil
+	} else if err == nil {
 		err = windows.ERROR_INVALID_PARAMETER
 	}
-	if err != nil {
-		return 0, errors.Join(fmt.Errorf("the pid of process %d's handle: %w", pid, err), windows.CloseHandle(h))
-	}
-	return h, nil
+	return 0, errors.Join(fmt.Errorf("the pid of process %d's handle: %w", pid, err), windows.CloseHandle(h))
 }
