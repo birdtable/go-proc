@@ -33,6 +33,8 @@ Run other programs from Go, with hard bounds and nothing left behind.
 - `keep` keeps one child running for each item of a list, and ends it when its item leaves.
 - `awake` keeps the machine from idle sleep while a process runs, with the system's own hold.
 - `kernel` reads the running kernel's release and version, and says whether you run under WSL.
+- `proc.WatchExits` tells you when a process you name exits, not only your own children, by the
+  system's own notice and with no polling, and says so when the pid now names another process.
 
 ## Install
 

@@ -46,8 +46,9 @@ func newExitKernel() (exitKernel, error) {
 		return nil, errors.Join(fmt.Errorf("proc: WatchExits: the wake pipe: %w", err), unix.Close(ep))
 	}
 	k := &epollExits{ep: ep, r: r, w: w, pids: map[int]int{}, pidfd: map[int]int{}}
-	rfd := int(r.Fd()) //nolint:gosec // G115: a descriptor os gave is an int
-	if err := unix.EpollCtl(ep, unix.EPOLL_CTL_ADD, rfd, &unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(rfd)}); err != nil { //nolint:gosec // G115: a descriptor the kernel gave, which epoll keeps as an int32
+	rfd := int(r.Fd())                                          //nolint:gosec // G115: a descriptor os gave is an int
+	ev := unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(rfd)} //nolint:gosec // G115: a descriptor the kernel gave, which epoll keeps as an int32
+	if err := unix.EpollCtl(ep, unix.EPOLL_CTL_ADD, rfd, &ev); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: WatchExits: the wake pipe's epoll_ctl: %w", err), k.close())
 	}
 	return k, nil
@@ -63,7 +64,8 @@ func (k *epollExits) add(pid int) (bool, error) {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if err := unix.EpollCtl(k.ep, unix.EPOLL_CTL_ADD, fd, &unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(fd)}); err != nil { //nolint:gosec // G115: a descriptor the kernel gave, which epoll keeps as an int32
+	ev := unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(fd)} //nolint:gosec // G115: a descriptor the kernel gave, which epoll keeps as an int32
+	if err := unix.EpollCtl(k.ep, unix.EPOLL_CTL_ADD, fd, &ev); err != nil {
 		return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: epoll_ctl: %w", pid, err), unix.Close(fd))
 	}
 	k.pids[fd], k.pidfd[pid] = pid, fd

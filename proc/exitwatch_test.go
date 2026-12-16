@@ -223,7 +223,7 @@ func TestWatchExitsReusedPidIsAnErrorNotAnExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	reads := 0
-	w2.start = func(p int) (Born, error) {
+	w2.start = func(int) (Born, error) {
 		reads++
 		if reads == 1 {
 			return born, nil
