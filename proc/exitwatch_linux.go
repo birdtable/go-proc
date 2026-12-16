@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"sync"
-	"syscall"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: WatchExits holds each process by pidfd_open and waits on them with epoll, which syscall does not give
 )
@@ -26,10 +25,10 @@ type epollExits struct {
 
 // newExitKernel is the epoll watch, refused where the kernel or a filter refuses pidfd_open, as a
 // pidfd of this process shows.
-func newExitKernel() (exitKernel, error) {
+func newExitKernel() (*epollExits, error) {
 	self, err := unix.PidfdOpen(os.Getpid(), 0)
 	switch {
-	case errors.Is(err, syscall.ENOSYS), errors.Is(err, syscall.EPERM):
+	case errors.Is(err, unix.ENOSYS), errors.Is(err, unix.EPERM):
 		return nil, fmt.Errorf("proc: WatchExits: pidfd_open: %w: %w", err, errors.ErrUnsupported)
 	case err != nil:
 		return nil, fmt.Errorf("proc: WatchExits: pidfd_open: %w", err)
@@ -46,7 +45,7 @@ func newExitKernel() (exitKernel, error) {
 		return nil, errors.Join(fmt.Errorf("proc: WatchExits: the wake pipe: %w", err), unix.Close(ep))
 	}
 	k := &epollExits{ep: ep, r: r, w: w, pids: map[int]int{}, pidfd: map[int]int{}}
-	rfd := int(r.Fd())                                          //nolint:gosec // G115: a descriptor os gave is an int
+	rfd := int(r.Fd())
 	ev := unix.EpollEvent{Events: unix.EPOLLIN, Fd: int32(rfd)} //nolint:gosec // G115: a descriptor the kernel gave, which epoll keeps as an int32
 	if err := unix.EpollCtl(ep, unix.EPOLL_CTL_ADD, rfd, &ev); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: WatchExits: the wake pipe's epoll_ctl: %w", err), k.close())
@@ -57,7 +56,7 @@ func newExitKernel() (exitKernel, error) {
 func (k *epollExits) add(pid int) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	switch {
-	case errors.Is(err, syscall.ESRCH), errors.Is(err, syscall.ENOENT):
+	case errors.Is(err, unix.ESRCH), errors.Is(err, unix.ENOENT):
 		return true, nil
 	case err != nil:
 		return false, fmt.Errorf("proc: watching process %d for its exit: pidfd_open: %w", pid, err)
@@ -98,7 +97,7 @@ func (k *epollExits) wait() ([]int, bool, error) {
 	rfd := int32(k.r.Fd()) //nolint:gosec // G115: a descriptor os gave, as epoll keeps it
 	for {
 		n, err := unix.EpollWait(k.ep, got, -1)
-		if errors.Is(err, syscall.EINTR) {
+		if errors.Is(err, unix.EINTR) {
 			continue
 		}
 		if err != nil {
@@ -133,15 +132,17 @@ func (k *epollExits) wait() ([]int, bool, error) {
 func exitedFD(fd int) bool {
 	for {
 		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0) //nolint:gosec // G115: a descriptor the kernel gave is an int, which poll keeps as an int32
-		if !errors.Is(err, syscall.EINTR) {
+		if !errors.Is(err, unix.EINTR) {
 			return err == nil && n == 1
 		}
 	}
 }
 
 func (k *epollExits) wake() error {
-	_, err := k.w.Write([]byte{0})
-	return err
+	if _, err := k.w.Write([]byte{0}); err != nil {
+		return fmt.Errorf("proc: waking the exit watcher's wait: %w", err)
+	}
+	return nil
 }
 
 func (k *epollExits) close() error {

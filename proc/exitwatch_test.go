@@ -1,3 +1,5 @@
+//go:build linux || darwin || windows
+
 package proc
 
 import (
@@ -28,17 +30,13 @@ func exitWatcher(t *testing.T) (*ExitWatcher, context.CancelFunc) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	w, err := WatchExits(ctx)
-	if errors.Is(err, errors.ErrUnsupported) {
-		cancel()
-		t.Skipf("WatchExits refuses here: %v", err)
-	}
 	if err != nil {
 		cancel()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
 		cancel()
-		for range w.Exits() { //nolint:revive // drained so the watcher's goroutines end
+		for range w.Exits() {
 		}
 	})
 	return w, cancel
@@ -46,19 +44,19 @@ func exitWatcher(t *testing.T) (*ExitWatcher, context.CancelFunc) {
 
 // holdChild starts the test binary as the helper that holds, as a child of this process that the
 // test reaps at its end.
-func holdChild(t *testing.T) *exec.Cmd {
+func holdChild(t *testing.T) *process {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(exe, helperMode+"hold") //nolint:gosec // G204: the test binary itself
-	if err := cmd.Start(); err != nil {
+	cmd := exec.CommandContext(t.Context(), exe, helperMode+"hold") //nolint:gosec // G204: the test binary itself
+	if err := startTestProcess(cmd); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill() //nolint:errcheck // one the test ended already gives an error
-		_ = cmd.Wait()         //nolint:errcheck // a killed child exits with an error
+		_ = endTestProcess(cmd)
+		_ = cmd.Wait()
 	})
 	return cmd
 }
@@ -80,14 +78,14 @@ func nextExit(t *testing.T, w *ExitWatcher, bound time.Duration) Exit {
 	return Exit{}
 }
 
-func TestWatchExitsReportsAKilledChildWithin100ms(t *testing.T) {
+func TestWatchExitsReportsAKilledChildWithin100ms(t *testing.T) { //nolint:paralleltest // serial: its bound is 100 ms of wall time from the kill, which parallel tests' load would stretch
 	w, _ := exitWatcher(t)
 	cmd := holdChild(t)
 	pid := cmd.Process.Pid
 	if err := w.Add(pid); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Process.Kill(); err != nil {
+	if err := endTestProcess(cmd); err != nil {
 		t.Fatal(err)
 	}
 	e := nextExit(t, w, exitNotice)
@@ -99,16 +97,16 @@ func TestWatchExitsReportsAKilledChildWithin100ms(t *testing.T) {
 	}
 }
 
-func TestWatchExitsReportsOneAlreadyExitedAtOnce(t *testing.T) {
+func TestWatchExitsReportsOneAlreadyExitedAtOnce(t *testing.T) { //nolint:paralleltest // serial: at once is within 100 ms of wall time, which parallel tests' load would stretch
 	w, _ := exitWatcher(t)
 
 	// Reaped: no process has the pid.
 	cmd := holdChild(t)
 	pid := cmd.Process.Pid
-	if err := cmd.Process.Kill(); err != nil {
+	if err := endTestProcess(cmd); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait() //nolint:errcheck // a killed child exits with an error
+	_ = cmd.Wait()
 	if err := w.Add(pid); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +117,7 @@ func TestWatchExitsReportsOneAlreadyExitedAtOnce(t *testing.T) {
 	// Exited, not reaped: a zombie on Unix, a process a handle holds on Windows.
 	cmd = holdChild(t)
 	pid = cmd.Process.Pid
-	if err := cmd.Process.Kill(); err != nil {
+	if err := endTestProcess(cmd); err != nil {
 		t.Fatal(err)
 	}
 	untilExited(t, pid)
@@ -127,26 +125,23 @@ func TestWatchExitsReportsOneAlreadyExitedAtOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Windows reads a process that has exited as no process, as StartOf does.
-	if e := nextExit(t, w, exitNotice); e.PID != pid || (runtime.GOOS == "windows") != errors.Is(e.Err, ErrNoProcess) || (runtime.GOOS != "windows" && e.Err != nil) {
-		t.Fatalf("an exited child not reaped: got %+v, want process %d's exit, with ErrNoProcess on Windows alone", e, pid)
+	if e := nextExit(t, w, exitNotice); e.PID != pid || exitedIsNoProcess != errors.Is(e.Err, ErrNoProcess) || (!exitedIsNoProcess && e.Err != nil) {
+		t.Fatalf("an exited child not reaped: got %+v, want process %d's exit, matching ErrNoProcess where an exited process reads as none (%v)", e, pid, exitedIsNoProcess)
 	}
 }
 
-func TestWatchExitsIdleCostsNoCPU(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts 1,000 processes")
-	}
+func TestWatchExitsIdleCostsNoCPU(t *testing.T) { //nolint:paralleltest // serial: it reads this process's whole CPU time, which every parallel test spends
 	w, _ := exitWatcher(t)
-	cmds := make([]*exec.Cmd, 0, idleCount)
+	cmds := make([]*process, 0, idleCount)
 	t.Cleanup(func() {
 		for _, c := range cmds {
-			_ = c.Process.Kill() //nolint:errcheck // one that has ended gives an error
-			_ = c.Wait()         //nolint:errcheck // a killed child exits with an error
+			_ = endTestProcess(c)
+			_ = c.Wait()
 		}
 	})
 	for range idleCount {
 		c := idleChild(t)
-		if err := c.Start(); err != nil {
+		if err := startTestProcess(c); err != nil {
 			t.Fatal(err)
 		}
 		cmds = append(cmds, c)
@@ -176,7 +171,7 @@ func TestWatchExitsIdleCostsNoCPU(t *testing.T) {
 	want := map[int]bool{}
 	for _, c := range cmds {
 		want[c.Process.Pid] = true
-		if err := c.Process.Kill(); err != nil {
+		if err := endTestProcess(c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -189,17 +184,8 @@ func TestWatchExitsIdleCostsNoCPU(t *testing.T) {
 	}
 }
 
-// idleChild is a process that waits without work for longer than the test: sleep on Unix, ping of
-// the loopback on Windows, each far lighter than the test binary.
-func idleChild(t *testing.T) *exec.Cmd {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		return exec.Command("ping", "-n", "600", "127.0.0.1")
-	}
-	return exec.Command("sleep", "600")
-}
-
 func TestWatchExitsReusedPidIsAnErrorNotAnExit(t *testing.T) {
+	t.Parallel()
 	cmd := holdChild(t)
 	pid := cmd.Process.Pid
 	self, err := StartOf(os.Getpid())
@@ -212,7 +198,7 @@ func TestWatchExitsReusedPidIsAnErrorNotAnExit(t *testing.T) {
 	if err := w.AddBorn(pid, self); err != nil {
 		t.Fatal(err)
 	}
-	if e := nextExit(t, w, exitNotice); e.PID != pid || !errors.Is(e.Err, ErrReused) || !e.Born.Equal(self) {
+	if e := nextExit(t, w, longEnough); e.PID != pid || !errors.Is(e.Err, ErrReused) || !e.Born.Equal(self) {
 		t.Fatalf("AddBorn of another start: got %+v, want process %d with ErrReused and the start given", e, pid)
 	}
 
@@ -233,24 +219,25 @@ func TestWatchExitsReusedPidIsAnErrorNotAnExit(t *testing.T) {
 	if err := w2.Add(pid); err != nil {
 		t.Fatal(err)
 	}
-	if e := nextExit(t, w2, exitNotice); e.PID != pid || !errors.Is(e.Err, ErrReused) {
+	if e := nextExit(t, w2, longEnough); e.PID != pid || !errors.Is(e.Err, ErrReused) {
 		t.Fatalf("a pid given again during Add: got %+v, want process %d with ErrReused", e, pid)
 	}
 	// Its watch ended: the process's kill gives no Exit, and the pid may be added again.
 	w2.start = StartOf
-	if err := cmd.Process.Kill(); err != nil {
+	if err := endTestProcess(cmd); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait() //nolint:errcheck // a killed child exits with an error
+	_ = cmd.Wait()
 	if err := w2.Add(pid); err != nil {
 		t.Fatal(err)
 	}
-	if e := nextExit(t, w2, exitNotice); e.PID != pid || !errors.Is(e.Err, ErrNoProcess) {
+	if e := nextExit(t, w2, longEnough); e.PID != pid || !errors.Is(e.Err, ErrNoProcess) {
 		t.Fatalf("after the reuse, the killed pid added again: got %+v, want process %d with ErrNoProcess", e, pid)
 	}
 }
 
 func TestWatchExitsRefusals(t *testing.T) {
+	t.Parallel()
 	ended, cancel := context.WithCancelCause(t.Context())
 	cause := errors.New("ended before")
 	cancel(cause)
@@ -263,7 +250,7 @@ func TestWatchExitsRefusals(t *testing.T) {
 		if err := w.Add(pid); err != nil {
 			t.Fatal(err)
 		}
-		if e := nextExit(t, w, exitNotice); e.PID != pid || !errors.Is(e.Err, ErrNoProcess) {
+		if e := nextExit(t, w, longEnough); e.PID != pid || !errors.Is(e.Err, ErrNoProcess) {
 			t.Fatalf("pid %d: got %+v, want ErrNoProcess", pid, e)
 		}
 	}
@@ -275,7 +262,7 @@ func TestWatchExitsRefusals(t *testing.T) {
 		t.Fatal("a pid watched already was added again")
 	}
 	stop()
-	for range w.Exits() { //nolint:revive // drained until closed
+	for range w.Exits() {
 	}
 	if !errors.Is(w.Err(), context.Canceled) {
 		t.Fatalf("Err after the context's end: got %v, want context.Canceled", w.Err())

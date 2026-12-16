@@ -14,6 +14,10 @@ import (
 // is never reported as an exit.
 var ErrReused = errors.New("proc: the pid names another process than the one watched")
 
+// errReused is what each Exit of a pid given again wraps: the value ErrReused was given here, so a value a
+// caller or a dependency stores in ErrReused later changes what a match finds and never what add reads.
+var errReused = ErrReused
+
 // Exit is the end of one process an ExitWatcher watched, one for each pid Add or AddBorn took.
 type Exit struct {
 	// PID is the pid watched.
@@ -128,7 +132,7 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 	}
 	born, err := w.start(pid)
 	switch {
-	case errors.Is(err, ErrNoProcess):
+	case errors.Is(err, errNoProcess):
 		w.push(Exit{PID: pid, Born: want, Err: fmt.Errorf("proc: process %d: %w", pid, errNoProcess)})
 		return nil
 	case err != nil:
@@ -151,7 +155,7 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 	case err == nil && !after.Equal(born):
 		w.push(Exit{PID: pid, Born: born, Err: reused(pid)})
 		return w.k.remove(pid)
-	case err != nil && !errors.Is(err, ErrNoProcess):
+	case err != nil && !errors.Is(err, errNoProcess):
 		return errors.Join(fmt.Errorf("proc: the start of process %d, to watch it: %w", pid, err), w.k.remove(pid))
 	}
 	// A read after the watch that finds no process is the one watched, ended and reaped since the
@@ -161,7 +165,7 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 }
 
 // reused is the error of an Exit whose pid named another process than the one watched.
-func reused(pid int) error { return fmt.Errorf("proc: process %d: %w", pid, ErrReused) }
+func reused(pid int) error { return fmt.Errorf("proc: process %d: %w", pid, errReused) }
 
 // push queues e for Exits, mu held.
 func (w *ExitWatcher) push(e Exit) {
@@ -222,16 +226,20 @@ func (w *ExitWatcher) deliver(ctx context.Context, waited <-chan error) {
 	w.mu.Lock()
 	w.ended = true
 	w.mu.Unlock()
-	var wakeErr error
+	var wakeErr, waitErr error
 	if !waitDone {
+		// A wake that fails leaves the wait running, blocked on the system's watch, which close then
+		// takes from under it: its goroutine ends with the error that gives, sent to waited, unread.
 		wakeErr = w.k.wake()
 		if wakeErr == nil {
-			<-waited
+			if werr := <-waited; werr != nil {
+				waitErr = fmt.Errorf("proc: the exit watcher's wait: %w", werr)
+			}
 		}
 	}
 	closeErr := w.k.close()
 	w.mu.Lock()
-	w.err = errors.Join(err, wakeErr, closeErr)
+	w.err = errors.Join(err, wakeErr, waitErr, closeErr)
 	w.queue = nil
 	w.mu.Unlock()
 	close(w.out)

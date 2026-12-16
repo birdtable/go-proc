@@ -36,7 +36,7 @@ type exitGroup struct {
 	dropped []windows.Handle // handles remove took out, closed by the group once its wait has returned
 }
 
-func newExitKernel() (exitKernel, error) {
+func newExitKernel() (*handleExits, error) {
 	return &handleExits{exited: make(chan int), stop: make(chan struct{}), failed: make(chan error, 1)}, nil
 }
 
@@ -54,7 +54,10 @@ func (k *handleExits) add(pid int) (bool, error) {
 	case err != nil:
 		return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: WaitForSingleObject: %w", pid, err), windows.CloseHandle(h))
 	case w == windows.WAIT_OBJECT_0:
-		return true, windows.CloseHandle(h)
+		if err := windows.CloseHandle(h); err != nil {
+			return true, fmt.Errorf("proc: watching process %d for its exit: CloseHandle: %w", pid, err)
+		}
+		return true, nil
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -63,7 +66,15 @@ func (k *handleExits) add(pid int) (bool, error) {
 		return false, errors.Join(err, windows.CloseHandle(h))
 	}
 	g.handles[pid] = h
-	return false, windows.SetEvent(g.event)
+	return false, again(g)
+}
+
+// again sets g's event, so its wait waits again on its handles as they are now.
+func again(g *exitGroup) error {
+	if err := windows.SetEvent(g.event); err != nil {
+		return fmt.Errorf("proc: WatchExits: SetEvent: %w", err)
+	}
+	return nil
 }
 
 // room is a group with room for one more handle, a new one where every group is full, mu held.
@@ -90,7 +101,7 @@ func (k *handleExits) remove(pid int) error {
 		if h, ok := g.handles[pid]; ok {
 			delete(g.handles, pid)
 			g.dropped = append(g.dropped, h)
-			return windows.SetEvent(g.event)
+			return again(g)
 		}
 	}
 	return nil
@@ -100,27 +111,10 @@ func (k *handleExits) remove(pid int) error {
 // exited and closing it; a failed wait is sent to failed.
 func (k *handleExits) waitGroup(g *exitGroup) {
 	for {
-		k.mu.Lock()
-		if err := closeAll(g.dropped); err != nil {
-			k.mu.Unlock()
-			k.fail(fmt.Errorf("CloseHandle: %w", err))
+		pids, hs, ok := k.groupNow(g)
+		if !ok {
 			return
 		}
-		g.dropped = nil
-		if k.ending {
-			k.mu.Unlock()
-			return
-		}
-		pids := make([]int, 0, len(g.handles))
-		for pid := range g.handles {
-			pids = append(pids, pid)
-		}
-		slices.Sort(pids)
-		hs := []windows.Handle{g.event}
-		for _, pid := range pids {
-			hs = append(hs, g.handles[pid])
-		}
-		k.mu.Unlock()
 		w, err := windows.WaitForMultipleObjects(hs, false, windows.INFINITE)
 		i := int(w - windows.WAIT_OBJECT_0)
 		switch {
@@ -130,27 +124,63 @@ func (k *handleExits) waitGroup(g *exitGroup) {
 		case i == 0:
 			continue
 		}
-		pid := pids[i-1]
-		k.mu.Lock()
-		h, ok := g.handles[pid]
-		if ok && h == hs[i] {
-			delete(g.handles, pid)
-		}
-		k.mu.Unlock()
-		if !ok || h != hs[i] {
-			continue // removed while the wait ran
-		}
-		closeErr := windows.CloseHandle(h)
-		select {
-		case k.exited <- pid:
-		case <-k.stop:
-			return
-		}
-		if closeErr != nil {
-			k.fail(fmt.Errorf("CloseHandle: %w", closeErr))
+		if !k.exitOf(g, pids[i-1], hs[i]) {
 			return
 		}
 	}
+}
+
+// groupNow closes the handles remove took out of g, and gives g's pids, sorted, and the handles its
+// wait waits on: g's event, then the handle of each pid. ok is false where the watch is ending, or
+// where a close failed, which it sends to failed.
+func (k *handleExits) groupNow(g *exitGroup) (pids []int, hs []windows.Handle, ok bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := closeAll(g.dropped); err != nil {
+		k.fail(fmt.Errorf("CloseHandle: %w", err))
+		return nil, nil, false
+	}
+	g.dropped = nil
+	if k.ending {
+		return nil, nil, false
+	}
+	pids = make([]int, 0, len(g.handles))
+	for pid := range g.handles {
+		pids = append(pids, pid)
+	}
+	slices.Sort(pids)
+	hs = []windows.Handle{g.event}
+	for _, pid := range pids {
+		hs = append(hs, g.handles[pid])
+	}
+	return pids, hs, true
+}
+
+// exitOf takes h, the handle of pid that g's wait found signalled, out of g, closes it and sends pid
+// to exited, unless remove took it out while the wait ran. It is false where the watch is ending, or
+// where the close failed, which it sends to failed.
+func (k *handleExits) exitOf(g *exitGroup, pid int, h windows.Handle) bool {
+	k.mu.Lock()
+	held, ok := g.handles[pid]
+	ok = ok && held == h
+	if ok {
+		delete(g.handles, pid)
+	}
+	k.mu.Unlock()
+	if !ok {
+		return true // removed while the wait ran
+	}
+	closeErr := windows.CloseHandle(h)
+	select {
+	case k.exited <- pid:
+	case <-k.stop:
+		return false
+	}
+	if closeErr != nil {
+		k.fail(fmt.Errorf("CloseHandle: %w", closeErr))
+		return false
+	}
+	return true
 }
 
 func (k *handleExits) wait() ([]int, bool, error) {
@@ -174,7 +204,7 @@ func (k *handleExits) wake() error {
 	close(k.stop)
 	var errs []error
 	for _, g := range k.groups {
-		errs = append(errs, windows.SetEvent(g.event))
+		errs = append(errs, again(g))
 	}
 	return errors.Join(errs...)
 }

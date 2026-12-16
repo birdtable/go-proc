@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: WatchExits registers each process with a kqueue's EVFILT_PROC, which syscall gives
 )
 
 // kqueueExits is the watch on macOS and the BSDs: one kqueue, each pid registered with
@@ -19,7 +19,7 @@ type kqueueExits struct {
 
 // newExitKernel is the kqueue watch, where StartOf reads a process's start: macOS. The other BSDs
 // read none, so a pid given again could not be told from the one watched, and are refused.
-func newExitKernel() (exitKernel, error) {
+func newExitKernel() (*kqueueExits, error) {
 	if !tableHere {
 		return nil, fmt.Errorf("proc: WatchExits: no process's start is read on this system, to tell a pid given again: %w", errors.ErrUnsupported)
 	}
@@ -34,7 +34,7 @@ func newExitKernel() (exitKernel, error) {
 	}
 	k := &kqueueExits{kq: kq, r: r, w: w}
 	var ev syscall.Kevent_t
-	syscall.SetKevent(&ev, int(r.Fd()), syscall.EVFILT_READ, syscall.EV_ADD) //nolint:gosec // G115: a descriptor os gave is an int
+	syscall.SetKevent(&ev, int(r.Fd()), syscall.EVFILT_READ, syscall.EV_ADD)
 	if err := k.change(ev); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: WatchExits: the wake pipe's kevent: %w", err), k.close())
 	}
@@ -45,8 +45,11 @@ func newExitKernel() (exitKernel, error) {
 func (k *kqueueExits) change(ev syscall.Kevent_t) error {
 	for {
 		_, err := syscall.Kevent(k.kq, []syscall.Kevent_t{ev}, nil, nil)
-		if !errors.Is(err, syscall.EINTR) {
-			return err
+		switch {
+		case err == nil:
+			return nil
+		case !errors.Is(err, syscall.EINTR):
+			return fmt.Errorf("kevent: %w", err)
 		}
 	}
 }
@@ -91,6 +94,8 @@ func (k *kqueueExits) wait() ([]int, bool, error) {
 			switch {
 			case ev.Filter == syscall.EVFILT_READ:
 				woken = true
+			// A knote of EVFILT_PROC is the process's own, not its pid's: a NOTE_EXIT is the exit of the
+			// process add registered, never of a later one given its pid, so it needs no second read.
 			case ev.Filter == syscall.EVFILT_PROC && ev.Fflags&syscall.NOTE_EXIT != 0:
 				pids = append(pids, int(ev.Ident)) //nolint:gosec // G115: the ident is a pid add registered
 			}
@@ -100,8 +105,10 @@ func (k *kqueueExits) wait() ([]int, bool, error) {
 }
 
 func (k *kqueueExits) wake() error {
-	_, err := k.w.Write([]byte{0})
-	return err
+	if _, err := k.w.Write([]byte{0}); err != nil {
+		return fmt.Errorf("proc: waking the exit watcher's wait: %w", err)
+	}
+	return nil
 }
 
 func (k *kqueueExits) close() error {
