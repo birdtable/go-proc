@@ -24,7 +24,7 @@ func switchesOf(pid int) (s Switches, err error) {
 	defer func() { err = errors.Join(err, r.close()) }()
 	tasks := strconv.Itoa(pid) + "/task"
 	names, err := r.names(tasks)
-	if ended(err) {
+	if readGone(err) {
 		return Switches{}, errNoProcess
 	}
 	if err != nil {
@@ -33,7 +33,7 @@ func switchesOf(pid int) (s Switches, err error) {
 	read := false
 	for _, tid := range pidNames(names) {
 		b, err := r.read(r.fd, tasks+"/"+strconv.Itoa(tid)+"/status")
-		if ended(err) {
+		if readGone(err) {
 			continue
 		}
 		if err != nil {
@@ -55,8 +55,8 @@ func switchesOf(pid int) (s Switches, err error) {
 	return s, nil
 }
 
-// ended is whether err is a read below the proc mount of a process or thread that has ended.
-func ended(err error) bool {
+// readGone is whether err is a read below the proc mount of a process or thread that has ended.
+func readGone(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH)
 }
 

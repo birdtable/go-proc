@@ -14,13 +14,13 @@ func processList(entries map[uint64][]uint32, order []uint64) []byte {
 		threads := entries[pid]
 		e := make([]byte, processEntrySize+len(threads)*threadEntrySize)
 		if i < len(order)-1 {
-			binary.LittleEndian.PutUint32(e, uint32(len(e))) //nolint:gosec // G115: a test entry of a few hundred bytes
+			binary.LittleEndian.PutUint32(e, uint32(len(e)))
 		}
-		binary.LittleEndian.PutUint32(e[threadsOffset:], uint32(len(threads))) //nolint:gosec // G115: a few threads
+		binary.LittleEndian.PutUint32(e[threadsOffset:], uint32(len(threads)))
 		if unsafe.Sizeof(uintptr(0)) == 8 {
 			binary.LittleEndian.PutUint64(e[pidOffset:], pid)
 		} else {
-			binary.LittleEndian.PutUint32(e[pidOffset:], uint32(pid)) //nolint:gosec // G115: a test pid
+			binary.LittleEndian.PutUint32(e[pidOffset:], uint32(pid))
 		}
 		for j, n := range threads {
 			binary.LittleEndian.PutUint32(e[processEntrySize+j*threadEntrySize+switchesOffset:], n)
@@ -66,3 +66,6 @@ func TestSwitchesInSumsAProcesssThreadsAndRefusesAListThatRunsPastItsBuffer(t *t
 		}
 	}
 }
+
+// splitRead is whether SwitchesOf reads Voluntary and Involuntary here: Windows counts no split.
+const splitRead = false

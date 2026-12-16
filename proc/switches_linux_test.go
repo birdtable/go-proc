@@ -29,3 +29,6 @@ func TestStatusSwitchesReadsBothLinesAndRefusesAStatusMissingOne(t *testing.T) {
 		}
 	}
 }
+
+// splitRead is whether SwitchesOf reads Voluntary and Involuntary here: Linux counts each.
+const splitRead = true

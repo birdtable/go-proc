@@ -300,8 +300,14 @@ import (
 // of every other system (own_other.go 16). 22419 is that 22408, 2 of the group's listing
 // function, which a test of the package adds to one listing of an end (proc_unix.go 2), and 9 of
 // Hold's refusal, on Windows, of a pid whose process has exited though a handle keeps it
-// (awake_windows.go 8), and its doc (awake.go 1).
-const Ceiling = 22419
+// (awake_windows.go 8), and its doc (awake.go 1). 22730 is that 22419 and 311 of SwitchesOf, a
+// process's context switches: the names, their doc and the range check (switches.go 51), the sum
+// over each living thread's status below /proc/<pid>/task (switches_linux.go 86), pti_csw of
+// proc_pidinfo's PROC_PIDTASKINFO (switches_darwin.go 26) through the libSystem call, its
+// constants and its import (libc_darwin.go 25), the sum over each thread's count in
+// NtQuerySystemInformation's process list (switches_windows.go 114), and the refusal of every
+// other system (switches_other.go 9).
+const Ceiling = 22730
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

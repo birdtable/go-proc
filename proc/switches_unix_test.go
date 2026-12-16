@@ -11,9 +11,12 @@ import (
 )
 
 // settledTotal reads SwitchesOf(pid) until two reads a few milliseconds apart give the same Total, at
-// most 200 times, and gives that Total: the process has stopped waking.
+// most 200 times, and gives that Total: the process has stopped waking. The reads are a tick of a
+// ticker apart, as a child busy starting makes no switch between two reads made back to back.
 func settledTotal(t *testing.T, pid int) uint64 {
 	t.Helper()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
 	last := uint64(math.MaxUint64)
 	for range 200 {
 		s, err := SwitchesOf(pid)
@@ -24,7 +27,7 @@ func settledTotal(t *testing.T, pid int) uint64 {
 			return last
 		}
 		last = s.Total
-		time.Sleep(5 * time.Millisecond)
+		<-tick.C
 	}
 	t.Fatalf("process %d's Total never settled over 200 reads", pid)
 	return 0
@@ -45,8 +48,8 @@ func TestSwitchesOfASleepingChildBarelyRisesWhileAThreadOfThisProcessWakes(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = child.Process.Kill() //nolint:errcheck // the child may be gone already
-		_ = child.Wait()         //nolint:errcheck // a child killed exits with the signal's error
+		_ = endTestProcess(child) // the child may be gone already
+		_ = child.Wait()          // a child killed exits with the signal's error
 	})
 	pid := child.Process.Pid
 	runtime.LockOSThread()

@@ -87,6 +87,11 @@ const (
 	footprintOffset = 72
 	// <sys/proc_info.h>'s PROC_PIDPATHINFO_MAXSIZE, the most proc_pidpath writes.
 	pidPathMax = 4096
+	// <sys/proc_info.h>'s PROC_PIDTASKINFO, the size of its struct proc_taskinfo and the offset of
+	// its int32_t pti_csw, as clang gives them on macOS 27.
+	procPidTaskInfo = 4
+	taskInfoSize    = 96
+	cswOffset       = 80
 	// responsibleSymbol is the private function a process's responsible process is asked by.
 	responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
 )
@@ -126,6 +131,23 @@ func rusage(pid int) ([rusageV4Size / 8]uint64, figureState) {
 		return [rusageV4Size / 8]uint64{}, figureGone
 	}
 	return [rusageV4Size / 8]uint64{}, figureUnread
+}
+
+// taskInfo is pid's struct proc_taskinfo, by proc_pidinfo's PROC_PIDTASKINFO, as 4-byte words, and
+// whether it was read, the process gone, or the struct refused: all zero but where read.
+func taskInfo(pid int) ([taskInfoSize / 4]int32, figureState) {
+	var info [taskInfoSize / 4]int32
+	// proc_pidinfo fills the struct by its address (G103) and gives the bytes it wrote as a C int, 0
+	// or less on a failure, whose errno is not read: a failure is told by whether the process is
+	// still there, as rusage tells one.
+	r, _, _ := syscall6(pidInfoAddr, uintptr(pid), procPidTaskInfo, 0, uintptr(unsafe.Pointer(&info)), taskInfoSize, 0) //nolint:errcheck,gosec // see above
+	switch {
+	case int32(r) == taskInfoSize: //nolint:gosec // G115: the C int proc_pidinfo gives
+		return info, figureRead
+	case errors.Is(signalPid(syscall.Kill, pid, 0), syscall.ESRCH):
+		return [taskInfoSize / 4]int32{}, figureGone
+	}
+	return [taskInfoSize / 4]int32{}, figureUnread
 }
 
 // sysctlInto is sysctl(3) of the name mib into buf, whose size in bytes is *n, which it sets to the

@@ -14,12 +14,13 @@ import (
 // wakes is how many times wake sleeps and wakes the calling thread.
 const wakes = 200
 
-// wake sleeps the calling thread a millisecond and wakes it, wakes times. The caller locks its
-// goroutine to its thread first, so each sleep parks that thread in the system, a context switch of
-// its own each time, and not the goroutine alone.
+// wake has the calling thread wait on a timer of a millisecond, and wake when it fires, wakes times.
+// The caller locks its goroutine to its thread first, so each wait parks that thread in the system,
+// a context switch of its own each time, and not the goroutine alone. The wait is what is measured,
+// not a wait for some state, so no signal could stand in for it.
 func wake() {
 	for range wakes {
-		time.Sleep(time.Millisecond)
+		<-time.After(time.Millisecond)
 	}
 }
 
@@ -46,7 +47,7 @@ func TestSwitchesOfRisesAsAThreadOfThisProcessSleepsAndWakes(t *testing.T) {
 	if err != nil || !after.TotalRead || after.Total < before.Total+wakes {
 		t.Errorf("SwitchesOf(this process) = %+v, %v after %+v before %d wakes of one of its threads, want Total read, a rise of at least %d, and no error", after, err, before, wakes, wakes)
 	}
-	if runtime.GOOS == "linux" && (!after.VoluntaryRead || !after.InvoluntaryRead || after.Voluntary < before.Voluntary+wakes) {
+	if splitRead && (!after.VoluntaryRead || !after.InvoluntaryRead || after.Voluntary < before.Voluntary+wakes) {
 		t.Errorf("on Linux SwitchesOf(this process) = %+v after %+v before %d wakes, want Voluntary and Involuntary read and Voluntary up by at least %d", after, before, wakes, wakes)
 	}
 }
@@ -63,9 +64,9 @@ func TestSwitchesOfMarksTheFiguresTheSystemDoesNotCountUnread(t *testing.T) {
 	if err != nil || !s.TotalRead || s.Total == 0 {
 		t.Fatalf("SwitchesOf(this process) = %+v, %v, want a Total read above 0 and no error", s, err)
 	}
-	split := runtime.GOOS == "linux"
+	split := splitRead
 	if s.VoluntaryRead != split || s.InvoluntaryRead != split {
-		t.Errorf("on %s SwitchesOf(this process) = %+v, want VoluntaryRead and InvoluntaryRead %v", runtime.GOOS, s, split)
+		t.Errorf("SwitchesOf(this process) = %+v, want VoluntaryRead and InvoluntaryRead %v", s, split)
 	}
 	switch {
 	case split && s.Total != s.Voluntary+s.Involuntary:
@@ -87,10 +88,10 @@ func TestSwitchesOfAPidNoProcessHasIsErrNoProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	pid := child.Process.Pid
-	if err := child.Process.Kill(); err != nil {
+	if err := endTestProcess(child); err != nil {
 		t.Fatal(err)
 	}
-	_ = child.Wait() //nolint:errcheck // a helper killed exits with the signal's error
+	_ = child.Wait() // a helper killed exits with the signal's error
 	past := int64(math.MaxInt32) + 1
 	for _, pid := range []int{0, -1, int(past), pid} {
 		if s, err := SwitchesOf(pid); !errors.Is(err, ErrNoProcess) || s != (Switches{}) {
