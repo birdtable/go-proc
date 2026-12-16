@@ -244,7 +244,3 @@ func (k *handleExits) fail(err error) {
 	default:
 	}
 }
-
-// execWindow is false: a process's handle opens while it runs, so a read that finds none is a pid
-// no process has.
-func execWindow(int) bool { return false }

@@ -159,7 +159,3 @@ func (k *epollExits) close() error {
 	k.mu.Unlock()
 	return errors.Join(errs...)
 }
-
-// execWindow is false: on Linux a process's /proc/<pid>/stat stays while its exec runs, so a read
-// that finds none is a pid no process has.
-func execWindow(int) bool { return false }
