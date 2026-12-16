@@ -66,3 +66,12 @@ func (*group) useProcs(func(func(procRoot) error) error) {}
 
 // useCountLag does nothing: this system has no job to count.
 func (*group) useCountLag(int) {}
+
+// holdParent does nothing: Run refuses every run here, with errNoTree.
+func (*group) holdParent(bool, []string, func(int)) {}
+
+// heldParent is nil: no reaper is started here.
+func (*group) heldParent() error { return nil }
+
+// reaperLost is nil: no reaper is started here.
+func (*group) reaperLost() error { return nil }
