@@ -13,10 +13,14 @@ import (
 // switchesHere is whether SwitchesOf reads this system.
 const switchesHere = true
 
-// switchesOf is pid's switches, the sum over each thread /proc/<pid>/task lists of the two counts in
-// its status, below the proc mount procOwn checks. A thread that ends while it is read is left out,
-// and so is its count; a process all of whose threads end so is no process.
+// switchesOf is pid's switches. This process's are its own totals (ownSwitches). Another's are the
+// sum over each thread /proc/<pid>/task lists of the two counts in its status, below the proc mount
+// procOwn checks: a thread that ends while it is read is left out, and so is its count; a process
+// all of whose threads end so is no process.
 func switchesOf(pid int) (s Switches, err error) {
+	if pid == os.Getpid() {
+		return ownSwitches(unix.Getrusage)
+	}
 	r, err := procOwn(procFS{dir: procMount})
 	if err != nil {
 		return Switches{}, err
@@ -50,6 +54,24 @@ func switchesOf(pid int) (s Switches, err error) {
 	if !read {
 		return Switches{}, errNoProcess
 	}
+	s.Total = s.Voluntary + s.Involuntary
+	s.VoluntaryRead, s.InvoluntaryRead, s.TotalRead = true, true, true
+	return s, nil
+}
+
+// ownSwitches is this process's switches by get, getrusage's RUSAGE_SELF: ru_nvcsw and ru_nivcsw,
+// which keep the counts of its threads that have ended, so a later read never gives less. A
+// negative figure, as a 32-bit long gives past 2^31, is an error, never a count.
+func ownSwitches(get func(who int, ru *unix.Rusage) error) (Switches, error) {
+	var ru unix.Rusage
+	if err := get(unix.RUSAGE_SELF, &ru); err != nil {
+		return Switches{}, fmt.Errorf("proc: getrusage(RUSAGE_SELF): %w", err)
+	}
+	voluntary, involuntary := int64(ru.Nvcsw), int64(ru.Nivcsw) //nolint:unconvert // a 32-bit system's are int32
+	if voluntary < 0 || involuntary < 0 {
+		return Switches{}, fmt.Errorf("proc: getrusage(RUSAGE_SELF) gave this process a negative count of context switches, %d voluntary and %d involuntary", voluntary, involuntary)
+	}
+	s := Switches{Voluntary: uint64(voluntary), Involuntary: uint64(involuntary)}
 	s.Total = s.Voluntary + s.Involuntary
 	s.VoluntaryRead, s.InvoluntaryRead, s.TotalRead = true, true, true
 	return s, nil
