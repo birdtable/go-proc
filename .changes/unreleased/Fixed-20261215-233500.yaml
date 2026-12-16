@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'v0.37.1''s notes said a group''s end on macOS lists its group four times. It does when the listing before the stop finds nothing but the leader; when that listing finds a process, the end lists three times, at the stop and at the kill besides, and makes no listing after the stop. Only the notes were wrong.'
-time: 2026-12-15T23:35:00.000000+00:00
