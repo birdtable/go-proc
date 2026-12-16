@@ -4,8 +4,16 @@ package memory
 
 import "errors"
 
-// errNoReclaimable is Reclaimable's Unread line on Linux and Windows.
-var errNoReclaimable = errors.New("macOS alone gives it; this system's own figure of what it can reclaim is Available")
+// errNoPages is the Unread line on Linux and Windows of each page count macOS alone gives.
+var errNoPages = errors.New("macOS alone gives it; this system's own figure of what it can reclaim is Available")
+
+// unreadPages leaves the page counts unread, Free, Speculative, Inactive, Purgeable and External,
+// each with errNoPages's line.
+func (r *Reading) unreadPages() {
+	for _, f := range [...]string{"Free", "Speculative", "Inactive", "Purgeable", "External"} {
+		r.unread(f, errNoPages)
+	}
+}
 
 // inUseFromAvailable sets InUse to Total less Available, the memory in use as Linux and Windows
 // count it, from the figures read already. An Available that is unread, or above the Total, leaves

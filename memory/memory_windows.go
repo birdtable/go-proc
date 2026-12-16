@@ -39,8 +39,8 @@ type systemInfo struct {
 var errNoPressure = errors.New("the system keeps no pressure level or stall figure; MEMORYSTATUSEX's dwMemoryLoad is the share of memory in use, not a pressure")
 
 // read reads GlobalMemoryStatusEx for Total, Available and InUse, the page files' pages in use by
-// NtQuerySystemInformation for SwapUsed, and the tick count for Boot; Reclaimable is left unread,
-// with errNoReclaimable's line. A GlobalMemoryStatusEx that
+// NtQuerySystemInformation for SwapUsed, and the tick count for Boot; the page counts are left
+// unread, by unreadPages. A GlobalMemoryStatusEx that
 // fails, or gives a Total of 0, is an error.
 func read() (Reading, error) {
 	s := memoryStatusEx{length: uint32(unsafe.Sizeof(memoryStatusEx{}))}
@@ -51,7 +51,7 @@ func read() (Reading, error) {
 	if err != nil {
 		return Reading{}, err
 	}
-	r.unread("Reclaimable", errNoReclaimable)
+	r.unreadPages()
 	if v, err := swapUsed(); err != nil {
 		r.unread("SwapUsed", err)
 	} else {

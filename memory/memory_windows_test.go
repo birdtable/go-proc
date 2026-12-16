@@ -10,8 +10,8 @@ import (
 )
 
 // TestReadGivesWindowsOwnFigures: on Windows Read gives a Total above 0, an Available at most the
-// Total, a SwapUsed, a Boot before now, a Pressure that is not Known and a nil Reclaimable, with two
-// lines in Unread, Reclaimable's and Pressure's, and no other.
+// Total, a SwapUsed, a Boot before now, a Pressure that is not Known and nil page counts, with six
+// lines in Unread, one for each page count and Pressure's, and no other.
 //
 // What it costs when this fails: a caller on Windows reads a machine with no memory, more free than
 // it has, or a swap or a boot made up, and holds its work at the wrong figure, or never.
@@ -36,11 +36,16 @@ func TestReadGivesWindowsOwnFigures(t *testing.T) {
 	if r.Pressure != (Pressure{}) {
 		t.Errorf("Pressure = %+v; want it not Known, every field zero", r.Pressure)
 	}
-	if r.Reclaimable != nil {
-		t.Errorf("Reclaimable = %d; want it nil, a figure macOS alone gives", *r.Reclaimable)
+	if r.Free != nil || r.Speculative != nil || r.Inactive != nil || r.Purgeable != nil || r.External != nil {
+		t.Errorf("Read = %+v; want every page count nil, figures macOS alone gives", r)
 	}
-	if len(r.Unread) != 2 || !strings.HasPrefix(r.Unread[0], "Reclaimable: ") || !strings.HasPrefix(r.Unread[1], "Pressure: ") {
-		t.Errorf("Unread = %q; want Reclaimable's line and Pressure's, and no other", r.Unread)
+	var named []string
+	for _, line := range r.Unread {
+		f, _, _ := strings.Cut(line, ": ")
+		named = append(named, f)
+	}
+	if strings.Join(named, " ") != "Free Speculative Inactive Purgeable External Pressure" {
+		t.Errorf("Unread = %q; want a line for each page count and Pressure's, in order, and no other", r.Unread)
 	}
 }
 
