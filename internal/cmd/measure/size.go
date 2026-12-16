@@ -306,16 +306,17 @@ import (
 // proc_pidinfo's PROC_PIDTASKINFO (switches_darwin.go 26) through the libSystem call, its
 // constants and its import (libc_darwin.go 25), the sum over each thread's count in
 // NtQuerySystemInformation's process list (switches_windows.go 114), and the refusal of every
-// other system (switches_other.go 9). 23573 is that 22730, 825 of WatchExits, one
+// other system (switches_other.go 9). 23573 is that 22730, 823 of WatchExits, one
 // event for each watched process's exit, with no polling loop: the watcher, its delivery, its two
 // reads of each start, the refusals of the zero Born and of a pid read as none that answers, and
-// their docs (exitwatch.go 284), kqueue's NOTE_EXIT and the kill of 0 that waits out an exec on
+// their docs (exitwatch.go 282), kqueue's NOTE_EXIT and the kill of 0 that waits out an exec on
 // macOS (exitwatch_bsd.go 124), a pidfd for each process in one epoll set and the refusal of a
 // thread's id on Linux (exitwatch_linux.go 161), process handles waited on in groups of 63 on
 // Windows (exitwatch_windows.go 237), no exec to wait out elsewhere (exitwatch_noexec.go 6), and
 // the refusal of every other system (exitwatch_other.go 13), and 18 of the one open of a pid on
 // Windows, which refuses the handle of pid+1 to pid+3 whose own pid is another, for StartOf, the
-// table's reads, Attach and WatchExits alike (table_windows.go 18).
+// table's reads, Attach and WatchExits alike (table_windows.go 18), and 2 of the same refusal by
+// Hold on Windows (awake_windows.go 2).
 const Ceiling = 23573
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every

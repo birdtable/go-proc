@@ -62,8 +62,7 @@ type exitKernel interface {
 	add(pid int) (gone bool, err error)
 	// remove ends the watch of pid, which add took.
 	remove(pid int) error
-	// wait blocks until a process watched exits, giving each pid that did, whose watch ends, or
-	// until wake, giving woken.
+	// wait blocks until watched processes exit, giving their pids, whose watch ends, or wake, woken.
 	wait() (pids []int, woken bool, err error)
 	wake() error
 	close() error
@@ -178,8 +177,7 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 	case err != nil && !errors.Is(err, errNoProcess):
 		return errors.Join(fmt.Errorf("proc: the start of process %d, to watch it: %w", pid, err), w.k.remove(pid))
 	}
-	// A read after the watch that finds no process is the one watched, ended and reaped since the
-	// watch began, which the system's notice reports.
+	// A read after the watch that finds none is the one watched, reaped since; the notice reports it.
 	w.watched[pid] = born
 	return nil
 }
