@@ -45,15 +45,15 @@ func read() (Reading, error) {
 	return r, nil
 }
 
-// snapshotFields are the fields one host_statistics64 snapshot gives besides InUse: Available, and
-// the page counts it is computed from.
-var snapshotFields = [...]string{"Available", "Free", "Speculative", "Inactive", "Purgeable", "External"}
-
 // fromHostStatistics sets Available, InUse and the page counts from one host_statistics64 call and
 // the kernel's page size. A page size or a call that fails leaves every one of them unread, each
 // with the same line; a figure its decoder refuses leaves InUse unread alone, or Available and the
 // page counts together.
 func (r *Reading) fromHostStatistics(total uint64) {
+	// snapshotFields are the fields one host_statistics64 snapshot gives besides InUse: Available,
+	// and the page counts it is computed from.
+	snapshotFields := [...]string{"Available", "Free", "Speculative", "Inactive", "Purgeable", "External"}
+
 	b, size, err := hostPages()
 	if err != nil {
 		r.unread("InUse", err)
