@@ -297,8 +297,10 @@ import (
 // and system, its children left out: the name and its doc (own.go 14), getrusage(RUSAGE_SELF) on
 // Unix (own_unix.go 14) through a getrusage read it shares with ChildrenCPU (children_unix.go 5),
 // GetProcessTimes of this process's pseudo-handle on Windows (own_windows.go 18), and the refusal
-// of every other system (own_other.go 16).
-const Ceiling = 22408
+// of every other system (own_other.go 16). 22417 is that 22408 and 9 of Hold's refusal, on
+// Windows, of a pid whose process has exited though a handle keeps it (awake_windows.go 8), and
+// its doc (awake.go 1).
+const Ceiling = 22417
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
