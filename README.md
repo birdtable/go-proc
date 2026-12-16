@@ -204,6 +204,10 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
   with `Terminal` and a console.
+- `proc.SwitchesOf`, a process's context switches: Linux gives voluntary, involuntary and their
+  total, summed over its living threads. macOS gives the total alone, threads that ended included,
+  and Windows the total alone, of its living threads. A figure a system doesn't give is marked
+  unread, never 0.
 - FreeBSD and the other Unix systems, which CI doesn't build, run `proc.Run`, `keep` and `kernel`, without
   detached trees, `sandbox`, `service`, `load`, `memory` or `awake`.
 
