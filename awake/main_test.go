@@ -19,14 +19,12 @@ import (
 
 // The arguments that make the test binary a helper in place of the tests. helperHold, with an
 // address after it, dials the address, writes its pid on one line, and holds until the test closes
-// the connection, then exits 0: the process a test holds the machine awake for. helperPid writes
-// its pid to stdout and exits 0: a pid that no process has once its run has returned. helperInhibit
+// the connection, then exits 0: the process a test holds the machine awake for. helperInhibit
 // is the fake helper of the unit rows on macOS and Linux. helperCaller, with an address and a
 // pid after it, is a caller of Hold that exits before the pid: it holds for the pid as the unit
 // rows do, dials the address, writes one line, and exits 0 without a release.
 const (
 	helperHold    = "awake-helper:hold"
-	helperPid     = "awake-helper:pid"
 	helperCaller  = "awake-helper:caller"
 	helperInhibit = "awake-helper:inhibit"
 )
@@ -41,9 +39,6 @@ func TestMain(m *testing.M) {
 		os.Exit(fakeHelper(os.Args[2], os.Args[3]))
 	case len(os.Args) == 4 && os.Args[1] == helperCaller:
 		os.Exit(callerExits(os.Args[2], os.Args[3]))
-	case len(os.Args) == 2 && os.Args[1] == helperPid:
-		fmt.Println(os.Getpid()) //nolint:forbidigo // the helper's one line, read by the test that ran it
-		os.Exit(0)
 	}
 	// go-proc's policy: a go a test starts reads no workspace. testkit pins none, so it is set here and kept.
 	if err := os.Setenv("GOWORK", "off"); err != nil {

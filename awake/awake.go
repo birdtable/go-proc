@@ -49,7 +49,8 @@ import (
 // Call it once the hold is no longer wanted, even after ctx's end, to learn how the hold ended.
 //
 // A pid below 1 or above math.MaxInt32, or one no process has, is refused, wrapping
-// proc.ErrNoProcess, and nothing is held. A ctx already ended is refused with its cause. A
+// proc.ErrNoProcess, and nothing is held. On Windows a pid whose process has exited is one no
+// process has, though Windows opens it while any handle of it is open. A ctx already ended is refused with its cause. A
 // system with no way to hold, or one that refuses the hold, is refused with an error wrapping
 // errors.ErrUnsupported: a caller makes that one check and carries on without a hold. On Windows a
 // pid of a process the caller may not open (OpenProcess' access denied) is a third case, an error
