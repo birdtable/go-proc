@@ -321,8 +321,15 @@ import (
 // host_statistics64 call InUse already made, decoded and checked, with Available their free,
 // purgeable and external pages from that one snapshot (memory_darwin.go 26), the fields and their
 // docs (memory.go 14), the comments of that call (libc_darwin.go 1), and their Unread lines on
-// Linux and Windows (inuse.go 11, memory_linux.go 5, memory_windows.go 2).
-const Ceiling = 23632
+// Linux and Windows (inuse.go 11, memory_linux.go 5, memory_windows.go 2). 23883 is that 23632
+// and 251 of EndWithParent, a run's whole tree ended when its caller dies: the field and its doc,
+// the refusal's check and the reaper's seam (run.go 33, limits.go 3), the /bin/sh reaper read from a
+// pipe whose one end the caller holds, its start, hand-over and release (parent_unix.go 91), its
+// start before the leader and its release before the reap (proc_unix.go 40), the leader's parent
+// death signal on a held thread on Linux (parent_linux.go 30, parent_other.go 7), the refusal of
+// every other system (parent.go 19, parentheld.go 7, parentheld_other.go 6), and nothing to hold on
+// Windows, whose job already kills on close, and elsewhere (proc_windows.go 9, proc_other.go 6).
+const Ceiling = 23883
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -442,6 +442,32 @@ type Cmd struct {
 	// Memory samples the memory of the run's process set while it runs, as Sampling says, into
 	// Result.Memory. A zero Memory samples nothing.
 	Memory Sampling
+	// EndWithParent ends the run's whole tree when this process dies while the run is going, by any
+	// end, SIGKILL included, which no deferred call or signal handler of this process sees. The zero
+	// value, false, leaves a tree running past such a death, as before.
+	//
+	// On Linux and macOS a reaper holds it: /bin/sh, in a process group of its own, in / with no
+	// environment, started before the program and read from a pipe whose one write end this process
+	// holds, close on exec. When this process dies the kernel closes that end, and the reaper kills
+	// the program's process group by SIGKILL. On every end of the run's own the reaper is let go
+	// once the program has exited and before it is reaped, so the group's id is still the
+	// program's, and every kill of the run stays the run's own. On Linux the program is given its
+	// parent death signal, SIGKILL, too, from a thread held from its start to its reap: a second
+	// guard for the program alone, not given a PriorityLow run, whose start's thread ends at once, nor
+	// a Contained one, which os/exec's start would kill at once in its own pid namespace. On Windows
+	// every run's job already holds it: the job is set to kill on close, and this process holds its
+	// only handle, which the kernel closes at its death.
+	//
+	// What it does not reach: on Linux and macOS, a process that left the group, by setsid or
+	// setpgid, which Windows' job still holds; on macOS, a death in the moment between the program's
+	// start and the reaper's reading of its group, which Linux's signal covers for the program. A
+	// program that exited before this process died, whose group then held nothing, is reaped by the
+	// system, and its group's id may then be taken by a new group before the reaper's kill: the reaper
+	// reads the pipe's end at once, so the gap is that between this process's death and the reaper's
+	// next read. A /bin/sh that cannot be started refuses the run, which starts nothing. On every other
+	// system a run with EndWithParent is refused, with an error that wraps ErrRefused and ErrNotHeld,
+	// and nothing starts.
+	EndWithParent bool
 	// seam is a test's of the package, set only by a _test.go file of it.
 	seam *seams
 }
@@ -741,6 +767,9 @@ func (c Cmd) refused() error {
 	if err := priorityRefused(c.Priority); err != nil {
 		return err
 	}
+	if err := parentRefused(c.EndWithParent, parentHeld); err != nil {
+		return err
+	}
 	return c.scriptRefused()
 }
 
@@ -990,6 +1019,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	g.useProcs(c.seams().procs)
 	g.useCountLag(c.seams().countLag)
+	g.holdParent(c.EndWithParent, c.seams().reaper)
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
@@ -1001,12 +1031,15 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, out.close(), g.stop(), tree.end(false))
 	}
+	// EndWithParent's thread, on Linux, is held from the start until Run returns, once the leader is
+	// reaped.
+	defer heldThread(cmd, c)()
 	report, err := startAt(cmd, c.Priority, env, func() error { return g.start(ctx) })
 	if err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
 	// A shim's report (startAt) goes out as the tree's does: the group is stopped before its leader is reaped.
-	started := []error{in.started(), out.started(), tree.started(), report()}
+	started := []error{in.started(), out.started(), tree.started(), report(), g.heldParent()}
 	if errors.Join(started...) != nil {
 		// The writers are given nothing, so a read waiting on one under Stream is let go.
 		out.drop()

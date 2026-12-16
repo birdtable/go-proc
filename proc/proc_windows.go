@@ -374,6 +374,15 @@ func (g *group) terminate() error {
 	return nil
 }
 
+// holdParent does nothing: every run's job already ends its whole tree when the caller dies
+// (EndWithParent). The job is made with no inheritable handle and the caller holds its only one,
+// which the kernel closes at the caller's death, by any end, and the job is set to kill on close
+// (holdJob).
+func (*group) holdParent(bool, []string) {}
+
+// heldParent is nil: the job needs no reaper.
+func (*group) heldParent() error { return nil }
+
 // wasCut is whether a cancel ended the job.
 func (g *group) wasCut() bool {
 	g.mu.Lock()

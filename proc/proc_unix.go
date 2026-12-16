@@ -117,6 +117,12 @@ type group struct {
 	killing   bool
 	nestedErr error
 	procs     func(func(procRoot) error) error
+	// wantParent is a run with EndWithParent, reaper the reaper's program, parent its lifeline once
+	// the leader has started (start), and parentErr how handing the reaper the group went.
+	wantParent bool
+	reaper     []string
+	parent     *lifeline
+	parentErr  error
 }
 
 // leaderPid is the pid of the group's leader, and whether there is one: the process run started,
@@ -145,8 +151,40 @@ func grouped(cmd *process, grace, drain time.Duration, _ Limits, _ func(), noTer
 	return g, nil
 }
 
-// start starts the child; exec watches the context the child's exec.Cmd was made with.
-func (g *group) start(context.Context) error { return g.cmd.Start() }
+// holdParent has the run end its whole group when the caller dies, where want, reaper being the
+// reaper's program and its arguments: reaperArgv's, or a test's.
+func (g *group) holdParent(want bool, reaper []string) {
+	g.wantParent, g.reaper = want, reaper
+	if len(reaper) == 0 {
+		g.reaper = reaperArgv()
+	}
+}
+
+// start starts the child; exec watches the context the child's exec.Cmd was made with. A run with
+// EndWithParent starts its reaper first, so the leader is never without one, then hands it the
+// leader's group: a reaper that cannot start refuses the run, and a leader that cannot start lets
+// the reaper go with no group to kill.
+func (g *group) start(context.Context) error {
+	var l *lifeline
+	if g.wantParent {
+		var err error
+		if l, err = newLifeline(g.reaper); err != nil {
+			return err
+		}
+	}
+	if err := g.cmd.Start(); err != nil {
+		return l.startFailed(err)
+	}
+	if l != nil {
+		g.parent = l
+		g.parentErr = l.give(g.cmd.Process.Pid)
+	}
+	return nil
+}
+
+// heldParent is why the reaper of a run with EndWithParent was not handed the leader's group, or
+// nil: Run ends such a run at once, as one refused after its start.
+func (g *group) heldParent() error { return g.parentErr }
 
 // cancel is the context's end: unless the group is stopped, it sends the group
 // SIGKILL, or with a grace SIGTERM, and SIGKILL once the grace is gone. It can
@@ -239,7 +277,8 @@ func (g *group) wait() (killed, waited error) {
 		<-fired
 		killed = errors.Join(killed, gone(g.lateErr))
 	}
-	return killed, g.cmd.Wait()
+	// The reaper is let go before the reap, while the group's id is still the leader's.
+	return errors.Join(killed, g.parent.release(true)), g.cmd.Wait()
 }
 
 // end waits until the leader has exited, leaves it unreaped, and stops the group. A wait that fails
@@ -370,9 +409,10 @@ func (*group) heldOver() []HeldProcess { return nil }
 
 // reapLater reaps the leader of a group end gave up on, once done says it
 // exited: the group is stopped first, while the pid is still the leader's.
-// Run has returned by then, and nothing reads how it went.
+// Run has returned by then, and nothing reads how it went. A run with EndWithParent keeps its
+// reaper until then, and lets it go before the reap.
 func (g *group) reapLater(done <-chan error) {
-	_ = errors.Join(<-done, gone(g.stop()), g.cmd.Wait()) //nolint:errcheck // Run returned errUnkillable already, and has no caller left to hand this to
+	_ = errors.Join(<-done, gone(g.stop()), g.parent.release(true), g.cmd.Wait()) //nolint:errcheck // Run returned errUnkillable already, and has no caller left to hand this to
 }
 
 // reached is err, the answer of a cancel's or a kill's signal, with g.mu held.

@@ -234,6 +234,9 @@ type seams struct {
 	countLag int
 	// held is handed what a sink of the run's writers holds, each time bytes are placed in it.
 	held func(n int)
+	// reaper stands in for the reaper of a run with EndWithParent, its program and its arguments, on
+	// Unix (group.holdParent).
+	reaper []string
 }
 
 // seams is c's, or none.
