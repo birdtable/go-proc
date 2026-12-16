@@ -40,10 +40,15 @@ func TestOutlivesCallerIsWhetherAHoldOutlivesACallerThatExitsBeforeItsPid(t *tes
 		err   error
 	}
 	exited := make(chan waited, 1)
+	// A caller that exits 0 has dialed and written its line, and its connection may still wait in the
+	// listener's backlog, which a close drops: only a caller that ended otherwise, and may never have
+	// dialed, has the listener closed under Accept.
 	go func() {
 		state, err := tree.Leader.Wait()
 		exited <- waited{state, err}
-		_ = ln.Close()
+		if err != nil || state.ExitCode() != 0 {
+			_ = ln.Close()
+		}
 	}()
 	conn, err := ln.Accept()
 	if err != nil {

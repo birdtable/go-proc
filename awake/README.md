@@ -42,7 +42,9 @@ What awake holds:
   active local session: a CI runner, an ssh login with no seat, or a user unit outside a session.
   There `Hold` returns once logind holds the lock, or with its refusal; elsewhere it returns at once.
 - A pid below 1 or above `math.MaxInt32`, or one no process has, is refused with an error matching
-  `proc.ErrNoProcess`, and nothing is held. A `ctx` already ended is refused with its cause.
+  `proc.ErrNoProcess`, and nothing is held. On Windows a pid whose process has exited is one no
+  process has, though Windows opens it while any handle of it is open. A `ctx` already ended is
+  refused with its cause.
 - `release` ends the hold whether or not the process has ended, and returns once it has ended: on
   macOS and Linux, once the helper's whole tree is gone. It gives nil when the hold ended as asked,
   and the helper's failure otherwise. A second call gives the same.

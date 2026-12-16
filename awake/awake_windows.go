@@ -55,6 +55,14 @@ func start(_ context.Context, pid int) (*holding, error) {
 	if err != nil {
 		return nil, fmt.Errorf("awake: pid %d: OpenProcess: %w", pid, err)
 	}
+	// A process that has exited is no process, though Windows opens it while any handle of it is
+	// open, another process's included, and keeps its pid from any other process until then.
+	switch w, err := windows.WaitForSingleObject(p, 0); {
+	case err != nil:
+		return nil, errors.Join(fmt.Errorf("awake: pid %d: WaitForSingleObject: %w", pid, err), windows.CloseHandle(p))
+	case w == windows.WAIT_OBJECT_0:
+		return nil, errors.Join(fmt.Errorf("awake: pid %d has exited: %w", pid, proc.ErrNoProcess), windows.CloseHandle(p))
+	}
 	req, err := request(program() + " holds the machine awake while pid " + strconv.Itoa(pid) + " runs")
 	if err != nil {
 		return nil, errors.Join(err, windows.CloseHandle(p))
