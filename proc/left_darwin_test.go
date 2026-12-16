@@ -3,9 +3,11 @@ package proc
 import (
 	"bufio"
 	"errors"
+	"math"
 	"os"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -90,9 +92,13 @@ func TestAProcessListedBeforeTheStopIsLeft(t *testing.T) {
 // listing before the stop can hold it. The new process holds while the test binary runs, so only
 // the end's kill ends it.
 //
-// What it costs when this fails: an end that lists fewer times, or reads a table taken before the
-// fork, misses a process the group made as it ended: a caller that fails closed is told nothing
-// was left, and the process runs on outside every kill of its group.
+// The new process is in the listings at the stop and at the kill, and the listing before the stop
+// already holds the worker, so this row is green while either of those two listings runs; a row for
+// each listing alone is TestAnEndReadsItsListing*.
+//
+// What it costs when this fails: an end that lists neither at the stop nor at the kill, or reads a
+// table taken before the fork, misses a process the group made as it ended: a caller that fails
+// closed is told nothing was left, and the process runs on outside every kill of its group.
 func TestAMemberThatForksDuringTheEndIsFound(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
@@ -173,4 +179,103 @@ func TestAMemberThatForksDuringTheEndIsFound(t *testing.T) {
 		t.Errorf("a worker that forks during the end: Left false, want true")
 	}
 	drained(t, "the output of the worker and of each process it forked, which ends once every one has ended", br)
+}
+
+// ghost is the pid a row of an end's listings adds to one listing: a pid no process has, past
+// macOS's highest, so no signal or table the end makes of it reaches a process.
+const ghost = math.MaxInt32
+
+// endListing runs a program that reads its input to the end and exits, in a group whose end adds
+// ghost to its listing number at (the first is 1), and gives the group, once its wait is done, and
+// how many listings the end made. The program's group holds its exited leader alone, so every
+// other listing finds nothing but it.
+func endListing(t *testing.T, at int32) (*group, int32) {
+	t.Helper()
+	cmd := prepare(t.Context(), Cmd{Path: "/bin/sh", Args: []string{"-c", "read x || :"}}, Bare())
+	g, err := grouped(cmd, 0, drainWait, Limits{}, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listings atomic.Int32
+	g.list = func(pgid int) ([]member, error) {
+		members, err := groupMembers(pgid)
+		if listings.Add(1) == at {
+			members = append(members, member{pid: ghost})
+		}
+		return members, err
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = r
+	err = cmd.Start()
+	_ = r.Close()
+	_ = w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var killed, waited error
+	within(t, "the group's wait", func() { killed, waited = g.wait() })
+	if killed != nil && !errors.Is(killed, os.ErrProcessDone) {
+		t.Errorf("the group's kill: %v, want it killed or found gone", killed)
+	}
+	if waited != nil || !cmd.ProcessState.Success() {
+		t.Fatalf("a program that reads its input to the end: %v, %v, want its exit 0", waited, cmd.ProcessState)
+	}
+	return g, listings.Load()
+}
+
+// TestAnEndReadsItsListingBeforeTheStop: a process only the end's first listing, before the stop,
+// holds reads Left true, and the end lists three times, since the listing after the stop is not
+// needed once the first found one.
+//
+// What it costs when this fails: an end that skips the listing before the stop misses a process
+// whose exec was finishing as its parent exited, in no later listing, and a caller that fails closed
+// is told nothing was left.
+func TestAnEndReadsItsListingBeforeTheStop(t *testing.T) {
+	t.Parallel()
+	g, listings := endListing(t, 1)
+	if !g.leftOver() || listings != 3 {
+		t.Errorf("a process in the listing before the stop alone: Left %t over %d listings, want true over 3", g.leftOver(), listings)
+	}
+}
+
+// TestAnEndReadsItsListingAtTheStop: a process only the end's listing at the stop holds is among
+// those the end asks after its kill (seen), and the end lists four times.
+//
+// What it costs when this fails: a process that forked as the stop landed and was mid-exec at the
+// kill is never asked after the kill, and runs on outside every kill of its group.
+func TestAnEndReadsItsListingAtTheStop(t *testing.T) {
+	t.Parallel()
+	g, listings := endListing(t, 2)
+	if !slices.Contains(g.seen, ghost) || g.leftOver() || listings != 4 {
+		t.Errorf("a process in the listing at the stop alone: in seen %t, Left %t, over %d listings, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
+	}
+}
+
+// TestAnEndReadsItsListingAfterTheStop: a process only the end's listing after the stop holds,
+// with the group frozen, reads Left true, and the end lists four times.
+//
+// What it costs when this fails: a process the group made once the listing before the stop was taken
+// is not read as left, and a caller that fails closed is told nothing was left.
+func TestAnEndReadsItsListingAfterTheStop(t *testing.T) {
+	t.Parallel()
+	g, listings := endListing(t, 3)
+	if !g.leftOver() || slices.Contains(g.seen, ghost) || listings != 4 {
+		t.Errorf("a process in the listing after the stop alone: Left %t, in seen %t, over %d listings, want true, false, over 4", g.leftOver(), slices.Contains(g.seen, ghost), listings)
+	}
+}
+
+// TestAnEndReadsItsListingAtTheKill: a process only the end's listing at the kill holds is among
+// those the end asks after its kill (seen), and the end lists four times.
+//
+// What it costs when this fails: a process that came out of an exec into the frozen group after the
+// stop's listing is never asked after the kill, and runs on outside every kill of its group.
+func TestAnEndReadsItsListingAtTheKill(t *testing.T) {
+	t.Parallel()
+	g, listings := endListing(t, 4)
+	if !slices.Contains(g.seen, ghost) || g.leftOver() || listings != 4 {
+		t.Errorf("a process in the listing at the kill alone: in seen %t, Left %t, over %d listings, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
+	}
 }

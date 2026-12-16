@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'On Windows, `awake.Hold` refuses a pid whose process has exited, wrapping `proc.ErrNoProcess`, and holds nothing. Windows still opens an exited process by its pid while any handle of it is open, another process''s included, and `Hold` had held for it, a hold that ended at once with a `release` that gave nil.'
-time: 2026-12-15T22:45:00.000000+00:00

@@ -62,6 +62,8 @@ type group struct {
 	tree *runCgroup
 	// signal is syscall.Kill; a test of the package counts the kills.
 	signal func(pid int, sig syscall.Signal) error
+	// list is groupMembers, each listing of the group an end makes; a test of the package adds to one.
+	list func(pgid int) ([]member, error)
 	// exited is the wait for the leader's exit that leaves it unreaped; a
 	// test of the package gives a group one that refuses.
 	exited func(pid int) error
@@ -135,7 +137,7 @@ func (g *group) leaderPid() (int, bool) {
 // Setpgid: setsid makes both. Setpgid is not set with it, as setsid fails in a group's leader.
 func grouped(cmd *process, grace, drain time.Duration, _ Limits, _ func(), noTerminal bool) (*group, error) {
 	g := &group{
-		cmd: cmd, signal: syscall.Kill, exited: exited, exitedNow: exitedNow, pause: func() { time.Sleep(killPause) }, grace: grace,
+		cmd: cmd, signal: syscall.Kill, list: groupMembers, exited: exited, exitedNow: exitedNow, pause: func() { time.Sleep(killPause) }, grace: grace,
 		bound: grace + drain, unreached: make(chan struct{}),
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !noTerminal, Setsid: noTerminal}
@@ -336,14 +338,14 @@ func (g *group) stopNested() bool {
 // in a test of the package, runs between that listing and the stop.
 func (g *group) frozenLeft() bool {
 	pid, ok := g.leaderPid()
-	before := ok && listsBeforeStop && groupLeft(pid, pid, nil)
+	before := ok && listsBeforeStop && groupLeft(g.list, pid, pid, nil)
 	if listsBeforeStop && g.gap != nil {
 		g.gap()
 	}
 	if err := g.freeze(); err != nil {
 		return true
 	}
-	return ok && (before || groupLeft(pid, pid, g.gap))
+	return ok && (before || groupLeft(g.list, pid, pid, g.gap))
 }
 
 // freeze sends the group SIGSTOP once, unless it is stopped: a stop that finds it gone, or answered
@@ -400,7 +402,7 @@ func (g *group) signalled(sig syscall.Signal) error {
 	// process mid-exec is for a moment in no listing of the group and no kill of it reaches it: while a process a listing before one of the signals held is live in the group
 	// once its exec is through, the group (never the pid) is killed again, and past killTries kills
 	// the end says so, whatever the group answered.
-	g.seen = seenIn(g.seen, pid)
+	g.seen = seenIn(g.list, g.seen, pid)
 	err := signalGroup(g.signal, g.pause, pid, sig, killAgain, nil)
 	for pass := 0; sig == syscall.SIGKILL && gone(err) == nil && liveIn(g.signal, pid, g.seen); pass++ {
 		if pass == killTries {
@@ -411,9 +413,9 @@ func (g *group) signalled(sig syscall.Signal) error {
 	return err
 }
 
-// seenIn is seen with each process group pgid lists, its leader aside, added once.
-func seenIn(seen []int, pgid int) []int {
-	members, _ := groupMembers(pgid) //nolint:errcheck // a listing that fails adds nothing
+// seenIn is seen with each process list gives of group pgid, its leader aside, added once.
+func seenIn(list func(pgid int) ([]member, error), seen []int, pgid int) []int {
+	members, _ := list(pgid) //nolint:errcheck // a listing that fails adds nothing
 	for _, m := range members {
 		if m.pid != pgid && !slices.Contains(seen, m.pid) {
 			seen = append(seen, m.pid)

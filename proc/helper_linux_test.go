@@ -213,7 +213,7 @@ func nsPlanted() int {
 	// The scan for a group left behind takes the plant for no proc too, and answers that one is left,
 	// which claims no group empty that may not be: a scan of the plant, whose one stat is the leader's,
 	// would answer none.
-	left := groupLeft(pid, pid, nil)
+	left := groupLeft(nil, pid, pid, nil)
 	return wrote(fmt.Fprintf(os.Stdout, "planted %t\nrefused %t\nsignals %d\nleft %t\n", planted, refused, calls.Load(), left))
 }
 

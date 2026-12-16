@@ -19,4 +19,4 @@ func place(procRoot) (string, error) { return "", errNoTreeID }
 func groupMembers(int) ([]member, error) { return nil, errNoTreeID }
 
 // groupLeft is true here: x/sys lists no group's processes on this Unix, so none is ruled out.
-func groupLeft(int, int, func()) bool { return true }
+func groupLeft(func(int) ([]member, error), int, int, func()) bool { return true }

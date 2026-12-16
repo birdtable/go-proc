@@ -113,8 +113,8 @@ func footprint(pid int) (int64, figureState) {
 func rusage(pid int) ([rusageV4Size / 8]uint64, figureState) {
 	var info [rusageV4Size / 8]uint64
 	// proc_pid_rusage fills the struct by its address (G103); it gives -1 as a C int, which
-	// syscall6 does not read as an error, so its errno is not read either: a failure is told by
-	// whether the process is still there.
+	// syscall6 reads as an error by its low 32 bits, as sysctlInto relies on. Its errno is not what
+	// this reads: a failure is told by whether the process is still there.
 	r, _, _ := syscall6(rusageAddr, uintptr(pid), rusageInfoV4, uintptr(unsafe.Pointer(&info)), 0, 0, 0) //nolint:errcheck,gosec // see above
 	switch {
 	case int32(r) == 0: //nolint:gosec // G115: the C int proc_pid_rusage gives
