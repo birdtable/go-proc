@@ -12,17 +12,23 @@ import (
 //
 // On Linux every figure is read: Voluntary is the switches a thread made by waiting, as on a sleep,
 // a lock or a read, and Involuntary those the scheduler made by taking the CPU from a thread that
-// could still run; Total is their sum. Each is summed over the process's living threads, from each
-// one's status below /proc/<pid>/task, since /proc/<pid>/status counts its first thread alone: a
-// thread that has ended takes its switches with it, so a later read can give less.
+// could still run; Total is their sum. The calling process's are its own totals, getrusage's
+// RUSAGE_SELF, which keep the switches of its threads that have ended, so a later read never gives
+// less. Another process's are summed over its living threads, from each one's status below
+// /proc/<pid>/task, since /proc/<pid>/status counts its first thread alone: Linux keeps another
+// process's whole totals only where a caller holds CAP_NET_ADMIN, for taskstats, which SwitchesOf
+// does not ask for, so a thread that has ended takes its switches with it, and a later read can give
+// less.
 //
-// On macOS Total alone is read, from proc_pidinfo's PROC_PIDTASKINFO (pti_csw): the threads that
-// have ended included, and at most math.MaxInt32, where macOS stops counting. macOS does not split
-// it.
+// On macOS Total alone is read, from proc_pidinfo's PROC_PIDTASKINFO (pti_csw), for any process: the
+// threads that have ended included, as macOS adds a thread's switches to its process's under the lock
+// that ends it, so a later read never gives less, up to math.MaxInt32, where macOS stops counting.
+// macOS does not split it.
 //
 // On Windows Total alone is read: the sum of each living thread's switches, from
-// NtQuerySystemInformation's SystemProcessInformation. A thread that has ended takes its switches
-// with it, so a later read can give less. Windows does not split it.
+// NtQuerySystemInformation's SystemProcessInformation. Windows keeps no total of a process's that
+// counts its ended threads, the calling process's included, so a thread that has ended takes its
+// switches with it, and a later read can give less. Windows does not split it.
 type Switches struct {
 	Voluntary       uint64
 	VoluntaryRead   bool

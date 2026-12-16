@@ -334,8 +334,11 @@ import (
 // from the group's kills (proc_unix.go 18, run.go 4), the reaper's kill repeated until no process of
 // the group is left (parent_unix.go 4), the test's hook before the hand-over (limits.go 3), the lost
 // reaper's hook where there is no reaper (proc_windows.go 3, proc_other.go 3), and the death signal's
-// comment (parent_linux.go 1).
-const Ceiling = 23919
+// comment (parent_linux.go 1). 23947 is that 23919 and 28 of SwitchesOf of the calling process on
+// Linux read from getrusage's own totals, which keep an ended thread's switches, with its refusals
+// of a failed or negative read (switches_linux.go 22), and Switches' doc of where each system's
+// figure can fall (switches.go 6).
+const Ceiling = 23947
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
