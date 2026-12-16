@@ -13,7 +13,7 @@ import (
 // among them, moves the read to another folder.
 const procDir = "/proc"
 
-// read reads procDir. Reclaimable is left unread, with errNoReclaimable's line.
+// read reads procDir. The page counts are left unread, by unreadPages.
 func read() (Reading, error) {
 	fs, err := procfs.NewFS(procDir)
 	if err != nil {
@@ -23,7 +23,7 @@ func read() (Reading, error) {
 	if err != nil {
 		return Reading{}, err
 	}
-	r.unread("Reclaimable", errNoReclaimable)
+	r.unreadPages()
 	return r, nil
 }
 
