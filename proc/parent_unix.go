@@ -11,10 +11,14 @@ import (
 )
 
 // reaperScript is the reaper of a run with EndWithParent: it reads the group's id, then waits for
-// the word. A pipe that ends with no word is a caller that died, so it kills the group; the word, or
-// a pipe that ends before the group's id, kills nothing. Copied from go-testkit v0.15.0's
-// tree_unix.go, which go-proc cannot import.
-const reaperScript = `read -r g || exit 0; read -r w || kill -s KILL -- "-$g" 2>/dev/null; exit 0`
+// the word. A pipe that ends with no word is a caller that died, so it kills the group, and again
+// until the kill fails, as it does once no process of the group is left, or one of exits not yet
+// reaped on macOS, up to 100 kills: on macOS a process forked as the group's SIGKILL lands is not
+// reached by it (again_darwin.go), and Run's own kill repeats for that too (signalled). Every kill
+// and test is a builtin of the shell, which forks nothing. The word, or a pipe that ends before the
+// group's id, kills nothing. The form is go-testkit v0.15.0's tree_unix.go, which go-proc cannot
+// import.
+const reaperScript = `read -r g || exit 0; read -r w && exit 0; n=0; while [ "$n" -lt 100 ] && kill -s KILL -- "-$g" 2>/dev/null; do n=$((n + 1)); done; exit 0`
 
 // reaperArgv is the reaper's program and its arguments. A test of the package gives a run another
 // (seams.reaper).

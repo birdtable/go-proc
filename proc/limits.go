@@ -237,6 +237,9 @@ type seams struct {
 	// reaper stands in for the reaper of a run with EndWithParent, its program and its arguments, on
 	// Unix (group.holdParent).
 	reaper []string
+	// beforeGive is handed the pid of a run's reaper once the leader has started and before the
+	// reaper is handed the group, on Unix (group.start).
+	beforeGive func(reaper int)
 }
 
 // seams is c's, or none.

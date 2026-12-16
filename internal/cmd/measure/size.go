@@ -329,7 +329,13 @@ import (
 // death signal on a held thread on Linux (parent_linux.go 30, parent_other.go 7), the refusal of
 // every other system (parent.go 19, parentheld.go 7, parentheld_other.go 6), and nothing to hold on
 // Windows, whose job already kills on close, and elsewhere (proc_windows.go 9, proc_other.go 6).
-const Ceiling = 23883
+// 23919 is that 23883 and 36 of its second review: a reaper gone before it has the group ends the
+// run at once by the run's own kill, and one lost while the run goes is the run's error, kept apart
+// from the group's kills (proc_unix.go 18, run.go 4), the reaper's kill repeated until no process of
+// the group is left (parent_unix.go 4), the test's hook before the hand-over (limits.go 3), the lost
+// reaper's hook where there is no reaper (proc_windows.go 3, proc_other.go 3), and the death signal's
+// comment (parent_linux.go 1).
+const Ceiling = 23919
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

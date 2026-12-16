@@ -449,7 +449,10 @@ type Cmd struct {
 	// On Linux and macOS a reaper holds it: /bin/sh, in a process group of its own, in / with no
 	// environment, started before the program and read from a pipe whose one write end this process
 	// holds, close on exec. When this process dies the kernel closes that end, and the reaper kills
-	// the program's process group by SIGKILL. On every end of the run's own the reaper is let go
+	// the program's process group by SIGKILL, and again, up to 100 kills, until no process of it
+	// answers, as Run's own kill does on macOS, which a process forked as a kill lands escapes. A
+	// reaper that ended before it was handed the group ends the run at once, and one that dies while
+	// the run goes makes the run's error name it. On every end of the run's own the reaper is let go
 	// once the program has exited and before it is reaped, so the group's id is still the
 	// program's, and every kill of the run stays the run's own. On Linux the program is given its
 	// parent death signal, SIGKILL, too, from a thread held from its start to its reap: a second
@@ -460,13 +463,14 @@ type Cmd struct {
 	//
 	// What it does not reach: on Linux and macOS, a process that left the group, by setsid or
 	// setpgid, which Windows' job still holds; on macOS, a death in the moment between the program's
-	// start and the reaper's reading of its group, which Linux's signal covers for the program. A
-	// program that exited before this process died, whose group then held nothing, is reaped by the
-	// system, and its group's id may then be taken by a new group before the reaper's kill: the reaper
-	// reads the pipe's end at once, so the gap is that between this process's death and the reaper's
-	// next read. A /bin/sh that cannot be started refuses the run, which starts nothing. On every other
-	// system a run with EndWithParent is refused, with an error that wraps ErrRefused and ErrNotHeld,
-	// and nothing starts.
+	// start and the reaper's reading of its group, which Linux's signal covers for the program. On
+	// Linux the reaper of a PriorityLow run is started at the run's lowered priority, so on a loaded
+	// machine its kill may come later. A program that exited before this process died, whose group
+	// then held nothing, is reaped by the system, and its group's id may then be taken by a new group
+	// before the reaper's kill: the reaper reads the pipe's end at once, so the gap is that between
+	// this process's death and the reaper's next read. A /bin/sh that cannot be started refuses the
+	// run, which starts nothing. On every other system a run with EndWithParent is refused, with an
+	// error that wraps ErrRefused and ErrNotHeld, and nothing starts.
 	EndWithParent bool
 	// seam is a test's of the package, set only by a _test.go file of it.
 	seam *seams
@@ -1019,7 +1023,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	}
 	g.useProcs(c.seams().procs)
 	g.useCountLag(c.seams().countLag)
-	g.holdParent(c.EndWithParent, c.seams().reaper)
+	g.holdParent(c.EndWithParent, c.seams().reaper, c.seams().beforeGive)
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
@@ -1047,7 +1051,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 		_, read := out.drain(c.drain())
 		stopped, treeErr := in.stop(), tree.end(false)
 		started[2], waited = endedOr(ctx, out, g, started[2], waited)
-		return Result{Code: -1}, errors.Join(append(started, gone(killed), g.nestedFault(), waited, read, stopped, treeErr)...)
+		return Result{Code: -1}, errors.Join(append(started, gone(killed), g.reaperLost(), g.nestedFault(), waited, read, stopped, treeErr)...)
 	}
 	// The writers are given output only now, as a run refused after its start gives none.
 	out.give()
@@ -1090,7 +1094,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	// The tree is ended and every pipe read: Run waits on the writers last, so a slow one holds no
 	// kill, no drain and no cgroup's removal, and returns with no Write in flight. Under Stream the
 	// drain has already waited on the writers, as each read does.
-	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.nestedFault(), waited, read, treeErr, out.given()})...)
+	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.reaperLost(), g.nestedFault(), waited, read, treeErr, out.given()})...)
 }
 
 // endedOr is the shim's refusal and the tree's wait, or, where endings names why the run ended, that

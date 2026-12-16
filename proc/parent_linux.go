@@ -17,8 +17,9 @@ import (
 //   - one whose leader starts in a pid namespace of its own (Limits.Contained): there it reads its
 //     parent as pid 0, which os/exec's start takes for a parent already gone, and kills it at once.
 //
-// A leader that changes its user, and an exec of a setuid or file-capability program, clears the
-// signal, as the kernel does: the reaper still reaches the group. Every other run is left as it is.
+// The kernel clears the signal when the leader changes its user itself, or execs a setuid or
+// file-capability program; a Credential does not, as Go's start sets the signal after it. The
+// reaper still reaches the group. Every other run is left as it is.
 func heldThread(cmd *process, c Cmd) func() {
 	a := cmd.SysProcAttr
 	if !c.EndWithParent || c.Priority == PriorityLow || a == nil || a.Cloneflags&syscall.CLONE_NEWPID != 0 {
