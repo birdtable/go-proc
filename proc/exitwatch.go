@@ -119,11 +119,11 @@ func (w *ExitWatcher) Err() error {
 //
 // Add refuses, watching nothing and queueing no Exit: a watcher that has ended; a pid it watches
 // already, whose Exit is not yet queued; a start StartOf cannot read for a reason other than that no
-// process has the pid, as Windows will not open a protected process; a pid that names a thread and
-// no process, as each thread of a process on Linux has an id of its own; on macOS, a pid that answers
-// a kill whose start is still not read once its exec is through, where a process whose exec is
-// finishing is for a moment in no listing; and a watch the system refuses, as at the limit of open
-// files on Linux, where each pid holds a pidfd.
+// process has the pid, as Windows will not open a protected process; a pid naming a thread and no
+// process, as Linux gives each thread an id; on macOS, a pid that answers a kill and is still read
+// as none once its exec is through; and a watch the system refuses, as at Linux's open file limit.
+// An exec finishing on macOS leaves a process for a moment unknown to the kqueue: a pid it does not
+// find that answers a kill is added once more, and a second miss is an exit, as a zombie answers.
 func (w *ExitWatcher) Add(pid int) error { return w.add(pid, Born{}, false) }
 
 // AddBorn is Add of the process pid that started at born, as StartOf read it earlier: where the pid
@@ -160,8 +160,8 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 	}
 	gone, err := w.k.add(pid)
 	if err == nil && gone && w.execWindow(pid) {
-		// macOS: the kqueue finds no process whose exec is finishing, though it answers a kill,
-		// which waits the exec out, so the add is made again; a zombie answers too, and is gone again.
+		// macOS: the kqueue finds no process whose exec is finishing, though it answers a kill, which
+		// waits the exec out: the add is made once more, and a second miss is an exit (a zombie's).
 		gone, err = w.k.add(pid)
 	}
 	switch {
