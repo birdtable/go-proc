@@ -48,6 +48,15 @@ func (k *handleExits) add(pid int) (bool, error) {
 	case err != nil:
 		return false, fmt.Errorf("proc: watching process %d for its exit: OpenProcess: %w", pid, err)
 	}
+	// OpenProcess takes a pid's low two bits for none, so pid+1 to pid+3 open pid's process: a
+	// process whose own pid is another is not this pid's, and no process has this one.
+	if got, err := windows.GetProcessId(h); err != nil || int(got) != pid {
+		closeErr := windows.CloseHandle(h)
+		if err != nil {
+			return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: GetProcessId: %w", pid, err), closeErr)
+		}
+		return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: it opens process %d: %w", pid, got, errNoProcess), closeErr)
+	}
 	// A process that has exited is opened while any handle of it is open, another process's
 	// included: it has ended, as one no handle held would be gone.
 	switch w, err := windows.WaitForSingleObject(h, 0); {
@@ -235,3 +244,7 @@ func (k *handleExits) fail(err error) {
 	default:
 	}
 }
+
+// execWindow is false: a process's handle opens while it runs, so a read that finds none is a pid
+// no process has.
+func execWindow(int) bool { return false }

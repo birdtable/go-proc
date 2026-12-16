@@ -261,6 +261,16 @@ func TestWatchExitsRefusals(t *testing.T) {
 	if err := w.Add(cmd.Process.Pid); err == nil {
 		t.Fatal("a pid watched already was added again")
 	}
+	// The zero Born is no start: AddBorn refuses it, and queues no Exit.
+	if err := w.AddBorn(os.Getpid(), Born{}); err == nil {
+		t.Fatal("AddBorn of the zero Born was taken")
+	}
+	if err := w.Add(0); err != nil {
+		t.Fatal(err)
+	}
+	if e := nextExit(t, w, longEnough); e.PID != 0 {
+		t.Fatalf("AddBorn of the zero Born: got %+v, want no Exit before pid 0's", e)
+	}
 	stop()
 	for range w.Exits() {
 	}
@@ -269,5 +279,50 @@ func TestWatchExitsRefusals(t *testing.T) {
 	}
 	if err := w.Add(os.Getpid()); err == nil {
 		t.Fatal("a watcher that has ended took a pid")
+	}
+}
+
+func TestWatchExitsAPidThatAnswersButIsReadAsNoneIsRefused(t *testing.T) {
+	t.Parallel()
+	cmd := holdChild(t)
+	pid := cmd.Process.Pid
+	born, err := StartOf(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Read as none twice, though it answers, as a process whose exec is finishing on macOS: refused.
+	w, _ := exitWatcher(t)
+	w.start = func(int) (Born, error) { return Born{}, errNoProcess }
+	w.execWindow = func(int) bool { return true }
+	if err := w.Add(pid); err == nil || errors.Is(err, ErrNoProcess) {
+		t.Fatalf("a pid that answers and is read as none: got %v, want a refusal not matching ErrNoProcess", err)
+	}
+	if err := w.Add(0); err != nil {
+		t.Fatal(err)
+	}
+	if e := nextExit(t, w, longEnough); e.PID != 0 {
+		t.Fatalf("a pid that answers and is read as none: got %+v, want no Exit before pid 0's", e)
+	}
+
+	// Read as none once and then read, as once the kill has waited the exec out: watched.
+	w2, _ := exitWatcher(t)
+	reads := 0
+	w2.start = func(p int) (Born, error) {
+		reads++
+		if reads == 1 {
+			return Born{}, errNoProcess
+		}
+		return StartOf(p)
+	}
+	w2.execWindow = func(int) bool { return true }
+	if err := w2.Add(pid); err != nil {
+		t.Fatal(err)
+	}
+	if err := endTestProcess(cmd); err != nil {
+		t.Fatal(err)
+	}
+	if e := nextExit(t, w2, longEnough); e.PID != pid || e.Err != nil || !e.Born.Equal(born) {
+		t.Fatalf("a pid read once its exec is through, then killed: got %+v, want process %d's exit with no error", e, pid)
 	}
 }

@@ -56,8 +56,13 @@ func newExitKernel() (*epollExits, error) {
 func (k *epollExits) add(pid int) (bool, error) {
 	fd, err := unix.PidfdOpen(pid, 0)
 	switch {
-	case errors.Is(err, unix.ESRCH), errors.Is(err, unix.ENOENT):
+	case errors.Is(err, unix.ESRCH):
 		return true, nil
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.EINVAL):
+		// A task that is no thread group's leader: pidfd_open answers ENOENT from Linux 6.16 and
+		// EINVAL before, and a reaped one ESRCH. Its /proc/<pid>/stat, which StartOf read, is a
+		// thread's, so the pid names a thread and no process, and its end is no process's exit.
+		return false, fmt.Errorf("proc: watching process %d for its exit: the pid names a thread and no process: pidfd_open: %w", pid, err)
 	case err != nil:
 		return false, fmt.Errorf("proc: watching process %d for its exit: pidfd_open: %w", pid, err)
 	}
@@ -154,3 +159,7 @@ func (k *epollExits) close() error {
 	k.mu.Unlock()
 	return errors.Join(errs...)
 }
+
+// execWindow is false: on Linux a process's /proc/<pid>/stat stays while its exec runs, so a read
+// that finds none is a pid no process has.
+func execWindow(int) bool { return false }

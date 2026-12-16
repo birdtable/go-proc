@@ -114,3 +114,11 @@ func (k *kqueueExits) wake() error {
 func (k *kqueueExits) close() error {
 	return errors.Join(syscall.Close(k.kq), k.r.Close(), k.w.Close())
 }
+
+// execWindow is whether pid answers a kill of 0, EPERM included: a process that exists, which the
+// kern.proc.pid sysctl leaves out for a moment while its exec finishes. The kill sends nothing and
+// waits the exec out, as liveIn's does, so a read after it lists the process.
+func execWindow(pid int) bool {
+	err := signalPid(syscall.Kill, pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
