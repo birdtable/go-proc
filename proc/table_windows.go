@@ -105,3 +105,21 @@ func readHandle(pid uint32) (o handleRead, state figureState) {
 func filetimeCount(f windows.Filetime) int64 {
 	return int64(f.HighDateTime)<<32 | int64(f.LowDateTime)
 }
+
+// openPid is OpenProcess of pid, as StartOf, Table, Attach and WatchExits open a process. Windows
+// takes a pid's low two bits for none, so pid+1 to pid+3 open pid's process: a handle whose own pid
+// is another is closed, and the pid is one no process has, ERROR_INVALID_PARAMETER as OpenProcess
+// gives it.
+func openPid(access uint32, inherit bool, pid uint32) (windows.Handle, error) {
+	h, err := windows.OpenProcess(access, inherit, pid)
+	if err != nil {
+		return 0, fmt.Errorf("OpenProcess: %w", err)
+	}
+	got, err := windows.GetProcessId(h)
+	if err == nil && got == pid {
+		return h, nil
+	} else if err == nil {
+		err = windows.ERROR_INVALID_PARAMETER
+	}
+	return 0, errors.Join(fmt.Errorf("the pid of process %d's handle: %w", pid, err), windows.CloseHandle(h))
+}

@@ -33,6 +33,8 @@ Run other programs from Go, with hard bounds and nothing left behind.
 - `keep` keeps one child running for each item of a list, and ends it when its item leaves.
 - `awake` keeps the machine from idle sleep while a process runs, with the system's own hold.
 - `kernel` reads the running kernel's release and version, and says whether you run under WSL.
+- `proc.WatchExits` tells you when a process you name exits, not only your own children, by the
+  system's own notice and with no polling, and says so when the pid now names another process.
 
 ## Install
 
@@ -197,9 +199,15 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
   `sandbox` needs Linux 6.12 or later on amd64 or arm64. `awake` needs systemd as the init.
+  Below a `/proc` mounted with `hidepid`, `proc.Table` leaves out another user's processes and
+  `proc.WatchExits` reports them as gone, with `proc.ErrNoProcess`.
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
   with `Terminal` and a console.
+- `proc.SwitchesOf`, a process's context switches: Linux gives voluntary, involuntary and their
+  total, summed over its living threads. macOS gives the total alone, threads that ended included,
+  and Windows the total alone, of its living threads. A figure a system doesn't give is marked
+  unread, never 0.
 - FreeBSD and the other Unix systems, which CI doesn't build, run `proc.Run`, `keep` and `kernel`, without
   detached trees, `sandbox`, `service`, `load`, `memory` or `awake`.
 

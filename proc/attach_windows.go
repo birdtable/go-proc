@@ -12,7 +12,7 @@ import (
 // that no child of the caller inherits: Windows gives no pid again while a handle of its process
 // is open. A pid no process has is ErrNoProcess, and any other refusal of OpenProcess wraps
 // os.ErrPermission.
-func holdStart(pid int) (startHold, error) { return holdBy(pid, windows.OpenProcess) }
+func holdStart(pid int) (startHold, error) { return holdBy(pid, openPid) }
 
 // holdBy is holdStart, opening the process by open, which takes OpenProcess's access mask, inherit
 // flag and pid: a test's seam.
