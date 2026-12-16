@@ -469,7 +469,7 @@ func TestASignalToAPidBelow2IsRefusedAndSendsNothing(t *testing.T) {
 		refused("signalPid", signalPid(count, pid, syscall.SIGKILL))
 		refused("signalPid of the group", signalPid(count, -pid, syscall.SIGKILL))
 		refused("signalGroup", signalGroup(count, func() {}, pid, syscall.SIGKILL, killAgain, nil))
-		g := &group{cmd: &process{Process: &os.Process{Pid: pid}}, signal: count, pause: func() {}}
+		g := &group{cmd: &process{Process: &os.Process{Pid: pid}}, signal: count, pause: func() {}, list: groupMembers}
 		refused("a group's signalled", g.signalled(syscall.SIGKILL))
 		if err := stopTree(TreeID(strconv.Itoa(pid)+".1"), killer{signal: count, pause: func() {}}); err == nil {
 			t.Errorf("stopTree of pid %d: nil, want it refused", pid)
@@ -480,7 +480,7 @@ func TestASignalToAPidBelow2IsRefusedAndSendsNothing(t *testing.T) {
 		if err := signalGroup(count, func() {}, pgid, syscall.SIGKILL, killAgain, nil); !errors.Is(err, errSignalPid) {
 			t.Errorf("signalGroup of group %d: %v, want %v", pgid, err, errSignalPid)
 		}
-		g := &group{cmd: &process{Process: &os.Process{Pid: pgid}}, signal: count, pause: func() {}}
+		g := &group{cmd: &process{Process: &os.Process{Pid: pgid}}, signal: count, pause: func() {}, list: groupMembers}
 		if err := g.signalled(syscall.SIGKILL); !errors.Is(err, errSignalPid) {
 			t.Errorf("a group's signalled of group %d: %v, want %v", pgid, err, errSignalPid)
 		}

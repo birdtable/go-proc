@@ -57,14 +57,14 @@ func groupMembers(pgid int) ([]member, error) {
 	return members, nil
 }
 
-// groupLeft is whether group pgid holds a process other than except, as groupMembers lists the
+// groupLeft is whether group pgid holds a process other than except, as list (groupMembers) lists the
 // group: any, in any state, a zombie or one exiting among them. A listing that fails is true. The
 // listing is one call, which the kernel makes from one list of pids taken under its lock, but it is
 // not every process of the group: one whose exec is finishing as its parent exits is left out for a
 // moment, though its pid answers a kill, so frozenLeft lists the group before the stop
 // too. gap, a test's stand-in for a slow listing on Linux, has no place in it here and is not run.
-func groupLeft(pgid, except int, _ func()) bool {
-	members, err := groupMembers(pgid)
+func groupLeft(list func(int) ([]member, error), pgid, except int, _ func()) bool {
+	members, err := list(pgid)
 	return err != nil || slices.ContainsFunc(members, func(m member) bool { return m.pid != except })
 }
 
@@ -103,7 +103,7 @@ func freeze(k killer, pgid int, still func() bool, seen []int) ([]int, error) {
 	for range killTries {
 		k.pause()
 		had := len(seen)
-		seen = seenIn(seen, pgid)
+		seen = seenIn(groupMembers, seen, pgid)
 		if len(seen) == had && frozen(k.signal, pgid, pgid) && !slices.ContainsFunc(seen, func(pid int) bool { return !frozen(k.signal, pgid, pid) }) {
 			break
 		}
