@@ -85,7 +85,7 @@ func TestReadGivesTheSystemsOwnFigures(t *testing.T) {
 		if r.Total != total {
 			t.Fatalf("Total = %d; sysctl -n hw.memsize prints %d", r.Total, total)
 		}
-		if len(r.Unread) != 0 || r.Available == nil || r.SwapUsed == nil || r.Boot.IsZero() || !r.Pressure.Known {
+		if len(r.Unread) != 0 || r.Available == nil || r.InUse == nil || r.Reclaimable == nil || r.SwapUsed == nil || r.Boot.IsZero() || !r.Pressure.Known {
 			t.Fatalf("Read = %+v; want every figure read", r)
 		}
 		if l := r.Pressure.Level; l != 1 && l != 2 && l != 4 {
@@ -187,4 +187,82 @@ func TestThePageSizeIsTheKernelsAsVmStatGivesIt(t *testing.T) {
 	if want := m[1]; strconv.FormatUint(got, 10) != want {
 		t.Errorf("kernelPageSize = %d; vm_stat gives %s", got, want)
 	}
+}
+
+// vmStatQueues is vm_stat's free, speculative, active and inactive pages times its page size, the
+// sum xnu calls AVAILABLE_NON_COMPRESSED_MEMORY, and the inactive pages times the page size alone.
+// vm_stat prints free_count less the speculative pages as its free line.
+func vmStatQueues(t *testing.T) (sum, inactive uint64) {
+	t.Helper()
+	out := run(t, "/usr/bin/vm_stat")
+	m := vmStatPageSize.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("vm_stat printed no page size:\n%s", out)
+	}
+	size, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := map[string]uint64{}
+	for line := range strings.Lines(out) {
+		key, val, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch key {
+		case "Pages free", "Pages speculative", "Pages active", "Pages inactive":
+			n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(val), "."), 10, 64)
+			if err != nil {
+				t.Fatalf("vm_stat: %q: %v", line, err)
+			}
+			pages[key] = n
+		}
+	}
+	if len(pages) != 4 {
+		t.Fatalf("vm_stat printed only %v of its free, speculative, active and inactive lines:\n%s", pages, out)
+	}
+	return (pages["Pages free"] + pages["Pages speculative"] + pages["Pages active"] + pages["Pages inactive"]) * size, pages["Pages inactive"] * size
+}
+
+// TestReclaimableIsTheKernelsPressureFigure: Read's Reclaimable is set, above 0, at most the Total
+// and at least vm_stat's inactive pages' bytes; it lies within 5% of vm_stat's free, speculative,
+// active and inactive pages times its page size, read just after; and its share of the Total lies
+// within 3 points of kern.memorystatus_level, the kernel's own percentage of the same pages, which
+// the kernel updates only now and then. Memory moves between the reads, so a run that misses tries
+// again, three times in all.
+//
+// What it costs when this fails: Reclaimable on macOS is not the figure the kernel decides its
+// pressure on, leaves out the inactive pages, or is unread, and a caller that waits for memory
+// holds its work while the Mac has several gigabytes to give back.
+func TestReclaimableIsTheKernelsPressureFigure(t *testing.T) {
+	t.Parallel()
+	var miss string
+	for range 3 {
+		r, err := Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Reclaimable == nil {
+			t.Fatalf("Reclaimable is nil; Unread %q", r.Unread)
+		}
+		got := *r.Reclaimable
+		want, inactive := vmStatQueues(t)
+		level, err := strconv.ParseUint(strings.TrimSpace(run(t, "/usr/sbin/sysctl", "-n", "kern.memorystatus_level")), 10, 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch share := got * 100 / r.Total; {
+		case got == 0 || got > r.Total:
+			t.Fatalf("Reclaimable = %d; want above 0 and at most the Total %d", got, r.Total)
+		case got < inactive:
+			miss = "Reclaimable = " + strconv.FormatUint(got, 10) + "; want at least vm_stat's inactive " + strconv.FormatUint(inactive, 10)
+		case float64(max(got, want)-min(got, want)) > 0.05*float64(want):
+			miss = "Reclaimable = " + strconv.FormatUint(got, 10) + "; vm_stat just after gives " + strconv.FormatUint(want, 10)
+		case max(share, level)-min(share, level) > 3:
+			miss = "Reclaimable is " + strconv.FormatUint(share, 10) + "% of the Total; kern.memorystatus_level gives " + strconv.FormatUint(level, 10)
+		default:
+			return
+		}
+	}
+	t.Fatal(miss)
 }

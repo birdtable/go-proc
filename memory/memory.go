@@ -1,14 +1,15 @@
 // Package memory reads the machine's memory: its size, what is available without swapping, what is
-// in use, the swap in use, the kernel's own memory pressure and when the machine booted. It reads
-// and returns the figures; it sets no threshold and maps no figure to a word, which is the caller's
-// to do.
+// in use, on macOS what the kernel counts as available before its pressure rises, the swap in use,
+// the kernel's own memory pressure and when the machine booted. It reads and returns the figures;
+// it sets no threshold and maps no figure to a word, which is the caller's to do.
 //
 // On Linux Read reads /proc/meminfo, /proc/pressure/memory and /proc/stat through
 // github.com/prometheus/procfs, its folder pinned to /proc whatever HOST_PROC says. On macOS it
 // reads sysctls itself (hw.memsize, the page counts, vm.pagesize, vm.swapusage,
-// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
-// libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
-// the runtime's cgo hooks when cgo is off. Available and InUse are page counts times the kernel's
+// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics, for
+// InUse and Reclaimable, by one call of libSystem's host_statistics64 with no cgo, not by gopsutil,
+// whose macOS build's purego takes over the runtime's cgo hooks when cgo is off. Available, InUse
+// and Reclaimable are page counts times the kernel's
 // page size, vm.pagesize, not hw.pagesize, the task's, so a darwin/amd64 build that Rosetta
 // translates on Apple silicon reads them as a native build does. On Windows it calls kernel32's
 // GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
@@ -43,6 +44,21 @@ type Reading struct {
 	// file-backed pages, which InUse leaves out as Activity Monitor does. Nil when the system did
 	// not give it, and never above Total.
 	InUse *uint64
+	// Reclaimable counts the active pages with the free, speculative and inactive ones: it is
+	// macOS's own pressure figure, the memory the kernel counts as available while it decides its
+	// pressure level. The pages are as host_statistics64's HOST_VM_INFO64 counts them, its
+	// free_count already holding the speculative ones, times the kernel's page size. It is xnu's
+	// AVAILABLE_NON_COMPRESSED_MEMORY, whose share of the machine's pages is
+	// kern.memorystatus_level, the free percentage memory_pressure prints, and which the pressure
+	// level's steps are measured on; it leaves out the wired pages and those the compressor
+	// holds. Unlike Available it counts every inactive page, the anonymous ones among them, which
+	// the kernel compresses or frees before its pressure level rises. The kernel splits neither
+	// queue into anonymous and file-backed pages for a caller, so the inactive pages cannot be
+	// added to Available's four without counting the file-backed ones twice. It is read by the
+	// call InUse is, at the same moment, and so at another moment than Available. Nil on Linux and
+	// Windows, whose own figures of what can be reclaimed, MemAvailable and ullAvailPhys, are
+	// Available there, and nil when macOS did not give it; never above Total.
+	Reclaimable *uint64
 	// SwapUsed is the swap in use: SwapTotal less SwapFree on Linux, vm.swapusage's used on
 	// macOS, and on Windows the pages in use of every page file, as SystemPageFileInformation gives
 	// them, times the page size. Not MEMORYSTATUSEX's page file figures, which are the commit limit

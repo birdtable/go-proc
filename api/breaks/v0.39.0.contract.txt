@@ -1,0 +1,1 @@
+memory	TestReadGivesWindowsOwnFigures	windows	On Windows, Read gives a Total above 0, an Available at most the Total, a SwapUsed read from the page files, a Boot before now, and a Pressure that is never Known, its line alone in Unread.
