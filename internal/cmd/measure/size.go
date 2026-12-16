@@ -316,8 +316,12 @@ import (
 // the refusal of every other system (exitwatch_other.go 13), and 18 of the one open of a pid on
 // Windows, which refuses the handle of pid+1 to pid+3 whose own pid is another, for StartOf, the
 // table's reads, Attach and WatchExits alike (table_windows.go 18), and 2 of the same refusal by
-// Hold on Windows (awake_windows.go 2).
-const Ceiling = 23573
+// Hold on Windows (awake_windows.go 2). 23642 is that 23573 and 69 of memory's Reclaimable, on
+// macOS the kernel's own pressure figure, the free, active and inactive pages of the
+// host_statistics64 call InUse already made, decoded and checked (memory_darwin.go 42), the field
+// and its doc (memory.go 16), the comments of that call (libc_darwin.go 1), and its Unread line on
+// Linux and Windows (inuse.go 3, memory_linux.go 5, memory_windows.go 2).
+const Ceiling = 23642
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

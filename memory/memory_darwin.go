@@ -27,11 +27,7 @@ func read() (Reading, error) {
 	} else {
 		r.Available = &v
 	}
-	if v, err := inUse(total); err != nil {
-		r.unread("InUse", err)
-	} else {
-		r.InUse = &v
-	}
+	r.fromHostStatistics(total)
 	if v, err := swapUsed(); err != nil {
 		r.unread("SwapUsed", err)
 	} else {
@@ -90,27 +86,73 @@ func availableBytes(counts [pageCounts]uint64, size uint64) (uint64, error) {
 	return b, nil
 }
 
-// inUse is the memory in use as Activity Monitor counts it, by host_statistics64 and the kernel's page size,
-// at most total.
-func inUse(total uint64) (uint64, error) {
+// fromHostStatistics sets InUse and Reclaimable from one host_statistics64 call and the kernel's
+// page size, each at most total. A page size or a call that fails leaves both unread, each with the
+// same line; a figure its decoder refuses is left unread alone.
+func (r *Reading) fromHostStatistics(total uint64) {
+	b, size, err := hostPages()
+	if err != nil {
+		r.unread("InUse", err)
+		r.unread("Reclaimable", err)
+		return
+	}
+	if v, err := decodeInUse(b, size, total); err != nil {
+		r.unread("InUse", err)
+	} else {
+		r.InUse = &v
+	}
+	if v, err := decodeReclaimable(b, size, total); err != nil {
+		r.unread("Reclaimable", err)
+	} else {
+		r.Reclaimable = &v
+	}
+}
+
+// hostPages is the host's struct vm_statistics64, by one host_statistics64 call, and the kernel's
+// page size.
+func hostPages() ([]byte, uint64, error) {
 	size, err := kernelPageSize()
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	b, err := vmStatistics()
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	return decodeInUse(b, size, total)
+	return b, size, nil
 }
 
-// The offsets in struct vm_statistics64 of the natural_t page counts InUse adds up.
+// The offsets in struct vm_statistics64 of the natural_t page counts InUse and Reclaimable add up.
 const (
+	freeOffset       = 0
+	activeOffset     = 4
+	inactiveOffset   = 8
 	wireOffset       = 12
 	purgeableOffset  = 88
 	compressorOffset = 128
 	internalOffset   = 140
 )
+
+// decodeReclaimable reads b, a struct vm_statistics64's first vmStatistics64Size bytes, and gives
+// free_count, which holds the speculative pages, active_count and inactive_count, added up and
+// multiplied by size, the page size: xnu's AVAILABLE_NON_COMPRESSED_MEMORY. A struct of another
+// length, a page size of 0 and a figure above total are refused.
+func decodeReclaimable(b []byte, size, total uint64) (uint64, error) {
+	if len(b) != vmStatistics64Size {
+		return 0, fmt.Errorf("host_statistics64 gives %d bytes, not the %d of struct vm_statistics64", len(b), vmStatistics64Size)
+	}
+	if size == 0 {
+		return 0, errors.New("a page size of 0")
+	}
+	page := func(off int) uint64 { return uint64(binary.NativeEndian.Uint32(b[off:])) }
+	// Three counts of 32 bits each add up to well under 2^64.
+	pages := page(freeOffset) + page(activeOffset) + page(inactiveOffset)
+	hi, v := bits.Mul64(pages, size)
+	if hi != 0 || v > total {
+		return 0, fmt.Errorf("%d free, active and inactive pages of %d bytes are above the %d bytes of hw.memsize", pages, size, total)
+	}
+	return v, nil
+}
 
 // decodeInUse reads b, a struct vm_statistics64's first vmStatistics64Size bytes, and gives app
 // memory, internal_page_count less purgeable_count, and wire_count and compressor_page_count,

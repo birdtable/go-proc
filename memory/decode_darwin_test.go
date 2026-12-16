@@ -217,3 +217,52 @@ func TestHostStatisticsRefusesNoPortAKernErrorAndAShortCount(t *testing.T) {
 		}
 	}
 }
+
+// vmStatisticsQueues is a struct vm_statistics64's first vmStatistics64Size bytes, as
+// vmStatistics64 lays them out, with free_count at offset 0, active_count at 4 and inactive_count
+// at 8 set and every other field all ones. The offsets are <mach/vm_statistics.h>'s own, written
+// out here.
+func vmStatisticsQueues(free, active, inactive uint32) []byte {
+	b := vmStatistics64(1<<32-1, 1<<32-1, 1<<32-1, 1<<32-1)
+	binary.NativeEndian.PutUint32(b[0:], free)     // free_count, the speculative pages within it
+	binary.NativeEndian.PutUint32(b[4:], active)   // active_count
+	binary.NativeEndian.PutUint32(b[8:], inactive) // inactive_count
+	return b
+}
+
+// TestDecodeReclaimableAddsFreeActiveAndInactivePages: decodeReclaimable reads free_count at offset
+// 0, active_count at 4 and inactive_count at 8, and gives their sum times the page size, every
+// other field left out: 61,957 free, 1,308,293 active and 1,297,947 inactive pages of 16 KiB are
+// 2,668,197 pages, 43,715,739,648 bytes, and the inactive pages alone give their own bytes. It
+// refuses a struct of another length, a page size of 0, a figure above the total and one past 64
+// bits.
+//
+// What it costs when this fails: Reclaimable on macOS leaves out the inactive pages the kernel
+// gives back before its pressure rises, counts the wired or compressed ones, or wraps round, and a
+// caller holds its work while the Mac has memory to give, or starts it when it has none.
+func TestDecodeReclaimableAddsFreeActiveAndInactivePages(t *testing.T) {
+	t.Parallel()
+	const total = 64 << 30
+	b := vmStatisticsQueues(61957, 1308293, 1297947)
+	if got, err := decodeReclaimable(b, 16384, total); err != nil || got != 43715739648 {
+		t.Errorf("decodeReclaimable = %d, %v; want 43715739648", got, err)
+	}
+	if got, err := decodeReclaimable(vmStatisticsQueues(0, 0, 1297947), 16384, total); err != nil || got != 1297947*16384 {
+		t.Errorf("the inactive pages alone: decodeReclaimable = %d, %v; want %d", got, err, 1297947*16384)
+	}
+	for _, tc := range []struct {
+		name        string
+		b           []byte
+		size, total uint64
+	}{
+		{"a struct cut short", b[:vmStatistics64Size-4], 16384, total},
+		{"a struct too long", append(b, 0, 0, 0, 0), 16384, total},
+		{"a page size of 0", b, 0, total},
+		{"above the total", b, 16384, 43715739648 - 1},
+		{"past 64 bits", vmStatisticsQueues(1<<32-1, 1<<32-1, 1<<32-1), 1 << 40, 1<<64 - 1},
+	} {
+		if got, err := decodeReclaimable(tc.b, tc.size, tc.total); err == nil {
+			t.Errorf("%s: decodeReclaimable = %d; want it refused", tc.name, got)
+		}
+	}
+}

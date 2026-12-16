@@ -29,12 +29,12 @@ if r.Available != nil && *r.Available < 2<<30 {
 
 ## What's inside
 
-- `Read()`: a `Reading` with `Total`, `Available`, `InUse`, `SwapUsed`, `Pressure`, `Boot` and
-  `Unread`, every size in bytes.
+- `Read()`: a `Reading` with `Total`, `Available`, `InUse`, `Reclaimable`, `SwapUsed`, `Pressure`,
+  `Boot` and `Unread`, every size in bytes.
 - `Pressure`: `Known`, then macOS's `Level` or Linux's `Some10` and `Full10`, as the kernel gives
   them.
 
-A figure the system did not give is a nil `Available`, `InUse` or `SwapUsed`, a `Pressure` that
+A figure the system did not give is a nil `Available`, `InUse`, `Reclaimable` or `SwapUsed`, a `Pressure` that
 is not `Known`, or a zero `Boot`, with a line in `Unread` that says why. A `Total` that cannot be
 read is an error.
 
@@ -49,10 +49,16 @@ read is an error.
   statistics, read by libSystem's `host_statistics64` with no cgo, times the kernel's page size,
   `vm.pagesize`, not `hw.pagesize`, so a `darwin/amd64` build under Rosetta reads what a native one
   does. It is not `Total` less `Available`, as `Available` there counts the file-backed pages.
-  `Pressure` is the kernel's level: 1, 2 or 4.
+  `Reclaimable` counts the active pages: it is the kernel's own pressure figure, the free,
+  speculative, active and inactive pages of the same `host_statistics64` call, whose share of the
+  machine is `kern.memorystatus_level`, the free percentage `memory_pressure` prints. It counts
+  the inactive pages, anonymous ones too, that `Available` leaves out, so on a loaded Mac it can
+  be several times `Available`. `Pressure` is the kernel's level: 1, 2 or 4.
 - **Windows:** reads `GlobalMemoryStatusEx` for `Total`, `Available` and `InUse`, the page files'
   pages in use by `NtQuerySystemInformation` for `SwapUsed`, and `GetTickCount64` for `Boot`.
   Windows keeps no pressure level, so `Pressure` is never `Known` there, with its line in `Unread`.
+- **Linux and Windows:** `Reclaimable` is nil, with its line in `Unread`: `Available` there is
+  already the kernel's own figure of what it can reclaim.
 - **Everything else:** returns an error that matches `errors.ErrUnsupported`.
 
 ## Reference

@@ -13,13 +13,18 @@ import (
 // among them, moves the read to another folder.
 const procDir = "/proc"
 
-// read reads procDir.
+// read reads procDir. Reclaimable is left unread, with errNoReclaimable's line.
 func read() (Reading, error) {
 	fs, err := procfs.NewFS(procDir)
 	if err != nil {
 		return Reading{}, err
 	}
-	return fromProc(fs)
+	r, err := fromProc(fs)
+	if err != nil {
+		return Reading{}, err
+	}
+	r.unread("Reclaimable", errNoReclaimable)
+	return r, nil
 }
 
 // fromProc reads the meminfo, pressure/memory and stat files of fs: a meminfo that cannot be read

@@ -62,3 +62,28 @@ func TestReadGivesProcsOwnFigures(t *testing.T) {
 	}
 	t.Fatal(miss)
 }
+
+// TestReclaimableIsUnreadOnLinux: on Linux Read's Reclaimable is nil, never a zero, and Unread has
+// its line, which names the field.
+//
+// What it costs when this fails: a caller on Linux reads a Reclaimable of 0, or one the kernel never
+// gave, and holds its work on a machine with memory to spare, or never.
+func TestReclaimableIsUnreadOnLinux(t *testing.T) {
+	t.Parallel()
+	r, err := Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Reclaimable != nil {
+		t.Errorf("Reclaimable = %d; want it nil, a figure macOS alone gives", *r.Reclaimable)
+	}
+	n := 0
+	for _, line := range r.Unread {
+		if strings.HasPrefix(line, "Reclaimable: ") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("Unread = %q; want one line naming Reclaimable", r.Unread)
+	}
+}
