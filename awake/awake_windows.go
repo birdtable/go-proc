@@ -48,7 +48,7 @@ func kernel32() *windows.LazyDLL {
 // start opens pid's process for its end, makes and sets a power request that names this program
 // and pid, and clears it when the process ends or the hold is ended, as hold ends it at ctx's end.
 func start(_ context.Context, pid int) (*holding, error) {
-	p, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid)) //nolint:gosec // G115: hold keeps pid within 1 and math.MaxInt32
+	p, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: hold keeps pid within 1 and math.MaxInt32
 	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
 		return nil, fmt.Errorf("awake: pid %d: %w", pid, proc.ErrNoProcess)
 	}
@@ -56,12 +56,14 @@ func start(_ context.Context, pid int) (*holding, error) {
 		return nil, fmt.Errorf("awake: pid %d: OpenProcess: %w", pid, err)
 	}
 	// A process that has exited is no process, though Windows opens it while any handle of it is
-	// open, another process's included, and keeps its pid from any other process until then.
+	// open, another process's included, and keeps its pid from any other process until then; nor is
+	// a handle whose own pid is another, as pid+1 to pid+3 open pid's (OpenProcess ignores 2 bits).
+	got, gerr := windows.GetProcessId(p)
 	switch w, err := windows.WaitForSingleObject(p, 0); {
-	case err != nil:
-		return nil, errors.Join(fmt.Errorf("awake: pid %d: WaitForSingleObject: %w", pid, err), windows.CloseHandle(p))
-	case w == windows.WAIT_OBJECT_0:
-		return nil, errors.Join(fmt.Errorf("awake: pid %d has exited: %w", pid, proc.ErrNoProcess), windows.CloseHandle(p))
+	case err != nil || gerr != nil:
+		return nil, errors.Join(fmt.Errorf("awake: pid %d: WaitForSingleObject, GetProcessId: %w", pid, errors.Join(err, gerr)), windows.CloseHandle(p))
+	case w == windows.WAIT_OBJECT_0 || got != uint32(pid): //nolint:gosec // G115: as above
+		return nil, errors.Join(fmt.Errorf("awake: pid %d has exited or is pid %d's: %w", pid, got, proc.ErrNoProcess), windows.CloseHandle(p))
 	}
 	req, err := request(program() + " holds the machine awake while pid " + strconv.Itoa(pid) + " runs")
 	if err != nil {

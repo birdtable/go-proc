@@ -2,6 +2,7 @@ package awake
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -29,14 +30,17 @@ func keep(t *testing.T, pid int) {
 	})
 }
 
-// noProcess is a pid no process has while t runs: the id of the thread the test runs on, locked to
-// it until t ends. Windows numbers threads and processes from one table, so OpenProcess of it is
-// ERROR_INVALID_PARAMETER, as of a pid nothing has.
+// noProcess is pids no process has while t runs: the id of the thread the test runs on, locked to
+// it until t ends, and this process's own pid plus 1, 2 and 3. Windows numbers threads and
+// processes from one table, so OpenProcess of the thread's id is ERROR_INVALID_PARAMETER, as of a
+// pid nothing has; OpenProcess ignores a pid's low two bits, so it opens this running process by
+// each of the other three, which Windows never gives a process, as it gives pids in steps of four.
 func noProcess(t *testing.T) []int {
 	t.Helper()
 	runtime.LockOSThread()
 	t.Cleanup(runtime.UnlockOSThread)
-	return []int{int(windows.GetCurrentThreadId())}
+	self := os.Getpid()
+	return []int{int(windows.GetCurrentThreadId()), self + 1, self + 2, self + 3}
 }
 
 // whose names the process pid opens to, as a failing row reports it: its image, whether it has
