@@ -165,11 +165,6 @@ func (w *ExitWatcher) add(pid int, want Born, given bool) error {
 		gone, err = w.k.add(pid)
 	}
 	switch {
-	case errors.Is(err, errNoProcess):
-		// Windows: the pid opened a process whose own pid is another, as OpenProcess takes a pid's
-		// low two bits for none, so no process has this one.
-		w.push(Exit{PID: pid, Born: want, Err: fmt.Errorf("proc: process %d: %w", pid, errNoProcess)})
-		return nil
 	case err != nil:
 		return err
 	case gone:

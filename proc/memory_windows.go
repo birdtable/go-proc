@@ -41,7 +41,7 @@ func memoryOf(pid int) (n int64, state figureState) {
 // process that has exited is gone, and one that would not open, as a protected process will not, is
 // unread.
 func onLive(pid uint32, read func(windows.Handle) figureState) figureState {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	h, err := openPid(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	switch {
 	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
 		return figureGone

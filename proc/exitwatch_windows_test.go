@@ -38,8 +38,15 @@ func TestWatchExitsAPidThatOpensAnotherProcessIsNoProcess(t *testing.T) {
 	pid := cmd.Process.Pid
 	w, _ := exitWatcher(t)
 	// OpenProcess takes a pid's low two bits for none: pid+1 to pid+3 open pid's process, and no
-	// process has them, as Windows gives pids in steps of four.
+	// process has them, as Windows gives pids in steps of four: StartOf, Attach's hold and Add each
+	// find none.
 	for d := 1; d <= 3; d++ {
+		if _, err := StartOf(pid + d); !errors.Is(err, ErrNoProcess) {
+			t.Fatalf("StartOf of pid %d, process %d's plus %d: got %v, want ErrNoProcess", pid+d, pid, d, err)
+		}
+		if _, err := holdStart(pid + d); !errors.Is(err, ErrNoProcess) {
+			t.Fatalf("Attach's hold of pid %d, process %d's plus %d: got %v, want ErrNoProcess", pid+d, pid, d, err)
+		}
 		if err := w.Add(pid + d); err != nil {
 			t.Fatal(err)
 		}

@@ -41,21 +41,12 @@ func newExitKernel() (*handleExits, error) {
 }
 
 func (k *handleExits) add(pid int) (bool, error) {
-	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: add took a pid within 1 and math.MaxInt32
+	h, err := openPid(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: add took a pid within 1 and math.MaxInt32
 	switch {
 	case errors.Is(err, windows.ERROR_INVALID_PARAMETER):
 		return true, nil
 	case err != nil:
-		return false, fmt.Errorf("proc: watching process %d for its exit: OpenProcess: %w", pid, err)
-	}
-	// OpenProcess takes a pid's low two bits for none, so pid+1 to pid+3 open pid's process: a
-	// process whose own pid is another is not this pid's, and no process has this one.
-	if got, err := windows.GetProcessId(h); err != nil || int(got) != pid {
-		closeErr := windows.CloseHandle(h)
-		if err != nil {
-			return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: GetProcessId: %w", pid, err), closeErr)
-		}
-		return false, errors.Join(fmt.Errorf("proc: watching process %d for its exit: it opens process %d: %w", pid, got, errNoProcess), closeErr)
+		return false, fmt.Errorf("proc: watching process %d for its exit: %w", pid, err)
 	}
 	// A process that has exited is opened while any handle of it is open, another process's
 	// included: it has ended, as one no handle held would be gone.

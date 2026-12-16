@@ -1,0 +1,4 @@
+kind: Fixed
+body: |-
+  On Windows, a pid one to three past a process's own no longer names that process. `OpenProcess` ignores a pid's low two bits, so `proc.StartOf` and `proc.Attach`, and every read that opens a pid it is given, read or held the process at pid when given pid+1 to pid+3. Each open now checks the handle's own pid, and a pid no process has matches `proc.ErrNoProcess`.
+time: 2026-12-16T03:15:00.000000+00:00
