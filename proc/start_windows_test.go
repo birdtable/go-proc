@@ -51,16 +51,29 @@ func startInTestsJob(c *process) error {
 	var held error
 	if err := c.Process.WithHandle(func(h uintptr) {
 		held = windows.AssignProcessToJobObject(job, windows.Handle(h))
+		if held == nil {
+			held = resumeProcess(windows.Handle(h))
+		}
 	}); err != nil {
 		held = err
-	}
-	if held == nil {
-		held = resume(uint32(c.Process.Pid))
 	}
 	if held != nil {
 		killed := c.Process.Kill()
 		_ = c.Wait() // reaped; its exit is the kill's
 		return errors.Join(fmt.Errorf("putting the test's process %d in the tests' job: %w", c.Process.Pid, held), killed)
+	}
+	return nil
+}
+
+// resumeProcess resumes h, a process started suspended, by one NtResumeProcess call on its handle.
+// resume, the one Run's suspended starts use, finds the thread in a snapshot of every thread on the
+// system, so a test that starts its children one at a time pays, for each, every thread of the ones
+// before it: TestWatchExitsIdleCostsNoCPU's 1,000 children (each a console program with a conhost)
+// took the package past its 15 minutes on Windows.
+func resumeProcess(h windows.Handle) error {
+	r, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess").Call(uintptr(h))
+	if r != 0 {
+		return fmt.Errorf("NtResumeProcess: %w", windows.NTStatus(r))
 	}
 	return nil
 }

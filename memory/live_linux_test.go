@@ -62,3 +62,28 @@ func TestReadGivesProcsOwnFigures(t *testing.T) {
 	}
 	t.Fatal(miss)
 }
+
+// TestThePageCountsAreUnreadOnLinux: on Linux Read's Free, Speculative, Inactive, Purgeable and
+// External are nil, never a zero, and Unread has a line for each, naming it, in that order.
+//
+// What it costs when this fails: a caller on Linux reads a page count of 0, or one the kernel never
+// gave, and sets its policy on a figure Linux does not keep.
+func TestThePageCountsAreUnreadOnLinux(t *testing.T) {
+	t.Parallel()
+	r, err := Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Free != nil || r.Speculative != nil || r.Inactive != nil || r.Purgeable != nil || r.External != nil {
+		t.Errorf("Read = %+v; want every page count nil, figures macOS alone gives", r)
+	}
+	var named []string
+	for _, line := range r.Unread {
+		if f, _, ok := strings.Cut(line, ": "); ok && strings.Contains(" Free Speculative Inactive Purgeable External ", " "+f+" ") {
+			named = append(named, f)
+		}
+	}
+	if strings.Join(named, " ") != "Free Speculative Inactive Purgeable External" {
+		t.Errorf("Unread = %q; want one line for each page count, in order", r.Unread)
+	}
+}

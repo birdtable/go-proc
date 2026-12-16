@@ -28,8 +28,8 @@ func run(t *testing.T, path string, args ...string) string {
 // bytes)".
 var vmStatPageSize = regexp.MustCompile(`\(page size of (\d+) bytes\)`)
 
-// vmStatAvailable is vm_stat's free, speculative, purgeable and file-backed pages times its page
-// size, the figure macOS's own tools call available.
+// vmStatAvailable is vm_stat's free, purgeable and file-backed pages times its page size: its free
+// line leaves out the speculative pages, and its file-backed line holds them.
 func vmStatAvailable(t *testing.T) uint64 {
 	t.Helper()
 	out := run(t, "/usr/bin/vm_stat")
@@ -41,7 +41,7 @@ func vmStatAvailable(t *testing.T) uint64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]bool{"Pages free": true, "Pages speculative": true, "Pages purgeable": true, "File-backed pages": true}
+	want := map[string]bool{"Pages free": true, "Pages purgeable": true, "File-backed pages": true}
 	var pages uint64
 	for line := range strings.Lines(out) {
 		key, val, ok := strings.Cut(line, ":")
@@ -62,8 +62,8 @@ func vmStatAvailable(t *testing.T) uint64 {
 }
 
 // TestReadGivesTheSystemsOwnFigures: Read's Total is what `sysctl -n hw.memsize` prints; its
-// Available lies within 5% of vm_stat's free, speculative, purgeable and file-backed pages times
-// its page size, read just after; its Pressure is known, with a Level of 1, 2 or 4; and every
+// Available lies within 5% of vm_stat's free, purgeable and file-backed pages times its page
+// size, read just after; its Pressure is known, with a Level of 1, 2 or 4; and every
 // figure is read, with no Unread line. Memory moves between the two reads, so a run that misses
 // tries again, three times in all.
 //
@@ -85,7 +85,7 @@ func TestReadGivesTheSystemsOwnFigures(t *testing.T) {
 		if r.Total != total {
 			t.Fatalf("Total = %d; sysctl -n hw.memsize prints %d", r.Total, total)
 		}
-		if len(r.Unread) != 0 || r.Available == nil || r.SwapUsed == nil || r.Boot.IsZero() || !r.Pressure.Known {
+		if len(r.Unread) != 0 || r.Available == nil || r.InUse == nil || r.Free == nil || r.Speculative == nil || r.Inactive == nil || r.Purgeable == nil || r.External == nil || r.SwapUsed == nil || r.Boot.IsZero() || !r.Pressure.Known {
 			t.Fatalf("Read = %+v; want every figure read", r)
 		}
 		if l := r.Pressure.Level; l != 1 && l != 2 && l != 4 {
@@ -187,4 +187,67 @@ func TestThePageSizeIsTheKernelsAsVmStatGivesIt(t *testing.T) {
 	if want := m[1]; strconv.FormatUint(got, 10) != want {
 		t.Errorf("kernelPageSize = %d; vm_stat gives %s", got, want)
 	}
+}
+
+// vmStatInactive is vm_stat's inactive pages times its page size.
+func vmStatInactive(t *testing.T) uint64 {
+	t.Helper()
+	out := run(t, "/usr/bin/vm_stat")
+	m := vmStatPageSize.FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("vm_stat printed no page size:\n%s", out)
+	}
+	size, err := strconv.ParseUint(m[1], 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(out) {
+		if key, val, ok := strings.Cut(line, ":"); ok && key == "Pages inactive" {
+			n, err := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(val), "."), 10, 64)
+			if err != nil {
+				t.Fatalf("vm_stat: %q: %v", line, err)
+			}
+			return n * size
+		}
+	}
+	t.Fatalf("vm_stat printed no inactive line:\n%s", out)
+	return 0
+}
+
+// TestAvailableIsFreePurgeableAndExternalFromOneSnapshot: Read's Available is exactly its Free,
+// Purgeable and External, read by the one call, with the Speculative pages, which External holds,
+// not added again: Speculative is at most External. Its Inactive is above 0, at most the Total,
+// counted in no other figure, and within 5% of vm_stat's inactive pages times its page size, read
+// just after. Memory moves between the two reads, so a run that misses tries again, three times in
+// all.
+//
+// What it costs when this fails: Available on macOS counts the speculative pages twice, or is not
+// the sum of the page counts beside it, or Inactive is not the kernel's, and a caller that sets its
+// own policy on the parts sets it on figures read at other moments, or wrong.
+func TestAvailableIsFreePurgeableAndExternalFromOneSnapshot(t *testing.T) {
+	t.Parallel()
+	var miss string
+	for range 3 {
+		r, err := Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Available == nil || r.Free == nil || r.Speculative == nil || r.Inactive == nil || r.Purgeable == nil || r.External == nil {
+			t.Fatalf("Read = %+v; want Available and the page counts read", r)
+		}
+		want := vmStatInactive(t)
+		switch got := *r.Inactive; {
+		case *r.Available != *r.Free+*r.Purgeable+*r.External:
+			t.Fatalf("Available = %d; want Free %d + Purgeable %d + External %d", *r.Available, *r.Free, *r.Purgeable, *r.External)
+		case *r.Speculative > *r.External:
+			t.Fatalf("Speculative = %d is above External %d, which holds it", *r.Speculative, *r.External)
+		case got == 0 || got > r.Total:
+			t.Fatalf("Inactive = %d; want above 0 and at most the Total %d", got, r.Total)
+		case float64(max(got, want)-min(got, want)) > 0.05*float64(want):
+			miss = "Inactive = " + strconv.FormatUint(got, 10) + "; vm_stat just after gives " + strconv.FormatUint(want, 10)
+		default:
+			return
+		}
+	}
+	t.Fatal(miss)
 }

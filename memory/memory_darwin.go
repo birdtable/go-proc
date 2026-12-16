@@ -22,16 +22,7 @@ func read() (Reading, error) {
 		return Reading{}, errors.New("sysctl hw.memsize gives 0")
 	}
 	r := Reading{Total: total}
-	if v, err := available(); err != nil {
-		r.unread("Available", err)
-	} else {
-		r.Available = &v
-	}
-	if v, err := inUse(total); err != nil {
-		r.unread("InUse", err)
-	} else {
-		r.InUse = &v
-	}
+	r.fromHostStatistics(total)
 	if v, err := swapUsed(); err != nil {
 		r.unread("SwapUsed", err)
 	} else {
@@ -54,63 +45,98 @@ func read() (Reading, error) {
 	return r, nil
 }
 
-// pageCounts is how many page counts make up Available.
-const pageCounts = 4
+// fromHostStatistics sets Available, InUse and the page counts from one host_statistics64 call and
+// the kernel's page size. A page size or a call that fails leaves every one of them unread, each
+// with the same line; a figure its decoder refuses leaves InUse unread alone, or Available and the
+// page counts together.
+func (r *Reading) fromHostStatistics(total uint64) {
+	// snapshotFields are the fields one host_statistics64 snapshot gives besides InUse: Available,
+	// and the page counts it is computed from.
+	snapshotFields := [...]string{"Available", "Free", "Speculative", "Inactive", "Purgeable", "External"}
 
-// available is the pages a program can take without the machine swapping, as vm_stat names
-// them, free, speculative, purgeable and file-backed, added up and multiplied by the kernel's page
-// size.
-func available() (uint64, error) {
-	size, err := kernelPageSize()
+	b, size, err := hostPages()
 	if err != nil {
-		return 0, err
-	}
-	var counts [pageCounts]uint64
-	for i, name := range [pageCounts]string{"vm.page_free_count", "vm.page_speculative_count", "vm.page_purgeable_count", "vm.page_pageable_external_count"} {
-		if counts[i], err = sysctlUint(name); err != nil {
-			return 0, err
+		r.unread("InUse", err)
+		for _, f := range snapshotFields {
+			r.unread(f, err)
 		}
+		return
 	}
-	return availableBytes(counts, size)
+	if v, err := decodeInUse(b, size, total); err != nil {
+		r.unread("InUse", err)
+	} else {
+		r.InUse = &v
+	}
+	p, err := decodePages(b, size, total)
+	if err != nil {
+		for _, f := range snapshotFields {
+			r.unread(f, err)
+		}
+		return
+	}
+	available := p.free + p.purgeable + p.external
+	r.Available, r.Free, r.Speculative, r.Inactive, r.Purgeable, r.External = &available, &p.free, &p.speculative, &p.inactive, &p.purgeable, &p.external
 }
 
-// availableBytes is the sum of the page counts times the page size, refused where it overflows.
-func availableBytes(counts [pageCounts]uint64, size uint64) (uint64, error) {
-	var pages, carry uint64
-	for _, c := range counts {
-		pages, carry = bits.Add64(pages, c, 0)
-		if carry != 0 {
-			return 0, fmt.Errorf("the page counts %v overflow", counts)
-		}
-	}
-	hi, b := bits.Mul64(pages, size)
-	if hi != 0 {
-		return 0, fmt.Errorf("%d pages of %d bytes overflow", pages, size)
-	}
-	return b, nil
-}
-
-// inUse is the memory in use as Activity Monitor counts it, by host_statistics64 and the kernel's page size,
-// at most total.
-func inUse(total uint64) (uint64, error) {
+// hostPages is the host's struct vm_statistics64, by one host_statistics64 call, and the kernel's
+// page size.
+func hostPages() ([]byte, uint64, error) {
 	size, err := kernelPageSize()
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
 	b, err := vmStatistics()
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	return decodeInUse(b, size, total)
+	return b, size, nil
 }
 
-// The offsets in struct vm_statistics64 of the natural_t page counts InUse adds up.
+// The offsets in struct vm_statistics64 of the natural_t page counts Read gives or adds up.
 const (
-	wireOffset       = 12
-	purgeableOffset  = 88
-	compressorOffset = 128
-	internalOffset   = 140
+	freeOffset        = 0
+	inactiveOffset    = 8
+	wireOffset        = 12
+	purgeableOffset   = 88
+	speculativeOffset = 92
+	compressorOffset  = 128
+	externalOffset    = 136
+	internalOffset    = 140
 )
+
+// pages are the page counts of one struct vm_statistics64 that Read gives, in bytes.
+type pages struct{ free, speculative, inactive, purgeable, external uint64 }
+
+// decodePages reads b, a struct vm_statistics64's first vmStatistics64Size bytes, and gives its
+// page counts times size, the page size: free_count less speculative_count, which free_count holds,
+// speculative_count, inactive_count, purgeable_count and external_page_count. A struct of another
+// length, a page size of 0, speculative pages above free_count, and a free, purgeable and external
+// sum, a speculative or an inactive figure above total are refused.
+func decodePages(b []byte, size, total uint64) (pages, error) {
+	if len(b) != vmStatistics64Size {
+		return pages{}, fmt.Errorf("host_statistics64 gives %d bytes, not the %d of struct vm_statistics64", len(b), vmStatistics64Size)
+	}
+	if size == 0 {
+		return pages{}, errors.New("a page size of 0")
+	}
+	page := func(off int) uint64 { return uint64(binary.NativeEndian.Uint32(b[off:])) }
+	freeCount, speculative := page(freeOffset), page(speculativeOffset)
+	if speculative > freeCount {
+		return pages{}, fmt.Errorf("host_statistics64 gives %d speculative pages above its free_count of %d, which holds them", speculative, freeCount)
+	}
+	p := pages{freeCount - speculative, speculative, page(inactiveOffset), page(purgeableOffset), page(externalOffset)}
+	// Three counts of 32 bits each add up to well under 2^64; each part is then within one of the
+	// three figures checked, and so within total.
+	for _, c := range [...]struct {
+		what string
+		n    uint64
+	}{{"free, purgeable and external", p.free + p.purgeable + p.external}, {"speculative", p.speculative}, {"inactive", p.inactive}} {
+		if hi, v := bits.Mul64(c.n, size); hi != 0 || v > total {
+			return pages{}, fmt.Errorf("%d %s pages of %d bytes are above the %d bytes of hw.memsize", c.n, c.what, size, total)
+		}
+	}
+	return pages{p.free * size, p.speculative * size, p.inactive * size, p.purgeable * size, p.external * size}, nil
+}
 
 // decodeInUse reads b, a struct vm_statistics64's first vmStatistics64Size bytes, and gives app
 // memory, internal_page_count less purgeable_count, and wire_count and compressor_page_count,
@@ -146,8 +172,8 @@ func swapUsed() (uint64, error) {
 	return decodeSwap(b)
 }
 
-// kernelPageSize is the kernel's page size, vm.pagesize: the size of the pages the vm.page_*_count
-// sysctls and host_statistics64 count. Not hw.pagesize, which is the calling task's: 4096 in a
+// kernelPageSize is the kernel's page size, vm.pagesize: the size of the pages host_statistics64
+// counts. Not hw.pagesize, which is the calling task's: 4096 in a
 // darwin/amd64 build that Rosetta translates on Apple silicon, whose kernel's pages are 16384
 // bytes. A size of 0 is refused.
 func kernelPageSize() (uint64, error) {
@@ -162,7 +188,7 @@ func kernelPageSize() (uint64, error) {
 }
 
 // sysctlUint reads the sysctl name, an unsigned integer of four or eight bytes as the kernel
-// gives it: vm.page_purgeable_count is eight bytes, the other page counts and vm.pagesize four.
+// gives it: hw.memsize is eight bytes, vm.pagesize four.
 func sysctlUint(name string) (uint64, error) {
 	b, err := unix.SysctlRaw(name)
 	if err != nil {

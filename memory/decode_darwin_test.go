@@ -2,16 +2,15 @@ package memory
 
 import (
 	"encoding/binary"
-	"math"
 	"testing"
 	"time"
 )
 
 // TestDecodeUintTakesFourOrEightBytes: decodeUint reads a native-endian integer of four or eight
-// bytes, as the kernel gives the page counts, and refuses every other length.
+// bytes, as the kernel gives vm.pagesize and hw.memsize, and refuses every other length.
 //
-// What it costs when this fails: a page count the kernel widens to eight bytes in a later macOS,
-// as vm.page_purgeable_count already is, makes Available unread, or a short buffer is read past.
+// What it costs when this fails: a figure the kernel widens to eight bytes in a later macOS, as
+// hw.memsize already is, leaves every page count unread, or a short buffer is read past.
 func TestDecodeUintTakesFourOrEightBytes(t *testing.T) {
 	t.Parallel()
 	four, eight := binary.NativeEndian.AppendUint32(nil, 0x8ce98), binary.NativeEndian.AppendUint64(nil, 1<<36)
@@ -106,24 +105,6 @@ func TestDecodeBootReadsSecondsAndMicroseconds(t *testing.T) {
 	}
 }
 
-// TestAvailableBytesRefusesAnOverflow: availableBytes adds the page counts and multiplies by the
-// page size, and refuses a sum or a product past 64 bits.
-//
-// What it costs when this fails: a count the kernel gives wrong wraps round to a small figure, and
-// a caller reads a machine as short of memory that is not.
-func TestAvailableBytesRefusesAnOverflow(t *testing.T) {
-	t.Parallel()
-	if got, err := availableBytes([4]uint64{1, 2, 3, 4}, 16384); err != nil || got != 10*16384 {
-		t.Errorf("availableBytes = %d, %v; want %d", got, err, 10*16384)
-	}
-	if got, err := availableBytes([4]uint64{math.MaxUint64, 1, 0, 0}, 1); err == nil {
-		t.Errorf("a sum past 64 bits gives %d", got)
-	}
-	if got, err := availableBytes([4]uint64{1 << 40, 0, 0, 0}, 1<<30); err == nil {
-		t.Errorf("a product past 64 bits gives %d", got)
-	}
-}
-
 // vmStatistics64 is a struct vm_statistics64's first vmStatistics64Size bytes as the kernel lays
 // them out, with the four page counts decodeInUse reads set and every other field all ones, so a
 // read at a wrong offset is far off. The offsets are <mach/vm_statistics.h>'s own, written out
@@ -214,6 +195,63 @@ func TestHostStatisticsRefusesNoPortAKernErrorAndAShortCount(t *testing.T) {
 	} {
 		if b, err := hostStatistics(7, fill(tc.kr, tc.gave)); err == nil {
 			t.Errorf("%s: hostStatistics = %d bytes; want it refused", tc.name, len(b))
+		}
+	}
+}
+
+// vmStatisticsPages is a struct vm_statistics64's first vmStatistics64Size bytes, as
+// vmStatistics64 lays them out, with free_count at offset 0, inactive_count at 8,
+// purgeable_count at 88, speculative_count at 92 and external_page_count at 136 set, and every
+// other field all ones.
+func vmStatisticsPages(freeCount, speculative, inactive, purgeable, external uint32) []byte {
+	b := vmStatistics64(1<<32-1, purgeable, 1<<32-1, 1<<32-1)
+	binary.NativeEndian.PutUint32(b[0:], freeCount)    // free_count, the speculative pages within it
+	binary.NativeEndian.PutUint32(b[8:], inactive)     // inactive_count
+	binary.NativeEndian.PutUint32(b[92:], speculative) // speculative_count
+	binary.NativeEndian.PutUint32(b[136:], external)   // external_page_count, the speculative pages within it
+	return b
+}
+
+// TestDecodePagesCountsTheSpeculativePagesOnce: decodePages gives free_count less
+// speculative_count as the free pages, and speculative_count, inactive_count, purgeable_count and
+// external_page_count as they are, each times the page size: a free_count of 61,957 that holds
+// 10,000 speculative pages is 51,957 free ones, so the free, purgeable and external pages that
+// Available adds up, 51,957 + 12,049 + 900,000 of 16 KiB, are 15,794,274,304 bytes, the
+// speculative pages counted once, in external. It refuses a struct of another length, a page size
+// of 0, speculative pages above free_count, and a sum, a speculative or an inactive figure above
+// the total or past 64 bits.
+//
+// What it costs when this fails: Available on macOS counts the speculative pages twice, or reads a
+// page count at a wrong offset, or wraps round, and a caller starts work on memory the Mac does
+// not have.
+func TestDecodePagesCountsTheSpeculativePagesOnce(t *testing.T) {
+	t.Parallel()
+	const total = 64 << 30
+	b := vmStatisticsPages(61957, 10000, 1297947, 12049, 900000)
+	want := pages{51957 * 16384, 10000 * 16384, 1297947 * 16384, 12049 * 16384, 900000 * 16384}
+	got, err := decodePages(b, 16384, total)
+	if err != nil || got != want {
+		t.Errorf("decodePages = %+v, %v; want %+v", got, err, want)
+	}
+	if sum := got.free + got.purgeable + got.external; sum != 15794274304 {
+		t.Errorf("free, purgeable and external = %d; want 15794274304, the speculative pages counted once", sum)
+	}
+	for _, tc := range []struct {
+		name        string
+		b           []byte
+		size, total uint64
+	}{
+		{"a struct cut short", b[:vmStatistics64Size-4], 16384, total},
+		{"a struct too long", append(b, 0, 0, 0, 0), 16384, total},
+		{"a page size of 0", b, 0, total},
+		{"speculative above free_count", vmStatisticsPages(10, 11, 0, 0, 0), 16384, total},
+		{"free, purgeable and external above the total", b, 16384, 15794274304 - 1},
+		{"speculative above the total", vmStatisticsPages(1<<32-1, 1<<32-1, 0, 0, 0), 16384, total},
+		{"inactive above the total", vmStatisticsPages(0, 0, 1<<32-1, 0, 0), 16384, total},
+		{"past 64 bits", vmStatisticsPages(1<<32-1, 0, 0, 1<<32-1, 1<<32-1), 1 << 40, 1<<64 - 1},
+	} {
+		if got, err := decodePages(tc.b, tc.size, tc.total); err == nil {
+			t.Errorf("%s: decodePages = %+v; want it refused", tc.name, got)
 		}
 	}
 }

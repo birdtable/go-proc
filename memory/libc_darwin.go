@@ -14,7 +14,8 @@ import (
 // memory calls libSystem on macOS as proc does (proc/libc_darwin.go), with no cgo: each function is
 // imported from libSystem here, a trampoline in libc_darwin_$GOARCH.s jumps to it, and syscall's
 // syscall6 is linked by name to call it at its trampoline's address. No sysctl gives the wired page
-// count on current macOS, so InUse needs the Mach host's statistics. The functions, and no other:
+// count on current macOS, so InUse needs the Mach host's statistics, and Available and the page
+// counts read the same struct. The functions, and no other:
 //   - mach_host_self, the host's name port, asked once per process;
 //   - host_statistics64, the host's VM statistics by HOST_VM_INFO64.
 
@@ -57,7 +58,7 @@ func vmStatistics() ([]byte, error) {
 }
 
 // hostStatistics is the struct call fills for port, as host_statistics64 does, its bytes as
-// decodeInUse reads them. No port is refused before call is made; a kern_return_t other than
+// decodeInUse and decodePages read them. No port is refused before call is made; a kern_return_t other than
 // KERN_SUCCESS, and a count other than the one asked for, are refused.
 func hostStatistics(port uint32, call func(port uint32, stats *vmStats, count *uint32) int32) ([]byte, error) {
 	if port == 0 {
@@ -71,7 +72,7 @@ func hostStatistics(port uint32, call func(port uint32, stats *vmStats, count *u
 	if count != hostVMInfo64Count {
 		return nil, fmt.Errorf("host_statistics64(HOST_VM_INFO64) gives %d integers, not the %d asked for", count, hostVMInfo64Count)
 	}
-	return unsafe.Slice((*byte)(unsafe.Pointer(&stats)), vmStatistics64Size), nil //nolint:gosec // G103: the struct's bytes, read by decodeInUse at its offsets
+	return unsafe.Slice((*byte)(unsafe.Pointer(&stats)), vmStatistics64Size), nil //nolint:gosec // G103: the struct's bytes, read by decodeInUse and decodePages at their offsets
 }
 
 // hostStatistics64 is libSystem's host_statistics64 of HOST_VM_INFO64 for port, into stats, with

@@ -1,16 +1,17 @@
 // Package memory reads the machine's memory: its size, what is available without swapping, what is
-// in use, the swap in use, the kernel's own memory pressure and when the machine booted. It reads
-// and returns the figures; it sets no threshold and maps no figure to a word, which is the caller's
-// to do.
+// in use, on macOS the page counts that make up what is available, the swap in use,
+// the kernel's own memory pressure and when the machine booted. It reads and returns the figures;
+// it sets no threshold and maps no figure to a word, which is the caller's to do.
 //
 // On Linux Read reads /proc/meminfo, /proc/pressure/memory and /proc/stat through
 // github.com/prometheus/procfs, its folder pinned to /proc whatever HOST_PROC says. On macOS it
-// reads sysctls itself (hw.memsize, the page counts, vm.pagesize, vm.swapusage,
-// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics by
-// libSystem's host_statistics64 with no cgo, not by gopsutil, whose macOS build's purego takes over
-// the runtime's cgo hooks when cgo is off. Available and InUse are page counts times the kernel's
-// page size, vm.pagesize, not hw.pagesize, the task's, so a darwin/amd64 build that Rosetta
-// translates on Apple silicon reads them as a native build does. On Windows it calls kernel32's
+// reads sysctls itself (hw.memsize, vm.pagesize, vm.swapusage,
+// kern.memorystatus_vm_pressure_level and kern.boottime), and the Mach host's VM statistics, for
+// Available, InUse and the page counts, by one call of libSystem's host_statistics64 with no cgo,
+// not by gopsutil, whose macOS build's purego takes over the runtime's cgo hooks when cgo is off.
+// Every macOS size but Total and SwapUsed is page counts times the kernel's page size,
+// vm.pagesize, not hw.pagesize, the task's, so a darwin/amd64 build that Rosetta translates on
+// Apple silicon reads them as a native build does. On Windows it calls kernel32's
 // GlobalMemoryStatusEx, GetSystemInfo and GetTickCount64
 // and ntdll's NtQuerySystemInformation, each DLL loaded from the system folder alone. On every other system Read returns an error that
 // matches errors.ErrUnsupported. It starts no program.
@@ -31,9 +32,11 @@ type Reading struct {
 	// keeps for itself at boot, hw.memsize on macOS, and MEMORYSTATUSEX's ullTotalPhys on Windows.
 	Total uint64
 	// Available is the memory a program can take without the machine swapping: MemAvailable on
-	// Linux, and on macOS the free, speculative, purgeable and file-backed pages, the figure
-	// vm_stat's lines of those four names add up to, and MEMORYSTATUSEX's ullAvailPhys on
-	// Windows. Nil when the system did not give it.
+	// Linux, MEMORYSTATUSEX's ullAvailPhys on Windows, and on macOS Free + Purgeable + External,
+	// from one host_statistics64 snapshot. The speculative pages are counted once, in External:
+	// xnu counts a speculative page as pageable external when it queues it (vm_page_speculate,
+	// osfmk/vm/vm_resident.c), so adding Speculative as well would count it twice. Nil when the
+	// system did not give it.
 	Available *uint64
 	// InUse is the memory in use, as each system's own tools count it: MemTotal less MemAvailable
 	// on Linux, ullTotalPhys less ullAvailPhys on Windows, and on macOS what Activity Monitor calls
@@ -43,6 +46,17 @@ type Reading struct {
 	// file-backed pages, which InUse leaves out as Activity Monitor does. Nil when the system did
 	// not give it, and never above Total.
 	InUse *uint64
+	// Free, Speculative, Inactive, Purgeable and External are the pages of the HOST_VM_INFO64
+	// snapshot Available is computed from on macOS, each times the kernel's page size: Free is
+	// free_count less speculative_count, the pages no one holds; Speculative the pages read ahead
+	// from files and not yet used, which External holds too; Inactive every page on the inactive
+	// queue, anonymous and file-backed; Purgeable the pages an app marked as droppable; and
+	// External the file-backed pages on the pageable queues, the active, inactive and speculative
+	// ones. Inactive is given and counted in no other figure: whether to count it is the caller's
+	// to decide, as its anonymous pages are reclaimed only by compressing or swapping them, and the
+	// kernel splits the queue into anonymous and file-backed pages for no caller. Nil on Linux and
+	// Windows, which give none of them, and when macOS did not give them.
+	Free, Speculative, Inactive, Purgeable, External *uint64
 	// SwapUsed is the swap in use: SwapTotal less SwapFree on Linux, vm.swapusage's used on
 	// macOS, and on Windows the pages in use of every page file, as SystemPageFileInformation gives
 	// them, times the page size. Not MEMORYSTATUSEX's page file figures, which are the commit limit
