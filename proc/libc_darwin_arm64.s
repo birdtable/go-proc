@@ -59,3 +59,8 @@ TEXT libc_sysctl_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_sysctl(SB)
 GLOBL	·sysctlAddr(SB), RODATA, $8
 DATA	·sysctlAddr(SB)/8, $libc_sysctl_trampoline<>(SB)
+
+TEXT libc_proc_pidinfo_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_proc_pidinfo(SB)
+GLOBL	·pidInfoAddr(SB), RODATA, $8
+DATA	·pidInfoAddr(SB)/8, $libc_proc_pidinfo_trampoline<>(SB)

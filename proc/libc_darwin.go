@@ -26,6 +26,8 @@ import (
 //   - proc_pid_rusage, a process's phys_footprint (footprint), and its resident size and CPU time
 //     for Table (rusage);
 //   - proc_pidpath, the path of the file a process execs, whose base name is Table's Name (pidPath);
+//   - proc_pidinfo, a process's struct proc_taskinfo, whose context switches SwitchesOf gives
+//     (taskInfo);
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec);
 //   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
@@ -59,12 +61,13 @@ func afterExec()
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_addinherit_np posix_spawn_file_actions_addinherit_np "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_pidinfo proc_pidinfo "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
-	pidPathAddr, sysctlAddr                                                  uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	pidPathAddr, sysctlAddr, pidInfoAddr                                     uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 )
 
 const (
