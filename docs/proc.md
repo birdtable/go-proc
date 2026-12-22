@@ -57,7 +57,7 @@ The reference for [`proc`](../proc). The package doc on
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
   an empty `Forward` passes it none. Where your process ignores SIGCHLD, a program that exits before its
   tree is named, here or in `Start`, is an error and nothing is signalled, as its pid may be another's by
-  then: what it had started runs on.
+  then: what it had started runs on. Nor is a signal passed on to a program that has been reaped so.
 - **Stopping on Ctrl+C.** `proc.StopContext(parent)` gives a context that ends when your process is
   asked to stop: on Unix by SIGINT, SIGTERM or SIGHUP, the signals a nil `Forward` passes on less
   SIGQUIT; on Windows by Ctrl+C, Ctrl+Break, or the console's close, logoff and shutdown events. A

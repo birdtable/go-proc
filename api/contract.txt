@@ -154,6 +154,7 @@ proc	TestForegroundForwardsASignalItIsSent	linux,darwin	With Forward SIGINT, one
 proc	TestForegroundForwardsTheStopSignalsAndSIGQUIT	linux,darwin	The stop signals are SIGINT, SIGTERM and SIGHUP, and Foreground's default Forward is those and SIGQUIT, less what the caller ignores.
 proc	TestForegroundGivesTheTreeGraceOnItsContextsEnd	linux,darwin	The context's end sends the tree SIGTERM and ends it Grace later: Foreground returns 1 s to 3 s after the cancel with Grace 1 s, End EndNone and the context's cause.
 proc	TestForegroundHandsOnThisProcesssOwnStdout	all	A program Foreground runs has its caller's own stdout as its own, the same file by os.SameFile with no pipe between, and all 3 MiB it writes there are in the file, uncapped.
+proc	TestForegroundPassesNoSignalToAGroupNoLongerItsPrograms	linux,darwin	A Forward signal is sent once to the program's process group while the program is Foreground's unreaped child, and not at all once it is not, which is no error, or where the system cannot say, which is one.
 proc	TestForegroundPassesOnASignalDuringTheLeftWait	linux,darwin	A Forward signal sent during the Left wait reaches the processes the tree still holds.
 proc	TestForegroundRefusesWhatItCannotHold	all	A negative Grace, a NUL, a bare name and a Forward of SIGKILL are refused before anything starts, and on Windows a Forward or a Grace is refused as unsupported; a negative Left is no refusal.
 proc	TestForegroundReturnsOnceALeftoverExitsOnTerm	linux,darwin	A member left that exits on SIGTERM ends the run well within a Left of 60 s, and Left is true.

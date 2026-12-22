@@ -70,7 +70,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 		told = f.Started(id)
 	}
 	ask, wait := f.left()
-	t := foreRef{r: root, pid: pid, born: born, kill: by.end.signal}
+	t := foreRef{r: root, pid: pid, born: born, kill: by.end.signal, ask: by.end.ask}
 	cut, waited, ended := foreWait(ctx, f.Grace, wait, t, sigs)
 	if !ended {
 		go func() { _ = cmd.Wait() }() //nolint:errcheck // the program this process may not end is reaped when it exits; Foreground has returned
@@ -89,17 +89,17 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 }
 
 // foreRef names a Foreground tree: the proc mount its processes are read below, its leader's pid and
-// start time, and what sends each signal.
+// start time, what sends each signal, and what says whether the leader is still this process's child.
 type foreRef struct {
 	r    procRoot
 	pid  int
 	born uint64
 	kill func(int, syscall.Signal) error
+	ask  func(int) (bool, error)
 }
 
 // foreWait waits until the leader pid, born at born, has exited, and leaves it unreaped. Each signal
-// sigs carries is passed on to its group by kill, which then holds the leader at least, so its pid is
-// the group's; a group gone, or out of reach (EPERM), is no error. Once ctx ends the tree is ended as
+// sigs carries is passed on to its group (foreRef.pass). Once ctx ends the tree is ended as
 // grace says (foreRef.end), cut is ctx's cause, and the leader is waited for no longer than grace and
 // the larger of wait and endSettle more: ended is false for one still running then, which this process may not end.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
@@ -111,9 +111,7 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 		select {
 		case s := <-sigs:
 			sig, _ := s.(syscall.Signal) //nolint:errcheck // foreHeld let through syscall.Signal alone
-			if e := signalPid(t.kill, -t.pid, sig); e != nil && !errors.Is(e, syscall.ESRCH) && !errors.Is(e, syscall.EPERM) {
-				err = errors.Join(err, e)
-			}
+			err = errors.Join(err, t.pass(sig))
 		case e := <-done:
 			return cut, errors.Join(err, e), true
 		case <-ending:
@@ -132,6 +130,20 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 			return cut, err, false
 		}
 	}
+}
+
+// pass sends sig to the leader's group by kill, once ask says the leader is still this process's
+// unreaped child, so its pid is the group's: where this process ignores SIGCHLD the kernel reaps it as it
+// exits. A no sends nothing and is no error, as the wait for the exit then answers; an ask that fails
+// sends nothing and is one. A group gone, or out of reach (EPERM), is no error.
+func (t foreRef) pass(sig syscall.Signal) error {
+	if is, err := t.ask(t.pid); err != nil || !is {
+		return err
+	}
+	if err := signalPid(t.kill, -t.pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {
+		return err
+	}
+	return nil
 }
 
 // foreRelay passes on, until the returned func is called, each signal sigs carries to every process
@@ -208,8 +220,8 @@ func forwardOf(forward []os.Signal) []os.Signal {
 // and SIGQUIT, the terminal's Ctrl+\.
 func foreSignals() []os.Signal { return append(stopSignals(), syscall.SIGQUIT) }
 
-// foreSeams is what foreTree takes from a test of the package: end is what sends each signal, and how
-// a leader that cannot be named is ended; and began, nil for no hook, is handed the leader's pid once
+// foreSeams is what foreTree takes from a test of the package: end is what sends each signal, what is
+// asked before one is passed on to the leader's group, and how a leader that cannot be named is ended; and began, nil for no hook, is handed the leader's pid once
 // it has started and before it is named.
 type foreSeams struct {
 	end   unnamedEnd

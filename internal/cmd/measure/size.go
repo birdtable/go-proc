@@ -385,7 +385,9 @@ import (
 // after a yes and its members sent their own signal where the group's was withheld (nested_unix.go 10),
 // each system's ask (child_linux.go 3, child_darwin.go 3, child_other.go 4), the macOS shim's kill asked
 // for too (priority_darwin.go 5), and the docs of Cmd, WhyUnkillable and Left (run.go 8).
-const Ceiling = 25262
+// 25276 is that 25262 and 14: Foreground's ask before it passes a signal on to its program's group
+// (foreground_unix.go 12), and the third gap a run's ask leaves, in its comment (proc_unix.go 2).
+const Ceiling = 25276
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

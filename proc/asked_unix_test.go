@@ -224,3 +224,49 @@ func TestARunsGraceEndKillsAGroupItCouldNotAskAfterAtFirst(t *testing.T) {
 		t.Errorf("the run's fault: %v, want the failed ask", g.nestedFault())
 	}
 }
+
+// TestForegroundPassesNoSignalToAGroupNoLongerItsPrograms: Foreground's wait for a program that runs on is
+// handed one signal, its ask planted and its sender recording. A yes, the control, sends the signal to
+// the program's group once; a no sends nothing and is no error; an ask that fails with EPERM, which a
+// send is let fail with, sends nothing and is the wait's error. The test then kills the program, and the
+// wait ends.
+//
+// What it costs when this fails: a Ctrl+C or a SIGTERM passed on, in a caller that ignores SIGCHLD, goes
+// to whichever process group has taken the number of a program that has exited.
+func TestForegroundPassesNoSignalToAGroupNoLongerItsPrograms(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		is    bool
+		err   error
+		sends int
+	}{"yes": {true, nil, 1}, "no": {false, nil, 0}, "failed": {false, syscall.EPERM, 0}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			leader := holding(t)
+			pid := leader.Process.Pid
+			signal, all := recorded()
+			ref := foreRef{pid: pid, kill: signal, ask: func(int) (bool, error) { return c.is, c.err }}
+			sigs := make(chan os.Signal)
+			var cut, err error
+			var ended bool
+			within(t, "Foreground's wait", func() {
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					cut, err, ended = foreWait(t.Context(), 0, 0, ref, sigs)
+				}()
+				sigs <- sigTerm // unbuffered: the wait has it before the program is killed
+				if e := signalPid(syscall.Kill, pid, syscall.SIGKILL); e != nil {
+					t.Errorf("killing the program %d this test started: %v", pid, e)
+				}
+				<-done
+			})
+			if cut != nil || !ended || !errors.Is(err, c.err) {
+				t.Errorf("the wait: cut %v, error %v, ended %t; want none, %v and true", cut, err, ended, c.err)
+			}
+			if want := slices.Repeat([]sent{{-pid, sigTerm}}, c.sends); !slices.Equal(*all, want) {
+				t.Errorf("the wait sent %v, want %v", *all, want)
+			}
+		})
+	}
+}
