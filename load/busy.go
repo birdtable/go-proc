@@ -53,14 +53,11 @@ func busyOver(ctx context.Context, window time.Duration) (BusyReading, error) {
 	if window < minWindow {
 		return BusyReading{}, fmt.Errorf("a window of %v is under the %v the counters need", window, minWindow)
 	}
-	if ctx.Err() != nil {
-		return BusyReading{}, context.Cause(ctx)
-	}
 	timer := time.NewTimer(window)
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-		return BusyReading{}, context.Cause(ctx)
+		return BusyReading{}, fmt.Errorf("the ctx ended before the window did: %w", context.Cause(ctx))
 	case <-timer.C:
 	}
 	after, err := sample()

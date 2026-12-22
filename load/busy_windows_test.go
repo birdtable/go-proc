@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -22,8 +23,9 @@ func TestBusyRefusesAWindowTooShortForTheCounters(t *testing.T) {
 	}
 }
 
-// TestBusyEndsWithItsCtx: a ctx that ended before the call, and one that ends in a window of 20
-// seconds, end Busy with the zero BusyReading and an error that matches the ctx's cause, in under 10.
+// TestBusyEndsWithItsCtx: a ctx that ended before the call, and one that ends a second into a window
+// of an hour, end Busy as they end, with the zero BusyReading and an error that matches the ctx's
+// cause. The clock is synctest's, so the hour is not waited for.
 //
 // What it costs when this fails: a caller that gave up still waits the whole window, or takes the
 // figure of a window it cut short.
@@ -33,18 +35,24 @@ func TestBusyEndsWithItsCtx(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		after time.Duration
-	}{{"before the call", 0}, {"in the window", 200 * time.Millisecond}} {
-		ctx, end := context.WithCancelCause(t.Context())
-		if c.after == 0 {
-			end(cause)
-		} else {
-			time.AfterFunc(c.after, func() { end(cause) })
-		}
-		from := time.Now()
-		r, err := Busy(ctx, 20*time.Second)
-		if took := time.Since(from); !errors.Is(err, cause) || r != (BusyReading{}) || took > 10*time.Second {
-			t.Errorf("a ctx ended %s: %+v, %v after %v; want the zero BusyReading and the ctx's cause in under 10s", c.name, r, err, took)
-		}
+	}{{"before the call", 0}, {"in the window", time.Second}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, end := context.WithCancelCause(t.Context())
+				defer end(nil)
+				if c.after == 0 {
+					end(cause)
+				} else {
+					time.AfterFunc(c.after, func() { end(cause) })
+				}
+				from := time.Now()
+				r, err := Busy(ctx, time.Hour)
+				if waited := time.Since(from); !errors.Is(err, cause) || r != (BusyReading{}) || waited != c.after {
+					t.Errorf("Busy(an hour) = %+v, %v after %v; want the zero BusyReading and the ctx's cause after %v", r, err, waited, c.after)
+				}
+			})
+		})
 	}
 }
 
