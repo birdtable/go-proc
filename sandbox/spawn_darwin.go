@@ -13,9 +13,9 @@ import (
 // POSIX_SPAWN_CLOEXEC_DEFAULT, so the kernel closes at the exec every descriptor but the standard
 // streams, whatever another goroutine made or received since the marking. RunSignals' start is the
 // same with POSIX_SPAWN_SETEXEC alone, which closes what is marked close-on-exec and hands on the
-// rest, as execve does. Package syscall has no posix_spawn, so it is called as golang.org/x/sys/unix calls libc, with no cgo: each
-// function is imported from libSystem here, a trampoline in spawn_darwin_$GOARCH.s jumps to it, and
-// four of syscall's functions are linked by name:
+// rest, as execve does. Package syscall has no posix_spawn, so it is called as golang.org/x/sys/unix
+// calls libc, with no cgo: each function is imported from libSystem here, a trampoline in
+// spawn_darwin_$GOARCH.s jumps to it, and four of syscall's functions are linked by name:
 //   - syscall.syscall6 calls a libc function on the system stack, as syscall does; syscall keeps it,
 //     and its signature, for golang.org/x/sys (go.dev/issue/67401).
 //   - syscall.rawSyscall6, kept the same way, does so and keeps the goroutine's P, as syscall.Exec's
