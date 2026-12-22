@@ -711,8 +711,9 @@ type kernel interface {
 	// reach connects a new socket to h's stream, sends a datagram to h's datagram socket by sendto,
 	// and opens h's file to read and to write, and says what met each.
 	reach(h held) reached
-	// release closes h and removes its folder, which the thread the ruleset restricts may not.
-	release(h held) error
+	// release closes h and removes its folder. A ruleset that holds the files denies its own thread the
+	// removal, and elsewhere asks for it from another.
+	release(h held, elsewhere bool) error
 }
 
 // macKernel is what the macOS block asks of the system: the streams and the
@@ -837,7 +838,7 @@ func applyLinux(k kernel, arch string, n named) error {
 	if err == nil {
 		err = restrictAndProbe(k, h, handledFS, n, prog, refusal(closeSends))
 	}
-	if rerr := k.release(h); err == nil && rerr != nil {
+	if rerr := k.release(h, n.holds()); err == nil && rerr != nil {
 		err = fmt.Errorf("the probe's Unix sockets could not be removed: %w", rerr)
 	}
 	return err

@@ -204,6 +204,9 @@ func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T)
 		if k.handledFS != r.handledFS || !slices.Equal(k.rules, rules) {
 			t.Errorf("%s ABI %d: the ruleset handled %#x and granted %+v, want %#x and %+v", r.arch, r.abi, k.handledFS, k.rules, r.handledFS, rules)
 		}
+		if !k.elsewhere {
+			t.Errorf("%s ABI %d: the probe was released on this thread, which the ruleset denies the removal, want another", r.arch, r.abi)
+		}
 		if want := append([]string{member()[0]}, member()...); !slices.Equal(k.ran, want) {
 			t.Errorf("%s ABI %d: the program run was %q, want %q", r.arch, r.abi, k.ran, want)
 		}

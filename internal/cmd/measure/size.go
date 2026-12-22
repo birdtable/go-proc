@@ -500,7 +500,9 @@ import (
 // and the package (run.go 2).
 // 28796 is that 28784 and 12 of the docs of Run, RunSignals and RunHolding, which say what stays set on the
 // caller after an error (sandbox.go 12).
-const Ceiling = 28796
+// 28802 is that 28796 and 6 of the probe's folder removed on the calling thread when the files are open
+// (kernel_linux.go 5, sandbox.go 1).
+const Ceiling = 28802
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

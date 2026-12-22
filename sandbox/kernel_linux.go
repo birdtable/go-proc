@@ -241,12 +241,17 @@ func opened(path string, mode int) error {
 	return syscall.Close(fd)
 }
 
-// release closes h's sockets, those made, and removes its folder. The
-// ruleset that holds the files denies this thread the removal, so it is done
-// by a goroutine, which runs on another thread: the runtime runs no other
-// goroutine on a thread one has locked, and makes each new thread from a
-// thread of its own, made when this one was locked, before the ruleset.
-func (linuxKernel) release(h held) error {
+// release closes h's sockets, those made, and removes its folder. With the
+// files open the ruleset handles no right a removal asks for, and the filter
+// closes no call of one, so it is done here. A ruleset that holds the files
+// denies this thread the removal, so elsewhere has it done by a goroutine,
+// which runs on another thread: the runtime runs no other goroutine on a
+// thread one has locked, and makes each new thread from a thread of its own,
+// made when this one was locked, before the ruleset.
+func (linuxKernel) release(h held, elsewhere bool) error {
+	if !elsewhere {
+		return releaseHeld(h)
+	}
 	done := make(chan error, 1)
 	go func() { done <- releaseHeld(h) }()
 	return <-done

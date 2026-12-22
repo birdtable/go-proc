@@ -71,7 +71,7 @@ func TestALongTMPDIRIsRefusedByNameAndAProbeFolderTakesItsPlace(t *testing.T) {
 		if filepath.Dir(h.dir) != want || h.stream < 0 || h.dgram < 0 {
 			t.Errorf("%s: the probe is in %q with sockets %d and %d, want it in a folder of %q, both bound", r.claim, h.dir, h.stream, h.dgram, want)
 		}
-		if err := (linuxKernel{}).release(h); err != nil {
+		if err := (linuxKernel{}).release(h, false); err != nil {
 			t.Errorf("%s: releasing the probe: %v", r.claim, err)
 		}
 	}
