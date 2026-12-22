@@ -83,12 +83,30 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 		}
 	}
 	_, wait := f.left()
-	held := foreDrain(ctx, job, wait)
-	end, endErr := endTreeID(id, 0)
-	if errors.Is(endErr, errStale) {
-		endErr = nil
+	left, endErr := foreRest(ctx, id, job, wait, cut != nil && ended == nil, liveOf(job))
+	return foreEnded(cmd, left, cut, errors.Join(told, ended, reaped, endErr))
+}
+
+// foreRest ends what tree id, whose job is job, still holds once its leader has exited, and says
+// whether it held a process then, which it is given up to wait to end by itself (foreDrain). killed
+// is whether the context's end had ended the tree: the job is then waited for until live, its count
+// of active processes, gives none, before what it holds is read, so a process only late to exit is
+// not left. A process left is ended here, and waited for so after. Each wait is emptied's, one of
+// them at most, and a tree that left nothing has neither.
+func foreRest(ctx context.Context, id TreeID, job windows.Handle, wait time.Duration, killed bool, live func() (int, error)) (left bool, err error) {
+	if killed {
+		emptied(live)
 	}
-	return foreEnded(cmd, held || len(end.Signalled)+len(end.Alive) > 0, cut, errors.Join(told, ended, reaped, endErr))
+	left = foreDrain(ctx, job, wait)
+	end, err := endTreeID(id, 0)
+	if errors.Is(err, errStale) {
+		err = nil
+	}
+	left = left || len(end.Signalled)+len(end.Alive) > 0
+	if left && !killed && err == nil {
+		emptied(live)
+	}
+	return left, err
 }
 
 // foreDrain says whether job holds a process once the leader has exited, and waits up to wait, or

@@ -358,7 +358,8 @@ type Cmd struct {
 	// long past the kill for a process that left the tree. A negative Drain is refused, and so is one
 	// that with Grace passes the longest time.Duration. Drain never lengthens Timeout, the program's
 	// own bound, which ends the program as without it: it is the read after the kill. Run returns at
-	// most Timeout, Grace and Drain after the program starts, and with a Stdout or Stderr writer
+	// most Timeout, Grace and Drain after the program starts, on Windows later by the time a killed
+	// process then takes to exit, five seconds at most, and with a Stdout or Stderr writer
 	// later by the time the Write in flight then takes and one Write more, of what is left; under
 	// Stream, Drain's clock stops while a read waits on the writer, and past it the writer is given
 	// one read more of a pipe still held, and on Unix what a pipe no process holds held. On Unix
@@ -624,7 +625,8 @@ type Result struct {
 	// exited, a sign the program started one it did not wait for. The tree is killed whole all the
 	// same, and Code and the error are as they would be without it. A run ended by its Timeout, its
 	// MaxOutput, ctx or a limit reads Left as one whose program exited, once the kill has ended the
-	// leader. A process exiting at the moment of the check counts as left. A run that ends with
+	// leader, and on Windows once each process it killed has exited or five seconds have passed. A
+	// process exiting by itself at the moment of the check counts as left. A run that ends with
 	// WhyUnkillable or WhyEscaped reads Left true: a process outlived the kill, or left the tree.
 	//
 	// On Linux and macOS it is a listing of the program's process group, the program aside: /proc on
@@ -637,8 +639,8 @@ type Result struct {
 	// namespace's init: under an init that never reaps, as a container's may be, it stays a zombie of
 	// the group, and Left reads true. A listing, or the stop before it,
 	// that fails is true, and so is Left on the BSDs, which list no group here. On Windows it is the
-	// job's count of live processes, read after the program's wait returns and before the job is
-	// closed. A console host Windows started for the tree, which ends only after the last process on
+	// job's count of live processes, read after the program's wait returns, and after the wait for
+	// the killed where the run was ended, and before the job is closed. A console host Windows started for the tree, which ends only after the last process on
 	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
 	// then counts, unless its own handle said it had ended once the wait returned, read before the
 	// count and the listing after the wait. Windows may count a process before the job's listing
@@ -1018,6 +1020,14 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 // from here reaches, as when a process of it changed its user, ends the run at most Grace and
 // Drain after the kill was due, with WhyUnkillable, and runs on. A system with no way to kill a
 // whole tree runs nothing and returns an error wrapping errors.ErrUnsupported.
+//
+// When Run returns, the program has ended, WhyUnkillable aside, and so has each process of its tree
+// the kill reached on Windows and macOS, while on Linux and the BSDs each has been sent SIGKILL and
+// may take a moment more to exit, unless the run had a cgroup, which is removed once it is empty.
+// On Windows Run learns that from the job's count of live processes alone, and waits for it only
+// after a kill, for five seconds at most: at that bound, or at a count that cannot be read, it
+// returns with no error for it, and Left and Held say what the tree held. A run whose tree ended by
+// itself waits for nothing.
 func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := c.refused(); err != nil {
 		return Result{Code: -1}, err
