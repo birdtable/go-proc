@@ -43,17 +43,21 @@ func newLoginUnit(t *testing.T) loginUnit {
 		}
 	}
 	t.Cleanup(func() {
-		ctx := context.WithoutCancel(t.Context())
-		if err := Remove(ctx, u.p, u.run); err != nil {
+		if err := Remove(context.WithoutCancel(t.Context()), u.p, u.run); err != nil {
 			t.Errorf("the made-up unit %s could not be removed after the test: %v", u.p.Name, err)
 		}
-		// Only the last run can be running still, and only while its pid is a PowerShell's: Windows gives
-		// the pid of a program that ended to another.
-		if pids := u.ran(t); len(pids) > 0 {
-			_, _, _ = u.run(ctx, []string{"taskkill.exe", "/F", "/PID", strconv.Itoa(pids[len(pids)-1]), "/FI", "IMAGENAME eq powershell.exe"})
-		}
+		u.killLast(t)
 	})
 	return u
+}
+
+// killLast ends the last run of the task's program after the test. Only that one can be running still,
+// and only while its pid is a PowerShell's: Windows gives the pid of a program that ended to another.
+func (u loginUnit) killLast(t *testing.T) {
+	t.Helper()
+	if pids := u.ran(t); len(pids) > 0 {
+		_, _, _ = u.run(context.WithoutCancel(t.Context()), []string{"taskkill.exe", "/F", "/PID", strconv.Itoa(pids[len(pids)-1]), "/FI", "IMAGENAME eq powershell.exe"})
+	}
 }
 
 // ran is the pid of each run of the task so far, the first one first; none on another system.
