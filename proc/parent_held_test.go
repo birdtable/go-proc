@@ -29,10 +29,6 @@ func TestARunWithEndWithParentEndsItsWholeTreeWhenItsCallerIsKilled(t *testing.T
 	}
 }
 
-// goneWithin is how long goneBy waits for a process of the tree to end once its caller is killed:
-// far longer than a kill and a reap take, short of go test's timeout.
-const goneWithin = 30 * time.Second
-
 // A treePid is a process of the tree a killed caller left, by its pid and its start.
 type treePid struct {
 	what string

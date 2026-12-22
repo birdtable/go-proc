@@ -11,7 +11,8 @@ import "os"
 // methods may be called from several goroutines, as an *os.Process's may.
 type Leader struct{ leading }
 
-// Pid is the leader's process id.
+// Pid is the leader's process id, the one it was started with, and stays so after Wait and Release.
+// Once the leader is reaped or released the pid may be another process's, so send no signal to it.
 func (l *Leader) Pid() int { return l.pid() }
 
 // Kill ends the leader at once, and it alone: Stop ends its tree. It answers as an *os.Process's

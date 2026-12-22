@@ -25,6 +25,11 @@ const helperMode = "proc-helper:"
 // holdFor is how long a holding helper lives unless it is killed, longer than any test.
 const holdFor = 10 * time.Minute
 
+// goneWithin is how long a row or a helper waits for a process it killed, or whose caller it killed,
+// to be gone: far longer than a kill and a reap take, short of go test's timeout. It is here, in a
+// file with no go:build line, as files of every Unix read it.
+const goneWithin = 30 * time.Second
+
 // treeLimit is the TreeMemory a row holds a tree to: 64 MiB, and under -race raceMemory more, so a
 // helper with the detector keeps the margin it has without it. A row whose point is the exact size
 // of a limit, and a unit row of hold, keep their own sizes.
@@ -37,8 +42,10 @@ func inHelper() bool {
 
 // TestMain is a helper when the binary was started as one, and otherwise starts the tests from the
 // environment testkit.Main makes: no GIT_ variable, no setting of the person's, and the home, temp
-// and XDG_ folders beneath one removed after the run. After the tests, no goroutine of the package or
-// of os/exec may be left.
+// and XDG_ folders beneath one removed after the run. No test starts, whatever -run names, while the
+// package's files send a signal outside signalPid and signalFD, or cannot be read (signalsUnguarded):
+// a test that signals a pid of -1 ends every process of the person who runs it. After the tests, no
+// goroutine of the package or of os/exec may be left.
 func TestMain(m *testing.M) {
 	if inHelper() {
 		code := helper(strings.TrimPrefix(os.Args[1], helperMode), os.Args[2:])
@@ -46,6 +53,10 @@ func TestMain(m *testing.M) {
 			syscall.Exit(code)
 		}
 		os.Exit(code)
+	}
+	if bad := signalsUnguarded("."); len(bad) > 0 {
+		fmt.Fprintf(os.Stderr, "proc: no test was started, as a signal may go to a pid nothing checked:\n\n%s\n", strings.Join(bad, "\n"))
+		os.Exit(1)
 	}
 	// go-proc's policy: a go a test starts reads no workspace. testkit pins none, so it is set here and kept.
 	if err := os.Setenv("GOWORK", "off"); err != nil {

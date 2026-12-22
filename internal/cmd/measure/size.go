@@ -359,8 +359,9 @@ import (
 // end of a start it fails (detach_unix.go 27), the guard job kept open on Windows (detach_windows.go
 // 29), what Leader.Wait lets go between the exit and the reap, and Release never does
 // (treeleader_other.go 21, treeleader_windows.go 15, treeleader.go 8), and Cmd.EndWithParent's doc of
-// an exec (run.go 1).
-const Ceiling = 24497
+// an exec (run.go 1). 24503 is that 24497 and 6 of Leader.Pid kept after Release, where it was -1 on
+// Unix, with its doc (treeleader_other.go 3, treeleader_windows.go 2, treeleader.go 1).
+const Ceiling = 24503
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
