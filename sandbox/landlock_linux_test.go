@@ -12,11 +12,19 @@ import (
 )
 
 // onItsOwnThread runs f on a thread of its own, locked and never unlocked, so
-// what f does to its thread ends with it.
+// what f does to its thread ends with it. That thread is never the process's
+// main one, which the Go runtime parks for good where it would end another: a
+// descriptor table f made its own would live on there, with a copy of every
+// descriptor other tests had open.
 func onItsOwnThread(f func() error) error {
 	done := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
+		if unix.Gettid() == unix.Getpid() {
+			defer runtime.UnlockOSThread()
+			done <- onItsOwnThread(f) // on another thread, as this one is held until it answers
+			return
+		}
 		done <- f()
 	}()
 	return <-done
