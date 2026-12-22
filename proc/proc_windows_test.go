@@ -29,7 +29,7 @@ type watcher struct {
 // watching makes the test's watcher, named for the test and this process, closed when the test ends.
 func watching(t *testing.T) *watcher {
 	t.Helper()
-	name := fmt.Sprintf(`\\.\pipe\go-proc-test-%d-%s`, os.Getpid(), t.Name())
+	name := fmt.Sprintf(`\\.\pipe\go-proc-test-%d-%s`, os.Getpid(), strings.ReplaceAll(t.Name(), "/", "-")) // a pipe's name holds no folder
 	p, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		t.Fatal(err)
@@ -44,11 +44,19 @@ func watching(t *testing.T) *watcher {
 	return w
 }
 
+// connect waits for a helper to open the pipe.
+func (w *watcher) connect() error {
+	if err := windows.ConnectNamedPipe(windows.Handle(w.f.Fd()), nil); err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+		return err
+	}
+	return nil
+}
+
 // opened waits for the helper to write its two pids, opens each process while it waits, and lets
 // the helper go on.
 func (w *watcher) opened(t *testing.T) []windows.Handle {
 	t.Helper()
-	if err := windows.ConnectNamedPipe(windows.Handle(w.f.Fd()), nil); err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
+	if err := w.connect(); err != nil {
 		t.Fatal(err)
 	}
 	line, err := bufio.NewReader(w.f).ReadString('\n')

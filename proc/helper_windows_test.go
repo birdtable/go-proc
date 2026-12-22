@@ -713,12 +713,14 @@ func brkNoWindow() int {
 // heldModes runs the helper modes of a start whose caller a test kills, and consoleModes's, and
 // says whether mode is one:
 //
-//   - detach-at <stage> <binary> [inherit-all]: starts a tree by detachWith whose leader is outlive
+//   - detach-at <stage> <binary> [inherit-all|breakaway]: starts a tree by detachWith whose leader is outlive
 //     with this helper's pid and binary, its output this helper's stdout; at the startStage named
 //     stage it writes "held " and the leader's pid and a newline, and holds there while holdWhile
 //     does. With inherit-all it first starts hold-while with binary by CreateProcess with every
 //     inheritable handle of this helper handed on, and writes "inheriting " and that process's pid
-//     and a newline.
+//     and a newline. With breakaway the tree is started with Detached.Breakaway, and "leader " and
+//     the leader's pid and a newline come before the held line, whose pid at stageAsked is that of
+//     the process that is asked.
 //   - outlive <pid> <binary>: waits for process pid to end, writes "outlived " and its own pid and a
 //     newline, then holds while holdWhile does.
 //   - race <start|run> <binary>: writes "go" and a newline, then starts a holding helper by
@@ -726,34 +728,47 @@ func brkNoWindow() int {
 //     go, and a newline once the leader is in its guard, then "resumed" and a newline once it is
 //     resumed, before the guard is lifted, and holds once the tree is whole, before
 //     detachWith returns; or by Run (run), as runner does.
+//
+// and breakawayModes's.
 func heldModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "detach-at" && len(args) == 2:
-		return detachAt(startStage(args[0]), args[1], false), true
-	case mode == "detach-at" && len(args) == 3 && args[2] == "inherit-all":
-		return detachAt(startStage(args[0]), args[1], true), true
+		return detachAt(startStage(args[0]), args[1], ""), true
+	case mode == "detach-at" && len(args) == 3 && (args[2] == "inherit-all" || args[2] == "breakaway"):
+		return detachAt(startStage(args[0]), args[1], args[2]), true
 	case mode == "outlive" && len(args) == 2:
 		return outlive(args[0], args[1]), true
 	case mode == "race" && len(args) == 2:
 		return race(args[0], args[1]), true
 	}
+	if code, ok := breakawayModes(mode, args); ok {
+		return code, true
+	}
 	return consoleModes(mode, args)
 }
 
 // detachAt is the detach-at helper.
-func detachAt(stage startStage, binary string, inherit bool) int {
+func detachAt(stage startStage, binary, with string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
 	}
 	cmd := exec.Command(exe, helperMode+"outlive", strconv.Itoa(os.Getpid()), binary) //nolint:gosec,noctx // the test binary itself, as a helper; the tree outlives every context
 	cmd.Env, cmd.Stdout, cmd.Stderr = Bare(), os.Stdout, os.Stdout
-	code := 0
-	_, err = detachWith(cmd, Detached{}, func(s startStage, pid int) {
+	code, leader := 0, 0
+	_, err = detachWith(cmd, Detached{Breakaway: with == "breakaway"}, func(s startStage, pid int) {
+		if s == stageGuarded {
+			leader = pid
+		}
 		if s != stage {
 			return
 		}
-		if inherit {
+		if with == "breakaway" {
+			if code = wrote(fmt.Fprintf(os.Stdout, "leader %d\n", leader)); code != 0 {
+				return
+			}
+		}
+		if with == "inherit-all" {
 			process, holder, err := startInheritingAll("hold-while", binary)
 			if err != nil {
 				code = wrote(0, err)

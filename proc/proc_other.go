@@ -67,6 +67,9 @@ func (*group) useProcs(func(func(procRoot) error) error) {}
 // useCountLag does nothing: this system has no job to count.
 func (*group) useCountLag(int) {}
 
+// allowBreakaway does nothing: Run refuses every run here, with errNoTree.
+func (*group) allowBreakaway(bool) error { return nil }
+
 // holdParent does nothing: Run refuses every run here, with errNoTree.
 func (*group) holdParent(bool, []string, func(int)) {}
 

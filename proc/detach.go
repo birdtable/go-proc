@@ -46,6 +46,20 @@ type Detached struct {
 	// PriorityNormal, the zero value, the caller's own, or PriorityReset, the system's ordinary one,
 	// as each value says. Any other value is refused, PriorityLow too.
 	Priority Priority
+	// Breakaway, on Windows, starts the tree out of every Job Object the caller is in, so no end of
+	// those jobs ends it. The zero value, false, nests the tree's job in the caller's, and a caller's
+	// job that ends its processes ends the tree too. From a caller in no job the two are the same.
+	//
+	// It is whole or it is nothing: where any job the caller is in does not allow breakaway, its own
+	// or one outside that, Start starts nothing and the error matches ErrNoBreakaway, and a caller
+	// that takes the nested tree instead asks again without it. A run's job allows it only with
+	// Cmd.Breakaway, which is refused beside any Limits. A job that does not allow it is a refusal
+	// even where it would never have ended the tree, since Start cannot read an outer job's limits.
+	//
+	// On every other system it changes nothing: Run's kill reaches each process descended from its
+	// program, across sessions, as read when it fires, so a tree started inside a run is not promised
+	// to outlive that run.
+	Breakaway bool
 }
 
 // Tree is a tree Start started.
@@ -75,6 +89,14 @@ var errStale = ErrStale
 // handles ErrStale handles it. No job is opened and nothing is signalled, and the tree runs on. On
 // every other system no call returns it.
 var ErrOtherSession = errors.New("proc: the tree id is of another session than this process's, and nothing was signalled")
+
+// ErrNoBreakaway is a Start with Detached.Breakaway on Windows from a caller in a Job Object that
+// lets no process leave it: nothing was started. The error says whether that job is the caller's own
+// or one outside it. On every other system no call returns it.
+var ErrNoBreakaway = errors.New("proc: a job the caller is in allows no breakaway, so the tree cannot leave it and was not started")
+
+// errNoBreakaway is what Start returns for ErrNoBreakaway, as errStale is for ErrStale.
+var errNoBreakaway = ErrNoBreakaway
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
 // without it a process that took a reaped leader's pid would be taken for the leader, and its group
@@ -113,8 +135,11 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // Start starts d's program detached and returns its tree. On Unix the program leads a session of
 // its own, so the hangup a terminal sends when it closes does not reach it; on Windows it has no
 // console, so none opens, and is in a Job Object of its own. On Windows a caller that is in a job
-// cannot start a tree out of it: the tree's job is nested in the caller's, and a caller's job that
-// ends its processes ends the tree too, and a console program the tree starts opens a console, and
+// starts the tree in it, unless Detached.Breakaway asks for one that leaves: the tree's job is nested
+// in the caller's, and a caller's job that ends its processes ends the tree too. A Breakaway start
+// from a caller in a job makes one more process, sort.exe of the system's folder, for a moment, to
+// learn whether an outer job kept the leader, which is still suspended then; Start ends it before it
+// returns, and a caller killed in that moment leaves it to end by itself, at once. On Windows a console program the tree starts opens a console, and
 // its window, unless it is started with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader
 // is made in its tree's job, and in a job that ends it if the caller dies before the tree is whole,
 // before its first instruction, so a caller killed while Start runs leaves no process; a Windows

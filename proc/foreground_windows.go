@@ -48,7 +48,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 	_, err = startAt(cmd, f.Priority, env, func() error {
 		guard, err := killingJob("leader's guard job")
 		if err == nil {
-			l, err = admit(guard, job, cmd, nil)
+			l, err = admit(guard, job, cmd, false, nil)
 			err = errors.Join(err, windows.CloseHandle(guard))
 		}
 		return err

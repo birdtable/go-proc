@@ -98,19 +98,27 @@ func detach(cmd *process, d Detached, _ procRoot, _ string) (Tree, error) {
 type startStage string
 
 // The steps of a detached start, in order: the leader made in its guard job and the tree's job,
-// suspended; given its handle of the tree's job; resumed; and the guard's kill on close lifted, the
-// tree then whole.
+// suspended; for a Breakaway start by a caller in a job, the process asked whether every job let the
+// leader go, alive; the leader given its handle of the tree's job; resumed; and the guard's kill on
+// close lifted, the tree then whole.
 const (
 	stageGuarded startStage = "guarded"
+	stageAsked   startStage = "asked"
 	stageGiven   startStage = "given"
 	stageResumed startStage = "resumed"
 	stageFreed   startStage = "freed"
 )
 
-// detachWith is detach, which reads d's Priority alone, as cmd holds the rest. at, given only by a test of the package, is called at each startStage with
-// the leader's pid, before this process closes its handles of the guard and the tree's job;
-// production code passes nil.
+// detachWith is detach, which reads d's Priority and Breakaway alone, as cmd holds the rest. at,
+// given only by a test of the package, is called at each startStage with the leader's pid, or at
+// stageAsked the asked process's, before this process closes its handles of the guard and the tree's
+// job; production code passes nil.
 func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error) {
+	if d.Breakaway {
+		if err := ownJobRefuses(); err != nil {
+			return Tree{}, err
+		}
+	}
 	name := jobName()
 	id, err := sessionTree(name)
 	if err != nil {
@@ -124,10 +132,13 @@ func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error
 	if d.Priority == PriorityReset {
 		cmd.SysProcAttr.CreationFlags |= windows.NORMAL_PRIORITY_CLASS
 	}
+	if d.Breakaway {
+		cmd.SysProcAttr.CreationFlags |= windows.CREATE_BREAKAWAY_FROM_JOB
+	}
 	var l *Leader
 	guard, err := killingJob("leader's guard job")
 	if err == nil {
-		l, err = admit(guard, job, cmd, at)
+		l, err = admit(guard, job, cmd, d.Breakaway, at)
 		err = errors.Join(err, windows.CloseHandle(guard))
 	}
 	if err = errors.Join(err, windows.CloseHandle(job)); err != nil {
@@ -145,11 +156,12 @@ func jobName() string {
 
 // admit makes cmd's program, its SysProcAttr set, suspended, in guard and then in job (born), so it
 // runs no instruction outside them, gives the leader its handle of job, resumes it, and lifts guard's
-// kill on close. A leader not made is no tree, and nothing runs. A leader that is not given its
-// handle, not resumed, or whose guard is not lifted, is ended with guard, and with what it started,
-// and reaped, so nothing started runs: what it costs is the tree, which Start does not give. at is
-// detachWith's.
-func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) (*Leader, error) {
+// kill on close. With leaves, the leader made to break away, it is checked to have left every job of
+// this process's while it is still suspended (outerJobRefuses). A leader not made is no tree, and
+// nothing runs. A leader that did not leave, is not given its handle, not resumed, or whose guard is
+// not lifted, is ended with guard, and with what it started, and reaped, so nothing started runs:
+// what it costs is the tree, which Start does not give. at is detachWith's.
+func admit(guard, job windows.Handle, cmd *process, leaves bool, at func(startStage, int)) (*Leader, error) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	l, err := born(cmd, guard, job)
 	if err != nil {
@@ -161,7 +173,12 @@ func admit(guard, job windows.Handle, cmd *process, at func(startStage, int)) (*
 		}
 	}
 	reached(stageGuarded)
-	err = give(job, l)
+	if leaves {
+		err = outerJobRefuses(at)
+	}
+	if err == nil {
+		err = give(job, l)
+	}
 	if err == nil {
 		reached(stageGiven)
 		err = resume(uint32(l.Pid())) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int

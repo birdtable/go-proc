@@ -39,7 +39,7 @@ func TestErrNotHeldIsTheClassOfRefusalsThisSystemCannotHold(t *testing.T) {
 	for name, err := range map[string]error{
 		"errTimeout": errTimeout, "errGrace": errGrace, "errEmptyPath": errEmptyPath, "errTreeMemoryWide": errTreeMemoryWide,
 		"errContainedTerminal": errContainedTerminal, "errContainedDir": errContainedDir, "ErrBatch": ErrBatch, "errNoTree": errNoTree,
-		"errNUL": errNUL,
+		"errNUL": errNUL, "errBreakawayLimits": errBreakawayLimits, "ErrNoBreakaway": ErrNoBreakaway,
 	} {
 		if errors.Is(err, ErrNotHeld) {
 			t.Errorf("%s: %v, want no ErrNotHeld: it is no refusal of what this system cannot hold", name, err)

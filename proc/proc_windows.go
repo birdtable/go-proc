@@ -21,7 +21,8 @@ import (
 
 // A group is a child's Job Object: set to kill every process in it when its last handle closes,
 // with no breakaway allowed, so the child and every process it starts stay in it until the job is
-// ended. The child is assigned to the job before a single instruction of it runs. A job ends its
+// ended; only with Cmd.Breakaway may one that asks to leave it do so (allowBreakaway), and one that
+// does not ask stays. The child is assigned to the job before a single instruction of it runs. A job ends its
 // processes by its handle, not by a pid, so a kill after the child is reaped reaches nothing else;
 // and when this process dies, its handle closes and the job kills what is in it. That holds a
 // program that does not take the job's handle, as Limits.TreeMemory says of its limits: a process
@@ -51,6 +52,9 @@ type group struct {
 	watch *jobWatch
 	// lim is what start holds the job to once the child is made in it, TreeMemory among them.
 	lim Limits
+	// breakaway is whether the job lets a process that asks leave it, which each set of its limits
+	// says again, as a set replaces the last (allowBreakaway).
+	breakaway bool
 	// left is whether the job held a live process once the child's wait returned, and held what
 	// it held then (jobLeft).
 	left bool
@@ -89,7 +93,7 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	}
 	// TreeMemory waits for start: CreateProcess charges the program's image to the job it makes it in,
 	// so a limit below that would fail the start with ERROR_COMMITMENT_LIMIT, and name no limit.
-	if err := holdJob(job, Limits{Processes: lim.Processes}); err != nil {
+	if err := holdJob(job, Limits{Processes: lim.Processes}, false); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: setting the child's job to kill on close, and its limits: %w", err), windows.CloseHandle(job))
 	}
 	g := &group{cmd: cmd, job: job, grace: grace, lim: lim}
@@ -113,10 +117,15 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	return g, nil
 }
 
-// holdJob sets job to end what is in it when its last handle closes, and holds it to lim.
-func holdJob(job windows.Handle, lim Limits) error {
+// holdJob sets job to end what is in it when its last handle closes, and holds it to lim. With
+// breakaway it lets go a process made with CREATE_BREAKAWAY_FROM_JOB, and never, by
+// JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, one that did not ask.
+func holdJob(job windows.Handle, lim Limits, breakaway bool) error {
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if breakaway {
+		info.BasicLimitInformation.LimitFlags |= windows.JOB_OBJECT_LIMIT_BREAKAWAY_OK
+	}
 	limit(&info, lim)
 	return setJob(job, windows.JobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil) //nolint:gosec // G103: the job call takes the struct Windows defines, by its address and size
@@ -193,7 +202,7 @@ func (g *group) start(ctx context.Context) error {
 		return errors.Join(err, g.stop(), g.reap())
 	}
 	if g.lim.TreeMemory > 0 {
-		if err := holdJob(g.job, g.lim); err != nil {
+		if err := holdJob(g.job, g.lim, g.breakaway); err != nil {
 			return errors.Join(fmt.Errorf("proc: holding the child's job to its memory limit: %w", err), g.stop(), g.reap())
 		}
 	}

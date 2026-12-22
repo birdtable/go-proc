@@ -32,15 +32,20 @@ func startTestProcess(c *process) error {
 	return startInTestsJob(c)
 }
 
-// startInTestsJob starts c suspended, puts it in the tests' job, and only then resumes it, as Run
-// does with a run's own job: c runs no instruction outside the job. A c that cannot be put in the
-// job, or resumed, is killed and reaped before the error is given. Windows 8 and later nest jobs,
-// so a run c makes inside it makes its own job, nested in this one.
+// startInTestsJob starts c in the tests' job (startInJob).
 func startInTestsJob(c *process) error {
 	job, err := testsJob()
 	if err != nil {
 		return err
 	}
+	return startInJob(c, job)
+}
+
+// startInJob starts c suspended, puts it in job, and only then resumes it: c runs no instruction
+// outside the job. A c that cannot be put in the job, or resumed, is killed and reaped before the
+// error is given. Windows 8 and later nest jobs, so a run c makes inside it makes its own job,
+// nested in this one.
+func startInJob(c *process, job windows.Handle) error {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -60,7 +65,7 @@ func startInTestsJob(c *process) error {
 	if held != nil {
 		killed := c.Process.Kill()
 		_ = c.Wait() // reaped; its exit is the kill's
-		return errors.Join(fmt.Errorf("putting the test's process %d in the tests' job: %w", c.Process.Pid, held), killed)
+		return errors.Join(fmt.Errorf("putting the test's process %d in its job: %w", c.Process.Pid, held), killed)
 	}
 	return nil
 }

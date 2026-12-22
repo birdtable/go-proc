@@ -155,6 +155,9 @@ func grouped(cmd *process, grace, drain time.Duration, _ Limits, _ func(), noTer
 	return g, nil
 }
 
+// allowBreakaway does nothing: there is no job here for a process to leave.
+func (*group) allowBreakaway(bool) error { return nil }
+
 // holdParent has the run end its whole group when the caller dies, where want, reaper being the
 // reaper's program and its arguments, reaperArgv's when empty, and beforeGive a test's hook or nil
 // (seams).

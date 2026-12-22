@@ -1,0 +1,262 @@
+//go:build windows
+
+package proc
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the rows open and wait on the processes a start made, by the calls Windows makes them with
+)
+
+// breakawayModes runs the helper modes of the Breakaway rows, and says whether mode is one:
+//
+//   - leave-by <leaves> <p> <pipe>: starts pipe-nested <pipe> hold by Start with
+//     Detached.Breakaway leaves and Priority p, then a holding helper that does not ask to leave,
+//     writes "id " and the tree's id and "child " and the holder's pid, each line ended by a newline,
+//     and exits 0 once its stdin ends.
+//   - asks: starts a holding helper by detachWith with Breakaway, and writes "refused " and which
+//     job refused it, "own", "outer", "other" or "none", then "stages " and each startStage reached,
+//     by commas, or "-", then "left " and how many of the processes those stages named still run,
+//     each line ended by a newline.
+//   - run-asks: runs asks by Run with Breakaway, and writes what it wrote.
+//   - outside <pipe> <test> <binary>: runs the test named test in a test binary of its own, for a
+//     row that needs a caller in no job (outside).
+func breakawayModes(mode string, args []string) (int, bool) {
+	switch {
+	case mode == "leave-by" && len(args) == 3:
+		return leaveBy(args[0] == "true", args[1], args[2]), true
+	case mode == "asks" && len(args) == 0:
+		return asks(), true
+	case mode == "run-asks" && len(args) == 0:
+		return runAsks(), true
+	case mode == "outside" && len(args) == 3:
+		return runOutside(args[0], args[1], args[2]), true
+	}
+	return 0, false
+}
+
+// leaveBy is the leave-by helper.
+func leaveBy(leaves bool, priority, pipe string) int {
+	p, err := strconv.Atoi(priority)
+	if err != nil {
+		return wrote(0, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "pipe-nested", pipe, "hold"}, Priority: Priority(p), Breakaway: leaves})
+	if err != nil {
+		return wrote(0, err)
+	}
+	child, err := helping("hold")
+	if err != nil {
+		return wrote(0, errors.Join(err, Stop(tree.ID)))
+	}
+	if code := wrote(fmt.Fprintf(os.Stdout, "id %s\nchild %d\n", tree.ID, child.Process.Pid)); code != 0 {
+		return code
+	}
+	_, err = io.Copy(io.Discard, os.Stdin)
+	return wrote(0, err)
+}
+
+// asks is the asks helper.
+func asks() int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	cmd := exec.Command(exe, helperMode+"hold") //nolint:gosec,noctx // the test binary itself, as a helper; the start is to be refused
+	cmd.Env = Bare()
+	var stages []string
+	var made []windows.Handle
+	var opened error
+	tree, err := detachWith(cmd, Detached{Breakaway: true}, func(s startStage, pid int) {
+		stages = append(stages, string(s))
+		h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+		if err != nil {
+			opened = errors.Join(opened, fmt.Errorf("opening process %d at %s: %w", pid, s, err))
+			return
+		}
+		made = append(made, h) // open until this helper exits, so the pid stays its process's own
+	})
+	left := 0
+	for _, h := range made {
+		event, err := windows.WaitForSingleObject(h, 0)
+		if opened = errors.Join(opened, err); event != windows.WAIT_OBJECT_0 {
+			left++
+		}
+	}
+	by := "other"
+	switch {
+	case err == nil:
+		by, opened = "none", errors.Join(opened, Stop(tree.ID))
+	case errors.Is(err, ErrNoBreakaway) && errors.Is(err, errOwnJobHolds):
+		by = "own"
+	case errors.Is(err, ErrNoBreakaway) && errors.Is(err, errOuterJobHolds):
+		by = "outer"
+	}
+	if by == "other" || opened != nil {
+		return wrote(0, errors.Join(err, opened))
+	}
+	if len(stages) == 0 {
+		stages = []string{"-"}
+	}
+	return wrote(fmt.Fprintf(os.Stdout, "refused %s\nstages %s\nleft %d\n", by, strings.Join(stages, ","), left))
+}
+
+// runAsks is the run-asks helper.
+func runAsks() int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	res, err := Run(context.Background(), Cmd{Path: exe, Args: []string{helperMode + "asks"}, Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, Breakaway: true})
+	if err != nil || res.Code != 0 {
+		return wrote(0, fmt.Errorf("the asks helper exited %d (%w): %s", res.Code, err, res.Stderr))
+	}
+	return wrote(os.Stdout.Write(res.Stdout))
+}
+
+// A test binary run outside every job: the argument that tells it so, how long its tests may take,
+// and how long the helper that runs it lets it live.
+const (
+	outsideMark = "go-proc-outside"
+	outsideTest = 4 * time.Minute
+	outsideLife = 5 * time.Minute
+)
+
+// setting is what a test binary run outside every job is given of the one that asked for it.
+type setting struct {
+	Dir string
+	Env []string
+}
+
+// outside is whether the test runs in a test binary that is in no job, and so may go on. A hosted
+// runner holds its steps in a job that allows no breakaway, so no process started from there, by any
+// flag, is out of it. Asked there, or on any other machine, outside has the system's own service make
+// the outside helper, by WMI's Win32_Process.Create, whose processes are the service's and not this
+// one's; that helper runs this test again in a binary of its own. outside then fails the test unless
+// that binary ran it and it passed, logs what it wrote, and gives false.
+//
+// In that binary outside first reads that it is in no job, and fails the test where it is in one: a
+// row that needs a caller outside every job is never skipped. The binary ends its test at
+// outsideTest, the helper ends the binary at outsideLife or as the asking binary ends, and then
+// exits itself.
+func outside(t *testing.T) bool {
+	t.Helper()
+	if slices.Contains(os.Args, outsideMark) {
+		if in, err := inAnyJob(windows.CurrentProcess()); err != nil || in {
+			t.Fatalf("the test binary made outside every job is in one: %t, %v", in, err)
+		}
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	given, err := json.Marshal(setting{Dir: dir, Env: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := watching(t)
+	ask := exec.CommandContext(t.Context(), system+`\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command", //nolint:gosec // the system's own program, by its whole path
+		`$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=$env:OUTSIDE_LINE}; "made $($r.ReturnValue)"`)
+	ask.Env = append(os.Environ(), fmt.Sprintf(`OUTSIDE_LINE="%s" %soutside "%s" %s %d`, exe, helperMode, w.name, t.Name(), os.Getpid()))
+	if out, err := combinedOutput(ask); err != nil || strings.TrimSpace(string(out)) != "made 0" {
+		t.Fatalf("asking WMI for a process outside every job: %v, %q, want it made", err, out)
+	}
+	var said strings.Builder
+	code := "none"
+	within(t, "the test run outside every job", func() {
+		if err := w.connect(); err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := w.f.Write(append(given, '\n')); err != nil {
+			t.Error(err)
+			return
+		}
+		for r := bufio.NewReader(w.f); code == "none"; {
+			line, err := r.ReadString('\n')
+			if c, ok := strings.CutPrefix(line, "exit "); ok {
+				code = strings.TrimSpace(c)
+				continue
+			}
+			_, _ = said.WriteString("| " + line) // a strings.Builder's write returns no error
+			if err != nil {
+				t.Errorf("reading what the test run outside every job wrote: %v", err)
+				return
+			}
+		}
+	})
+	t.Logf("outside every job, exit %s:\n%s", code, said.String())
+	if code != "0" || !strings.Contains(said.String(), "| --- PASS: "+t.Name()+" ") {
+		t.Errorf("the test run outside every job exited %s, want 0 and the test passed", code)
+	}
+	return false
+}
+
+// runOutside is the outside helper: it reads a setting from the pipe, runs test in it, with the
+// binary's output to the pipe, and writes "exit " and the binary's exit code and a newline there.
+func runOutside(pipe, test, binary string) int {
+	f, err := os.OpenFile(pipe, os.O_RDWR, 0)
+	if err != nil {
+		return wrote(0, err)
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadBytes('\n')
+	if err != nil {
+		return wrote(0, err)
+	}
+	var given setting
+	if err := json.Unmarshal(line, &given); err != nil {
+		return wrote(0, err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	pid, err := strconv.Atoi(binary)
+	if err != nil {
+		return wrote(0, err)
+	}
+	asker, err := processEnd(pid)
+	if err != nil {
+		return wrote(0, err)
+	}
+	ctx, end := context.WithTimeout(context.Background(), outsideLife)
+	defer end()
+	go func() {
+		<-asker
+		end()
+	}()
+	run := exec.CommandContext(ctx, exe, "-test.run=^"+test+"$", "-test.v", "-test.timeout="+outsideTest.String(), outsideMark) //nolint:gosec // the test binary itself
+	run.Dir, run.Env, run.Stdout, run.Stderr = given.Dir, given.Env, f, f
+	err = run.Run()
+	if run.ProcessState == nil {
+		_, _ = fmt.Fprintf(f, "%v\n", err) // the exit line below fails the test whether or not this one is read
+		return wrote(fmt.Fprintln(f, "exit unstarted"))
+	}
+	return wrote(fmt.Fprintf(f, "exit %d\n", run.ProcessState.ExitCode()))
+}
