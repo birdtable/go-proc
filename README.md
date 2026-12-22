@@ -213,6 +213,7 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
   summed over its living threads. macOS gives the total alone, threads that ended included, and
   Windows the total alone, of its living threads. Where ended threads are included a later read
   never gives less; elsewhere it can. A figure a system doesn't give is marked unread, never 0.
+- `proc.ThreadsOf`, the same thread by thread, works on Linux alone. macOS and Windows refuse it.
 - FreeBSD and the other Unix systems, which CI doesn't build, run `proc.Run`, `keep` and `kernel`, without
   detached trees, `sandbox`, `service`, `load`, `memory` or `awake`.
 

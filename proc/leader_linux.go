@@ -50,20 +50,30 @@ func stat(r procRoot, pid int) ([]string, error) {
 // ')'.
 func statNamed(r procRoot, pid int) (string, []string, error) {
 	b, err := r.read(r.fd, strconv.Itoa(pid)+"/stat")
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ESRCH) {
+	if readGone(err) {
 		return "", nil, errNoProcess
 	}
 	if err != nil {
 		return "", nil, err
 	}
-	head, after, ok := strings.CutLast(string(b), ")")
+	name, fields, err := statParts(string(b))
+	if err != nil {
+		return "", nil, fmt.Errorf("the stat of process %d: %w", pid, err)
+	}
+	return name, fields, nil
+}
+
+// statParts is a stat's name and the fields after it, as statNamed says, of a process's or a
+// thread's.
+func statParts(stat string) (string, []string, error) {
+	head, after, ok := strings.CutLast(stat, ")")
 	_, name, named := strings.Cut(head, "(")
 	if !ok || !named {
-		return "", nil, fmt.Errorf("the stat of process %d has no name", pid)
+		return "", nil, errors.New("it has no name")
 	}
 	fields := strings.Fields(after)
 	if len(fields) < 20 {
-		return "", nil, fmt.Errorf("the stat of process %d has %d fields after its name", pid, len(fields))
+		return "", nil, fmt.Errorf("it has %d fields after its name", len(fields))
 	}
 	return name, fields, nil
 }

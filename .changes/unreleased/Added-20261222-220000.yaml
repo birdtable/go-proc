@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+    `proc.ThreadsOf(pid)` gives each living thread of a process with its `ID`, its `Name`, when it started (`Born`) and its own context `Switches`, where `proc.SwitchesOf` gives their sum. Two reads over a window tell which thread woke in it. It works on Linux alone.
+      - Match two reads' rows by `ID` and `Born` together, as Linux uses a thread's id again. A thread that ends while it is read is left out, and one that starts and ends between two reads is in neither.
+      - A thread's `Name` is the program's own text and can hold a newline or an escape: quote it to print it.
+      - A pid no process has, and the id of a thread that is not its process's first, match `proc.ErrNoProcess`. A `/proc` mounted with `subset=pid` is an error.
+      - macOS counts no thread's switches apart from its process's, and Windows's are not read: there, and on every other system, it is an error that matches `errors.ErrUnsupported`.
+time: 2026-12-22T22:00:00.000000+00:00
