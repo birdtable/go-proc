@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -61,6 +62,10 @@ func systemPlan(t *testing.T, out string) Plan {
 // and SYSTEM on Windows, as whoami writes); and removed, it is held no more, its program has ended
 // and its file is gone. It is removed after the test whatever the test found.
 //
+// The pid is the system's own launcher first, as root, which takes the account and then becomes the
+// unit's program, so ps gives the user and the program in one read, and the user is judged at the
+// first read whose program is the unit's own: root there is red at once.
+//
 // What it costs when this fails: a unit meant for the computer is installed in a user's manager, or
 // its program runs as root where its body named another account, or a removal leaves it running.
 func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
@@ -96,7 +101,7 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
-	pid := 0
+	pid, last := 0, "no pid"
 	for {
 		if here().goos == "windows" {
 			if b, err := os.ReadFile(out); err == nil && len(bytes.TrimSpace(b)) > 0 {
@@ -109,14 +114,22 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 			t.Fatalf("Detail: %v", err)
 		} else if d.Phase == PhaseRunning && d.PID > 0 {
 			pid = d.PID
-			who, code, err := run(t.Context(), []string{"ps", "-o", "user=", "-p", strconv.Itoa(pid)})
-			if err != nil || code != 0 || string(bytes.TrimSpace(who)) != "nobody" {
-				t.Errorf("ps -o user= -p %d: %q, exit %d, %v; want nobody, the account its body names", pid, bytes.TrimSpace(who), code, err)
+			b, code, err := run(t.Context(), []string{"ps", "-o", "user=", "-o", "ucomm=", "-p", strconv.Itoa(pid)})
+			who := strings.Fields(string(b))
+			if err != nil || code != 0 || len(who) < 2 {
+				t.Errorf("ps -o user= -o ucomm= -p %d: %q, exit %d, %v; want a user and a program", pid, b, code, err)
+				break
 			}
-			break
+			if who[1] == "sleep" {
+				if who[0] != "nobody" {
+					t.Errorf("the unit's program, sleep, runs as %q with pid %d, want nobody, the account its body names", who[0], pid)
+				}
+				break
+			}
+			last = fmt.Sprintf("pid %d, %q", pid, who)
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the started unit %s gave no running program in 30 seconds", p.Name)
+			t.Fatalf("the started unit %s did not run its own program in 30 seconds; last read: %s", p.Name, last)
 		}
 		<-tick.C
 	}
