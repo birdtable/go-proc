@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -141,5 +142,23 @@ func TestAGroupOfExitsEndsTheWaitWithItsExitWhateverItsBound(t *testing.T) {
 	}
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 3 {
 		t.Errorf("a group of exits with a bound of zero: state %v, want the leader reaped with code 3", cmd.ProcessState)
+	}
+}
+
+// TestARunKillsNoGroupAgainAfterANo: macOS kills a group again until none answers, and a run asks before
+// each of those kills. The ask is planted, yes for the first and no from then on, and the program is held,
+// so its number is its own: the group is sent SIGKILL once, and the answer is errReaped.
+//
+// What it costs when this fails: in a caller that ignores SIGCHLD the first SIGKILL ends the program, the
+// kernel reaps it, and the second kills whichever process group has taken its number.
+func TestARunKillsNoGroupAgainAfterANo(t *testing.T) {
+	t.Parallel()
+	c := holding(t)
+	g, all := groupOver(t, c, asked(true, false))
+	g.mu.Lock()
+	err := g.signalled(syscall.SIGKILL)
+	g.mu.Unlock()
+	if want := []sent{{-c.Process.Pid, syscall.SIGKILL}}; !errors.Is(err, errReaped) || !slices.Equal(*all, want) {
+		t.Errorf("a kill the ask allows once: %v, sends %v, want errReaped and %v", err, *all, want)
 	}
 }
