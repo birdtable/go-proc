@@ -640,8 +640,8 @@ type Result struct {
 	// the group, and Left reads true. A listing, or the stop before it,
 	// that fails is true, and so is Left on the BSDs, which list no group here. On Windows it is the
 	// job's count of live processes, read after the program's wait returns, and after the wait for
-	// the killed where the run was ended, and before the job is closed. A console host Windows started for the tree, which ends only after the last process on
-	// its console, is waited for, up to five seconds, when such hosts alone are left; one still there
+	// the killed where the run was ended, and before the job is closed. A console host Windows
+	// started for the tree, which ends only after the last process on its console, is waited for, up to five seconds, when such hosts alone are left; one still there
 	// then counts, unless its own handle said it had ended once the wait returned, read before the
 	// count and the listing after the wait. Windows may count a process before the job's listing
 	// shows it, so while a listing holds fewer processes than the count read before it, both are

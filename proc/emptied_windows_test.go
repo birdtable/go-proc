@@ -3,6 +3,7 @@ package proc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -146,7 +147,7 @@ func TestAProcessLateToEndAfterAKillIsNotLeft(t *testing.T) {
 	g = emptying(t, func() (int, error) {
 		if reads++; reads == 3 {
 			if err := windows.TerminateJobObject(g.job, 1); err != nil {
-				return 0, err
+				return 0, fmt.Errorf("ending the job at the third read: %w", err)
 			}
 		}
 		return liveOf(g.job)()
@@ -250,7 +251,7 @@ func TestAKilledGrandchildWritesNothingOnceRunHasReturned(t *testing.T) {
 func sizeOf(file string) (int64, error) {
 	f, err := os.Open(file)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("opening what the grandchild wrote: %w", err)
 	}
 	fi, err := f.Stat()
 	if err = errors.Join(err, f.Close()); err != nil {
@@ -298,7 +299,7 @@ func TestForegroundsEndWaitsForItsJobToEmpty(t *testing.T) {
 		left, err := foreRest(t.Context(), id, job, 0, true, func() (int, error) {
 			if reads++; reads == 3 {
 				if err := windows.TerminateJobObject(job, 1); err != nil {
-					return 0, err
+					return 0, fmt.Errorf("ending the job at the third read: %w", err)
 				}
 			}
 			return liveOf(job)()

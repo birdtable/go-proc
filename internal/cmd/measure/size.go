@@ -364,8 +364,11 @@ import (
 // 24503 and 151 of load.Busy, how many CPUs are busy on Windows: the call, its checks and its
 // arithmetic, with their docs (busy.go 94), GetSystemTimes and the refusal of a second processor group
 // (busy_windows.go 43), the refusal elsewhere (busy_other.go 13), and the package doc naming it
-// (load.go 1).
-const Ceiling = 24654
+// (load.go 1). 24749 is that 24654 and 95 of the wait on Windows for a killed job to be empty: the
+// wait on the job's count and its bound (emptied_windows.go 34), Run's use of it (proc_windows.go 28)
+// and Foreground's (foreground_windows.go 18), and the docs of what has ended when Run, Foreground
+// and Stop return (run.go 10, foreground.go 1, detach.go 4).
+const Ceiling = 24749
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
