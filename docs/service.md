@@ -31,7 +31,7 @@ the computer's as every task is. SystemFolders() gives the folders. The identity
 in its own body: User= in the unit, UserName in the plist, the Principal of the task's XML, and
 root or SYSTEM where the body names none; the package reads none of them.
 
-Install, Remove, Start, Stop and Restart of a System plan are refused, before anything is written or run,
+Install, Remove, Enable, Disable, Start, Stop and Restart of a System plan are refused, before anything is written or run,
 with an error that matches ErrUsage, unless the caller runs as root on Linux and macOS or with an
 elevated token on Windows. Query and Detail of one run for any caller on Linux and macOS, where
 systemctl show and launchctl print answer any account; on Windows they are refused so too, since
@@ -159,7 +159,8 @@ Restart, whose kickstart exits 113 for it, bootstrap the plist and kickstart onc
 plist at the path is not the plan's unit, and is neither read as installed nor bootstrapped. So
 Stop of a label launchd holds whose plist on disk is not the plan's is an error that names
 Install, which boots out a changed plist and bootstraps the plan's, and nothing is booted out:
-booted out, the label could not be started again. A
+booted out, the label could not be started again. A label it holds with no plist on disk, as Disable
+leaves it, is booted out by its name, and nothing of it is installed then. A
 unit whose program does not run is no error to Stop; one the system does not hold is the error
 Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
 print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and
@@ -187,6 +188,59 @@ The caller decides on Phase and PID alone, and only shows Reason to a person: it
 text, which another release or display language may word otherwise. Where Printed is set, Phase
 and PID come from that text too; a launchd that renames a key reads PhaseUnknown or PID 0, never
 another job's pid, since a nested block's keys are left out.
+
+## Start at login or not (Enable and Disable)
+
+Enable sets a unit to start when the user logs in, or for a System plan when the computer boots, and
+Disable sets it not to. Neither starts or stops anything: what runs goes on with the same pid, and
+what does not run stays so. Query's Enabled says which is set, also for a unit that does not run.
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Enable | the files written, then daemon-reload and enable of the service and its socket units, with no --now | the plist written, and no launchctl command that changes anything | schtasks /create /f of the plan's XML with each trigger's Enabled true |
+| Disable | disable of the service and its socket units, with no --now; the files stay | the plist removed | schtasks /create /f of the plan's XML with each trigger's Enabled false |
+| Enabled is read from | UnitFileState | a plist at the plan's path | the Settings' Enabled and the triggers': one that is on, or a task with none |
+
+Enable of a plan that was never installed installs it, and Start then runs it. Disable of one that is
+not installed is no error and writes nothing. Each ends by asking the tool, and an answer other than
+the one asked for is an error. On Linux Disable also disables a socket unit Name.socket an earlier
+plan left, in the same command, as it would start the service at the next login.
+
+What the other calls do after either:
+
+| | after Enable, when it does not run | after Disable, while it runs |
+|---|---|---|
+| Install | Linux and macOS: it is run. Windows: Install starts nothing | enabled again. Linux and Windows: the program goes on. macOS: it is restarted |
+| Start | runs it | nothing to do |
+| Stop | no error | the program ends. Linux and Windows: the unit stays, and Start runs it. macOS: nothing of it is installed |
+| Remove | removed | removed |
+
+launchd takes at login each plist it finds in the folder, so on macOS not to start at login is to have
+no plist there. What follows from that, on macOS alone:
+
+  - After Disable, a label that runs is Installed and not Enabled until it is stopped or the user logs
+    out. Then nothing of it is installed, and Start is an error that names Install. Disable of a unit
+    that is already stopped ends there at once.
+  - Install of a label launchd holds whose plist is gone restarts its program, as the package cannot
+    tell which plist launchd has read. Enable puts the plist back and restarts nothing.
+  - For a unit that runs and does not start at login, call Install and then Disable.
+  - Disable, then a changed plan, then Enable, while the old program runs, leaves the old program
+    running, and a later Install finds the plist unchanged and leaves it too. Stop and then Start takes
+    the new one.
+
+A plan that names nothing to start it is refused with an error that matches ErrNoLogin, and ErrUsage
+too, before anything is written or run: by Enable on Linux when the [Install] section of the unit or of
+a socket unit of the plan names no target and no alias, and by both calls on Windows when the task has
+no trigger, or has one that is not a LogonTrigger or a BootTrigger. A Linux unit with an alias alone is
+taken, and Query then reads it Enabled, but it starts at login only if another unit that does names
+that alias. Enable of a changed plan is refused with ErrUsage, before anything is written, when
+something that runs has to stop for it, and the error names Install, which stops it: on Linux a socket
+unit that is new, changed or no longer in the plan while it or the service runs, and on macOS a label
+launchd holds whose plist on disk is not the plan's.
+
+The tests ask each system's own tool what is set, and that a program that runs keeps its pid. None
+logs out and in or restarts a computer: that systemd starts an enabled unit, launchd a plist in its
+folder and Task Scheduler a task whose trigger is on is those systems' own documentation.
 
 ## What a plan is refused for
 

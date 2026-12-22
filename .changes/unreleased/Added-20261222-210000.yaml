@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+    `service.Enable` sets a unit to start at login, or at boot for a `System` plan, and `service.Disable` sets it not to. Neither starts or stops anything: what runs goes on with the same pid. `Query`'s `Enabled` says which is set, also for a unit that was never run. `Enable` of a plan that isn't installed installs it, and `Disable` of one is no error.
+      - A plan that names nothing to start it at login is refused with the new `service.ErrNoLogin`, which matches `ErrUsage` too. `Enable` of a changed plan that needs something stopped first is refused with `ErrUsage`, and names `Install`.
+      - On macOS `Disable` removes the plist, as launchd starts each one it finds at login. Once the program stops, nothing of the unit is installed, and `Start` is an error that names `Install`. For a unit that runs and doesn't start at login, call `Install` and then `Disable`.
+time: 2026-12-22T21:00:00.000000+00:00

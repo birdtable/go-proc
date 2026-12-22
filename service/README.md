@@ -47,12 +47,14 @@ hands in a fake.
   you branch on it, not on the system's name.
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
   does, and removing what is not installed succeeds.
+- `Enable`, `Disable`: set the unit to start at login, or at boot for a `System` plan, or not to.
+  Neither starts or stops anything. `State.Enabled` says which is set.
 - `Start`, `Stop`, `Restart`, `Detail`: run the unit now, end its program and keep the unit
   installed, end its program and run it again, or report whether it runs, its pid, its file
   and why its last run ended.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
-  is installed, removed, started and restarted only by a caller running as root, or elevated on
+  is installed, removed, enabled, disabled, started, stopped and restarted only by a caller running as root, or elevated on
   Windows, where reading one needs that too.
 - `Description`, `Policy`: one program said once for every system, with its arguments, working
   folder, log, environment, restart policy and delay, account, and one socket the system listens
@@ -66,8 +68,9 @@ hands in a fake.
 - `Folders()`, `SystemFolders()`: the folders a `User` or a `System` plan's files may be in.
   Nothing is written anywhere else.
 - `Quote(goos, s)`: one argument as that system reads it back.
-- `ErrUsage`, `ErrPercent`, `ErrAbsent`: a plan refused before anything is written, a `%` in a
-  Windows task, and a system with no tool. `ErrAbsent` matches `errors.ErrUnsupported`.
+- `ErrUsage`, `ErrPercent`, `ErrNoLogin`, `ErrAbsent`: a plan refused before anything is written, a
+  `%` in a Windows task, a plan that names nothing to start it at login, and a system with no tool.
+  `ErrNoLogin` matches `ErrUsage`, and `ErrAbsent` matches `errors.ErrUnsupported`.
 
 ## Know the limits
 
@@ -75,6 +78,9 @@ hands in a fake.
   a task whose command, arguments or working folder hold one. Write the command's full path.
 - Task Scheduler has no per-user namespace. A caller running as an administrator can replace or
   delete another account's task of the same name.
+- On macOS `Disable` removes the plist, as launchd starts each one it finds at login. Once the program
+  stops, nothing is installed, and `Start` asks for an `Install`. For a unit that runs and doesn't
+  start at login, call `Install` and then `Disable`.
 - `State.Active` is known on Linux only. On macOS and Windows `ActiveKnown` is false.
 - On macOS `Detail` reads `launchctl print`, which launchd writes for a person, and sets `Printed`.
   On Windows its `Phase` is `PhaseUnknown`. Decide on `Phase` and `PID`; only show `Reason`.

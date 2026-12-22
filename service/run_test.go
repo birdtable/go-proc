@@ -65,7 +65,7 @@ func TestDetailReadsEachSystemsAnswer(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	p := plans(dir)
-	on := State{Installed: true, Enabled: true}
+	on, held := State{Installed: true, Enabled: true}, State{Installed: true} // held by launchd, with no plist on disk
 	rows := []struct {
 		claim, goos, out string
 		code             int
@@ -84,18 +84,18 @@ func TestDetailReadsEachSystemsAnswer(t *testing.T) {
 			Details{ActiveKnown: true}, false},
 		{"systemd: a MainPID that is no pid", "linux", "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\nSubState=running\nResult=success\nMainPID=x\nFragmentPath=/u/app.service\n", 0, Details{}, true},
 		{"launchd: running", "darwin", "gui/501/com.example.app = {\n\tpath = /p.plist\n\tstate = running\n\tjob state = running\n\tpid = 42\n\tlast exit code = (never exited)\n}\n", 0,
-			Details{State: on, Phase: PhaseRunning, PID: 42, Path: "/p.plist", Printed: true}, false},
+			Details{State: held, Phase: PhaseRunning, PID: 42, Path: "/p.plist", Printed: true}, false},
 		{"launchd: no pid line, exited 0", "darwin", "gui/501/com.example.app = {\n\tpath = /p.plist\n\tstate = not running\n\tlast exit code = 0\n}\n", 0,
-			Details{State: on, Phase: PhaseStopped, Path: "/p.plist", Printed: true}, false},
+			Details{State: held, Phase: PhaseStopped, Path: "/p.plist", Printed: true}, false},
 		{"launchd: exited 1, spawn scheduled", "darwin", "gui/501/com.example.app = {\n\tstate = spawn scheduled\n\tlast exit code = 1\n}\n", 0,
-			Details{State: on, Phase: PhaseFailed, Printed: true}, false},
+			Details{State: held, Phase: PhaseFailed, Printed: true}, false},
 		{"launchd: ended by a signal", "darwin", "gui/501/com.example.app = {\n\tstate = not running\n\tlast terminating signal = Killed: 9\n}\n", 0,
-			Details{State: on, Phase: PhaseFailed, Printed: true}, false},
+			Details{State: held, Phase: PhaseFailed, Printed: true}, false},
 		{"launchd: refused by code signing", "darwin", "gui/501/com.example.app = {\n\tstate = not running\n\tlast exit reason = OS_REASON_CODESIGNING | Launch Constraint Violation\n}\n", 0,
-			Details{State: on, Phase: PhaseFailed, Reason: "OS_REASON_CODESIGNING | Launch Constraint Violation", Printed: true}, false},
+			Details{State: held, Phase: PhaseFailed, Reason: "OS_REASON_CODESIGNING | Launch Constraint Violation", Printed: true}, false},
 		{"launchd: a nested pid is not the job's", "darwin", "gui/501/com.example.app = {\n\tstate = not running\n\tendpoints = {\n\t\tpid = 9\n\t}\n}\n", 0,
-			Details{State: on, Phase: PhaseStopped, Printed: true}, false},
-		{"launchd: no state key", "darwin", "gui/501/com.example.app = {\n}\n", 0, Details{State: on, Printed: true}, false},
+			Details{State: held, Phase: PhaseStopped, Printed: true}, false},
+		{"launchd: no state key", "darwin", "gui/501/com.example.app = {\n}\n", 0, Details{State: held, Printed: true}, false},
 		{"launchd: not held", "darwin", "Could not find service", 113, Details{}, false},
 		{"launchd: no such domain", "darwin", "", 112, Details{}, true},
 		{"launchd: a pid of 0", "darwin", "gui/501/com.example.app = {\n\tstate = running\n\tpid = 0\n}\n", 0, Details{}, true},
@@ -129,6 +129,9 @@ func TestDetailReadsEachRecordedLaunchctlPrint(t *testing.T) {
 	dir := t.TempDir()
 	p := plans(dir)["darwin"]
 	on := State{Installed: true, Enabled: true}
+	if err := os.WriteFile(p.Files[0].Path, p.Files[0].Bytes(), 0o600); err != nil { // so the label is enabled
+		t.Fatal(err)
+	}
 	agent := func(id, suffix string) string {
 		return "/Users/someone/Library/LaunchAgents/com.example.app." + id + suffix + ".plist"
 	}

@@ -90,7 +90,7 @@ func exported(f *ast.File) []string {
 					switch {
 					case strings.HasPrefix(n.Name, "Confirm"):
 						found = append(found, d.Tok.String()+" "+n.Name)
-					case d.Tok == token.VAR && n.IsExported() && !slices.Contains([]string{"ErrAbsent", "ErrPercent", "ErrUsage"}, n.Name):
+					case d.Tok == token.VAR && n.IsExported() && !slices.Contains([]string{"ErrAbsent", "ErrNoLogin", "ErrPercent", "ErrUsage"}, n.Name):
 						found = append(found, "var "+n.Name)
 					}
 				}
@@ -102,7 +102,7 @@ func exported(f *ast.File) []string {
 
 // TestNoSourceLineDecidesByWordsMeantForAPerson: no Go file of the package that is no test matches
 // a tool's output against words, imports regexp, exports a Confirm, or exports a variable other
-// than ErrAbsent, ErrPercent and ErrUsage; and a planted file that does each is found, once for each.
+// than ErrAbsent, ErrNoLogin, ErrPercent and ErrUsage; and a planted file that does each is found, once for each.
 //
 // What it costs when this fails: a query decides by an English phrase and answers wrongly on a
 // machine in another language or after the tool rewords it, a caller is asked to confirm what the

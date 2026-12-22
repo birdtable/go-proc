@@ -334,7 +334,11 @@ func (f *socketUnitFake) run(ctx context.Context, argv []string) ([]byte, int, e
 		_, err := os.Lstat(f.path)
 		f.load = err == nil
 	case verb == "enable" && slices.Contains(argv, f.unit):
-		f.enabled, f.active = true, true
+		f.enabled, f.active = true, f.active || slices.Contains(argv, "--now")
+	case verb == "stop" && slices.Contains(argv[3:len(argv)-1], f.unit): // with the service after it
+		f.active = false
+	case verb == "disable" && f.load && argv[3] != f.unit && slices.Contains(argv, f.unit): // with the service before it
+		f.enabled = false
 	case argv[len(argv)-1] != f.unit:
 	case verb == "stop" && f.stopFails:
 		return []byte("refused"), 1, nil

@@ -17,7 +17,7 @@ version: "3"
 # gives it: the tests start the race-built test binary as their helpers, and each
 # helper's exit would otherwise be held a second.
 #
-# The push tier is hatch leak and hatch fmt alone: what a push would publish, and gofmt, with no
+# The push tier is hatch leak and gofmt alone: what a push would publish, and gofmt, with no
 # test, build, vet or lint. Every check the push tier ran before is task ci, which CI's checks job
 # runs on Linux on every pull request, each member reading the build for linux, darwin and windows, beside its test job, the
 # whole suite on the three systems, with the race detector on Linux. Shuffled and repeated runs,
@@ -56,12 +56,12 @@ tasks:
       - cmd: '{{.TOOL}}/hatch.mod hatch hook arm'
         timeout: 5m
 
+  # The && keeps gofmt's exit 2 on a file it cannot parse, which it lists nowhere on stdout.
   fmt:
     desc: fail on a file gofmt would change
     cmds:
       - cmd: |
-          out=$(gofmt -l .)
-          if [ -n "$out" ]; then echo "gofmt would change:"; echo "$out"; exit 1; fi
+          l=$(gofmt -l .) && if [ -n "$l" ]; then echo "gofmt would change:"; echo "$l"; exit 1; fi
         timeout: 1m
 
   # vet also type-checks linux/mips64le, where syscall.Stat_t.Dev is 32 bits, not the 64 of every
@@ -340,8 +340,7 @@ tasks:
     cmds:
       - cmd: '{{.TOOL}}/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE --timeout 4m'
         timeout: 5m
-      - cmd: '{{.TOOL}}/hatch.mod hatch fmt'
-        timeout: 1m
+      - task: fmt
 
   # ci is every check but the tests and govulncheck, which CI runs on Linux on every pull request
   # (.github/workflows/test.yml, its checks job): the build, vet and lint for every system,

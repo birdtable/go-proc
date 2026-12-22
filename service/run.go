@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -37,9 +38,9 @@ type Details struct {
 
 // Start has the system's tool run the unit now: systemctl --user start on Linux, of the unit and
 // each socket unit of the plan, launchctl kickstart without -k on macOS, which runs the job when
-// nothing runs and ends nothing, and schtasks /run on Windows. On macOS a label Stop booted out,
-// whose plist is on disk as the plan writes it, is bootstrapped from that plist first. A unit the
-// system does not hold is an error.
+// nothing runs and ends nothing, and schtasks /run on Windows. On macOS a label launchd does not hold
+// whose plist is on disk as the plan writes it, as Stop and Enable leave it, is bootstrapped from
+// that plist first. A unit the system does not hold is an error, which on macOS names Install.
 func Start(ctx context.Context, p Plan, run Runner) error {
 	return start(ctx, here(), p, run)
 }
@@ -54,7 +55,8 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // unit the system does not hold is the error Start gives for it: the tool's own exit, 5 from
 // systemctl and 1 from schtasks, and on macOS launchctl print's 113, with no plist of the plan's on
 // disk. On macOS a label launchd holds whose plist on disk is not the plan's is an error that names
-// Install, and nothing is booted out, as Start could not bootstrap that plist again.
+// Install, and nothing is booted out, as Start could not bootstrap that plist again; and one with no
+// plist there, as Disable leaves it, is booted out, after which nothing of it is installed.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -78,7 +80,7 @@ func Restart(ctx context.Context, p Plan, run Runner) error {
 // an exit code other than 0 or a last exit reason is PhaseFailed, and any other state PhaseStopped;
 // the Reason is the last exit reason as printed. On Windows it is Query's State and PhaseUnknown.
 // A unit the system does not hold is its State, PhaseUnknown and no error; on macOS a label Stop
-// booted out, whose plist is on disk as the plan writes it, is Query's State and PhaseStopped.
+// booted out, or Enable wrote the plist of, is Query's State and PhaseStopped.
 func Detail(ctx context.Context, p Plan, run Runner) (Details, error) {
 	return detail(ctx, here(), p, run)
 }
@@ -102,14 +104,15 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 			return err
 		}
 		ok, err := parked(p)
+		there, terr := plistThere(p)
 		switch {
-		case err != nil:
-			return err
+		case err != nil || terr != nil:
+			return errors.Join(err, terr)
 		case code != 0 && ok:
 			return nil // a label booted out with its plist kept is stopped already
 		case code != 0:
 			return notHeld(t.query, p, out) // not installed, the error Start gives
-		case !ok:
+		case !ok && there:
 			// Booted out, the label could not be bootstrapped again, so Start would fail.
 			return fmt.Errorf("launchd holds %s, but the plist at %s is not the plan's, so nothing was booted out: Install the plan, which boots out a changed plist and bootstraps the plan's", p.Name, p.Files[0].Path)
 		}
@@ -118,9 +121,10 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 }
 
 // notHeld is the error of argv, which exited 113 as launchd holds no label p.Name, where no plist of
-// the plan's is on disk: a unit that is not installed, to Start, Restart and Stop alike.
+// the plan's is on disk: a unit that is not installed, to Start, Restart and Stop alike, as one is
+// after Disable once it has stopped.
 func notHeld(argv []string, p Plan, out []byte) error {
-	return fmt.Errorf("%s exited 113, as launchd holds no %s and no plist of the plan's is on disk: %s", strings.Join(argv, " "), p.Name, bytes.TrimSpace(out))
+	return fmt.Errorf("%s exited 113, as launchd holds no %s and no plist of the plan's is on disk: %s; Install the plan to have it run", strings.Join(argv, " "), p.Name, bytes.TrimSpace(out))
 }
 
 // orParked is must of argv, except that on macOS, where launchctl exits 113 for a label its domain
@@ -196,7 +200,12 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 			}
 			return Details{Installed: true, Enabled: true, Phase: PhaseStopped}, nil
 		}
-		return readLaunchd(out)
+		d, err := readLaunchd(out)
+		if err != nil {
+			return Details{}, err
+		}
+		d.Enabled, err = plistThere(p)
+		return d, err
 	}
 	st, err := ask(ctx, h.goos, t, run)
 	return Details{State: st}, err
@@ -252,7 +261,7 @@ func launchdKeys(out []byte) map[string]string {
 	return keys
 }
 
-// readLaunchd is the Details of a print of a job launchd holds.
+// readLaunchd is the Details of a print of a job launchd holds, enabled as ask has it.
 func readLaunchd(out []byte) (Details, error) {
 	keys := launchdKeys(out)
 	d := Details{Installed: true, Enabled: true, Path: keys["path"], Reason: keys["last exit reason"], Printed: true}

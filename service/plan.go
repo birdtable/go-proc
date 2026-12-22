@@ -67,11 +67,11 @@ const (
 	// System is the computer's unit: systemd's system manager on Linux, launchd's system domain on
 	// macOS with its plist in /Library/LaunchDaemons, and a task of the computer's on Windows. It
 	// runs as the identity its body names (User= in the unit, UserName in the plist, the task's
-	// Principal), and as root or SYSTEM where the body names none. Install, Remove, Start and
-	// Restart of it are refused, before anything is written or run, unless the caller runs as root
-	// (Linux and macOS) or elevated (Windows); so are Query and Detail on Windows, where the package
-	// reads that a task is not held from schtasks' exit code alone, and so would not tell it from a
-	// refusal to read the computer's task.
+	// Principal), and as root or SYSTEM where the body names none. Every call that changes it is
+	// refused, before anything is written or run, unless the caller runs as root (Linux and macOS)
+	// or elevated (Windows). So are Query and Detail on Windows, where the package reads that a task
+	// is not held from schtasks' exit code alone, and so would not tell it from a refusal to read
+	// the computer's task.
 	System
 )
 
@@ -103,11 +103,12 @@ func (f File) Bytes() []byte {
 type State struct {
 	// Installed: the system holds the unit (systemd's LoadState is loaded or masked, launchctl
 	// print finds the label, schtasks finds the task), or on macOS the plan's plist is on disk as
-	// the plan writes it after Stop booted the label out.
+	// the plan writes it, after Stop booted the label out or Enable wrote it.
 	Installed bool
-	// Enabled: it will run when its time comes (systemd's UnitFileState is enabled, the task's
-	// Settings say Enabled; on macOS a label launchd holds is enabled, and so is one Stop booted
-	// out, as launchd takes its plist again at the next login or boot).
+	// Enabled: it will run when its time comes, as Enable and Disable set it (systemd's
+	// UnitFileState is enabled; the task's Settings say Enabled and, when it has triggers, one of
+	// them is on; on macOS a plist is on disk at the plan's path, as launchd takes it again at the
+	// next login or boot, so a label it holds whose plist is gone is not enabled).
 	Enabled bool
 	// Active: systemd's ActiveState is active. It means something only with ActiveKnown.
 	Active bool
@@ -129,14 +130,23 @@ var ErrAbsent = fmt.Errorf("this system has no service tool that this package dr
 var ErrPercent = errors.New("a % in the task's command, arguments or working folder, which Task Scheduler would read as the start of a variable")
 
 // ErrUsage is matched by every refusal of a plan the tool would misread or that reaches past the
-// package's folders, made before any file is written or any tool run. The error's text is the
-// refusal's own.
+// package's folders, made before any file is written or any tool run, and by Enable's of a changed
+// plan that only Install can take, for which the tool is first asked what runs. The error's text is
+// the refusal's own.
 var ErrUsage = errors.New("the plan is refused before anything is written or run")
 
-// errAbsent, errPercent and errUsage are what each call returns and matches for ErrAbsent,
-// ErrPercent and ErrUsage: the values those were given here, so a value a caller or a dependency
-// stores in one later, nil included, changes what a match finds and never what is refused.
-var errAbsent, errPercent, errUsage = ErrAbsent, ErrPercent, ErrUsage
+// ErrNoLogin is Enable, or on Windows Disable, of a plan that names nothing to start it at login or
+// boot, so the call has nothing to set: on Linux a unit or a socket unit of the plan whose [Install]
+// names no target and no alias, and on Windows a task with no trigger, or with one that is not a
+// LogonTrigger or a BootTrigger. A unit with an alias alone is taken, and starts only if another unit
+// names that alias. The refusal is before anything is written or run, and matches ErrUsage too.
+var ErrNoLogin = errors.New("the plan names nothing that starts it at login or boot")
+
+// errAbsent, errPercent, errUsage and errNoLogin are what each call returns and matches for
+// ErrAbsent, ErrPercent, ErrUsage and ErrNoLogin: the values those were given here, so a value a
+// caller or a dependency stores in one later, nil included, changes what a match finds and never what
+// is refused.
+var errAbsent, errPercent, errUsage, errNoLogin = ErrAbsent, ErrPercent, ErrUsage, ErrNoLogin
 
 // usage is a refusal of a plan, which matches ErrUsage.
 type usage struct{ msg string }
@@ -145,6 +155,16 @@ func (u usage) Error() string        { return u.msg }
 func (u usage) Is(target error) bool { return target == errUsage }
 
 func refuse(format string, args ...any) error { return usage{fmt.Sprintf(format, args...)} }
+
+// noLogin is a refusal of a plan that names nothing to start it at login, which matches ErrNoLogin
+// and ErrUsage.
+type noLogin struct{ usage }
+
+func (n noLogin) Is(target error) bool { return target == errNoLogin || n.usage.Is(target) }
+
+func refuseLogin(format string, args ...any) error {
+	return noLogin{usage{fmt.Sprintf(format, args...)}}
+}
 
 // nameMax is the longest name taken, a fact of the tools: the longest Task Scheduler creates, as
 // measured on Windows 10, inside its documented 238 and the file systems' 255.

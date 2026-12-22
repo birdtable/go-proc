@@ -19,7 +19,7 @@ import (
 
 // systemPlan is a System plan for a made-up unit, in the first of SystemFolders, whose program runs
 // as an identity its body names: on Linux and macOS /bin/sleep 600 as the account nobody, which the
-// install does not start on macOS; on Windows a task with no trigger whose program, as SYSTEM,
+// install does not start on macOS; on Windows a task with a boot trigger whose program, as SYSTEM,
 // writes whoami into out. It skips the test, with the reason, where the caller is not root or
 // elevated: the live job's System step runs it so, and counts a skip there as red.
 func systemPlan(t *testing.T, out string) Plan {
@@ -49,6 +49,7 @@ func systemPlan(t *testing.T, out string) Plan {
 	return Plan{Name: "app-" + id, Scope: System, Files: []File{{UTF16: true, Body: `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
 <RegistrationInfo><SecurityDescriptor>` + systemTaskSD + `</SecurityDescriptor></RegistrationInfo>
+<Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
 <Principals><Principal id="Author"><UserId>S-1-5-18</UserId></Principal></Principals>
 <Settings><Enabled>true</Enabled><ExecutionTimeLimit>PT15M</ExecutionTimeLimit></Settings>
 <Actions Context="Author"><Exec><Command>cmd.exe</Command><Arguments>/c whoami &gt; ` + Quote("windows", out) + `</Arguments></Exec></Actions>
@@ -59,7 +60,8 @@ func systemPlan(t *testing.T, out string) Plan {
 // TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames: built with -tags live and run as root or
 // elevated, a made-up System unit is not held before; installed, it is held and enabled; started,
 // its program runs as the identity its body names (nobody on Linux and macOS, as ps lists its pid,
-// and SYSTEM on Windows, as whoami writes); and removed, it is held no more, its program has ended
+// and SYSTEM on Windows, as whoami writes); set not to start at boot, and to start at it again, it
+// reads so, on Linux and macOS with the same pid after each; and removed, it is held no more, its program has ended
 // and its file is gone. It is removed after the test whatever the test found.
 //
 // The pid is the system's own launcher first, as root, which takes the account and then becomes the
@@ -132,6 +134,18 @@ func TestAMadeUpSystemUnitRunsAsTheIdentityItsBodyNames(t *testing.T) {
 			t.Fatalf("the started unit %s did not run its own program in 30 seconds; last read: %s", p.Name, last)
 		}
 		<-tick.C
+	}
+	for _, c := range []struct {
+		call    string
+		do      func(context.Context, Plan, Runner) error
+		enabled bool
+	}{{"Disable", Disable, false}, {"Enable", Enable, true}} {
+		if err := c.do(t.Context(), p, run); err != nil {
+			t.Errorf("%s: %v", c.call, err)
+		}
+		if d, err := Detail(t.Context(), p, run); err != nil || !d.Installed || d.Enabled != c.enabled || d.PID != pid {
+			t.Errorf("after %s Detail reads %+v, %v; want installed, enabled %t and the pid %d", c.call, d, err, c.enabled, pid)
+		}
 	}
 	if err := Remove(t.Context(), p, run); err != nil {
 		t.Fatalf("Remove: %v", err)
