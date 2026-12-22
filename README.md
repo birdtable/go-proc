@@ -201,12 +201,13 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
 `errors.ErrUnsupported`. In short:
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
-  `sandbox` needs Linux 6.12 or later on amd64 or arm64. `awake` needs systemd as the init.
+  `sandbox` needs Linux 6.12 or later, on amd64 or arm64 for all but `sandbox.RunSignals`, which
+  works on any architecture. `awake` needs systemd as the init.
   Below a `/proc` mounted with `hidepid`, `proc.Table` leaves out another user's processes and
   `proc.WatchExits` reports them as gone, with `proc.ErrNoProcess`.
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
-  with `Terminal` and a console.
+  with `Terminal` and a console. `load.Busy` works on Windows only.
 - `proc.SwitchesOf`, a process's context switches: Linux gives voluntary, involuntary and their
   total, for the calling process its own totals, threads that ended included, and for another
   summed over its living threads. macOS gives the total alone, threads that ended included, and

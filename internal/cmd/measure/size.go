@@ -391,7 +391,10 @@ import (
 // own handle: the handles kept and the wait for them (emptied_windows.go 44), when a run keeps, waits
 // for and closes them (proc_windows.go 44), whether a job holds a process (breakaway_windows.go 3), and
 // the docs of Run, Left and Held (run.go 8).
-const Ceiling = 25375
+// 25504 is that 25375 and 129 of OnPath, whether a name is a program on a PATH the caller gives: the
+// look, PathHit, ErrProgramName and their docs (onpath.go 69), what this user may execute on Unix
+// (onpath_other.go 25), and a program and a shell's script told apart on Windows (onpath_windows.go 35).
+const Ceiling = 25504
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
