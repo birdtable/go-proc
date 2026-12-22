@@ -55,14 +55,8 @@ func (linuxKernel) tempFolder() (string, error) {
 // followed in any name of its path, and given to the kernel by its descriptor
 // (restrictHeld): the rule then grants the folder that was opened, even if a
 // link took its place, or the place of a folder above it, since it was
-// checked. Each descriptor is closed once the ruleset is made. With rules,
-// /proc/self/fd is asked for first, as Check asks for it.
-func (k linuxKernel) restrict(handledFS, scoped uint64, rules []pathRule) (err error) {
-	if len(rules) > 0 {
-		if err := k.procFDs(); err != nil {
-			return noProcFDs(err)
-		}
-	}
+// checked. Each descriptor is closed once the ruleset is made.
+func (linuxKernel) restrict(handledFS, scoped uint64, rules []pathRule) (err error) {
 	held, err := openRules(rules)
 	defer func() {
 		for _, r := range held {

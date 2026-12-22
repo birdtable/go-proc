@@ -172,7 +172,7 @@ func TestTheFileRightsAreThoseOfTheKernelsUapi(t *testing.T) {
 // beneath a read-write folder and reading and running beneath a read-only
 // one. The probe's file is read and written before the ruleset and refused
 // behind it, the steps are those of the block that leaves the files open,
-// and the program is run.
+// with /proc/self/fd asked for after Landlock, and the program is run.
 //
 // What it costs when this fails: the ruleset handles no file right and every file stays open, or a
 // folder is granted more than its list says, and the program reads or writes outside them.
@@ -193,7 +193,7 @@ func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T)
 	for _, r := range rows {
 		k := &fakeKernel{abi: r.abi, failWith: errors.New("unused"), fail: "exec"}
 		err := linuxHolding(k, r.arch, n)
-		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "holdOutside", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
+		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "holdOutside", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
 			t.Errorf("%s ABI %d: the steps were %q, want %q", r.arch, r.abi, k.calls, want)
 		}
 		if k.handledFS != r.handledFS || !slices.Equal(k.rules, rules) {
@@ -208,6 +208,29 @@ func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T)
 	}
 	if len(rows) == 0 {
 		t.Fatal("no rows ran")
+	}
+}
+
+// TestARunWithFoldersAndNoProcIsRefused: with folders and no /proc/self/fd, the run is refused by that
+// name, matching ErrNoBlock, with no probe made, no ruleset set and no program run. Without folders it
+// is not asked for, and the program is run.
+//
+// What it costs when this fails: RunHolding runs a program on a system Check refuses, and which its
+// docs say it refuses.
+func TestARunWithFoldersAndNoProcIsRefused(t *testing.T) {
+	t.Parallel()
+	k := &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}
+	err := linuxHolding(k, "amd64", named{readWrite: []string{"/work"}})
+	if want := "the landlock ruleset could not be set: /proc/self/fd is not there, and RunHolding runs no program without /proc mounted: "; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("with folders and no /proc/self/fd: %v; want it refused, saying %q", err, want)
+	}
+	refusedAsNoBlock(t, "with folders and no /proc/self/fd", err, syscall.ENOENT)
+	if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs"}; !slices.Equal(k.calls, want) {
+		t.Errorf("the steps were %q, want %q, then none", k.calls, want)
+	}
+	open := &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}
+	if err := linuxBlock(open, "amd64"); errors.Is(err, ErrNoBlock) || open.ran == nil || slices.Contains(open.calls, "procFDs") {
+		t.Errorf("without folders /proc/self/fd decided the run: %v, after the steps %q", err, open.calls)
 	}
 }
 

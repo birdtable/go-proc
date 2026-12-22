@@ -619,6 +619,8 @@ type kernel interface {
 	streamKernel
 	landlockAsker
 	noNewPrivs() error
+	// procFDs says whether /proc/self/fd is there, asked for with folders alone.
+	procFDs() error
 	// holdOutside makes the probe's two Unix sockets on a path, a stream
 	// that listens and a datagram socket, and its file, in a folder of their
 	// own, by its real path, before the block is set: under the folder under,
@@ -717,6 +719,11 @@ func applyLinux(k kernel, arch string, n named) error {
 	abi, err := landlockReady(k, outsideSockets)
 	if err != nil {
 		return err
+	}
+	if n.holds() {
+		if err := k.procFDs(); err != nil {
+			return fmt.Errorf("the landlock ruleset could not be set: %w", noProcFDs(err))
+		}
 	}
 	// From ABI 9 Landlock refuses a Unix socket on a path made outside the
 	// block and lets the program's own answer; before it, the filter refuses
