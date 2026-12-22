@@ -16,10 +16,10 @@ import (
 // socket units with its unit, as start starts them with it, and a timer's service with the timer
 // (timerService); on macOS it boots out the label; and on Windows it ends the task. detail is empty where Detail asks as query does.
 // On Linux links is the folder systemctl enable makes its links in, install enables the plan's
-// socket units with its unit, enable is install without its start, and also is each socket unit's own stop, remove and query. orphan is,
-// for a plan whose unit is <stem>.service and that names no <stem>.socket, that socket unit's own
-// stop, remove and query, and nil otherwise; folders are the scope's folders, where its file may be
-// (dropOrphan).
+// socket units with its unit, enable is install without its start, and also is each socket unit's
+// own stop, remove and query. orphan is, for a plan whose unit is <stem>.service and that names no
+// <stem>.socket, that socket unit's own stop, remove and query, and nil otherwise; folders are the
+// scope's folders, where its file may be (dropOrphan).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	enable, start, restart, halt, detail             []string
