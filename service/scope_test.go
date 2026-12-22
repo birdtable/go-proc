@@ -122,8 +122,8 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 	}
 }
 
-// TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator: on each system, Install, Remove, Start,
-// Stop and Restart of a System plan by a caller who is neither root nor elevated are an ErrUsage
+// TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator: on each system, Install, Remove, Enable,
+// Disable, Start, Stop and Restart of a System plan by a caller who is neither root nor elevated are an ErrUsage
 // refusal that names the rights wanted, and run no tool and write no file; Query and Detail are
 // refused so on Windows alone, and run on Linux and macOS, where the tool answers any caller.
 //
@@ -142,6 +142,7 @@ func TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator(t *testing.T) {
 			"install": install(ctx, h, p, sys.run), "remove": remove(ctx, h, p, sys.run),
 			"start": start(ctx, h, p, sys.run), "restart": restart(ctx, h, p, sys.run),
 			"stop": stop(ctx, h, p, sys.run), "query": qerr, "detail": derr,
+			"enable": enable(ctx, h, p, sys.run), "disable": disable(ctx, h, p, sys.run),
 		}
 		read := 0
 		for call, err := range calls {
@@ -171,8 +172,8 @@ func TestASystemPlanIsRefusedToACallerWhoIsNotAnAdministrator(t *testing.T) {
 	}
 }
 
-// TestAWindowsInstallIsRefusedToATokenElevatedWithoutAdministrators: on Windows, an install of a
-// User plan and of a System plan by a caller whose token is elevated without the Administrators
+// TestAWindowsInstallIsRefusedToATokenElevatedWithoutAdministrators: on Windows, an install and an
+// enable of a User plan and of a System plan by a caller whose token is elevated without the Administrators
 // group is an ErrUsage refusal that names the group, and writes nothing and runs no schtasks.
 //
 // What it costs when this fails: the User install writes task.xml in the user's own folder, which
@@ -186,8 +187,12 @@ func TestAWindowsInstallIsRefusedToATokenElevatedWithoutAdministrators(t *testin
 		h := systemHost("windows", "", "", false)
 		h.elevated = true
 		h.staged = func(dir string) { t.Errorf("%s: the install went on to write in %s", scope, dir) }
-		if err := install(t.Context(), h, p, run); !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "without the Administrators group") {
-			t.Errorf("%s: the install by a token elevated without Administrators gave %v, want an ErrUsage refusal naming the group", scope, err)
+		at := p
+		at.Files = loginPlans("", p.Scope)["windows"].Files
+		for call, err := range map[string]error{"install": install(t.Context(), h, p, run), "enable": enable(t.Context(), h, at, run)} {
+			if !errors.Is(err, ErrUsage) || !strings.Contains(err.Error(), "without the Administrators group") {
+				t.Errorf("%s: the %s by a token elevated without Administrators gave %v, want an ErrUsage refusal naming the group", scope, call, err)
+			}
 		}
 		if ran != 0 {
 			t.Errorf("%s: schtasks ran %d times, want none", scope, ran)

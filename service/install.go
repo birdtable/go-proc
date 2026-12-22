@@ -21,7 +21,9 @@ import (
 // leaves it as one install does: on macOS a label whose plist is unchanged is left alone, and one
 // whose plist changed is booted out and bootstrapped again. When that bootout or bootstrap fails, the
 // plist that was on disk before is put back, or the new one removed when there was none, so an
-// Install again sees the change and runs them again. On Windows the task's XML is written to a new
+// Install again sees the change and runs them again. A label launchd holds whose plist is gone, as
+// Disable leaves it, counts as changed, so its program is restarted; Enable puts the plist back and
+// restarts nothing. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
 // schtasks took the task; a caller whose token is elevated without Administrators is refused every
 // install, of either scope, before anything is written or run. On Linux a plan whose unit is
@@ -53,8 +55,10 @@ func Remove(ctx context.Context, p Plan, run Runner) error {
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
 // code. On Linux a plan with a socket unit is Installed and Enabled only when the socket unit is
 // too, and Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
-// the plan writes it, as Stop leaves it, is Installed and Enabled: launchd takes that plist again at
-// the next login, or at boot for a System plan.
+// the plan writes it, as Stop and Enable leave it, is Installed and Enabled: launchd takes that plist
+// again at the next login, or at boot for a System plan. One it holds with no plist at the plan's
+// path, as Disable leaves it, is Installed and not Enabled. On Windows a task whose triggers are all
+// off is not Enabled, and one that has none is as its Settings say.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -124,15 +128,21 @@ func confirmInstalled(ctx context.Context, goos string, t tool, p Plan, run Runn
 	if err != nil {
 		return err
 	}
+	return confirm(t, p, now, true)
+}
+
+// confirm is confirmInstalled of the states now, of the plan's unit and then its socket units, and
+// asks that each socket unit is active only when it is to listen now (listens).
+func confirm(t tool, p Plan, now []State, listens bool) error {
 	for i, st := range now {
 		what := "it"
 		if i > 0 {
-			what = "its socket unit " + t.also[i-1].query[len(t.also[i-1].query)-1]
+			what = "its socket unit " + unitOf(t.also[i-1])
 		}
 		if !st.Installed || !st.Enabled {
 			return fmt.Errorf("%s took %s, and then answers that %s is installed: %t, enabled: %t", t.query[0], p.Name, what, st.Installed, st.Enabled)
 		}
-		if i > 0 && !st.Active {
+		if i > 0 && listens && !st.Active {
 			return fmt.Errorf("%s took %s, and then answers that %s is not active, so nothing listens on its socket", t.query[0], p.Name, what)
 		}
 	}
@@ -249,18 +259,11 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 	if err != nil {
 		return State{}, err
 	}
-	now, err := askEach(ctx, h.goos, t, run)
+	now, err := statesOf(ctx, h.goos, t, p, run)
 	if err != nil {
 		return State{}, err
 	}
 	st := now[0]
-	if h.goos == "darwin" && !st.Installed {
-		ok, err := parked(p)
-		if err != nil {
-			return State{}, err
-		}
-		st = State{Installed: ok, Enabled: ok}
-	}
 	for _, s := range now[1:] {
 		st.Installed = st.Installed && s.Installed
 		st.Enabled = st.Enabled && s.Enabled
@@ -268,12 +271,28 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 	return st, nil
 }
 
+// statesOf is askEach with the plist on disk read on macOS, where the tool answers for this login
+// alone and the plist for the next: a label launchd holds is enabled when there is a plist, and one
+// it does not hold is installed and enabled when the plist is the plan's (parked).
+func statesOf(ctx context.Context, goos string, t tool, p Plan, run Runner) ([]State, error) {
+	now, err := askEach(ctx, goos, t, run)
+	if err != nil || goos != "darwin" {
+		return now, err
+	}
+	if now[0].Installed {
+		now[0].Enabled, err = plistThere(p)
+		return now, err
+	}
+	ok, err := parked(p)
+	now[0] = State{Installed: ok, Enabled: ok}
+	return now, err
+}
+
 // dropUnits drops each of the plan's socket units, then its unit, as dropSystemd does, so no socket
 // starts the unit again once it is stopped; it removes the enable links of each one systemctl did not
 // disable (unlink), a socket unit's from its own file and the plan's unit's from each other file. A
 // stop that failed is returned whether or not the disable ran, as the unit's program may still run.
 func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) error {
-	unitOf := func(u tool) string { return u.remove[len(u.remove)-1] }
 	var sockets []string
 	for _, s := range t.also {
 		sockets = append(sockets, unitOf(s))
@@ -310,25 +329,11 @@ func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) er
 // name is touched, and nothing is run when no file of it is there. It gives the orphan to ask once the
 // tool has reloaded (orphanGone), and nil when there was none.
 func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) {
-	if t.orphan == nil {
-		return nil, nil
+	files, err := orphanFiles(t)
+	if err != nil || len(files) == 0 {
+		return nil, err
 	}
-	unit := t.orphan.remove[len(t.orphan.remove)-1]
-	var files []File
-	for _, dir := range t.folders {
-		path := filepath.Join(dir, unit)
-		body, err := os.ReadFile(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be read: %w", path, err)
-		}
-		files = append(files, File{Path: path, Body: string(body)})
-	}
-	if len(files) == 0 {
-		return nil, nil
-	}
+	unit := unitOf(*t.orphan)
 	disabled, err := dropSystemd(ctx, *t.orphan, run)
 	if !disabled {
 		gone, lerr := unlink(t.links, files, h.linkReader())
@@ -348,6 +353,27 @@ func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) 
 	return t.orphan, nil
 }
 
+// orphanFiles are the files of the socket unit an earlier plan left (tool.orphan) in the scope's
+// folders, and none when the plan has no such unit.
+func orphanFiles(t tool) ([]File, error) {
+	if t.orphan == nil {
+		return nil, nil
+	}
+	var files []File
+	for _, dir := range t.folders {
+		path := filepath.Join(dir, unitOf(*t.orphan))
+		body, err := os.ReadFile(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be read: %w", path, err)
+		}
+		files = append(files, File{Path: path, Body: string(body)})
+	}
+	return files, nil
+}
+
 // restage stops, before a Linux install writes its files, what would keep a socket the plan
 // changes from reaching its program. When the plan's unit is on disk from an earlier install and a
 // socket unit of the plan is new or its file differs, or an earlier plan's was dropped (changed),
@@ -364,7 +390,7 @@ func restage(ctx context.Context, t tool, p Plan, changed bool, run Runner) erro
 	}
 	var stop [][]string
 	for _, u := range t.also {
-		f := fileOf(p, u.query[len(u.query)-1])
+		f := fileOf(p, unitOf(u))
 		have, err := os.ReadFile(f.Path)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -411,7 +437,7 @@ func orphanGone(ctx context.Context, t tool, orphan *tool, run Runner) error {
 	}
 	st, err := ask(ctx, "linux", *orphan, run)
 	if err == nil && st.Installed {
-		err = fmt.Errorf("%s dropped the socket unit %s, which the plan no longer names, and then answers that it still holds it", t.query[0], orphan.query[len(orphan.query)-1])
+		err = fmt.Errorf("%s dropped the socket unit %s, which the plan no longer names, and then answers that it still holds it", t.query[0], unitOf(*orphan))
 	}
 	return err
 }
@@ -480,16 +506,12 @@ func dropTask(ctx context.Context, t tool, run Runner) error {
 // error) can still be enabled, and systemd stops only a unit that is active. It says whether a
 // disable ran and exited 0.
 func dropSystemd(ctx context.Context, t tool, run Runner) (bool, error) {
-	out, _, err := ran(ctx, run, t.query, 0)
-	if err != nil {
-		return false, err
-	}
-	props, err := parseSystemd(out)
+	props, err := propsOf(ctx, t, run)
 	if err != nil {
 		return false, err
 	}
 	var stopErr error
-	if active := props["ActiveState"]; active != "inactive" && active != "failed" {
+	if runs(props) {
 		stopErr = must(ctx, run, t.stop)
 	}
 	if props["LoadState"] == "not-found" {
@@ -499,6 +521,20 @@ func dropSystemd(ctx context.Context, t tool, run Runner) (bool, error) {
 		return false, errors.Join(stopErr, err)
 	}
 	return true, stopErr
+}
+
+// propsOf is the properties systemctl show gives of the unit t asks for, as they are.
+func propsOf(ctx context.Context, t tool, run Runner) (map[string]string, error) {
+	out, _, err := ran(ctx, run, t.query, 0)
+	if err != nil {
+		return nil, err
+	}
+	return parseSystemd(out)
+}
+
+// runs is whether systemd has a unit of these properties in any state but stopped or failed.
+func runs(props map[string]string) bool {
+	return props["ActiveState"] != "inactive" && props["ActiveState"] != "failed"
 }
 
 // unlink removes each link systemctl enable makes in folder for the plan's units, as each unit's
@@ -543,6 +579,26 @@ func linkSuffix(key string) (string, bool) {
 // <alias> for Alias. A target or an alias that is not a name the package takes is left out.
 func links(folder, unit, body string) []string {
 	var out []string
+	for _, in := range installs(body) {
+		if checkName(in.name) != nil {
+			continue
+		}
+		if in.key == "Alias" {
+			out = append(out, filepath.Join(folder, in.name))
+		} else if suffix, ok := linkSuffix(in.key); ok {
+			out = append(out, filepath.Join(folder, in.name+suffix, unit))
+		}
+	}
+	return out
+}
+
+// installLine is one name an [Install] section has systemctl enable link the unit by, and its key.
+type installLine struct{ key, name string }
+
+// installs are the names in the [Install] section of a unit's body under a key that makes a link:
+// WantedBy, RequiredBy, UpheldBy and Alias.
+func installs(body string) []installLine {
+	var out []installLine
 	section := ""
 	for line := range strings.Lines(body) {
 		line = strings.TrimSpace(line)
@@ -560,15 +616,11 @@ func links(folder, unit, body string) []string {
 			continue
 		}
 		key = strings.TrimSpace(key)
+		if _, ok := linkSuffix(key); !ok && key != "Alias" {
+			continue
+		}
 		for name := range strings.FieldsSeq(value) {
-			if checkName(name) != nil {
-				continue
-			}
-			if suffix, ok := linkSuffix(key); ok {
-				out = append(out, filepath.Join(folder, name+suffix, unit))
-			} else if key == "Alias" {
-				out = append(out, filepath.Join(folder, name))
-			}
+			out = append(out, installLine{key, name})
 		}
 	}
 	return out
@@ -601,16 +653,16 @@ func bootout(ctx context.Context, t tool, label string, argv []string, run Runne
 	return must(ctx, run, argv)
 }
 
-// samePlist refuses an install over a plist on disk whose Label is not the plan's name, which
-// launchd may hold and which the package would then no longer find. It gives the plist on disk, and
-// nil when there is none.
+// samePlist refuses a call that would write or remove a plist on disk whose Label is not the plan's
+// name, which launchd may hold and which the package would then no longer find. It gives the plist
+// on disk, and nil when there is none.
 func samePlist(p Plan) ([]byte, error) {
 	body, label, err := onDisk(p.Files[0].Path)
 	if err != nil || body == nil {
 		return nil, err
 	}
 	if label != p.Name {
-		return nil, fmt.Errorf("the plist %s on disk holds the Label %q, which launchd may hold; remove it with a plan of that name before installing %s", p.Files[0].Path, label, p.Name)
+		return nil, fmt.Errorf("the plist %s on disk holds the Label %q, which launchd may hold; remove it with a plan of that name before %s takes its place", p.Files[0].Path, label, p.Name)
 	}
 	return body, nil
 }
@@ -627,6 +679,19 @@ func parked(p Plan) (bool, error) {
 		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
 	}
 	return bytes.Equal(body, p.Files[0].Bytes()), nil
+}
+
+// plistThere is whether a plist, of any bytes, is at the plan's path, where launchd takes it at the
+// next login or boot.
+func plistThere(p Plan) (bool, error) {
+	_, err := os.Stat(p.Files[0].Path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
+	}
+	return true, nil
 }
 
 // putBack puts the plist that was on disk before a write changed it back at path, or removes the
@@ -752,7 +817,8 @@ func (r *plistReader) start(d *xml.Decoder, tok xml.StartElement) error {
 	return nil
 }
 
-// ask runs the query and reads its answer on goos.
+// ask runs the query and reads its answer on goos. On macOS a label launchd holds is given as enabled,
+// whatever is on disk (statesOf).
 func ask(ctx context.Context, goos string, t tool, run Runner) (State, error) {
 	absent := 1 // schtasks /query exits 1 for a task it does not hold, whatever the display language
 	switch goos {
@@ -811,8 +877,9 @@ func readSystemd(out []byte) (State, error) {
 	return st, nil
 }
 
-// readTask reads the Enabled of a task's Settings from schtasks /query /xml, in UTF-16 or in
-// UTF-8; a task whose Settings name no Enabled is enabled, as the task schema says.
+// readTask reads the Enabled of a task's Settings and of each of its triggers from schtasks /query
+// /xml, in UTF-16 or in UTF-8; one that names no Enabled is enabled, as the task schema says. A task
+// whose triggers are all off is not enabled; one that has none is as its Settings say.
 func readTask(out []byte) (State, error) {
 	text := string(bytes.TrimPrefix(out, []byte{0xEF, 0xBB, 0xBF}))
 	if rest, ok := bytes.CutPrefix(out, []byte{0xFF, 0xFE}); ok {
@@ -827,21 +894,42 @@ func readTask(out []byte) (State, error) {
 		Settings struct {
 			Enabled *string `xml:"Enabled"`
 		} `xml:"Settings"`
+		Triggers struct {
+			Each []struct {
+				Enabled *string `xml:"Enabled"`
+			} `xml:",any"`
+		} `xml:"Triggers"`
 	}
 	d := xml.NewDecoder(strings.NewReader(strings.ToValidUTF8(text, "�")))
 	d.CharsetReader = asUTF8
 	if err := d.Decode(&task); err != nil {
 		return State{}, fmt.Errorf("schtasks gave a task that is not XML: %w", err)
 	}
-	enabled := true
-	if e := task.Settings.Enabled; e != nil {
-		v, err := strconv.ParseBool(strings.TrimSpace(*e))
-		if err != nil {
-			return State{}, fmt.Errorf("the task's Settings say Enabled %q, which is not a boolean", *e)
-		}
-		enabled = v
+	enabled, err := isOn("Settings", task.Settings.Enabled)
+	if err != nil {
+		return State{}, err
 	}
-	return State{Installed: true, Enabled: enabled}, nil
+	triggered := len(task.Triggers.Each) == 0
+	for _, trigger := range task.Triggers.Each {
+		on, err := isOn("triggers", trigger.Enabled)
+		if err != nil {
+			return State{}, err
+		}
+		triggered = triggered || on
+	}
+	return State{Installed: true, Enabled: enabled && triggered}, nil
+}
+
+// isOn is an Enabled element of a task's part what, true when there is none.
+func isOn(what string, enabled *string) (bool, error) {
+	if enabled == nil {
+		return true, nil
+	}
+	on, err := strconv.ParseBool(strings.TrimSpace(*enabled))
+	if err != nil {
+		return false, fmt.Errorf("the task's %s say Enabled %q, which is not a boolean", what, *enabled)
+	}
+	return on, nil
 }
 
 // expands is whether Task Scheduler expands %name% in a task's element of this name.
@@ -854,19 +942,23 @@ func expands(name string) bool {
 // a body that declares an encoding other than UTF-8 or UTF-16, which this reading would misread;
 // a body whose root element is not a Task; and a body with a DOCTYPE internal subset (noSubset).
 func percentFree(body string) error {
-	// encoding/xml asks only of an encoding other than UTF-8; the body is Go text, so UTF-8, and
-	// with File.UTF16 it is written as the UTF-16 it declares.
-	charset := func(label string, in io.Reader) (io.Reader, error) {
-		if !strings.EqualFold(label, "utf-16") {
-			return nil, fmt.Errorf("the task declares the encoding %q, and is taken only in UTF-8 or UTF-16", label)
-		}
-		return in, nil
-	}
 	var r taskReader
-	if err := walkXML(body, "the task's XML could not be read", charset, r.token); err != nil {
+	if err := walkXML(body, notTaskXML, taskCharset, r.token); err != nil {
 		return err
 	}
 	return r.end()
+}
+
+// notTaskXML is what is said of a plan's task that is not XML.
+const notTaskXML = "the task's XML could not be read"
+
+// taskCharset is the CharsetReader of a plan's task. encoding/xml asks only of an encoding other than
+// UTF-8; the body is Go text, so UTF-8, and with File.UTF16 it is written as the UTF-16 it declares.
+func taskCharset(label string, in io.Reader) (io.Reader, error) {
+	if !strings.EqualFold(label, "utf-16") {
+		return nil, fmt.Errorf("the task declares the encoding %q, and is taken only in UTF-8 or UTF-16", label)
+	}
+	return in, nil
 }
 
 // taskReader is what percentFree has read so far.

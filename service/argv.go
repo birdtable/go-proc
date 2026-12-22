@@ -16,18 +16,21 @@ import (
 // socket units with its unit, as start starts them with it, and a timer's service with the timer
 // (timerService); on macOS it boots out the label; and on Windows it ends the task. detail is empty where Detail asks as query does.
 // On Linux links is the folder systemctl enable makes its links in, install enables the plan's
-// socket units with its unit, and also is each socket unit's own stop, remove and query. orphan is,
+// socket units with its unit, enable is install without its start, and also is each socket unit's own stop, remove and query. orphan is,
 // for a plan whose unit is <stem>.service and that names no <stem>.socket, that socket unit's own
 // stop, remove and query, and nil otherwise; folders are the scope's folders, where its file may be
 // (dropOrphan).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
-	start, restart, halt, detail                     []string
+	enable, start, restart, halt, detail             []string
 	session, links                                   string
 	folders                                          []string
 	also                                             []tool
 	orphan                                           *tool
 }
+
+// unitOf is the unit a tool on Linux drops: the plan's, or a socket unit's in tool.also and tool.orphan.
+func unitOf(t tool) string { return t.remove[len(t.remove)-1] }
 
 // orphanOf is the socket unit <stem>.socket of a plan whose unit is <stem>.service, when the plan's
 // files name no unit of that name, and "" otherwise: the unit an earlier plan of the same
@@ -95,6 +98,7 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			folders: folders,
 			reload:  of("daemon-reload"),
 			install: of(append([]string{"enable", "--now", p.Name}, sockets...)...),
+			enable:  of(append([]string{"enable", p.Name}, sockets...)...),
 			stop:    of("stop", p.Name),
 			remove:  of("disable", p.Name),
 			query:   of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),

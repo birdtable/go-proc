@@ -2,9 +2,9 @@ package service
 
 import "strconv"
 
-// A Manager is the system's own manager of services that Install, Remove, Query, Start, Stop,
-// Restart and Detail drive, for a User plan and a System plan alike. HostManager says which one it
-// is on this host.
+// A Manager is the system's own manager of services that Install, Remove, Enable, Disable, Query,
+// Start, Stop, Restart and Detail drive, for a User plan and a System plan alike. HostManager says
+// which one it is on this host.
 type Manager int
 
 const (
@@ -37,10 +37,10 @@ func (m Manager) String() string {
 	return "Manager(" + strconv.Itoa(int(m)) + ")"
 }
 
-// HostManager names the service manager that Install, Start, Stop, Restart and Remove drive on this host.
-// Query and Detail ask the same one. It is ManagerSystemd on Linux, ManagerLaunchd on macOS,
-// ManagerTaskScheduler on Windows, and ManagerNone on any other system, where every call is
-// ErrAbsent, so a caller branches on it without asking which system it runs on.
+// HostManager names the service manager that Install, Enable, Disable, Start, Stop, Restart and Remove
+// drive on this host. Query and Detail ask the same one. It is ManagerSystemd on Linux,
+// ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone on any other system,
+// where every call is ErrAbsent, so a caller branches on it without asking which system it runs on.
 func HostManager() Manager {
 	return managerOf(here().goos)
 }

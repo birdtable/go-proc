@@ -1,0 +1,7 @@
+kind: Changed
+body: |-
+    `service.Query` and `Detail` read `Enabled` as whether the unit starts at the next login or boot, on macOS and Windows too.
+      - On macOS a label launchd holds whose plist is gone from the plan's path is now `Installed` and not `Enabled`. It read `Enabled` before. A caller that installs again whenever `Enabled` is false restarts the program there.
+      - On Windows a task whose triggers are all off is not `Enabled`. Before, only the task's own setting was read. A task with no trigger reads as it did.
+      - On macOS `Stop` of a label launchd holds with no plist on disk ends it, and nothing of it is installed then. It was an error before. A plist there that is not the plan's is still an error.
+time: 2026-12-22T21:01:00.000000+00:00

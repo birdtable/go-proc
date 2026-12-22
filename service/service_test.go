@@ -105,10 +105,10 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 			return []byte("Failed to enable unit: Unit file app.timer does not exist."), 1, nil
 		}
 		s.enabled = true
-		if s.load == "bad-setting" {
+		if s.load == "bad-setting" && slices.Contains(argv, "--now") {
 			return []byte("Created symlink.\nFailed to start app.timer: Unit app.timer has a bad unit file setting."), 1, nil
 		}
-		s.active = true
+		s.active = s.active || slices.Contains(argv, "--now")
 	case "stop":
 		if s.load != "loaded" && !s.active {
 			return []byte("Failed to stop app.timer: Unit app.timer not loaded."), 5, nil
@@ -202,7 +202,8 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 	return nil, 0, nil
 }
 
-// schtasks is the fake Task Scheduler's answer to verb: /create reads the task's XML at argv[5].
+// schtasks is the fake Task Scheduler's answer to verb: /create reads the task's XML at argv[5], and
+// ends no run, as on windows-latest, and /query prints the XML it read.
 func (s *system) schtasks(verb string, argv []string) ([]byte, int, error) {
 	const notFound = "ERROR: The system cannot find the file specified."
 	switch verb {
@@ -221,7 +222,7 @@ func (s *system) schtasks(verb string, argv []string) ([]byte, int, error) {
 		if !s.held {
 			return []byte(notFound), 1, nil
 		}
-		return []byte(`<?xml version="1.0" encoding="UTF-16"?><Task><Settings><Enabled>true</Enabled></Settings></Task>`), 0, nil
+		return s.task, 0, nil
 	case "/run":
 		if !s.held {
 			return []byte(notFound), 1, nil
@@ -546,8 +547,8 @@ func TestAnInstallTheToolDoesNotHoldAfterwardIsAnError(t *testing.T) {
 }
 
 // TestQueryReadsOnlyTheToolsMachineAnswers: systemctl show's properties, launchctl print's exit code,
-// and schtasks' exit code and the task's Settings/Enabled, in UTF-8 or UTF-16, give these states;
-// any other exit code, a missing property, a LoadState of error and XML that does not parse give an
+// and schtasks' exit code, the task's Settings/Enabled and its triggers' own, in UTF-8 or UTF-16, give
+// these states, a label held with no plist on disk being installed and not enabled; any other exit code, a missing property, a LoadState of error and XML that does not parse give an
 // error, and the words a tool prints around the answer decide nothing.
 //
 // What it costs when this fails: a query on a localised Windows or a newer systemd says a unit is
@@ -571,18 +572,23 @@ func TestQueryReadsOnlyTheToolsMachineAnswers(t *testing.T) {
 		{"systemd: loaded and disabled", "linux", "LoadState=loaded\r\nUnitFileState=disabled\r\nActiveState=inactive\r\n", 0, known(off), false},
 		{"systemd: masked", "linux", "LoadState=masked\nUnitFileState=masked\nActiveState=inactive\n", 0, known(off), false},
 		{"systemd: enabled, activating is not active", "linux", "LoadState=loaded\nUnitFileState=enabled\nActiveState=activating\n", 0, known(on), false},
-		{"launchd: words that say running are no machine answer, so Active is not known", "darwin", "gui/501/com.x = {\n\tstate = running\n\tpid = 42\n}", 0, on, false},
+		{"launchd: words that say running are no machine answer, so Active is not known", "darwin", "gui/501/com.x = {\n\tstate = running\n\tpid = 42\n}", 0, off, false},
 		{"schtasks: a task's XML says nothing of a run, so Active is not known", "windows", "<Task><Settings><Enabled>true</Enabled></Settings><Actions><Exec><Command>running</Command></Exec></Actions></Task>", 0, on, false},
 		{"systemd: the file did not load", "linux", "LoadState=error\nUnitFileState=\nActiveState=inactive\n", 0, none, true},
 		{"systemd: a property missing", "linux", "LoadState=loaded\nActiveState=active\n", 0, none, true},
 		{"systemd: no user manager", "linux", "Failed to connect to bus: No medium found", 1, none, true},
 		{"systemd: properties with a non-zero exit", "linux", "LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n", 1, none, true},
-		{"launchd: held", "darwin", "", 0, on, false},
+		{"launchd: held, with no plist on disk to take at login", "darwin", "", 0, off, false},
 		{"launchd: not held", "darwin", "Could not find service", 113, none, false},
 		{"launchd: no such domain", "darwin", "", 112, none, true},
-		{"launchd: words that say not found, with exit 0", "darwin", "Could not find service", 0, on, false},
+		{"launchd: words that say not found, with exit 0", "darwin", "Could not find service", 0, off, false},
 		{"schtasks: no such task", "windows", "ERROR: Die angegebene Datei wurde nicht gefunden.", 1, none, false},
-		{"schtasks: enabled", "windows", `<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers><TimeTrigger><Enabled>false</Enabled></TimeTrigger></Triggers><Settings><Enabled>true</Enabled></Settings></Task>`, 0, on, false},
+		{"schtasks: enabled, its one trigger off", "windows", `<?xml version="1.0" encoding="UTF-16"?><Task xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task"><Triggers><TimeTrigger><Enabled>false</Enabled></TimeTrigger></Triggers><Settings><Enabled>true</Enabled></Settings></Task>`, 0, off, false},
+		{"schtasks: one trigger of two on", "windows", "<Task><Triggers><LogonTrigger><Enabled>false</Enabled></LogonTrigger><BootTrigger><Enabled>1</Enabled></BootTrigger></Triggers></Task>", 0, on, false},
+		{"schtasks: both triggers off", "windows", "<Task><Triggers><LogonTrigger><Enabled>false</Enabled></LogonTrigger><BootTrigger><Enabled>0</Enabled></BootTrigger></Triggers></Task>", 0, off, false},
+		{"schtasks: a trigger with no Enabled is on", "windows", "<Task><Triggers><LogonTrigger/></Triggers></Task>", 0, on, false},
+		{"schtasks: a trigger on in a task that is disabled", "windows", "<Task><Triggers><LogonTrigger/></Triggers><Settings><Enabled>false</Enabled></Settings></Task>", 0, off, false},
+		{"schtasks: a trigger's Enabled that is no boolean", "windows", "<Task><Triggers><LogonTrigger><Enabled>yes</Enabled></LogonTrigger></Triggers></Task>", 0, none, true},
 		{"schtasks: disabled", "windows", "<Task><Settings><Enabled>false</Enabled></Settings></Task>", 0, off, false},
 		{"schtasks: disabled as 0", "windows", "<Task><Settings><Enabled> 0 </Enabled></Settings></Task>", 0, off, false},
 		{"schtasks: no Enabled is enabled", "windows", "<Task><Settings></Settings></Task>", 0, on, false},
@@ -605,7 +611,14 @@ func TestQueryReadsOnlyTheToolsMachineAnswers(t *testing.T) {
 	if _, err := query(t.Context(), hostOf("linux", dir), p["linux"], unrun); err == nil || !strings.Contains(err.Error(), "could not be run") {
 		t.Errorf("a query whose tool could not be run: %v, want an error saying so", err)
 	}
-	if len(rows) < 20 {
+	if err := os.WriteFile(p["darwin"].Files[0].Path, p["darwin"].Files[0].Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	held := func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }
+	if got, err := query(t.Context(), hostOf("darwin", dir), p["darwin"], held); err != nil || got != on {
+		t.Errorf("launchd: held, with its plist on disk: %+v, %v; want %+v", got, err, on)
+	}
+	if len(rows) < 25 {
 		t.Fatalf("%d rows", len(rows))
 	}
 }
@@ -699,7 +712,7 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 		errs := []error{install(t.Context(), h, r.p, run), remove(t.Context(), h, r.p, run)}
 		_, err := query(t.Context(), h, r.p, run)
 		_, derr := detail(t.Context(), h, r.p, run)
-		errs = append(errs, err, start(t.Context(), h, r.p, run), restart(t.Context(), h, r.p, run), stop(t.Context(), h, r.p, run), derr)
+		errs = append(errs, err, start(t.Context(), h, r.p, run), restart(t.Context(), h, r.p, run), stop(t.Context(), h, r.p, run), derr, enable(t.Context(), h, r.p, run), disable(t.Context(), h, r.p, run))
 		for i, err := range errs {
 			if !errors.Is(err, ErrUsage) {
 				t.Errorf("%s on %s: call %d gave %v, want ErrUsage", r.claim, r.goos, i, err)
@@ -738,8 +751,8 @@ func TestEveryCallRefusesAPlanTheToolWouldMisreadAndRunsNothing(t *testing.T) {
 }
 
 // TestEveryCallOnASystemWithNoToolIsErrAbsent: on FreeBSD, OpenBSD, plan 9 and an empty system,
-// install, remove, query, start, restart, stop and detail return ErrAbsent, which is errors.ErrUnsupported,
-// write nothing and run nothing; on such a system the exported calls do too.
+// install, remove, query, start, restart, stop, detail, enable and disable return ErrAbsent, which is
+// errors.ErrUnsupported, write nothing and run nothing; on such a system the exported calls do too.
 //
 // What it costs when this fails: a program on FreeBSD reports a unit as installed that nothing
 // holds, or cannot tell "not here" from a failure.
@@ -754,7 +767,7 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 		h := host{goos: goos}
 		_, qerr := query(t.Context(), h, p, run)
 		_, derr := detail(t.Context(), h, p, run)
-		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, start(t.Context(), h, p, run), restart(t.Context(), h, p, run), stop(t.Context(), h, p, run), derr} {
+		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, start(t.Context(), h, p, run), restart(t.Context(), h, p, run), stop(t.Context(), h, p, run), derr, enable(t.Context(), h, p, run), disable(t.Context(), h, p, run)} {
 			if !errors.Is(err, ErrAbsent) || !errors.Is(err, errors.ErrUnsupported) {
 				t.Errorf("%q: call %d gave %v, want ErrAbsent", goos, i, err)
 			}
@@ -764,7 +777,7 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 		t.Errorf("Query on %s gave %v", here().goos, err)
 	}
 	_, derr := Detail(t.Context(), p, run)
-	for name, err := range map[string]error{"Start": Start(t.Context(), p, run), "Restart": Restart(t.Context(), p, run), "Stop": Stop(t.Context(), p, run), "Detail": derr} {
+	for name, err := range map[string]error{"Start": Start(t.Context(), p, run), "Restart": Restart(t.Context(), p, run), "Stop": Stop(t.Context(), p, run), "Detail": derr, "Enable": Enable(t.Context(), p, run), "Disable": Disable(t.Context(), p, run)} {
 		if hasTool(here().goos) == errors.Is(err, ErrAbsent) {
 			t.Errorf("%s on %s gave %v", name, here().goos, err)
 		}
@@ -778,8 +791,8 @@ func TestEveryCallOnASystemWithNoToolIsErrAbsent(t *testing.T) {
 }
 
 // TestEveryCallWhoseFoldersCouldNotBeFoundReturnsWhyAndRunsNothing: on Linux, macOS and Windows, a
-// host whose folders could not be found makes install, remove and query return that error, write
-// nothing and run nothing; and the folders of each system are the ones Folders names, which on
+// host whose folders could not be found makes install, remove, query, enable and disable return that
+// error, write nothing and run nothing; and the folders of each system are the ones Folders names, which on
 // Windows are none, an empty list and no error.
 //
 // What it costs when this fails: a program with no home folder gets "not in a folder the package
@@ -795,7 +808,7 @@ func TestEveryCallWhoseFoldersCouldNotBeFoundReturnsWhyAndRunsNothing(t *testing
 		h := host{goos: goos, uid: 501, err: lost}
 		p := plans(dir)[goos]
 		_, qerr := query(t.Context(), h, p, run)
-		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr} {
+		for i, err := range []error{install(t.Context(), h, p, run), remove(t.Context(), h, p, run), qerr, enable(t.Context(), h, p, run), disable(t.Context(), h, p, run)} {
 			if !errors.Is(err, lost) {
 				t.Errorf("%s: call %d gave %v, want the folders' error", goos, i, err)
 			}

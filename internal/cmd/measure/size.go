@@ -398,7 +398,12 @@ import (
 // a program with cgo on: the calls, their numbers held to x/sys's and why they are not go-landlock's
 // (landlock_linux.go 110), less what called it (kernel_linux.go 47), and the block's own ask for
 // /proc/self/fd, its words and the docs (sandbox.go 10).
-const Ceiling = 25577
+// 26050 is that 25577 and 473 of Enable and Disable, which set whether a unit starts at login and start
+// and stop nothing: the two calls, a changed plan that needs a stop refused and a task's triggers set
+// in its own XML (enable.go 348), the state read from the plist on disk and from the triggers, and the
+// parts of Install the two calls share (install.go 92), ErrNoLogin (plan.go 20), Stop of a label whose
+// plist is gone (run.go 9), and systemctl's enable with no --now (argv.go 4).
+const Ceiling = 26050
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
