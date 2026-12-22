@@ -60,7 +60,8 @@ var errEndRoot = errors.New("proc: the pid is below 2 or is this process, or the
 // be opened on Windows; on Linux one that a mount of /proc with hidepid hides; on Windows a process a
 // system service starts on the tree's behalf (WMI, Task Scheduler). docs/proc.md says each system's own.
 // A process still alive after the kill and a wait of up to five seconds is in TreeEnd.Alive, with an
-// error that counts them.
+// error that counts them. On Windows a process is alive until it has ended: one still in its exit,
+// its exit code set already, is waited for, and is in Alive where it outlasts the wait.
 func EndTree(pid int, grace time.Duration) (TreeEnd, error) {
 	return endTree(pid, grace)
 }

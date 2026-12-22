@@ -96,7 +96,9 @@ var (
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
 // where there is one, is not Foreground's. On Windows the tree's job lets no process leave it, so a
 // Start with Detached.Breakaway from inside it is ErrNoBreakaway, and Foreground returns once each
-// process it killed has exited, or ten seconds after the kill at most. A system with no tree to name, or
+// process it killed has exited. One that does not exit, stuck in its exit, is waited for five seconds
+// after the kill where the program had exited by itself, and after the context's end for ten seconds
+// and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
 // a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
 // context that has already ended, as Run starts nothing then. A program that has started and whose
 // tree cannot be named is ended as Start ends one, and as there, where this process ignores SIGCHLD

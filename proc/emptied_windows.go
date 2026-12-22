@@ -17,8 +17,11 @@ const emptyPause = time.Millisecond
 // end and does not wait for it, so a process may run on for a moment after the call returned. It
 // reads the count and nothing else, opens no process and ends none. A count that cannot be read ends
 // the wait as the bound does: what the job still holds is for the caller to read, or to leave.
-func emptied(live func() (int, error)) {
-	for deadline := time.Now().Add(endSettle); ; time.Sleep(emptyPause) {
+func emptied(live func() (int, error)) { emptiedBy(live, time.Now().Add(endSettle)) }
+
+// emptiedBy is emptied with deadline the end of its wait, for a caller whose waits share one.
+func emptiedBy(live func() (int, error), deadline time.Time) {
+	for ; ; time.Sleep(emptyPause) {
 		if n, err := live(); err != nil || n <= 0 || !time.Now().Before(deadline) {
 			return
 		}

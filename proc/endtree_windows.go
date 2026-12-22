@@ -34,6 +34,13 @@ func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
 	if grace < 0 {
 		return TreeEnd{}, errEndRoot
 	}
+	return endJobTree(id, endSettle, hasEnded)
+}
+
+// endJobTree is endTreeID with settle how long the killed processes are waited for, and ended whether
+// the process a handle names has ended, hasEnded outside a test. A settle of 0 shortens the wait
+// alone: the kill is sent, and Alive is read after it, all the same.
+func endJobTree(id TreeID, settle time.Duration, ended func(windows.Handle) bool) (TreeEnd, error) {
 	return inJob(id, thisSession, jobQuery|jobTerminate, "ending", func(job windows.Handle) (TreeEnd, error) {
 		pids, err := listed(job)
 		if err != nil {
@@ -48,21 +55,21 @@ func endTreeID(id TreeID, grace time.Duration) (TreeEnd, error) {
 			}
 			return grown(tab, tree, true)
 		}
-		return endAll(windowsSteps(job), start, endPlan{what: fmt.Sprintf("tree %s", id), self: os.Getpid(), settle: endSettle})
+		s := windowsSteps(job)
+		s.alive = func(pid int, born uint64) bool { return runsOn(pid, born, ended) }
+		return endAll(s, start, endPlan{what: fmt.Sprintf("tree %s", id), self: os.Getpid(), settle: settle})
 	})
 }
 
 // windowsSteps is how the ending's steps are done here: each process ended by its own handle, opened
 // by its pid, once its creation time reads as the tree's read gave it, and job, where there is one,
 // ended whole. A process this process may not open, as one of another user or a protected one, is
-// out of reach: it is no error, and is in Alive after the kill.
+// out of reach: it is no error, and is in Alive after the kill. A process is alive until it has
+// ended (runsOn), so one that was exiting already is sent nothing and is waited for all the same.
 func windowsSteps(job windows.Handle) endedSteps {
 	s := endedSteps{
 		table: func() (map[int]tabEntry, error) { return processTable(procRoot{}) },
-		alive: func(pid int, born uint64) bool {
-			b, live, err := createdAt(pid)
-			return err == nil && b == born && live
-		},
+		alive: func(pid int, born uint64) bool { return runsOn(pid, born, hasEnded) },
 		end: func(pid int, born uint64, _ bool) (ended bool, err error) {
 			h, err := windows.OpenProcess(endAccess, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
 			if err != nil {
@@ -88,6 +95,21 @@ func endOpened(h windows.Handle, born uint64, terminate func(windows.Handle, uin
 	}
 	err := terminate(h, 1)
 	return sentBy(err, errors.Is(err, windows.ERROR_ACCESS_DENIED))
+}
+
+// runsOn is whether process pid, created at born, has not ended, as ended reads its handle. Its exit
+// code is set as its exit begins, while it may still hold its files and its place in a job, so the
+// code does not say so. A process that may be read but not waited for is alive until its exit begins,
+// as createdAt reads it.
+func runsOn(pid int, born uint64, ended func(windows.Handle) bool) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
+	if err != nil {
+		b, live, err := createdAt(pid)
+		return err == nil && b == born && live
+	}
+	defer func() { _ = windows.CloseHandle(h) }() //nolint:errcheck // a handle opened here to read by, whose close changes no answer
+	b, err := creation(h)
+	return err == nil && b == born && !ended(h)
 }
 
 // createdAt is process pid's creation time and whether it has not begun to exit.
