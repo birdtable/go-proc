@@ -337,8 +337,12 @@ import (
 // comment (parent_linux.go 1). 23947 is that 23919 and 28 of SwitchesOf of the calling process on
 // Linux read from getrusage's own totals, which keep an ended thread's switches, with its refusals
 // of a failed or negative read (switches_linux.go 22), and Switches' doc of where each system's
-// figure can fall (switches.go 6).
-const Ceiling = 23947
+// figure can fall (switches.go 6). 24005 is that 23947 and 58 of Detached.Priority, a detached tree
+// started at the system's ordinary priority from a caller that runs low: PriorityReset, its doc and
+// its refusals (priority.go 22), the field and its check (detach.go 7), the caller's nice read before
+// the fork (detach_unix.go 9, priority_linux.go 7, priority_darwin.go 3, priority_other.go 5), and the
+// leader's class on Windows (detach_windows.go 5).
+const Ceiling = 24005
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -9,7 +9,10 @@ The reference for [`proc`](../proc). The package doc on
   delegated) and on Windows. `Limits.Contained` also keeps a Linux tree from leaving that limit.
 - **Peak memory.** `Cmd.ReadPeak` reports the most memory the run held.
 - **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, and
-  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process.
+  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process. It starts at the
+  caller's own priority; `Detached.Priority` of `PriorityReset` starts it at the system's ordinary one
+  from a caller that runs low, on Windows, and on Linux and macOS, where a process may not lower its
+  own nice, is refused from any nice but 0, so nothing starts at a priority you did not ask for.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies

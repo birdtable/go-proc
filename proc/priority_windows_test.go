@@ -23,6 +23,14 @@ func lowPriority(caller int) int {
 	return windows.BELOW_NORMAL_PRIORITY_CLASS
 }
 
+// ordinaryPriority is the system's ordinary priority, as ownPriority reads it, and resetRaises
+// whether a PriorityReset start gives it to a tree of a caller below it: here it does, by the class
+// the leader is made in.
+const (
+	ordinaryPriority = windows.NORMAL_PRIORITY_CLASS
+	resetRaises      = true
+)
+
 // setOwnPriority sets this process's priority class to class.
 func setOwnPriority(class int) error {
 	if err := windows.SetPriorityClass(windows.CurrentProcess(), uint32(class)); err != nil {
