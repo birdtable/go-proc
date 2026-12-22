@@ -408,7 +408,9 @@ import (
 // open (threads_linux.go 127), its refusal elsewhere (threads_other.go 9), and the split of a
 // status's counts and of a stat's fields it shares with SwitchesOf and Table (switches_linux.go 2,
 // leader_linux.go 10).
-const Ceiling = 26257
+// 26260 is that 26257 and 3 of the docs of Restart and RestartOnFailure, which say what Task Scheduler
+// runs again and what it does not (describe.go 3).
+const Ceiling = 26260
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
