@@ -45,8 +45,8 @@ type group struct {
 	ended bool
 	// cut is set once a cancel ended the job.
 	cut bool
-	// killed is set once terminate ended the job while the child ran, so wait waits for the job to
-	// hold no process before it reads what is left; live is the job's count of active processes that
+	// killed is set once terminate ended the job. Set by the child's exit, it has wait wait for the job
+	// to hold no process before it reads what is left; live is the job's count of active processes that
 	// wait reads, which a test of the package plants.
 	killed bool
 	live   func() (int, error)

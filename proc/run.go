@@ -1027,7 +1027,7 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 // On Windows Run learns that from the job's count of live processes alone, and waits for it only
 // after a kill, for five seconds at most: at that bound, or at a count that cannot be read, it
 // returns with no error for it, and Left and Held say what the tree held. A run whose tree ended by
-// itself waits for nothing.
+// itself has no such wait.
 func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := c.refused(); err != nil {
 		return Result{Code: -1}, err
