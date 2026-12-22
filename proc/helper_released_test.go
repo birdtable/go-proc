@@ -68,7 +68,7 @@ func heldTree(mode string, args ...string) (tree Tree, reaper int, err error) {
 	}
 	cmd := exec.Command(exe, append([]string{helperMode + mode}, args...)...) //nolint:gosec,noctx // the test binary itself, as a helper; the tree outlives every context
 	cmd.Env = Bare("GORACE")
-	tree, err = detachWith(cmd, Detached{EndWithParent: true}, root, here, reaperArgv(), func(pid int) { reaper = pid })
+	tree, err = detachWith(cmd, Detached{EndWithParent: true}, root, here, detachSeams{reaper: reaperArgv(), beforeGive: func(pid int) { reaper = pid }, end: endsUnnamed()})
 	return tree, reaper, err
 }
 

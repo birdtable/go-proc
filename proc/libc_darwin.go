@@ -31,7 +31,8 @@ import (
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec);
 //   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
-//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two.
+//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two;
+//   - waitid, whether a pid is still this process's own unreaped child (stillChild).
 //
 // The private functions, which libSystem re-exports from libquarantine and no public header
 // declares: responsibility_get_pid_responsible_for_pid, a process's responsible process, and
@@ -62,12 +63,13 @@ func afterExec()
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_proc_pidinfo proc_pidinfo "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_waitid waitid "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
-	pidPathAddr, sysctlAddr, pidInfoAddr                                     uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	pidPathAddr, sysctlAddr, pidInfoAddr, waitidAddr                         uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 )
 
 const (

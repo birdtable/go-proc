@@ -29,10 +29,10 @@ func foreHeld(f Fore) error {
 // Forward signal is passed on, to the group while the leader runs and to each process of the tree
 // during the Left wait, and the context's end ends the tree; once the leader has exited, what the
 // tree holds is ended as Left says, and only then is the leader reaped. A leader that cannot be named
-// is killed with its group and reaped, as Start's is. One the context's end does not end within
+// is killed with its group and reaped, as Start's is (unnamedEnd). One the context's end does not end within
 // Grace and the larger of Left and five seconds is left to a goroutine that reaps it, and is in Held.
-// kill sends each signal.
-func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc procFS, kill func(int, syscall.Signal) error) (res ForeResult, err error) {
+// by sends each signal.
+func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc procFS, by foreSeams) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	root, err := procOwn(proc)
 	if err != nil {
@@ -54,12 +54,15 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 		return res, err
 	}
 	pid := cmd.Process.Pid
+	if by.began != nil {
+		by.began(pid)
+	}
 	pgid, born, err := leader(root, pid)
 	id, err := named(pid, pgid, born, here, err)
 	// A shim's report (startAt) ends the run as a tree that could not be named does: its group is
 	// killed before its leader is reaped.
 	if err = errors.Join(err, check()); err != nil {
-		return res, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait())
+		return res, errors.Join(err, by.end.end(cmd, nil, func() error { return nil }))
 	}
 	given(id)
 	var told error
@@ -67,7 +70,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 		told = f.Started(id)
 	}
 	ask, wait := f.left()
-	t := foreRef{r: root, pid: pid, born: born, kill: kill}
+	t := foreRef{r: root, pid: pid, born: born, kill: by.end.signal}
 	cut, waited, ended := foreWait(ctx, f.Grace, wait, t, sigs)
 	if !ended {
 		go func() { _ = cmd.Wait() }() //nolint:errcheck // the program this process may not end is reaped when it exits; Foreground has returned
@@ -205,5 +208,13 @@ func forwardOf(forward []os.Signal) []os.Signal {
 // and SIGQUIT, the terminal's Ctrl+\.
 func foreSignals() []os.Signal { return append(stopSignals(), syscall.SIGQUIT) }
 
-// foreKill is what sends a Foreground tree's signals here: syscall.Kill.
-func foreKill() func(int, syscall.Signal) error { return syscall.Kill }
+// foreSeams is what foreTree takes from a test of the package: end is what sends each signal, and how
+// a leader that cannot be named is ended; and began, nil for no hook, is handed the leader's pid once
+// it has started and before it is named.
+type foreSeams struct {
+	end   unnamedEnd
+	began func(leader int)
+}
+
+// foreBy is the foreSeams Foreground uses.
+func foreBy() foreSeams { return foreSeams{end: endsUnnamed()} }
