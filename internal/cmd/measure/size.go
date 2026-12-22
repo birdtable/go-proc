@@ -372,8 +372,14 @@ import (
 // system_other.go 6). 24924 is that 24829 and 95 of the wait on Windows for a killed job to be empty:
 // the wait on the job's count and its bound (emptied_windows.go 34), Run's use of it (proc_windows.go
 // 28) and Foreground's (foreground_windows.go 18), and the docs of what has ended when Run, Foreground
-// and Stop return (run.go 10, foreground.go 1, detach.go 4).
-const Ceiling = 24924
+// and Stop return (run.go 10, foreground.go 1, detach.go 4). 25122 is that 24924 and 198 of a pid
+// signalled only while it is this process's child, and of Windows' waits for a process to have ended:
+// whether a pid is still an unreaped child (child_linux.go 27, child_darwin.go 25, child_other.go 14,
+// libc_darwin.go 15), the end of a leader that cannot be named (detach_unix.go 57) and Foreground's use
+// of it (foreground_unix.go 11), EndTree's wait (endtree_windows.go 22), the one bound Foreground's
+// waits share (foreground_windows.go 16, emptied_windows.go 3), and their docs (detach.go 4,
+// foreground.go 3, endtree.go 1).
+const Ceiling = 25122
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
