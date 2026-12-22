@@ -150,9 +150,9 @@ var (
 	errProcesses = fmt.Errorf("%w: Limits.Processes is negative", ErrRefused)
 	// errContainedAlone is a Contained with no TreeMemory to hold the tree to.
 	errContainedAlone = fmt.Errorf("%w: Limits.Contained holds the tree to Limits.TreeMemory, which is 0", ErrRefused)
-	// errBreakawayLimits is a Breakaway on Windows with any of Limits: a process that left the job
+	// errBreakawayLimits is an AllowBreakaway on Windows with any of Limits: a process that left the job
 	// would be past every one of them.
-	errBreakawayLimits = fmt.Errorf("%w: Breakaway with Limits: a process that leaves the run's job is past its limits", ErrRefused)
+	errBreakawayLimits = fmt.Errorf("%w: AllowBreakaway with Limits: a process that leaves the run's job is past its limits", ErrRefused)
 	// errContainedTerminal is a Contained with Terminal, whose tree would share this process's
 	// controlling terminal, and by TIOCSTI type at it as its user.
 	errContainedTerminal = fmt.Errorf("%w: Limits.Contained with Terminal: the tree would share this process's controlling terminal, and could type at it, as the user, an INTR that signals this process's group or a line that this process's shell runs outside the tree", ErrRefused)

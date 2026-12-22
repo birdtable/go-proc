@@ -46,9 +46,9 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 	var l *Leader
 	// The class goes in the creation flags, which admit keeps (startAt); Windows has no shim to check.
 	_, err = startAt(cmd, f.Priority, env, func() error {
-		guard, err := killingJob("leader's guard job")
+		guard, err := killingJob("leader's guard job", false)
 		if err == nil {
-			l, err = admit(guard, job, cmd, false, nil)
+			l, err = admit(guard, job, cmd, Detached{}, nil)
 			err = errors.Join(err, windows.CloseHandle(guard))
 		}
 		return err

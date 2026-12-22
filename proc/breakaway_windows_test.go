@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,7 +31,7 @@ func limitFlags(t *testing.T, job windows.Handle) uint32 {
 	return info.BasicLimitInformation.LimitFlags
 }
 
-// TestABreakawayRunsJobLetsGoOnlyWhatAsks: the job of a run with Breakaway is set to kill its
+// TestABreakawayRunsJobLetsGoOnlyWhatAsks: the job of a run with AllowBreakaway is set to kill its
 // processes when it closes and to let go one that asks to leave, and never one that does not ask,
 // and it is still so once the run has started and its memory limit has been set over the first
 // limits.
@@ -65,7 +66,7 @@ func TestABreakawayRunsJobLetsGoOnlyWhatAsks(t *testing.T) {
 	}
 }
 
-// TestBreakawayWithLimitsIsRefused: a run with Breakaway and a limit Windows holds is refused with
+// TestBreakawayWithLimitsIsRefused: a run with AllowBreakaway and a limit Windows holds is refused with
 // errBreakawayLimits, which wraps ErrRefused, and Code -1, and its program is not started. One with
 // PriorityLow, which is no limit, is not refused.
 //
@@ -76,24 +77,24 @@ func TestBreakawayWithLimitsIsRefused(t *testing.T) {
 	for name, lim := range map[string]Limits{"Processes": {Processes: 100}, "TreeMemory": {TreeMemory: treeLimit}} {
 		mark := filepath.Join(t.TempDir(), "started")
 		c := helperCmd(t, "touch", mark)
-		c.Breakaway, c.Limits = true, lim
+		c.AllowBreakaway, c.Limits = true, lim
 		res, err := Run(t.Context(), c)
 		if !errors.Is(err, errBreakawayLimits) || !errors.Is(err, ErrRefused) || res.Code != -1 {
-			t.Errorf("Breakaway with %s: %v, Code %d, want errBreakawayLimits, ErrRefused and Code -1", name, err, res.Code)
+			t.Errorf("AllowBreakaway with %s: %v, Code %d, want errBreakawayLimits, ErrRefused and Code -1", name, err, res.Code)
 		}
 		if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("Breakaway with %s: the program's file: %v, want it not started", name, err)
+			t.Errorf("AllowBreakaway with %s: the program's file: %v, want it not started", name, err)
 		}
 	}
 	c := helperCmd(t, "write", "0", "0", "exit")
-	c.Breakaway, c.Priority = true, PriorityLow
+	c.AllowBreakaway, c.Priority = true, PriorityLow
 	if res, err := Run(t.Context(), c); err != nil || res.Code != 0 {
-		t.Errorf("Breakaway with PriorityLow: %v, Code %d, want it run", err, res.Code)
+		t.Errorf("AllowBreakaway with PriorityLow: %v, Code %d, want it run", err, res.Code)
 	}
 }
 
 // TestAStartThatCannotLeaveEveryJobIsRefusedAndLeavesNoProcess: Start with Breakaway from a program
-// of a run without Cmd.Breakaway is ErrNoBreakaway, says the caller's own job refused, and makes no
+// of a run without Cmd.AllowBreakaway is ErrNoBreakaway, says the caller's own job refused, and makes no
 // process. From a program of a run with it, inside a run without, it is ErrNoBreakaway and says a
 // job outside the caller's own refused: Windows lets the leader leave the inner job and keeps it in
 // the outer in silence, and the leader and the process that was asked have both ended by the time
@@ -113,21 +114,21 @@ func TestAStartThatCannotLeaveEveryJobIsRefusedAndLeavesNoProcess(t *testing.T) 
 		args := strings.Fields(mode)
 		res, err := Run(t.Context(), helperCmd(t, args[0], args[1:]...))
 		if err != nil || res.Code != 0 || string(res.Stdout) != want {
-			t.Errorf("%s in a run with no Breakaway: %v, Code %d, stdout %q, stderr %q; want %q", mode, err, res.Code, res.Stdout, res.Stderr, want)
+			t.Errorf("%s in a run with no AllowBreakaway: %v, Code %d, stdout %q, stderr %q; want %q", mode, err, res.Code, res.Stdout, res.Stderr, want)
 		}
 	}
 }
 
-// TestATreeThatLeavesItsRunOutlivesIt: a program of a run with Breakaway, whose caller is in no job,
+// TestATreeThatLeavesItsRunOutlivesIt: a program of a run with AllowBreakaway, whose caller is in no job,
 // starts a tree with Detached.Breakaway. The leader and the process it started still run once Run has
 // returned, whether the program exited or the run was cut by its context, and Stop with the tree's
 // id, from this process, ends both. A tree the program starts without Detached.Breakaway ends with
 // the run, and so does a plain child, which did not ask to leave. A run at PriorityLow goes with
-// Breakaway: the tree that leaves it is at the run's class, and one started with PriorityReset is at
+// AllowBreakaway: the tree that leaves it is at the run's class, and one started with PriorityReset is at
 // the ordinary one, with the process it started.
 //
 // What it costs when this fails: a worker's session host ends with the worker's own run, or its id
-// no longer stops it, or it is held below normal for its whole life; or a run with Breakaway leaves
+// no longer stops it, or it is held below normal for its whole life; or a run with AllowBreakaway leaves
 // processes behind that never asked to outlive it.
 func TestATreeThatLeavesItsRunOutlivesIt(t *testing.T) {
 	t.Parallel()
@@ -161,7 +162,7 @@ func TestATreeThatLeavesItsRunOutlivesIt(t *testing.T) {
 			defer func() { _, _ = in.Close(), hold.Close() }() // hold is closed below where the program is to exit
 			said, say := io.Pipe()
 			cmd := helperCmd(t, "leave-by", strconv.FormatBool(c.leaves), strconv.Itoa(int(c.tree)), w.name)
-			cmd.Breakaway, cmd.Priority, cmd.Stdin, cmd.Stdout, cmd.Stream = true, c.run, in, say, true
+			cmd.AllowBreakaway, cmd.Priority, cmd.Stdin, cmd.Stdout, cmd.Stream = true, c.run, in, say, true
 			ctx, cut := context.WithCancel(t.Context())
 			defer cut()
 			done := make(chan ran, 1)
@@ -261,14 +262,11 @@ func TestACallerKilledAsItsTreeLeavesLeavesNoProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Held open to the test's end, so its close is not what ends a process the caller left.
-	job, err := killingJob("a job that allows breakaway")
+	job, err := killingJob("a job that allows breakaway", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = windows.CloseHandle(job) })
-	if err := holdJob(job, Limits{}, true); err != nil {
-		t.Fatal(err)
-	}
 	for _, stage := range []startStage{stageGuarded, stageAsked, stageGiven, stageResumed, stageFreed} {
 		t.Run(string(stage), func(t *testing.T) {
 			t.Parallel()
@@ -310,5 +308,154 @@ func TestACallerKilledAsItsTreeLeavesLeavesNoProcess(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// leads starts the leads helper of mode and args detached, as d says, from this process, and gives the
+// tree and a reader of what its leader writes. The tree is stopped and its leader reaped when the test
+// ends. at is detachWith's; nil goes by Start itself. The reader is given to at too, which is called
+// before leads returns.
+func leads(t *testing.T, d Detached, at func(startStage, *bufio.Reader), mode string, args ...string) (Tree, *bufio.Reader) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	defer w.Close()
+	said := bufio.NewReader(r)
+	d.Path, d.Args, d.Env, d.Output = exe, slices.Concat([]string{helperMode + "leads", strconv.Itoa(os.Getpid()), mode}, args), Bare("GORACE"), w
+	var tree Tree
+	if at == nil {
+		tree, err = Start(d)
+	} else {
+		cmd := exec.Command(d.Path, d.Args...) //nolint:gosec,noctx // the test binary itself, as a helper, stopped by its id
+		cmd.Env, cmd.Stdout, cmd.Stderr = d.Env, d.Output, d.Output
+		tree, err = detachWith(cmd, d, func(s startStage, _ int) { at(s, said) })
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = Stop(tree.ID) // one the test stopped is stale
+		_, _ = tree.Leader.Wait()
+	})
+	return tree, said
+}
+
+// TestATreeThatAllowsBreakawayLetsGoOnlyWhatAsks: a caller in no job starts a first tree with
+// Breakaway and AllowBreakaway. A second tree, started with Breakaway by a program of a run with
+// AllowBreakaway that the first one's leader makes, is running once that run has ended and once the
+// first tree is stopped, and its own Stop ends it. So is one the leader starts itself, and one it
+// starts while its own start is held before the guard is lifted. A second tree that did not ask, and
+// a plain child, are ended by the first tree's Stop.
+//
+// What it costs when this fails: a session host started by a worker of a detached engine is refused,
+// at every start or by chance at the first, or ends with the engine; or Stop of a tree that allows
+// leaving misses processes that never asked to.
+func TestATreeThatAllowsBreakawayLetsGoOnlyWhatAsks(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	for _, c := range []struct {
+		name   string
+		by     []string // the mode the leader runs, before leave-by's own arguments
+		leaves bool
+		early  bool // the second tree starts while the first one's guard is not lifted
+	}{
+		{"a program of its leader's run asks", []string{"run-asks", "leave-by"}, true, false},
+		{"its leader asks", []string{"leave-by"}, true, false},
+		{"its leader asks before the guard is lifted", []string{"leave-by"}, true, true},
+		{"its leader does not ask", []string{"leave-by"}, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := watching(t)
+			var got map[string]string
+			var at func(startStage, *bufio.Reader)
+			if c.early {
+				at = func(s startStage, said *bufio.Reader) {
+					if s == stageResumed {
+						got = lines(t, said, 3)
+					}
+				}
+			}
+			args := slices.Concat(c.by[1:], []string{strconv.FormatBool(c.leaves), strconv.Itoa(int(PriorityNormal)), w.name})
+			first, said := leads(t, Detached{Breakaway: true, AllowBreakaway: true}, at, c.by[0], args...)
+			if !c.early {
+				got = lines(t, said, 3)
+			}
+			if got["done"] != "0 true" {
+				t.Fatalf("the leader's helper gave %q, want 0 and a mode", got["done"])
+			}
+			second := TreeID(got["id"])
+			t.Cleanup(func() { _ = Stop(second) }) // one stopped below, or ended with the first, is stale
+			tree := w.opened(t)
+			var child []windows.Handle
+			if len(c.by) == 1 { // a run's own child ended with the run
+				pid, err := strconv.Atoi(got["child"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				child = append(child, heldProcess(t, pid))
+			}
+			if err := Stop(first.ID); err != nil {
+				t.Fatalf("Stop of the first tree: %v", err)
+			}
+			if _, err := first.Leader.Wait(); err != nil {
+				t.Fatalf("the first leader's wait: %v", err)
+			}
+			for _, h := range child {
+				if !endsIn(t, h, endsWithin) {
+					t.Errorf("a child that did not ask to leave still runs %v after the first tree's Stop, want it ended", endsWithin)
+				}
+			}
+			if !c.leaves {
+				for i, h := range tree {
+					if !endsIn(t, h, endsWithin) {
+						t.Errorf("process %d of a tree that did not ask to leave still runs %v after the first tree's Stop, want it ended", i+1, endsWithin)
+					}
+				}
+				return
+			}
+			for i, h := range tree {
+				if endsIn(t, h, 0) {
+					t.Errorf("process %d of the second tree ended with the first, want it running", i+1)
+				}
+			}
+			if err := Stop(second); err != nil {
+				t.Errorf("Stop of the second tree: %v, want nil", err)
+			}
+			ended(t, "the second tree, stopped by its id", tree)
+		})
+	}
+}
+
+// TestATreeThatDoesNotAllowBreakawayLetsNothingLeave: in a first tree started with Breakaway alone, by
+// a caller in no job, a Start with Breakaway is ErrNoBreakaway and leaves no process: by its leader,
+// where the error names the caller's own job and no process is made, and by a program of a run with
+// AllowBreakaway its leader makes, where it names a job outside that one.
+//
+// What it costs when this fails: a caller that did not ask for it gets a tree that Stop does not end
+// the whole of.
+func TestATreeThatDoesNotAllowBreakawayLetsNothingLeave(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	for mode, want := range map[string]map[string]string{
+		"asks":          {"refused": "own", "stages": "-", "left": "0", "done": "0 true"},
+		"run-asks asks": {"refused": "outer", "stages": "guarded,asked", "left": "0", "done": "0 true"},
+	} {
+		args := strings.Fields(mode)
+		_, said := leads(t, Detached{Breakaway: true}, nil, args[0], args[1:]...)
+		if got := lines(t, said, 4); !maps.Equal(got, want) {
+			t.Errorf("%s in a tree with no AllowBreakaway: %q, want %q", mode, got, want)
+		}
 	}
 }

@@ -33,7 +33,10 @@ import (
 //   - asks-held: asks, whose process puts itself in a job that allows no breakaway once the leader
 //     is made, so Windows refuses the second process: "refused unasked" is an error that wraps
 //     that refusal, ERROR_ACCESS_DENIED, and not ErrNoBreakaway.
-//   - run-asks <mode>: runs mode, asks or asks-held, by Run with Breakaway, and writes what it wrote.
+//   - run-asks <mode> <args>: runs mode with args by Run with AllowBreakaway, and writes what it wrote.
+//   - leads <binary> <mode> <args>: runs mode, one of these, with args in this process, writes "done ",
+//     its code, a space, whether it is a mode, and a newline, then holds while holdWhile of binary does: the leader of a tree,
+//     which keeps the tree's id live.
 //   - outside <pipe> <test> <binary>: runs the test named test in a test binary of its own, for a
 //     row that needs a caller in no job (outside).
 func breakawayModes(mode string, args []string) (int, bool) {
@@ -42,8 +45,14 @@ func breakawayModes(mode string, args []string) (int, bool) {
 		return leaveBy(args[0] == "true", args[1], args[2]), true
 	case (mode == "asks" || mode == "asks-held") && len(args) == 0:
 		return asks(mode == "asks-held"), true
-	case mode == "run-asks" && len(args) == 1:
-		return runAsks(args[0]), true
+	case mode == "run-asks" && len(args) > 0:
+		return runAsks(args), true
+	case mode == "leads" && len(args) > 1:
+		code, ok := breakawayModes(args[1], args[2:])
+		if code = wrote(fmt.Fprintf(os.Stdout, "done %d %t\n", code, ok)); code != 0 {
+			return code, true
+		}
+		return holdWhile(args[0]), true
 	case mode == "outside" && len(args) == 3:
 		return runOutside(args[0], args[1], args[2]), true
 	}
@@ -137,15 +146,15 @@ func asks(held bool) int {
 	return wrote(fmt.Fprintf(os.Stdout, "refused %s\nstages %s\nleft %d\n", by, strings.Join(stages, ","), left))
 }
 
-// runAsks is the run-asks helper of mode.
-func runAsks(mode string) int {
+// runAsks is the run-asks helper of args, a mode and its own.
+func runAsks(args []string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
 	}
-	res, err := Run(context.Background(), Cmd{Path: exe, Args: []string{helperMode + mode}, Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, Breakaway: true})
+	res, err := Run(context.Background(), Cmd{Path: exe, Args: append([]string{helperMode + args[0]}, args[1:]...), Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, AllowBreakaway: true})
 	if err != nil || res.Code != 0 {
-		return wrote(0, fmt.Errorf("the %s helper exited %d (%w): %s", mode, res.Code, err, res.Stderr))
+		return wrote(0, fmt.Errorf("the %s helper exited %d (%w): %s", args[0], res.Code, err, res.Stderr))
 	}
 	return wrote(os.Stdout.Write(res.Stdout))
 }

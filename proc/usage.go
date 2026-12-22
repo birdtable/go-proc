@@ -52,8 +52,9 @@ func Pids(id TreeID) ([]int, error) {
 // JoinTree puts this process in a tree of its own and returns its id, so that every process it
 // starts from then on is in the tree, and Usage, Pids and Stop read and end it with this process:
 // Stop of the id ends this process too. This process holds the tree's name until it exits, as a
-// detached tree's leader does. On Windows a process already in a job joins a job nested in it. On
-// every system but Windows it is an error wrapping errors.ErrUnsupported.
+// detached tree's leader does. On Windows a process already in a job joins a job nested in it, and
+// the tree's job lets no process leave it, so a Start with Detached.Breakaway from inside it is
+// ErrNoBreakaway. On every system but Windows it is an error wrapping errors.ErrUnsupported.
 func JoinTree() (TreeID, error) {
 	return joinTree()
 }

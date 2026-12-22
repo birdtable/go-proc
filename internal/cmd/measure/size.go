@@ -337,18 +337,21 @@ import (
 // comment (parent_linux.go 1). 23947 is that 23919 and 28 of SwitchesOf of the calling process on
 // Linux read from getrusage's own totals, which keep an ended thread's switches, with its refusals
 // of a failed or negative read (switches_linux.go 22), and Switches' doc of where each system's
-// figure can fall (switches.go 6). 24007 is that 23947 and 60 of Detached.Priority, a detached tree
+// figure can fall (switches.go 6). 24031 is that 23947 and 84 of Detached.Priority, a detached tree
 // started at the system's ordinary priority from a caller that runs low: PriorityReset, its doc and
-// its refusals (priority.go 22), the field and its check (detach.go 7), the caller's nice read before
+// its refusals (priority.go 24), the field and its check (detach.go 7), the caller's nice read before
 // the fork (detach_unix.go 9, priority_linux.go 7, priority_darwin.go 5, priority_other.go 5), and the
-// leader's class on Windows (detach_windows.go 5). 24232 is that 24007 and 225 of a tree that leaves
-// its caller's jobs on Windows, asked for on both sides: the read of the caller's own job, the second
-// process that tells whether an outer one kept the leader, and the run's flag (breakaway_windows.go
-// 139), Detached.Breakaway, ErrNoBreakaway and Start's doc (detach.go 25), Cmd.Breakaway, its check
-// and the package doc (run.go 26), the step in a detached start (detach_windows.go 17), the flag kept
-// through each set of the job's limits (proc_windows.go 9), the refusal beside Limits (limits.go 3),
-// and the group's nothing elsewhere (proc_unix.go 3, proc_other.go 3).
-const Ceiling = 24232
+// leader's class on Windows, read back before the leader runs and refused where a job holds another
+// (detach_windows.go 27). 24288 is that 24031 and 257 of a tree that leaves its caller's jobs on
+// Windows, asked for on both sides: the read of the caller's own job, the second process that tells
+// whether an outer one kept the leader, and the run's flag (breakaway_windows.go 139),
+// Detached.Breakaway, Detached.AllowBreakaway with what it costs, ErrNoBreakaway and Start's doc
+// (detach.go 40), Cmd.AllowBreakaway, its check and the package doc (run.go 28), the steps in a
+// detached start and the flag of a tree that lets go what asks (detach_windows.go 25), the flag set on
+// a guard and kept through each set of a job's limits (proc_windows.go 14), the refusal beside Limits
+// (limits.go 3), the docs of the two trees that let nothing go (foreground.go 1, usage.go 1), and the
+// group's nothing elsewhere (proc_unix.go 3, proc_other.go 3).
+const Ceiling = 24288
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

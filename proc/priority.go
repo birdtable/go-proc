@@ -48,7 +48,9 @@ const (
 	PriorityLow
 	// PriorityReset is the system's ordinary priority, whatever the caller's, for Detached.Priority
 	// alone: a Cmd and a Fore refuse it. It is for a caller that runs low and starts the work itself.
-	// On Windows the leader is made in NORMAL_PRIORITY_CLASS, so it runs no instruction in another.
+	// On Windows the leader is made in NORMAL_PRIORITY_CLASS, and its class is read before its first
+	// instruction: where a job the caller is in holds its processes to another, Start starts nothing,
+	// with an error that wraps ErrRefused and ErrNotHeld.
 	// On Unix the ordinary nice is 0, and an unprivileged process may not lower its own, so it holds
 	// only where the caller's nice is 0 already: from any other, or one that cannot be read, Start
 	// starts nothing, with an error that wraps ErrRefused and ErrNotHeld, and a caller that takes its

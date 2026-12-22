@@ -17,7 +17,7 @@ import (
 // That handle is this process's own and is never closed here, so Windows closes it however the
 // binary ends, by TerminateProcess too, and the job ends what the tests started, and their children
 // with it.
-var testsJob = sync.OnceValues(func() (windows.Handle, error) { return killingJob("tests' job") }) //nolint:gochecknoglobals // one job for the test binary's life, made once and closed by the process's own end
+var testsJob = sync.OnceValues(func() (windows.Handle, error) { return killingJob("tests' job", false) }) //nolint:gochecknoglobals // one job for the test binary's life, made once and closed by the process's own end
 
 // startTestProcess starts c, a process a test starts itself, and is the one way the tests start
 // one on Windows. In the test binary proper it goes through startInTestsJob. In a helper, the test

@@ -16,10 +16,11 @@
 // nil, not ErrStale. Only that tree's own job opens, as its name is random. On Windows Run's child
 // and Start's leader are made in their jobs as Windows creates them, before their first
 // instruction, so a caller killed as it starts leaves no process outside one. A run's job lets no
-// process leave it unless Cmd.Breakaway is set: then any program of the tree may, by asking, and
-// outlives the run, its timeout and the caller. Start with Detached.Breakaway leaves every job the
-// caller is in, or starts nothing; the jobs' limits are read once, so a process of the caller's user
-// that changes an outer job's while Start runs is not guarded against.
+// process leave it unless Cmd.AllowBreakaway is set: then any program of the tree may, by asking, and
+// outlives the run, its timeout and the caller. A Start's tree lets none leave it unless
+// Detached.AllowBreakaway is set: what leaves one is past its Stop. Start with Detached.Breakaway
+// leaves every job the caller is in, or starts nothing; the jobs' limits are read once, so a
+// process of the caller's user that changes an outer job's while Start runs is not guarded against.
 package proc
 
 import (
@@ -476,22 +477,23 @@ type Cmd struct {
 	// run, which starts nothing. On every other system a run with EndWithParent is refused, with an
 	// error that wraps ErrRefused and ErrNotHeld, and nothing starts.
 	EndWithParent bool
-	// Breakaway, on Windows, lets a process of the run leave the run's Job Object by asking to, as
+	// AllowBreakaway, on Windows, lets a process of the run leave the run's Job Object by asking to, as
 	// Start with Detached.Breakaway does. The zero value, false, lets none leave.
 	//
 	// It costs the run its hold on every such process: any program of the tree may ask, by
 	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts, and one that left outlives the run, its
 	// Timeout, its context's end and this process. A process that does not ask stays in the job and
 	// ends with the run, as before. The job lets a process go out of itself alone: a job this process
-	// is in still holds it, unless that one allows breakaway too. A run with Breakaway and any Limits
-	// is refused there, with an error that wraps ErrRefused, since what left would be past them;
+	// is in still holds it, unless that one allows breakaway too, as a tree of Start's does with
+	// Detached.AllowBreakaway. A run with AllowBreakaway and any Limits is refused there, with an
+	// error that wraps ErrRefused, since what left would be past them;
 	// Priority is no limit, and goes with it: what left keeps the priority it inherited, unless it is
 	// a tree started with Detached.Priority PriorityReset.
 	//
 	// On every other system it changes nothing. There Run's kill reaches each process descended from
 	// the program, across sessions, as read when it fires, so a tree Start made from inside a run is
 	// not promised to outlive it.
-	Breakaway bool
+	AllowBreakaway bool
 	// seam is a test's of the package, set only by a _test.go file of it.
 	seam *seams
 }
@@ -765,7 +767,7 @@ func (c Cmd) refused() error {
 	if err := limitsRefused(c.Limits, limitsHere); err != nil {
 		return err
 	}
-	if c.Breakaway && treeIDHere == idJob && c.Limits != (Limits{}) {
+	if c.AllowBreakaway && treeIDHere == idJob && c.Limits != (Limits{}) {
 		return errBreakawayLimits
 	}
 	if c.Limits.Contained && c.Terminal {
@@ -1044,7 +1046,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(err, tree.end(false))
 	}
-	if err := g.allowBreakaway(c.Breakaway); err != nil {
+	if err := g.allowBreakaway(c.AllowBreakaway); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
 	g.useProcs(c.seams().procs)
