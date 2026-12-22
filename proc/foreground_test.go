@@ -54,8 +54,8 @@ func TestForegroundsStartedIDStopsTheProgramFromAnotherProcess(t *testing.T) {
 
 // TestForegroundRefusesWhatItCannotHold: a negative Grace, a NUL in Path, and a bare name are refused
 // before anything starts, and on Unix so is a Forward signal no process catches; on Windows a Forward
-// or a Grace is refused as unsupported. A negative Left is no refusal: it ends leftovers at once. Each
-// names a helper that exits at once, so one that is not refused ends, and its line says so.
+// or a Grace is refused as unsupported. A negative Left is no refusal: it ends leftovers at once. What
+// each names exits at once with these Args, so one that is not refused ends, and its line says so.
 func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
