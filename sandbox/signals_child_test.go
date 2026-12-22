@@ -14,10 +14,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the actor asks and ends processes by pid through kill(2), and starts one in a session of its own, as the programs the block holds do
 	"time"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the caller makes its descriptors by F_DUPFD at fixed numbers, and the actor reads a session by getsid(2), in x/sys alone
 )
 
 // signalsCaller is the first argument that makes the test binary the caller of a block, in a
@@ -113,7 +113,7 @@ func makeDescriptors(path string) error {
 	for want, how := range map[int]int{keptFD: unix.F_DUPFD, markedFD: unix.F_DUPFD_CLOEXEC} {
 		f, err := os.Open(path)
 		if err != nil {
-			return err
+			return fmt.Errorf("the file the descriptors are made of: %w", err)
 		}
 		got, err := unix.FcntlInt(f.Fd(), how, want)
 		if err = errors.Join(err, f.Close()); err != nil {
@@ -146,16 +146,21 @@ func acted(std streamFiles, act string, on []string) error {
 	case act == "waits" && len(on) == 0:
 		// The pid, once this process runs, then the end of stdin, which its starter holds open.
 		if _, err := fmt.Fprintln(std.out, os.Getpid()); err != nil {
-			return err
+			return fmt.Errorf("saying its pid: %w", err)
 		}
-		_, err := io.Copy(io.Discard, std.in)
-		return err
+		if _, err := io.Copy(io.Discard, std.in); err != nil {
+			return fmt.Errorf("waiting on stdin: %w", err)
+		}
+		return nil
 	case act == "reaches" && len(on) == 2:
 		return reaches(std.out, on[0], on[1])
 	case act == "descriptors" && len(on) == 0:
 		return tellsDescriptors(std)
 	case act == "writes" && len(on) == 1:
-		return os.WriteFile(on[0], []byte("the program ran\n"), 0o600)
+		if err := os.WriteFile(on[0], []byte("the program ran\n"), 0o600); err != nil {
+			return fmt.Errorf("the file that says it ran: %w", err)
+		}
+		return nil
 	}
 	return fmt.Errorf("no act %q on %q", act, on)
 }
@@ -177,7 +182,10 @@ func asked(s string) error {
 	if err != nil {
 		return err
 	}
-	return syscall.Kill(pid, 0)
+	if err := syscall.Kill(pid, 0); err != nil {
+		return fmt.Errorf("signal 0 to %d: %w", pid, err)
+	}
+	return nil
 }
 
 // startActor starts the test binary as the actor of act, in a session of its own when apart, with
@@ -185,17 +193,21 @@ func asked(s string) error {
 func startActor(act string, apart bool, std streamFiles) (*os.Process, error) {
 	self, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the test binary's path: %w", err)
 	}
 	attr := &os.ProcAttr{Files: []*os.File{std.in, std.out, std.err}, Sys: &syscall.SysProcAttr{Setsid: apart}}
-	return os.StartProcess(self, []string{self, signalsActor, act}, attr) //nolint:forbidigo // the program behind the block starts the processes it then ends
+	p, err := os.StartProcess(self, []string{self, signalsActor, act}, attr) //nolint:forbidigo // the program behind the block starts the processes it then ends
+	if err != nil {
+		return nil, fmt.Errorf("the actor that %s: %w", act, err)
+	}
+	return p, nil
 }
 
 // killed is nil when p, once waited for, was ended by SIGKILL.
 func killed(p *os.Process) error {
 	st, err := p.Wait()
 	if err != nil {
-		return err
+		return fmt.Errorf("waiting for a process that was to be killed: %w", err)
 	}
 	if ws, ok := st.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
 		return fmt.Errorf("a process that was to be killed ended with %v", st)
@@ -210,12 +222,12 @@ func killed(p *os.Process) error {
 func endsItsOwn(std streamFiles) error {
 	hold, held, err := os.Pipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("the pipe each waits on: %w", err)
 	}
 	defer func() { _ = held.Close() }()
 	said, says, err := os.Pipe()
 	if err != nil {
-		return err
+		return fmt.Errorf("the pipe the grandchild says its pid on: %w", err)
 	}
 	leader, err := startActor("leads", false, streamFiles{hold, says, std.err})
 	if err = errors.Join(err, says.Close()); err != nil {
@@ -231,7 +243,7 @@ func endsItsOwn(std streamFiles) error {
 	}
 	sid, err := unix.Getsid(pid)
 	if err != nil {
-		return err
+		return fmt.Errorf("the grandchild's session: %w", err)
 	}
 	if sid != pid {
 		return fmt.Errorf("the grandchild %d is in session %d, want one of its own", pid, sid)
@@ -241,7 +253,7 @@ func endsItsOwn(std streamFiles) error {
 	}
 	st, err := leader.Wait()
 	if err != nil {
-		return err
+		return fmt.Errorf("waiting for the grandchild's parent: %w", err)
 	}
 	if !st.Success() {
 		return fmt.Errorf("the grandchild's parent ended with %v, want it to have seen the grandchild killed", st)
@@ -256,8 +268,10 @@ func endsItsOwn(std streamFiles) error {
 	if err := killed(child); err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(std.out, "ended both")
-	return err
+	if _, err := fmt.Fprintln(std.out, "ended both"); err != nil {
+		return fmt.Errorf("saying both ended: %w", err)
+	}
+	return nil
 }
 
 // reaches dials addr, on loopback, reads what it is sent, writes it to path, reads it back and says
@@ -267,21 +281,23 @@ func reaches(out io.Writer, addr, path string) error {
 	defer stop()
 	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return err
+		return fmt.Errorf("the loopback dial: %w", err)
 	}
 	sent, err := io.ReadAll(c)
 	if err = errors.Join(err, c.Close()); err != nil {
 		return err
 	}
 	if err := os.WriteFile(path, sent, 0o600); err != nil {
-		return err
+		return fmt.Errorf("the file written: %w", err)
 	}
 	back, err := os.ReadFile(path)
 	if err != nil {
-		return err
+		return fmt.Errorf("the file read back: %w", err)
 	}
-	_, err = out.Write(back)
-	return err
+	if _, err := out.Write(back); err != nil {
+		return fmt.Errorf("saying what the file holds: %w", err)
+	}
+	return nil
 }
 
 // tellsDescriptors says what keptFD and stdin hold and whether markedFD is there, and writes a line
@@ -300,6 +316,8 @@ func tellsDescriptors(std streamFiles) error {
 		marked = "gone"
 	}
 	_, _ = std.err.WriteString("by stderr\n")
-	_, err := fmt.Fprintf(std.out, "kept: %s; marked: %s; stdin: %s\n", read(os.NewFile(keptFD, "kept")), marked, read(std.in))
-	return err
+	if _, err := fmt.Fprintf(std.out, "kept: %s; marked: %s; stdin: %s\n", read(os.NewFile(keptFD, "kept")), marked, read(std.in)); err != nil {
+		return fmt.Errorf("saying what the descriptors hold: %w", err)
+	}
+	return nil
 }

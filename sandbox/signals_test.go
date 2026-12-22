@@ -2,9 +2,9 @@ package sandbox
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 )
 
@@ -137,7 +137,7 @@ func TestTheMacBlockOfSignalsRunsTheSandboxWithTheSignalClausesAlone(t *testing.
 		says  string
 	}{
 		{"inside another sandbox", &fakeKernel{dryCode: 71, drySaid: []byte("sandbox-exec: sandbox_apply: Operation not permitted\n")}, `it exited 71: "sandbox-exec: sandbox_apply: Operation not permitted"`},
-		{"a dry run that cannot be started", &fakeKernel{fail: "dryRun", failWith: syscall.ENOENT}, "could not be started for its dry run of the profile"},
+		{"a dry run that cannot be started", &fakeKernel{fail: "dryRun", failWith: os.ErrNotExist}, "could not be started for its dry run of the profile"},
 	}
 	for _, r := range rows {
 		err := macSignalsBlock(r.k)
