@@ -16,8 +16,8 @@ type BusyReading struct {
 	CPUs int
 }
 
-// minWindow is the shortest window Busy reads. The counters move by steps, and a window of few steps
-// reads the steps and not the load.
+// minWindow is the shortest window Busy reads, about six of the counters' steps: each was seen to move
+// by 15.625 ms at the least. A window of fewer reads the steps and not the load.
 const minWindow = 100 * time.Millisecond
 
 // Busy is how many CPUs' worth of time the machine's processors spent busy over window, on Windows,
