@@ -475,7 +475,8 @@ func TestEndTreeIDEndsWhatLeftOnlyWhileItsParentRuns(t *testing.T) {
 			second := TreeID(got["id"])
 			t.Cleanup(func() { _ = Stop(second) }) // one that has ended is stale
 			tree := w.opened(t)
-			if end, err := EndTreeID(first.ID, 0); err != nil {
+			end, err := EndTreeID(first.ID, 0)
+			if err != nil {
 				t.Fatalf("EndTreeID of the first tree = %+v, %v, want nil", end, err)
 			}
 			if c.ends {
@@ -487,8 +488,13 @@ func TestEndTreeIDEndsWhatLeftOnlyWhileItsParentRuns(t *testing.T) {
 				return
 			}
 			for i, h := range tree {
-				if endsIn(t, h, 0) {
-					t.Errorf("process %d of the second tree ended with EndTreeID of the first, want it running, as its parent had exited", i+1)
+				pid, err := windows.GetProcessId(h)
+				if err != nil {
+					t.Fatalf("the pid of process %d of the second tree: %v", i+1, err)
+				}
+				// What it ended is asked too: a process just ended may not have exited yet, so it reads as running.
+				if _, took := signalledHas(end, int(pid)); took || endsIn(t, h, 0) {
+					t.Errorf("process %d of the second tree, pid %d, ended with EndTreeID of the first, which ended %v, want it running, as its parent had exited", i+1, pid, end.Signalled)
 				}
 			}
 			if err := Stop(second); err != nil {
