@@ -229,16 +229,17 @@ tasks:
         timeout: 10m
 
   # It ends before the other members of task ci and of the release tier start: on Windows go mod verify
-  # fails on a zip that another go command is still writing. The download is first, as go mod verify
-  # passes over a module that is not in the cache.
+  # fails on a zip that another go command is still writing. tidy's check is first, as go mod download
+  # repairs go.mod and go.sum in place, and the download is before go mod verify, which passes over a
+  # module that is not in the cache.
   verify:
-    desc: go mod verify over every module of go.mod, and go mod tidy would change nothing
+    desc: go mod tidy would change nothing, and go mod verify over every module of go.mod
     cmds:
+      - cmd: go mod tidy -diff
+        timeout: 5m
       - cmd: go mod download
         timeout: 5m
       - cmd: go mod verify
-        timeout: 2m
-      - cmd: go mod tidy -diff
         timeout: 2m
 
   # The allowed licences are tools/gate/main.go's constant, allowedLicenses. It reads the build for
