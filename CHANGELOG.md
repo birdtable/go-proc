@@ -25,6 +25,7 @@ No line of `api/contract.txt` is changed or removed, so there is no `api/breaks/
 * `service.Enable` sets a unit to start at login, or at boot for a `System` plan, and `service.Disable` sets it not to. Neither starts or stops anything: what runs goes on with the same pid. `Query`'s `Enabled` says which is set, also for a unit that was never run. `Enable` of a plan that isn't installed installs it, and `Disable` of one is no error.
   - A plan that names nothing to start it at login is refused with the new `service.ErrNoLogin`, which matches `ErrUsage` too. `Enable` of a changed plan that needs something stopped first is refused with `ErrUsage`, and names `Install`.
   - On macOS `Disable` removes the plist, as launchd starts each one it finds at login. Once the program stops, nothing of the unit is installed, and `Start` is an error that names `Install`. For a unit that runs and doesn't start at login, call `Install` and then `Disable`.
+  - On macOS a label on launchd's own list of disabled labels isn't told apart: `Enable` returns nil and `Enabled` is true, but by launchd's manual the unit doesn't start at login until `launchctl enable gui/<uid>/<label>` is run, which has not been tried.
 * `proc.ThreadsOf(pid)` gives each living thread of a process with its `ID`, its `Name`, when it started (`Born`) and its own context `Switches`, where `proc.SwitchesOf` gives their sum. Two reads over a window tell which thread woke in it. It works on Linux alone.
   - Match two reads' rows by `ID` and `Born` together, as Linux uses a thread's id again. A thread that ends while it is read is left out, and one that starts and ends between two reads is in neither.
   - A thread's `Name` is the program's own text and can hold a newline or an escape: quote it to print it.
@@ -42,7 +43,7 @@ No line of `api/contract.txt` is changed or removed, so there is no `api/breaks/
   - For a program that has to come back on Windows, make the task's program one that keeps it running, as `keep` does. `keep` runs a child again after exit 0 too.
   - The errors for `RestartAlways` and `RestartDelay` on Windows are worded to match. What they match with `errors.Is` is the same.
 
-Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs.
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request that changed code, and the release tier at the tag; the run ids are in Tag check: The proved runs.
 
 ## v0.45.0 - 2026-12-22
 ### Size
