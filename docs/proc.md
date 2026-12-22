@@ -57,7 +57,7 @@ The reference for [`proc`](../proc). The package doc on
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
   an empty `Forward` passes it none. Where your process ignores SIGCHLD, a program that exits before its
   tree is named, here or in `Start`, is an error and nothing is signalled, as its pid may be another's by
-  then: what it had started runs on.
+  then: what it had started runs on. Nor is a signal passed on to a program that has been reaped so.
 - **Stopping on Ctrl+C.** `proc.StopContext(parent)` gives a context that ends when your process is
   asked to stop: on Unix by SIGINT, SIGTERM or SIGHUP, the signals a nil `Forward` passes on less
   SIGQUIT; on Windows by Ctrl+C, Ctrl+Break, or the console's close, logoff and shutdown events. A
@@ -115,7 +115,12 @@ The reference for [`proc`](../proc). The package doc on
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
 when the kill fires, and so do `EndTree` and `EndTreeID` as read when they are called; `Stop` reaches
-the tree's process group alone. A process that left the tree before that read, by a double fork
+the tree's process group alone. Where your process ignores SIGCHLD, or reaps the program itself, and
+only there, the program's pid may be another process's once it has exited, so on Linux and macOS `Run`
+asks before each signal by that number, but for a last kill of a program still running once `Grace` and
+`Drain` are over, and sends none once the program is no longer its child: what the program had started
+then runs on, unless the kill had read it or the run's cgroup on Linux holds it, and `Result.Left` is
+true. A process that left the tree before that read, by a double fork
 whose middle process had already exited, is reparented to init or a subreaper and not reached; on
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
@@ -190,7 +195,7 @@ What the tree still held when `Result.Left` is true, `Result.Held`, by system:
 
 | System | `Result.Held` |
 |---|---|
-| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
+| Windows | each process of the job that counted, with its pid, image and parent, and why: a console host that didn't end within the wait, a process that is no console host Windows started for the tree, or one entry for a read that failed; then, by its pid alone, each process the run killed that hadn't ended five seconds later; the images are the tree's own text, 4 KiB of them in all, and `HeldProcess.String` prints each one quoted |
 | Linux, macOS and other Unix | nothing: `Held` is nil |
 
 What `EndTree` and `EndTreeID` can't reach, by system, and so what `Foreground`'s end of what a

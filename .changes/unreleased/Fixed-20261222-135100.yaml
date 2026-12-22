@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'On Windows `proc.EndTree` and `proc.EndTreeID` wait until each process they killed has ended, for the five seconds they already waited at most. They read a process as gone once its exit code was set, which is before it has let go of its files. One still there after the wait is in `TreeEnd.Alive`, with the error that counts it.'
-time: 2026-12-22T13:51:00.000000+00:00

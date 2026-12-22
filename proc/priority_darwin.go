@@ -75,18 +75,20 @@ func startAt(cmd *process, p Priority, env []string, start func() error) (func()
 		_, _ = ew.Write(envStream(env)) //nolint:errcheck // a stream cut short is the shim's to refuse (envFrom)
 		_ = ew.Close()                  //nolint:errcheck // see above
 	}()
-	return func() error { return shimStarted(cmd, rr, ew, written, closed) }, nil
+	return func() error { return shimStarted(endsUnnamed(), cmd, rr, ew, written, closed) }, nil
 }
 
 // shimStarted is the check of a shim's start: the reason r, the read end of the pipe it reports
 // on, carries (nil but for PriorityLow), and closed, the parent's close of the ends it handed on.
 // The shim writes why it could not lower its nice or start the program, then exits, and at its
 // exec the pipe closes with nothing written. A reason is the check's error, which wraps ErrRefused
-// and ErrNotHeld; the shim, which started nothing, is then killed by signalPid, and ew closed, so
-// the writer of the environment ends, and Run reaps the shim after its group is stopped (g.wait).
+// and ErrNotHeld; the shim, which started nothing, is then killed by by's signal, once by's ask says its
+// pid is still its own, as one that has exited is reaped at once where this process ignores SIGCHLD. An
+// ask that fails is a no, and its error is given. ew is closed, so the writer of the environment ends,
+// and Run reaps the shim after its group is stopped (g.wait).
 // With no reason, the check waits for that writer, which ends when the shim has read the whole
 // environment or has exited.
-func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed error) error {
+func shimStarted(by unnamedEnd, cmd *process, r, ew *os.File, written <-chan struct{}, closed error) error {
 	var err error
 	if closed != nil {
 		err = fmt.Errorf("%w: the ends handed to it could not be closed here: %w", errLowHelper, closed)
@@ -105,9 +107,12 @@ func shimStarted(cmd *process, r, ew *os.File, written <-chan struct{}, closed e
 		<-written
 		return nil
 	}
-	_ = signalPid(syscall.Kill, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is reaped alike
-	_ = ew.Close()                                                //nolint:errcheck // the writer's end, closed under it so it ends
-	return err
+	is, askErr := by.ask(cmd.Process.Pid)
+	if is && askErr == nil {
+		_ = signalPid(by.signal, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is reaped alike
+	}
+	_ = ew.Close() //nolint:errcheck // the writer's end, closed under it so it ends
+	return errors.Join(err, askErr)
 }
 
 // signalWords is one past the last signal of a word in the shim's argv; typed, never converted.

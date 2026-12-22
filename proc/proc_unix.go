@@ -26,6 +26,26 @@ var errDenied = fmt.Errorf("the process group answered EPERM: %w, or a process o
 // bits, any of those among them. Nothing is sent.
 var errSignalPid = errors.New("proc: a signal to a pid below 2 by its size, or wider than a pid_t, is refused, since 0 names the caller's own process group, 1 init and -1 every process it may signal; nothing was sent")
 
+// errReaped and errUnasked are why signalled sent the group nothing, or nothing more: the leader is no
+// child of this process any more, so its pid and its group's id may be another's, or that could not be
+// asked. Neither is os.ErrProcessDone, which says the group is gone: this one may run on.
+var (
+	errReaped  = errors.New("the program was reaped elsewhere, so its process group was sent nothing more")
+	errUnasked = errors.New("whether the program's pid is still its own could not be asked, so its process group was sent nothing more")
+)
+
+// unsent is whether err is errReaped or errUnasked.
+func unsent(err error) bool { return errors.Is(err, errReaped) || errors.Is(err, errUnasked) }
+
+// endOnce is err, or os.ErrProcessDone where the group was sent nothing: the run's error for it is the
+// wait's, which finds no child, or the failed ask's (nestedFault), and is not said twice.
+func endOnce(err error) error {
+	if unsent(err) {
+		return os.ErrProcessDone
+	}
+	return err
+}
+
 // signalPid sends sig by signal to pid, a process when above 0 and the process group -pid when below,
 // once pidRefused passes it, and otherwise sends nothing. Every signal the package sends on Unix goes
 // by it, and every one its tests send, which TestEverySignalOnUnixGoesBySignalPid holds.
@@ -55,13 +75,24 @@ const (
 // A group is a member's process group: its leader, the process run starts, and every process the
 // leader starts. The group is killed only while its leader is not yet reaped. Until then the
 // leader's pid, and so the group's, is the member's own. Once the leader is reaped, the pid is
-// free, may lead another group, and a kill of the old group would reach that one instead.
+// free, may lead another group, and a kill of the old group would reach that one instead. Run reaps it
+// only after the last kill, but where this process ignores SIGCHLD the kernel reaps it as it exits,
+// and another wait of this process may too, so ask is asked before each send (ours).
 type group struct {
 	cmd *process
 	// tree, when not nil, is the run's cgroup on Linux, which says whether the tree passed its limit.
 	tree *runCgroup
 	// signal is syscall.Kill; a test of the package counts the kills.
 	signal func(pid int, sig syscall.Signal) error
+	// ask is whether the leader is still this process's unreaped child: leaderAsk's, nil on a system
+	// that cannot ask, where each send goes unasked. A test of the package gives its own.
+	ask func(pid int) (bool, error)
+	// reaped is set once ask says no, and is then the answer for good. askErr is the first ask that
+	// failed. withheld is whether the last signal of the group was not sent, or not to its end, for
+	// either (ours).
+	reaped   bool
+	askErr   error
+	withheld bool
 	// list is groupMembers, each listing of the group an end makes; a test of the package adds to one.
 	list func(pgid int) ([]member, error)
 	// exited is the wait for the leader's exit that leaves it unreaped; a
@@ -80,7 +111,7 @@ type group struct {
 	gap func()
 	// unreached is closed once the first signal of a cancel or a kill is answered EPERM: every
 	// process of the group has exited unreaped (macOS), or one changed its user, and no signal
-	// from here reaches it. told is whether it is closed.
+	// from here reaches it; or once one was not sent, as ask failed. told is whether it is closed.
 	unreached chan struct{}
 	told      bool
 	// pause is the wait between two kills of the group, a sleep of killPause;
@@ -147,7 +178,7 @@ func (g *group) leaderPid() (int, bool) {
 // Setpgid: setsid makes both. Setpgid is not set with it, as setsid fails in a group's leader.
 func grouped(cmd *process, grace, drain time.Duration, _ Limits, _ func(), noTerminal bool) (*group, error) {
 	g := &group{
-		cmd: cmd, signal: syscall.Kill, list: groupMembers, exited: exited, exitedNow: exitedNow, pause: func() { time.Sleep(killPause) }, grace: grace,
+		cmd: cmd, signal: syscall.Kill, ask: leaderAsk(), list: groupMembers, exited: exited, exitedNow: exitedNow, pause: func() { time.Sleep(killPause) }, grace: grace,
 		bound: grace + drain, unreached: make(chan struct{}),
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !noTerminal, Setsid: noTerminal}
@@ -207,8 +238,9 @@ func (g *group) heldParent() error { return g.parentErr }
 func (g *group) reaperLost() error { return g.parentLost }
 
 // cancel is the context's end: unless the group is stopped, it sends the group
-// SIGKILL, or with a grace SIGTERM, and SIGKILL once the grace is gone. It can
-// come at any time, even as Wait reaps the leader.
+// SIGKILL, or with a grace SIGTERM, and SIGKILL once the grace is gone, after a
+// SIGTERM not sent for a failed ask too. It can come at any time, even as Wait
+// reaps the leader.
 func (g *group) cancel() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -221,12 +253,12 @@ func (g *group) cancel() error {
 		g.growNested()
 		err := g.reached(g.signalled(syscall.SIGKILL))
 		g.sendNested(false)
-		return err
+		return endOnce(err)
 	}
 	err := g.reached(g.signalled(syscall.SIGTERM))
 	g.sendNested(true)
-	if err != nil {
-		return err
+	if err != nil && !errors.Is(err, errUnasked) {
+		return endOnce(err)
 	}
 	fired := make(chan struct{})
 	g.fired = fired
@@ -267,11 +299,12 @@ func (g *group) kill() error {
 	g.growNested()
 	err := g.reached(g.signalled(syscall.SIGKILL))
 	g.sendNested(false)
-	return err
+	return endOnce(err)
 }
 
 // stop kills every process of the group and ends it, so no kill after it
-// reaches the pid. The caller reaps the leader only after stop.
+// reaches the pid. The caller reaps the leader only after stop. Its answer is
+// signalled's own, errReaped and errUnasked among them.
 func (g *group) stop() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -315,8 +348,7 @@ func (g *group) end() error {
 	if g.cmd.Process == nil {
 		return g.stop()
 	}
-	done := make(chan error, 1)
-	go func() { done <- g.exited(g.cmd.Process.Pid) }()
+	done := g.exiting()
 	select {
 	case err := <-done:
 		return g.exitedThen(err)
@@ -341,24 +373,38 @@ func (g *group) end() error {
 	}
 }
 
+// exiting begins the wait for the leader's exit, which leaves it unreaped, and gives its answer.
+func (g *group) exiting() <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- g.exited(g.cmd.Process.Pid) }()
+	return done
+}
+
 // exitedThen stops the group once the wait for the leader's exit is done, err
 // being how it went. First it reads whether the group holds a process other
-// than the leader, left unreaped, whose pid is the group's: frozenLeft.
+// than the leader, left unreaped, whose pid is the group's: frozenLeft. A group
+// the stop was not sent to may hold one still. Where the wait failed and the ask
+// did too, the leader may run on with nothing sent to it, so its reap is left to
+// reapLater and the answer is errUnkillable.
 func (g *group) exitedThen(err error) error {
 	if err != nil {
 		g.left = true
 		g.growBeforeStop()
-		err = errors.Join(err, gone(g.stop()))
+		stopped := g.stop()
 		g.stopNested()
-		return err
+		if errors.Is(stopped, errUnasked) {
+			go g.reapLater(g.exiting())
+			return errors.Join(errUnkillable, err)
+		}
+		return errors.Join(err, gone(endOnce(stopped)))
 	}
 	g.left = g.frozenLeft()
 	g.growBeforeStop()
 	err = g.stop()
-	if g.stopNested() {
+	if g.stopNested() || unsent(err) {
 		g.left = true
 	}
-	return err
+	return endOnce(err)
 }
 
 // growBeforeStop reads the tree again before the group's stop kills it, once a kill has fired
@@ -388,8 +434,9 @@ func (g *group) stopNested() bool {
 // the kill that follows, and a fork the stop lands on is stopped with it, so the listing sees the
 // group as it was frozen. The leader has exited and is not stopped. A group that answers the stop
 // as gone (ESRCH), or as one no signal reaches (errDenied, as macOS answers a group of exits not
-// yet reaped), is listed as it is; a stop that fails otherwise is a process left. A group with no
-// leader, one never started, holds nothing.
+// yet reaped), is listed as it is; a stop that fails otherwise is a process left, and so is one not
+// sent (ours): a group is not listed by a number that may be another's. A group with no leader, one
+// never started, holds nothing.
 //
 // Where listsBeforeStop, on macOS, the group is listed before the stop too, and a process either
 // listing holds is left: it was there once the leader had exited. A process whose exec is finishing
@@ -397,6 +444,9 @@ func (g *group) stopNested() bool {
 // process, though its pid answers a kill; the listing before the stop holds it. gap,
 // in a test of the package, runs between that listing and the stop.
 func (g *group) frozenLeft() bool {
+	if g.wasReaped() {
+		return true
+	}
 	pid, ok := g.leaderPid()
 	before := ok && listsBeforeStop && groupLeft(g.list, pid, pid, nil)
 	if listsBeforeStop && g.gap != nil {
@@ -423,6 +473,13 @@ func (g *group) freeze() error {
 	return err
 }
 
+// wasReaped is whether ask has said that the leader is no child of this process any more.
+func (g *group) wasReaped() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.reaped
+}
+
 func (g *group) leftOver() bool { return g.left }
 
 // heldOver is nil: no Unix reading of Left names the processes it found (Result.Held).
@@ -437,9 +494,10 @@ func (g *group) reapLater(done <-chan error) {
 }
 
 // reached is err, the answer of a cancel's or a kill's signal, with g.mu held.
-// An answer of errDenied closes unreached, once.
+// An answer of errDenied closes unreached, once, and so does errUnasked: the leader may run on, sent
+// nothing. errReaped does not, as the wait for the leader's exit then answers by itself.
 func (g *group) reached(err error) error {
-	if errors.Is(err, errDenied) && !g.told {
+	if (errors.Is(err, errDenied) || errors.Is(err, errUnasked)) && !g.told {
 		g.told = true
 		close(g.unreached)
 	}
@@ -453,25 +511,75 @@ func (g *group) reached(err error) error {
 // apart, until no live process answers, which reaches a process forked as an earlier kill landed; a
 // group still answering after killTries kills is an error. A SIGTERM is sent once. Otherwise the
 // first kill's answer is the answer, so a group the first kill found live was killed, not gone.
+// A group not sent sig, or sent no more of it, as its number may be another's, is errReaped or
+// errUnasked (ours).
 func (g *group) signalled(sig syscall.Signal) error {
 	pid, ok := g.leaderPid()
 	if !ok {
 		return nil
 	}
-	// Run is the leader's parent, and the leader is reaped only after the group is stopped, so its
-	// pid stays the leader's through every kill, and no kill needs the guard asked again. On macOS a
-	// process mid-exec is for a moment in no listing of the group and no kill of it reaches it: while a process a listing before one of the signals held is live in the group
-	// once its exec is through, the group (never the pid) is killed again, and past killTries kills
-	// the end says so, whatever the group answered.
-	g.seen = seenIn(g.list, g.seen, pid)
-	err := signalGroup(g.signal, g.pause, pid, sig, killAgain, nil)
+	// On macOS a process mid-exec is for a moment in no listing of the group and no kill of it reaches
+	// it: while a process a listing before one of the signals held is live in the group once its exec
+	// is through, the group (never the pid) is killed again, and past killTries kills the end says so,
+	// whatever the group answered. The listing takes time, so it comes before the ask, not after it.
+	if !g.reaped {
+		g.seen = seenIn(g.list, g.seen, pid)
+	}
+	err := g.sendOurs(pid, sig)
 	for pass := 0; sig == syscall.SIGKILL && gone(err) == nil && liveIn(g.signal, pid, g.seen); pass++ {
 		if pass == killTries {
 			return fmt.Errorf("the process group of member process %d still held a live process past an exec after %d kills", pid, killTries)
 		}
-		err = signalGroup(g.signal, g.pause, pid, sig, killAgain, nil)
+		err = g.sendOurs(pid, sig)
 	}
 	return err
+}
+
+// sendOurs is signalGroup of the group pid with sig, asked before every send, the first included,
+// whether pid is still the leader's (ours), and notes in withheld whether that stopped it. With g.mu
+// held.
+func (g *group) sendOurs(pid int, sig syscall.Signal) error {
+	err := g.ours(pid)
+	if err == nil {
+		var why error
+		err = signalGroup(g.signal, g.pause, pid, sig, killAgain, func() bool { why = g.ours(pid); return why == nil })
+		if errors.Is(err, errGuardGone) {
+			err = why
+		}
+	}
+	g.withheld = unsent(err)
+	return err
+}
+
+// ours is nil while pid, the leader's, is still this process's unreaped child, so no other process or
+// group can have it; else errReaped, for good, or errUnasked where the ask failed, which is a no for
+// this send alone. A system that cannot ask answers nil. With g.mu held.
+//
+// Four gaps are left. A leader the kernel reaps between the yes and the send may have its pid taken in it,
+// which takes the system's whole run of pids; a later child of this process that took it is a yes too. The
+// reaper of EndWithParent, another process, cannot ask: it kills the group by its number where this process
+// dies after the kernel's reap and before the reaper is let go. A leader this process reaps between a yes at
+// the SIGSTOP and a no at the SIGKILL leaves the members no snapshot holds stopped, with Left true. And exec's
+// own last kill (prepare) asks nothing: it goes by the pid on macOS, and on a Linux where os has no pidfd.
+func (g *group) ours(pid int) error {
+	switch {
+	case g.reaped:
+		return errReaped
+	case g.ask == nil:
+		return nil
+	}
+	is, err := g.ask(pid)
+	if err != nil {
+		if g.askErr == nil {
+			g.askErr = fmt.Errorf("proc: the program's process group was not sent a signal, and may run on: %w", err)
+		}
+		return errUnasked
+	}
+	if !is {
+		g.reaped = true
+		return errReaped
+	}
+	return nil
 }
 
 // seenIn is seen with each process list gives of group pgid, its leader aside, added once.

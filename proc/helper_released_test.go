@@ -13,9 +13,10 @@ import (
 	"time"
 )
 
-// releasedModes runs the released-ignored and unnamed-ignored modes, and says whether mode and args
-// are one of them:
+// releasedModes runs the released-ignored, unnamed-ignored and run-ignored modes, and says whether mode
+// and args are one of them:
 //
+//   - run-ignored: runIgnored's.
 //   - unnamed-ignored <start|foreground>: unnamedIgnored's.
 //   - released-ignored <binary>: ignores SIGCHLD, starts the helper hold-while <binary> as a tree with
 //     EndWithParent, reads the leader's pid, releases its Leader, kills the leader by that pid and waits
@@ -25,6 +26,9 @@ import (
 func releasedModes(mode string, args []string) (int, bool) {
 	if mode == "unnamed-ignored" && len(args) == 1 {
 		return unnamedIgnored(args[0]), true
+	}
+	if mode == "run-ignored" && len(args) == 0 {
+		return runIgnored(), true
 	}
 	if mode != "released-ignored" || len(args) != 1 {
 		return 0, false
@@ -110,6 +114,33 @@ func unnamedIgnored(by string) int {
 		return wrote(0, late)
 	}
 	return wrote(fmt.Fprintf(os.Stdout, "sends %d failed %t\n", sends, err != nil))
+}
+
+// runIgnored ignores SIGCHLD, starts the helper exit-code 0 as Run starts a program, waits until the
+// kernel has reaped it, and ends the group as Run does. It writes "sends ", how many signals were sent,
+// which are counted and not sent, " left ", Left, " failed ", whether the end was an error, and a newline.
+func runIgnored() int {
+	signal.Ignore(syscall.SIGCHLD)
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	cmd := exec.CommandContext(context.Background(), exe, helperMode+"exit-code", "0") //nolint:gosec // the test binary itself, as a helper
+	cmd.Env = Bare("GORACE")
+	g, err := grouped(cmd, 0, 0, Limits{}, nil, false)
+	if err != nil {
+		return wrote(0, err)
+	}
+	sends := 0
+	g.signal = func(int, syscall.Signal) error { sends++; return nil }
+	if err := g.start(context.Background()); err != nil {
+		return wrote(0, err)
+	}
+	if err := reapedElsewhere(cmd.Process.Pid); err != nil {
+		return wrote(0, err)
+	}
+	killed, waited := g.wait()
+	return wrote(fmt.Fprintf(os.Stdout, "sends %d left %t failed %t\n", sends, g.leftOver(), errors.Join(gone(killed), waited) != nil))
 }
 
 // reapedElsewhere returns once pid, a child of this process that exits, is no child of it any more: the
