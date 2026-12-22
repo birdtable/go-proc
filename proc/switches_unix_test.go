@@ -10,34 +10,40 @@ import (
 	"time"
 )
 
-// settledTotal reads SwitchesOf(pid) until two reads a few milliseconds apart give the same Total, at
-// most 200 times, and gives that Total: the process has stopped waking. The reads are a tick of a
-// ticker apart, as a child busy starting makes no switch between two reads made back to back.
+// settledTotal reads SwitchesOf(pid) until two reads a few milliseconds apart give the same Total, each
+// with the process asleep (sleeping), at most 2000 times, and gives that Total: the process has stopped
+// waking. The same Total alone does not say so: a child still starting, which waits for a processor on
+// a busy system, makes no switch between two reads either, and makes the rest of its own after them.
 func settledTotal(t *testing.T, pid int) uint64 {
 	t.Helper()
 	tick := time.NewTicker(5 * time.Millisecond)
 	defer tick.Stop()
 	last := uint64(math.MaxUint64)
-	for range 200 {
+	for range 2000 {
+		slept := sleeping(t, pid)
 		s, err := SwitchesOf(pid)
 		if err != nil || !s.TotalRead {
 			t.Fatalf("SwitchesOf(%d) = %+v, %v, want Total read and no error", pid, s, err)
 		}
-		if s.Total == last {
+		switch {
+		case !slept:
+			last = math.MaxUint64
+		case s.Total == last:
 			return last
+		default:
+			last = s.Total
 		}
-		last = s.Total
 		<-tick.C
 	}
-	t.Fatalf("process %d's Total never settled over 200 reads", pid)
+	t.Fatalf("process %d was never asleep with a settled Total over 2000 reads", pid)
 	return 0
 }
 
 // TestSwitchesOfASleepingChildBarelyRisesWhileAThreadOfThisProcessWakes: a child, /bin/sleep 300,
-// is read by SwitchesOf until its Total settles, then one of this process's threads sleeps and
-// wakes wakes times, and both are read again. The child's Total rises by at most 2 and this
-// process's by at least wakes: the figure tells a process that sleeps through a window from one
-// that wakes in it.
+// is read by SwitchesOf until it is asleep and its Total settles, then one of this process's threads
+// sleeps and wakes wakes times, and both are read again. The child's Total rises by at most 2 and
+// this process's by at least wakes: the figure tells a process that sleeps through a window from
+// one that wakes in it.
 //
 // What it costs when this fails: a caller that judges how often an idle process wakes reads a
 // process asleep as one that wakes, or the reverse, and its control acts on the wrong one.

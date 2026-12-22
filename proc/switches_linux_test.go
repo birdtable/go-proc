@@ -150,3 +150,15 @@ func threadEnded(t *testing.T, tid int) {
 	}
 	t.Fatalf("thread %d of this process is still listed after %d reads of %s", tid, threadEndReads, task)
 }
+
+// sleeping is whether pid's first thread, the only one of the child it is asked of, is in the sleep a
+// wait puts it in, state S of its status: not running or waiting for a processor, R, nor waiting for a
+// page of its program, D.
+func sleeping(t *testing.T, pid int) bool {
+	t.Helper()
+	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Contains(string(status), "\nState:\tS")
+}
