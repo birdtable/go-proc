@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -233,4 +234,88 @@ func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testin
 		t.Fatalf("Start: %v\n%s", err, logOf(log))
 	}
 	listening(t, "Start after Stop", sock, name, log)
+}
+
+// TestALinuxSocketServiceIsSetToStartAtLoginAndNotWithItsSocket: built with -tags live, on systemd's
+// user manager, Enable of a made-up service of activated with a path socket has systemd answer enabled
+// for the service and for its socket unit, and a connection to the path is refused. Started, a
+// connection is answered. Disable while it runs has systemd answer disabled for both, and a connection
+// is answered still. Enabled again, and then disabled by a plan of the Description with no socket,
+// both are disabled, and a connection is answered still. It is removed after the test whatever the
+// test found. Another system checks nothing, and one with no user manager skips, with the reason.
+//
+// What it costs when this fails: a service set not to start at login has its socket listen from the
+// next login on, and the first connection starts it; or Enable leaves the service with no socket.
+func TestALinuxSocketServiceIsSetToStartAtLoginAndNotWithItsSocket(t *testing.T) {
+	t.Parallel()
+	if here().goos != "linux" {
+		return
+	}
+	run := realTool("XDG_RUNTIME_DIR=/run/user/" + strconv.Itoa(os.Getuid()))
+	if out, code, err := run(t.Context(), []string{"systemctl", "--user", "show-environment"}); code != 0 || err != nil {
+		t.Skipf("this system has no user manager for systemctl --user to reach (exit %d, %v): %s", code, err, bytes.TrimSpace(out))
+	}
+	dir := testkit.ShortDir(t)
+	name, log, sock := "app-"+liveID(t), filepath.Join(dir, "log"), filepath.Join(dir, "1.sock")
+	// The runtime folder of the user's manager is on its search path; the config folder under the
+	// test's own home is not.
+	h := here()
+	h.folders = h.folders[1:]
+	d := Description{Name: name, Argv: []string{activated(t, dir), name}, Log: log, Sockets: []string{sock}}
+	p, err := render(h, d)
+	if err != nil {
+		t.Fatalf("the plan: %v", err)
+	}
+	d.Sockets = nil
+	without, err := render(h, d)
+	if err != nil {
+		t.Fatalf("the plan with no socket: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := Remove(context.WithoutCancel(t.Context()), p, run); err != nil {
+			t.Errorf("the made-up service %s could not be removed after the test: %v", name, err)
+		}
+	})
+	both := func(step, want string) {
+		t.Helper()
+		var got []string
+		for _, unit := range []string{name + ".service", name + ".socket"} {
+			out, _, err := run(t.Context(), []string{"systemctl", "--user", "is-enabled", unit}) // it exits 1 for disabled
+			if err != nil {
+				t.Fatalf("systemctl is-enabled %s: %v", unit, err)
+			}
+			got = append(got, string(bytes.TrimSpace(out)))
+		}
+		if !slices.Equal(got, []string{want, want}) {
+			t.Errorf("after %s systemd answers %q for the service and its socket unit, want %s for each", step, got, want)
+		}
+	}
+
+	if err := Enable(t.Context(), p, run); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	both("Enable", "enabled")
+	var dial net.Dialer
+	if c, err := dial.DialContext(t.Context(), "unix", sock); err == nil {
+		got, _ := answerOf(c)
+		t.Errorf("after Enable a connection to %s was taken and answered %q; want it refused, as nothing was started", sock, got)
+	}
+	if err := Start(t.Context(), p, run); err != nil {
+		t.Fatalf("Start: %v\n%s", err, logOf(log))
+	}
+	listening(t, "Start after Enable", sock, name, log)
+	if err := Disable(t.Context(), p, run); err != nil {
+		t.Fatalf("Disable while it runs: %v", err)
+	}
+	both("Disable while it runs", "disabled")
+	listening(t, "Disable while it runs", sock, name, log)
+	if err := Enable(t.Context(), p, run); err != nil {
+		t.Fatalf("Enable while it runs: %v", err)
+	}
+	both("Enable while it runs", "enabled")
+	if err := Disable(t.Context(), without, run); err != nil {
+		t.Fatalf("Disable by a plan with no socket: %v", err)
+	}
+	both("Disable by a plan with no socket", "disabled")
+	listening(t, "Disable by a plan with no socket", sock, name, log)
 }
