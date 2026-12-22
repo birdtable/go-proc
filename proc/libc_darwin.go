@@ -94,6 +94,10 @@ const (
 	procPidTaskInfo = 4
 	taskInfoSize    = 96
 	cswOffset       = 80
+	// <sys/wait.h>'s P_PID, waitid's idtype for the one process its id names, and the size of
+	// <sys/signal.h>'s siginfo_t, as clang gives them on macOS 27.
+	waitPID     = 1
+	siginfoSize = 104
 	// responsibleSymbol is the private function a process's responsible process is asked by.
 	responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
 )
@@ -158,6 +162,15 @@ func taskInfo(pid int) ([taskInfoSize / 4]int32, figureState) {
 func sysctlInto(mib []int32, buf unsafe.Pointer, n *uintptr) syscall.Errno {
 	// sysctl takes its name, its buffer and its size by address (G103).
 	_, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(buf), uintptr(unsafe.Pointer(n)), 0, 0) //nolint:gosec // see above
+	return errno
+}
+
+// waitidNow is waitid(2) of the child pid, exited or not, which it neither waits for nor reaps. It
+// gives the call's errno, 0 where pid is an unreaped child of this process.
+func waitidNow(pid int) syscall.Errno {
+	var info [siginfoSize / 8]uint64
+	// waitid fills the siginfo by its address (G103), which nothing here reads.
+	_, _, errno := syscall6(waitidAddr, waitPID, uintptr(pid), uintptr(unsafe.Pointer(&info)), syscall.WEXITED|syscall.WNOHANG|syscall.WNOWAIT, 0, 0) //nolint:gosec // see above
 	return errno
 }
 
