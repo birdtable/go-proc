@@ -99,7 +99,8 @@ func TestBreakawayWithLimitsIsRefused(t *testing.T) {
 // job outside the caller's own refused: Windows lets the leader leave the inner job and keeps it in
 // the outer in silence, and the leader and the process that was asked have both ended by the time
 // the start returns. Where the process to ask cannot be made, whether the leader left is not known:
-// the start fails with Windows' own refusal, not ErrNoBreakaway, and the leader has ended.
+// the start fails with Windows' own refusal, not ErrNoBreakaway, and the leader has ended. So it is
+// where that process is made and Windows refuses to say whether a job holds it, and both have ended.
 //
 // What it costs when this fails: a caller that asked for a tree its run's end does not take gets one
 // that ends with the run, and is told it left; or a refused start leaves a suspended process that no
@@ -110,6 +111,7 @@ func TestAStartThatCannotLeaveEveryJobIsRefusedAndLeavesNoProcess(t *testing.T) 
 		"asks":               "refused own\nstages -\nleft 0\n",
 		"run-asks asks":      "refused outer\nstages guarded,asked\nleft 0\n",
 		"run-asks asks-held": "refused unasked\nstages guarded\nleft 0\n",
+		"run-asks asks-dark": "refused unasked\nstages guarded,asked\nleft 0\n",
 	} {
 		args := strings.Fields(mode)
 		res, err := Run(t.Context(), helperCmd(t, args[0], args[1:]...))
@@ -335,7 +337,12 @@ func leads(t *testing.T, d Detached, at func(startStage, *bufio.Reader), mode st
 	} else {
 		cmd := exec.Command(d.Path, d.Args...) //nolint:gosec,noctx // the test binary itself, as a helper, stopped by its id
 		cmd.Env, cmd.Stdout, cmd.Stderr = d.Env, d.Output, d.Output
-		tree, err = detachWith(cmd, d, func(s startStage, _ int) { at(s, said) })
+		tree, err = detachWith(cmd, d, func(s startStage, _ int) {
+			if s == stageResumed {
+				_ = w.Close() // the leader has its own, so at's read ends where the leader does; the deferred close is then a second
+			}
+			at(s, said)
+		})
 	}
 	if err != nil {
 		t.Fatal(err)

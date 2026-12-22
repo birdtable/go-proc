@@ -33,24 +33,27 @@ import (
 //   - asks-held: asks, whose process puts itself in a job that allows no breakaway once the leader
 //     is made, so Windows refuses the second process: "refused unasked" is an error that wraps
 //     that refusal, ERROR_ACCESS_DENIED, and not ErrNoBreakaway.
+//   - asks-dark: asks, whose handle of the second process loses the right to read it once that process
+//     is made (darken), so Windows refuses to say whether a job holds it: "refused unasked" again.
 //   - run-asks <mode> <args>: runs mode with args by Run with AllowBreakaway, and writes what it wrote.
 //   - leads <binary> <mode> <args>: runs mode, one of these, with args in this process, writes "done ",
-//     its code, a space, whether it is a mode, and a newline, then holds while holdWhile of binary does: the leader of a tree,
-//     which keeps the tree's id live.
+//     its code, a space, whether it is a mode, and a newline, then, where the code is 0, holds while
+//     holdWhile of binary does: the leader of a tree, which keeps the tree's id live. Where it is not, it
+//     exits with it, so a test that reads its lines comes to their end, and says what the mode wrote.
 //   - outside <pipe> <test> <binary>: runs the test named test in a test binary of its own, for a
 //     row that needs a caller in no job (outside).
 func breakawayModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "leave-by" && len(args) == 3:
 		return leaveBy(args[0] == "true", args[1], args[2]), true
-	case (mode == "asks" || mode == "asks-held") && len(args) == 0:
-		return asks(mode == "asks-held"), true
+	case (mode == "asks" || mode == "asks-held" || mode == "asks-dark") && len(args) == 0:
+		return asks(mode), true
 	case mode == "run-asks" && len(args) > 0:
 		return runAsks(args), true
 	case mode == "leads" && len(args) > 1:
 		code, ok := breakawayModes(args[1], args[2:])
-		if code = wrote(fmt.Fprintf(os.Stdout, "done %d %t\n", code, ok)); code != 0 {
-			return code, true
+		if said := wrote(fmt.Fprintf(os.Stdout, "done %d %t\n", code, ok)); code != 0 || said != 0 {
+			return max(code, said), true
 		}
 		return holdWhile(args[0]), true
 	case mode == "outside" && len(args) == 3:
@@ -96,8 +99,43 @@ func holdSelf() error {
 	return nil
 }
 
-// asks is the asks helper, or with held the asks-held one.
-func asks(held bool) int {
+// darken takes from this process the right to read process pid by the handle CreateProcess gave it: that
+// handle is closed, and one that can only end the process and wait on it is put at its value, which its
+// Leader goes on using. It is told from os's own handle of pid, which only reads and waits, by the right
+// to set the process's class, set here to what it is.
+func darken(pid int) error {
+	self := windows.CurrentProcess()
+	for v := windows.Handle(4); v < handleSpan; v += 4 {
+		if of, err := windows.GetProcessId(v); err != nil || int(of) != pid {
+			continue
+		}
+		class, err := windows.GetPriorityClass(v)
+		if err != nil || windows.SetPriorityClass(v, class) != nil {
+			continue
+		}
+		var less windows.Handle
+		if err := windows.DuplicateHandle(self, v, self, &less, windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, 0); err != nil {
+			return fmt.Errorf("a lesser handle of process %d: %w", pid, err)
+		}
+		if err := windows.CloseHandle(v); err != nil {
+			return fmt.Errorf("closing the handle of process %d: %w", pid, err)
+		}
+		// Windows gives a new handle a free value: each one taken is kept until v comes.
+		for made := less; made != v; {
+			if made > handleSpan {
+				return fmt.Errorf("no new handle of process %d came at %#x", pid, v)
+			}
+			if err := windows.DuplicateHandle(self, less, self, &made, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+				return fmt.Errorf("a handle of process %d at %#x: %w", pid, v, err)
+			}
+		}
+		return nil // the ones kept are closed as this helper exits
+	}
+	return fmt.Errorf("no handle here has every right to process %d", pid)
+}
+
+// asks is the helper mode asks, asks-held or asks-dark.
+func asks(mode string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
@@ -115,8 +153,11 @@ func asks(held bool) int {
 			return
 		}
 		made = append(made, h) // open until this helper exits, so the pid stays its process's own
-		if held && s == stageGuarded {
+		switch {
+		case mode == "asks-held" && s == stageGuarded:
 			opened = errors.Join(opened, holdSelf())
+		case mode == "asks-dark" && s == stageAsked:
+			opened = errors.Join(opened, darken(pid))
 		}
 	})
 	left := 0
@@ -134,7 +175,7 @@ func asks(held bool) int {
 		by = "own"
 	case errors.Is(err, ErrNoBreakaway) && errors.Is(err, errOuterJobHolds):
 		by = "outer"
-	case held && !errors.Is(err, ErrNoBreakaway) && errors.Is(err, windows.ERROR_ACCESS_DENIED):
+	case mode != "asks" && !errors.Is(err, ErrNoBreakaway) && errors.Is(err, windows.ERROR_ACCESS_DENIED):
 		by = "unasked"
 	}
 	if by == "other" || opened != nil {

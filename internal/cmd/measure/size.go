@@ -350,8 +350,10 @@ import (
 // detached start and the flag of a tree that lets go what asks (detach_windows.go 25), the flag set on
 // a guard and kept through each set of a job's limits (proc_windows.go 14), the refusal beside Limits
 // (limits.go 3), the docs of the two trees that let nothing go (foreground.go 1, usage.go 1), and the
-// group's nothing elsewhere (proc_unix.go 3, proc_other.go 3).
-const Ceiling = 24288
+// group's nothing elsewhere (proc_unix.go 3, proc_other.go 3). 24291 is that 24288 and 3 of
+// Detached.AllowBreakaway's doc: what EndTreeID still reaches of a process that left, and that one
+// that left outlives a start that fails (detach.go 3).
+const Ceiling = 24291
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

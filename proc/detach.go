@@ -70,9 +70,12 @@ type Detached struct {
 	//
 	// It costs the tree its hold on every such process: any program of the tree may ask, by
 	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts, and Stop and Interrupt do not reach one
-	// that left, nor do Usage and Pids count it. A process that does not ask stays in the tree. The
-	// leader may ask from its first instruction, so one that asked and left before Start returned is
-	// not ended if this process dies in that moment, as the rest of the tree is.
+	// that left, nor do Usage and Pids count it. EndTreeID also ends each process descended from one
+	// in the tree's job, so it still ends one that left while its parent runs there, and does not
+	// reach it once that parent has exited. A process that does not ask stays in the tree. The leader
+	// may ask from its first instruction, so one that asked and left before Start returned is not
+	// ended, as the rest of the tree is, if this process dies in that moment, or if Start cannot lift
+	// the job that ends the tree with this process and returns an error.
 	//
 	// On every other system it changes nothing.
 	AllowBreakaway bool

@@ -184,5 +184,5 @@ process that runs as another user:
 |---|---|
 | Linux | a process that left the tree after every ancestor of it in the tree had exited, so init or a subreaper took it, unless it shares a run's cgroup with a process the read found, since `cgroup.kill` ends that cgroup whole; a process that a `/proc` mounted with `hidepid` hides |
 | macOS | a process that left the tree after every ancestor of it in the tree had exited, so launchd took it |
-| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
+| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a process that left the tree's job, as `Detached.AllowBreakaway` lets it, once its parent has exited, while one whose parent still runs in the tree is ended by `EndTreeID` too; a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
 
