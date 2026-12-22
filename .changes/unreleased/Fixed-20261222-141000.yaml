@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'On Windows `proc.EndTreeID` gives what it ended and what is still alive with its error, in `TreeEnd.Signalled` and `TreeEnd.Alive`, as its doc says and as it does elsewhere. It gave an empty `TreeEnd` with every error.'
+time: 2026-12-22T14:10:00.000000+00:00

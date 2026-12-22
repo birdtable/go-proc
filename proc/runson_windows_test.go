@@ -2,6 +2,7 @@ package proc
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -55,8 +56,8 @@ func TestAProcessWhoseExitCodeIsSetRunsOnUntilItHasEnded(t *testing.T) {
 
 // TestAJobsTreesEndWaitsForEachProcessToHaveEnded: the end of a job's tree goes on asking until the
 // killed process is said to have ended, the fourth ask, a millisecond apart, and Alive is then empty.
-// One that is never said to have ended is waited for as long as settle says, and is then in Alive,
-// with the error that counts it. The answers are planted and the clock is synctest's.
+// One that is never said to have ended is waited for as long as settle says, and is then in Signalled
+// and in Alive, with the error that counts it. The answers are planted and the clock is synctest's.
 //
 // What it costs when this fails: EndTreeID returns while a killed process still runs, or never
 // returns for one stuck in its exit, or does not say that it is there.
@@ -79,8 +80,8 @@ func TestAJobsTreesEndWaitsForEachProcessToHaveEnded(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			from := time.Now()
 			end, err := endJobTree(id, endSettle, never)
-			if took := time.Since(from); !errors.Is(err, errTreeLives) || len(end.Alive) != 1 || end.Alive[0] != p || took != endSettle {
-				t.Errorf("the end: %+v, %v, after %v; want %+v in Alive, errTreeLives and %v", end, err, took, p, endSettle)
+			if took := time.Since(from); !errors.Is(err, errTreeLives) || !slices.Equal(end.Signalled, []TreeProcess{p}) || !slices.Equal(end.Alive, []TreeProcess{p}) || took != endSettle {
+				t.Errorf("the end: %+v, %v, after %v; want %+v in Signalled and in Alive, errTreeLives and %v", end, err, took, p, endSettle)
 			}
 		})
 	})

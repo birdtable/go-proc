@@ -378,8 +378,9 @@ import (
 // libc_darwin.go 15), the end of a leader that cannot be named (detach_unix.go 57) and Foreground's use
 // of it (foreground_unix.go 11), EndTree's wait (endtree_windows.go 22), the one bound Foreground's
 // waits share (foreground_windows.go 16, emptied_windows.go 3), and their docs (detach.go 4,
-// foreground.go 3, endtree.go 1).
-const Ceiling = 25122
+// foreground.go 3, endtree.go 1). 25123 is that 25122 and 1 of the doc of what an ending on Windows
+// gives with its error (detach_windows.go 1).
+const Ceiling = 25123
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
