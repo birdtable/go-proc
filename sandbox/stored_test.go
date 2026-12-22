@@ -63,12 +63,16 @@ func TestANilStoredInErrUsageOrErrNoBlockRefusesStill(t *testing.T) {
 func TestANilStoredInErrNoSystemLeavesASystemWithNoBlockMatchingItAsBuilt(t *testing.T) {
 	// serial: stores nil in ErrNoSystem, which the package's other tests read
 	was := storeNil(t, &ErrNoSystem)
-	err := runNone()
-	if !errors.Is(err, was) || !errors.Is(err, ErrNoBlock) {
-		t.Errorf("a system with no block, with nil in ErrNoSystem: %v, want ErrNoSystem as built and ErrNoBlock", err)
+	refusals := map[string]error{"Run": runNone(), "RunSignals": runNoSignals()}
+	for what, err := range refusals {
+		if !errors.Is(err, was) || !errors.Is(err, ErrNoBlock) {
+			t.Errorf("%s on a system with no block, with nil in ErrNoSystem: %v, want ErrNoSystem as built and ErrNoBlock", what, err)
+		}
 	}
 	ErrNoSystem = was
-	if !errors.Is(err, ErrNoSystem) {
-		t.Errorf("a system with no block: %v does not match ErrNoSystem once it holds its value again", err)
+	for what, err := range refusals {
+		if !errors.Is(err, ErrNoSystem) {
+			t.Errorf("%s on a system with no block: %v does not match ErrNoSystem once it holds its value again", what, err)
+		}
 	}
 }

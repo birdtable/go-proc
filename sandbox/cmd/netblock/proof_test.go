@@ -285,6 +285,9 @@ func rowSays(ctx context.Context, row string, rest []string) string {
 		if err != nil {
 			return "other " + err.Error()
 		}
+		if pid < 2 {
+			return "other the pid " + rest[0] + " names no one process outside, so nothing is signalled"
+		}
 		return outcome(syscall.Kill(pid, 0))
 	case "nothing":
 		return "ok"
@@ -490,7 +493,7 @@ func TestTheBlockRefusesEveryWayToTheNetwork(t *testing.T) {
 
 // TestTheBlockClosesWhatCheckSaysAndLeavesOpenWhatItSaysIsOpen: Check's Block is held to the block
 // itself. A signal to the gate, a process outside, is refused behind the block where Check says
-// Signals, with EPERM, and delivered where it says not, as on macOS; where the system has a row for
+// Signals, with EPERM, and delivered where it says not; where the system has a row for
 // its service manager (macOS's launchd), the manager answers behind the block exactly where Check
 // says ServiceManager is open. The open control delivers the signal.
 //

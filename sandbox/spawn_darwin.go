@@ -11,8 +11,9 @@ import (
 
 // The macOS block starts the program with libSystem's posix_spawn, POSIX_SPAWN_SETEXEC and
 // POSIX_SPAWN_CLOEXEC_DEFAULT, so the kernel closes at the exec every descriptor but the standard
-// streams, whatever another goroutine made or received since the marking. Package
-// syscall has no posix_spawn, so it is called as golang.org/x/sys/unix calls libc, with no cgo: each
+// streams, whatever another goroutine made or received since the marking. RunSignals' start is the
+// same with POSIX_SPAWN_SETEXEC alone, which closes what is marked close-on-exec and hands on the
+// rest, as execve does. Package syscall has no posix_spawn, so it is called as golang.org/x/sys/unix calls libc, with no cgo: each
 // function is imported from libSystem here, a trampoline in spawn_darwin_$GOARCH.s jumps to it, and
 // four of syscall's functions are linked by name:
 //   - syscall.syscall6 calls a libc function on the system stack, as syscall does; syscall keeps it,
@@ -67,11 +68,13 @@ const (
 	spawnCloexecDefault = 0x4000
 )
 
-// spawnExec execs prog with argv and env by posix_spawn, as syscall.Exec would but that only the
-// standard streams reach the program. It first puts back the open-file limit through exec,
+// spawnExec execs prog with argv and env by posix_spawn with POSIX_SPAWN_SETEXEC and more, a flag
+// or 0. With spawnCloexecDefault only the standard streams reach the program, each by an inherit
+// action, whatever its mark; with 0 every descriptor does that is not marked close-on-exec, the
+// streams too, as syscall.Exec would. It first puts back the open-file limit through exec,
 // syscall.Exec, called for no path, and refuses, with nothing spawned, when that gives anything
 // but the ENOENT an exec of no path gives. It returns only when the exec did not happen.
-func spawnExec(exec func(argv0 string, argv, envv []string) error, prog string, argv, env []string) error {
+func spawnExec(exec func(argv0 string, argv, envv []string) error, more uintptr, prog string, argv, env []string) error {
 	if err := exec("", nil, nil); !errors.Is(err, syscall.ENOENT) {
 		if err == nil {
 			err = errors.New("no error")
@@ -105,10 +108,16 @@ func spawnExec(exec func(argv0 string, argv, envv []string) error, prog string, 
 	}
 	defer syscall6(actionsDestroyAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0) //nolint:errcheck,gosec // see above
 
-	if r, _, _ := syscall6(attrFlagsAddr, uintptr(unsafe.Pointer(&attr)), spawnSetExec|spawnCloexecDefault, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
+	if r, _, _ := syscall6(attrFlagsAddr, uintptr(unsafe.Pointer(&attr)), spawnSetExec|more, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
 		return syscall.Errno(r)
 	}
-	for fd := range uintptr(3) {
+	// An inherit action hands a stream on though it is marked close-on-exec, so there is none
+	// where the marks are kept.
+	inherited := uintptr(0)
+	if more&spawnCloexecDefault != 0 {
+		inherited = 3
+	}
+	for fd := range inherited {
 		if r, _, _ := syscall6(actionsInheritAddr, uintptr(unsafe.Pointer(&actions)), fd, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
 			return syscall.Errno(r)
 		}

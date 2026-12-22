@@ -17,18 +17,24 @@ import (
 // and what it printed.
 func started(t *testing.T, environ, argv []string) (int, string) {
 	t.Helper()
-	outPath := filepath.Join(t.TempDir(), "out")
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = null.Close() }()
+	return startedOn(t, null, environ, argv)
+}
+
+// startedOn is started with in as the program's input.
+func startedOn(t *testing.T, in *os.File, environ, argv []string) (int, string) {
+	t.Helper()
+	outPath := filepath.Join(t.TempDir(), "out")
 	out, err := os.Create(outPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = out.Close() }()
-	p, err := os.StartProcess(argv[0], argv, &os.ProcAttr{Env: environ, Files: []*os.File{null, out, out}}) //nolint:forbidigo // a row starts the test binary itself, as the process a caller sets the block on, or a program with no block, as its control
+	p, err := os.StartProcess(argv[0], argv, &os.ProcAttr{Env: environ, Files: []*os.File{in, out, out}}) //nolint:forbidigo // a row starts the test binary itself, as the process a caller sets the block on, or a program with no block, as its control
 	if err != nil {
 		t.Fatal(err)
 	}

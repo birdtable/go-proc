@@ -8,6 +8,12 @@ func runHere(named, string, []string, []string) error { return runNone() }
 // checkHere is Check on a system with no block: no.
 func checkHere(named) error { return runNone() }
 
+// runSignalsHere is RunSignals on a system with no block: it refuses, and runs nothing.
+func runSignalsHere(string, []string, []string) error { return runNoSignals() }
+
+// checkSignalsHere is CheckSignals on a system with no block: no.
+func checkSignalsHere() error { return runNoSignals() }
+
 // blockHere is the Block of a system with no block: nothing closed. Check
 // never returns it with a yes, as checkHere refuses first.
 func blockHere() Block { return Block{} }

@@ -71,7 +71,11 @@ func (darwinKernel) stdioFamilies() ([3]int, error) {
 }
 
 func (darwinKernel) exec(prog string, argv, env []string) error {
-	return spawnExec(syscall.Exec, prog, argv, env) //nolint:forbidigo // the block's own exec: syscall.Exec only puts the open-file limit back, for no path, and posix_spawn execs
+	return spawnExec(syscall.Exec, spawnCloexecDefault, prog, argv, env) //nolint:forbidigo // the block's own exec: syscall.Exec only puts the open-file limit back, for no path, and posix_spawn execs
+}
+
+func (darwinKernel) execInheriting(prog string, argv, env []string) error {
+	return spawnExec(syscall.Exec, 0, prog, argv, env) //nolint:forbidigo // as exec's
 }
 
 // Bounds of the dry run: sandbox-exec sets a profile and runs macNoop, and
