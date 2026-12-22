@@ -137,7 +137,7 @@ run := func(ctx context.Context, argv []string) ([]byte, int, error) { // a serv
 p, err := service.Description{
 	Name:    "app",
 	Argv:    []string{"/usr/local/bin/app", "serve"},
-	Restart: service.RestartOnFailure,
+	Restart: service.RestartOnFailure, // on Windows, only when it could not be started
 }.Plan() // a systemd unit, a launchd plist or a scheduled task: this system's
 if err != nil {
 	fmt.Println(err)

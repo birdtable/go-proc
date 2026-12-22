@@ -55,13 +55,13 @@ which Install takes as any other:
 | program | ExecStart=, each argument quoted | ProgramArguments | Command and Arguments |
 | Env | one Environment= each | EnvironmentVariables | refused: a task has no environment of its own |
 | started | WantedBy=default.target (User), multi-user.target (System) | RunAtLoad | LogonTrigger (User), BootTrigger (System) |
-| OnFailure | Restart=on-failure | KeepAlive, SuccessfulExit false | RestartOnFailure, every minute, at most 999 times |
-| Always | Restart=always | KeepAlive true | refused: Task Scheduler restarts on failure alone |
+| OnFailure | Restart=on-failure | KeepAlive, SuccessfulExit false | RestartOnFailure: a program that could not be started is tried again, a minute apart; the task asks for 999 times. One that ran and ended is not run again, whatever its exit code, and not when it is killed (below) |
+| Always | Restart=always | KeepAlive true | refused: Task Scheduler runs again only a task whose program could not be started |
 | OneShot | Type=oneshot | nothing more: launchd runs it once at load | nothing more: a task runs once when triggered |
 | Account | User= | UserName | the Principal: S-1-5-18, -19 and -20 as service accounts, any other with no password (S4U) |
 | Dir | WorkingDirectory=, its % doubled | WorkingDirectory | the Exec's WorkingDirectory |
 | Log | StandardOutput= and StandardError=, each append: to the one file, its % doubled | StandardOutPath and StandardErrorPath, the one file | refused: Task Scheduler keeps no output of a task |
-| RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task restarts a minute apart |
+| RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task is tried again a minute apart |
 | Sockets | Name.socket beside Name.service: ListenStream=, FileDescriptorName=Name, SocketMode=0600 for a path, WantedBy=sockets.target; the service's Sockets=Name.socket | Sockets, keyed Name: SockType stream, SockPathName and SockPathMode 384 (0600), or SockNodeName and SockServiceName | refused: Task Scheduler holds no socket to hand a task |
 
 The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
@@ -85,6 +85,18 @@ and a RestartDelay with RestartNever, where nothing waits it out; on Linux a Dir
 control character or a backslash, or ending in whitespace, since systemd takes those paths unquoted
 and ends a line, joins the next or drops the whitespace there; and on Windows a Log or a
 RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
+
+### A program that crashes on Windows (RestartOnFailure)
+
+On Windows the task a Description renders does not bring back a program that crashed: Task Scheduler
+tries again only one it could not start. A live test watches each case for 150 seconds: a program
+that exits with 3, run by Start and by a trigger, one ended by taskkill /F and one ended by Stop each
+ran once, and one that was not there at Start ran once it was put there, with no second Start.
+
+For a program that has to come back there, make the task's program one that keeps the worker running,
+as [`keep`](../keep/README.md) does. It runs a child again however it ended, after exit 0 too, so it
+is RestartAlways and not RestartOnFailure. A keeper that is itself ended stays down until the task is
+started again: at the next login or boot, or by Start.
 
 ### The socket (Sockets)
 
@@ -148,8 +160,7 @@ Windows. Stop ends the program and keeps the unit installed, so Start runs it ag
 Install: systemctl --user stop on Linux, launchctl bootout gui/<uid>/<label> on macOS, and
 schtasks /end /tn <name> on Windows. On Linux a timer plan's service, <stem>.service among its
 files, is stopped with the timer, since stopping a timer alone leaves a run of its service in
-flight to its end. On Windows no row shows whether Task Scheduler counts a run /end ended as a
-failure, and so whether a task rendered with RestartOnFailure runs again a minute after Stop.
+flight to its end. On Windows a task rendered with RestartOnFailure is not run again after Stop.
 On macOS ending the program alone is no stop, since launchd
 runs a KeepAlive job again, so Stop boots the label out and leaves its plist on disk; launchd
 takes that plist again at the next login, or at boot for a System plan. A label launchd does not

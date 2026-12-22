@@ -35,12 +35,13 @@ type Description struct {
 	// then letters, digits and '_'. Task Scheduler gives a task no environment of its own, so on
 	// Windows a Description with Env is refused.
 	Env []string
-	// Restart is when the system runs the program again after it ends.
+	// Restart is when the system runs the program again after it ends. On Windows RestartOnFailure
+	// runs again only a program that could not be started, and none that ended.
 	Restart Policy
 	// RestartDelay is the least time between two runs of the program (systemd's RestartSec,
 	// launchd's ThrottleInterval): a whole number of seconds, at least one. Zero writes no key, so
 	// the system's own holds. It is refused with RestartNever, where the program is not run again,
-	// and on Windows, where the package's task restarts a minute apart.
+	// and on Windows, where the package's task is tried again a minute apart.
 	RestartDelay time.Duration
 	// OneShot: the program runs to its end each time it is started (systemd's Type=oneshot), and
 	// a start does not count it as running until then. It is refused with RestartAlways.
@@ -126,8 +127,10 @@ type Policy int
 const (
 	// RestartNever is a program not run again when it ends.
 	RestartNever Policy = iota
-	// RestartOnFailure is a program run again when it ends with an exit code other than 0 or by
-	// a signal (Task Scheduler: when the task fails, every minute, at most 999 times).
+	// RestartOnFailure on Windows is a program tried again only when it could not be started, a
+	// minute apart; the task asks for 999 times. One that ran and ended is not run again there,
+	// whatever its exit code, and not when it is killed. On Linux and macOS it is a program run
+	// again when it ends with an exit code other than 0 or by a signal.
 	RestartOnFailure
 	// RestartAlways is a program run again whenever it ends. Task Scheduler has no such setting,
 	// so on Windows it is refused.
@@ -432,11 +435,11 @@ func task(d Description) (string, error) {
 	case len(d.Env) > 0:
 		return "", refuse("the description sets %d environment entries, and Task Scheduler gives a task no environment of its own", len(d.Env))
 	case d.Restart == RestartAlways:
-		return "", refuse("the description restarts always, and Task Scheduler restarts a task on failure alone")
+		return "", refuse("the description restarts always, and Task Scheduler runs again only a task whose program could not be started")
 	case d.Log != "":
 		return "", refuse("the description's log is %q, and Task Scheduler keeps no output of a task", d.Log)
 	case d.RestartDelay != 0:
-		return "", refuse("the description's restart delay is %v, and the package's task restarts a minute apart", d.RestartDelay)
+		return "", refuse("the description's restart delay is %v, and the package's task is tried again a minute apart", d.RestartDelay)
 	case len(d.Sockets) > 0:
 		return "", refuse("the description's socket is %q, and Task Scheduler holds no socket to hand a task", d.Sockets[0])
 	case strings.Contains(strings.Join(d.Argv, "")+d.Dir, "%"):

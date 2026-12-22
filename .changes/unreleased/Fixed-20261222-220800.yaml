@@ -1,0 +1,8 @@
+kind: Fixed
+body: |-
+    NOTICE: on Windows `service.RestartOnFailure` does not bring back a program that crashed, and never did. The docs said it did.
+      - Task Scheduler tries again only a program that could not be started, a minute apart. One that ran and ended is not run again, whatever its exit code, and not when it is killed. The task is written as before.
+      - A task ended by `Stop` is not run again either. v0.29.0's notes left that open.
+      - For a program that has to come back on Windows, make the task's program one that keeps it running, as `keep` does. `keep` runs a child again after exit 0 too.
+      - The errors for `RestartAlways` and `RestartDelay` on Windows are worded to match. What they match with `errors.Is` is the same.
+time: 2026-12-22T22:08:00.000000+00:00
