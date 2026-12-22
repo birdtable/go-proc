@@ -64,7 +64,7 @@ func TestABreakawayRunsJobLetsGoOnlyWhatAsks(t *testing.T) {
 	}
 }
 
-// TestBreakawayWithLimitsIsRefused: a run with Breakaway and any of Limits is refused with
+// TestBreakawayWithLimitsIsRefused: a run with Breakaway and a limit Windows holds is refused with
 // errBreakawayLimits, which wraps ErrRefused, and Code -1, and its program is not started. One with
 // PriorityLow, which is no limit, is not refused.
 //
@@ -72,7 +72,7 @@ func TestABreakawayRunsJobLetsGoOnlyWhatAsks(t *testing.T) {
 // a tree any process of which can step past the bound by asking.
 func TestBreakawayWithLimitsIsRefused(t *testing.T) {
 	t.Parallel()
-	for name, lim := range map[string]Limits{"Processes": {Processes: 100}, "TreeMemory": {TreeMemory: treeLimit}, "Contained": {Contained: true}} {
+	for name, lim := range map[string]Limits{"Processes": {Processes: 100}, "TreeMemory": {TreeMemory: treeLimit}} {
 		mark := filepath.Join(t.TempDir(), "started")
 		c := helperCmd(t, "touch", mark)
 		c.Breakaway, c.Limits = true, lim

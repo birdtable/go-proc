@@ -135,21 +135,22 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // Start starts d's program detached and returns its tree. On Unix the program leads a session of
 // its own, so the hangup a terminal sends when it closes does not reach it; on Windows it has no
 // console, so none opens, and is in a Job Object of its own. On Windows a caller that is in a job
-// starts the tree in it, unless Detached.Breakaway asks for one that leaves: the tree's job is nested
-// in the caller's, and a caller's job that ends its processes ends the tree too. A Breakaway start
-// from a caller in a job makes one more process, sort.exe of the system's folder, for a moment, to
-// learn whether an outer job kept the leader, which is still suspended then; Start ends it before it
-// returns, and a caller killed in that moment leaves it to end by itself, at once. On Windows a console program the tree starts opens a console, and
-// its window, unless it is started with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader
-// is made in its tree's job, and in a job that ends it if the caller dies before the tree is whole,
-// before its first instruction, so a caller killed while Start runs leaves no process; a Windows
-// older than Windows 10 and Windows Server 2016, which cannot make a process in a job, starts
-// nothing, and the error wraps ErrNotHeld. Every process the program starts is in its tree unless it leaves, as on Unix a new session does. A d refused as Run
-// refuses a Cmd's Path starts nothing, and so does a system with no tree to name, and on Linux a
-// /proc that is not the root of a proc file system or not this pid namespace's own: the error then
-// wraps errors.ErrUnsupported. On Linux a failed close of the descriptor that check opened is an
-// error returned with the tree, which runs: a caller that has an error and a Tree with an ID stops
-// the tree by it, which no later call can name again.
+// starts the tree in it, unless Detached.Breakaway asks for one that leaves: the tree's job is
+// nested in the caller's, and a caller's job that ends its processes ends the tree too. A Breakaway
+// start from a caller in a job makes one more process, sort.exe of the system's folder, for a
+// moment, to learn whether an outer job kept the leader, which is still suspended then; Start ends
+// it before it returns, and a caller killed in that moment leaves it to end by itself, at once. On
+// Windows a console program the tree starts opens a console, and its window, unless it is started
+// with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader is made in its tree's job, and
+// in a job that ends it if the caller dies before the tree is whole, before its first instruction,
+// so a caller killed while Start runs leaves no process; a Windows older than Windows 10 and
+// Windows Server 2016, which cannot make a process in a job, starts nothing, and the error wraps
+// ErrNotHeld. Every process the program starts is in its tree unless it leaves, as on Unix a new
+// session does. A d refused as Run refuses a Cmd's Path starts nothing, and so does a system with
+// no tree to name, and on Linux a /proc that is not the root of a proc file system or not this pid
+// namespace's own: the error then wraps errors.ErrUnsupported. On Linux a failed close of the
+// descriptor that check opened is an error returned with the tree, which runs: a caller that has an
+// error and a Tree with an ID stops the tree by it, which no later call can name again.
 // Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})

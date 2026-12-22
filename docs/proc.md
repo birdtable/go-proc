@@ -13,6 +13,15 @@ The reference for [`proc`](../proc). The package doc on
   caller's own priority; `Detached.Priority` of `PriorityReset` starts it at the system's ordinary one
   from a caller that runs low, on Windows, and on Linux and macOS, where a process may not lower its
   own nice, is refused from any nice but 0, so nothing starts at a priority you did not ask for.
+- **A tree that leaves a run's job, on Windows.** There a tree `Start` makes from inside a job, as a
+  program under `Run` is, ends with that job. To outlive it, both sides ask: the run sets
+  `Cmd.Breakaway`, and the program inside it starts its tree with `Detached.Breakaway`. Where any job
+  around the caller does not let the tree go, `Start` starts nothing and the error matches
+  `proc.ErrNoBreakaway`, never a tree that is still held. What it costs: with `Cmd.Breakaway` any
+  program of the run can leave by asking, not only one go-proc starts, and it then outlives the run,
+  its timeout and your program. So a run with it and any `Limits` is refused; `Cmd.Priority` goes with
+  it. On Linux and macOS both fields change nothing: there a run's kill reaches the processes
+  descended from its program, so a tree started inside a run may end with it.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies
@@ -90,7 +99,8 @@ whose middle process had already exited, is reparented to init or a subreaper an
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
-exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A child is made in its job
+exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. With
+`Cmd.Breakaway` a process of the tree leaves the job by asking, and is then past the run's kill. A child is made in its job
 before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
 an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
@@ -130,7 +140,7 @@ never quietly gives you less. What each system refuses, by name:
 |---|---|---|---|---|---|---|
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process; `WatchExits` on a kernel without `pidfd_open` (before 5.3), where it is refused, or where `/proc` gives no boot and namespaces to read a start in (mounted with `subset=pid`, or a `boot_id` bound over) | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
-| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
+| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession`; `Cmd.Breakaway` with any `Limits`; `Detached.Breakaway` from a job that doesn't let the tree go, with `ErrNoBreakaway` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
 | FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Cmd.EndWithParent`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines`, `CmdlinesContext`, `Footprint`, `SwitchesOf` and `WatchExits`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps

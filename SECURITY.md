@@ -39,6 +39,8 @@ not a jail. These are documented, and not a vulnerability on their own:
 - on Windows, a process that a system service starts on a child's behalf (WMI, Task Scheduler);
 - on Windows, a process of the tree that duplicates its job's handle from the caller, which keeps
   the job, and itself, alive after the caller exits, and lets it allow breakaway, clear
-  kill-on-close or lift the job's limits.
+  kill-on-close or lift the job's limits;
+- on Windows, a process of a run with `Cmd.Breakaway` set that leaves the run's job by asking to, and
+  so outlives the run, its timeout and the caller.
 
 If you find a way around a bound the docs say *is* held, that is one.

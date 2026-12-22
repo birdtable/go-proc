@@ -341,8 +341,14 @@ import (
 // started at the system's ordinary priority from a caller that runs low: PriorityReset, its doc and
 // its refusals (priority.go 22), the field and its check (detach.go 7), the caller's nice read before
 // the fork (detach_unix.go 9, priority_linux.go 7, priority_darwin.go 3, priority_other.go 5), and the
-// leader's class on Windows (detach_windows.go 5).
-const Ceiling = 24005
+// leader's class on Windows (detach_windows.go 5). 24224 is that 24005 and 219 of a tree that leaves
+// its caller's jobs on Windows, asked for on both sides: the read of the caller's own job, the second
+// process that tells whether an outer one kept the leader, and the run's flag (breakaway_windows.go
+// 133), Detached.Breakaway, ErrNoBreakaway and Start's doc (detach.go 26), Cmd.Breakaway, its check
+// and the package doc (run.go 25), the step in a detached start (detach_windows.go 17), the flag kept
+// through each set of the job's limits (proc_windows.go 9), the refusal beside Limits (limits.go 3),
+// and the group's nothing elsewhere (proc_unix.go 3, proc_other.go 3).
+const Ceiling = 24224
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
