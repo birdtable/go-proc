@@ -119,5 +119,9 @@ func statusTgid(status string) (int, error) {
 		return 0, errors.New("it has no Tgid line")
 	}
 	line, _, _ := strings.Cut(after, "\n")
-	return strconv.Atoi(strings.TrimSpace(line))
+	tgid, err := strconv.Atoi(strings.TrimSpace(line))
+	if err != nil {
+		return 0, fmt.Errorf("its Tgid: %w", err)
+	}
+	return tgid, nil
 }
