@@ -98,6 +98,12 @@ The reference for [`proc`](../proc). The package doc on
   again meanwhile, a new process at that pid takes the old one's result, its arguments or left out
   as the old one was, not named unread. On Windows the read's handle keeps the pid from being used
   again.
+- **A program on a PATH you give.** `proc.OnPath(name, path)` says whether another process, given that
+  `PATH`, would find a program, without reading your process's own and without starting anything.
+  `PathHit.Program` is the file the system starts itself. `PathHit.Script`, on Windows alone, is a file
+  that starts with `#!`, which only a shell runs. Empty and relative entries are skipped, where a Unix
+  shell would look in its current folder, and `PATHEXT` is not read, so no `.bat` or `.cmd` file is
+  found.
 - **Watching for exits.** `proc.WatchExits(ctx)` gives a watcher you hand pids to, and it sends one
   `proc.Exit` for each watched process when that process exits, not only your own children, with
   no loop that reads the process list: kqueue on macOS, a pidfd for each process on Linux, and a
