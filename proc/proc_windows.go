@@ -456,7 +456,7 @@ func (g *group) wait() (killed, waited error) {
 	g.left, g.held = jobLeft(g.job, g.leader.Pid(), g.countLag)
 	// A kill that fails here is stop's to say, which ends the job again.
 	if !cut && (g.left && g.kill() == nil || g.wasKilled()) {
-		late = g.settle()
+		emptiedBy(g.live, time.Now().Add(endSettle))
 	}
 	g.leave(late)
 	killed = g.stop()
@@ -475,7 +475,15 @@ func (g *group) wait() (killed, waited error) {
 // that had not ended by then. A count that cannot be read ends the count's part of the wait alone.
 func (g *group) settle() []HeldProcess {
 	deadline := time.Now().Add(endSettle)
-	emptiedBy(g.live, deadline)
+	var unread error
+	emptiedBy(func() (int, error) {
+		n, err := g.live()
+		unread = err
+		return n, err
+	}, deadline)
+	if unread != nil {
+		return nil
+	}
 	g.mu.Lock()
 	kept := g.kept
 	g.mu.Unlock()
@@ -485,7 +493,7 @@ func (g *group) settle() []HeldProcess {
 // leave adds each of late, a process the kill had not ended at settle's bound, to what is left, but
 // one jobLeft named.
 func (g *group) leave(late []HeldProcess) {
-	for _, p := range late {
+	for _, p := range late[:0] {
 		g.left = true
 		if !slices.ContainsFunc(g.held, func(h HeldProcess) bool { return h.Pid == p.Pid }) {
 			g.held = append(g.held, p)

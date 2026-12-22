@@ -54,7 +54,7 @@ func keepEach(job windows.Handle, pids []int, kept []keptProcess) []keptProcess 
 		if err != nil {
 			continue
 		}
-		if in, err := jobHolds(job, h); err != nil || !in {
+		if _, err := jobHolds(job, h); err != nil {
 			_ = windows.CloseHandle(h) //nolint:errcheck // a handle only asked about
 			continue
 		}
@@ -68,7 +68,7 @@ func keepEach(job windows.Handle, pids []int, kept []keptProcess) []keptProcess 
 // WaitForMultipleObjects takes maxWaitObjects handles, and a tree may be larger.
 func unended(kept []keptProcess, over func(windows.Handle) bool, deadline time.Time) []HeldProcess {
 	var held []HeldProcess
-	for _, k := range kept {
+	for _, k := range kept[:min(len(kept), maxWaitObjects)] {
 		for !over(k.h) {
 			if !time.Now().Before(deadline) {
 				held = append(held, HeldProcess{Pid: k.pid, Why: HeldNotEnded})
