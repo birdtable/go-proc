@@ -16,7 +16,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the rows ask the kernel for its Landlock ABI, whose call number is in x/sys alone
 )
 
 // landlockABI is the Landlock ABI the kernel speaks, asked of the kernel

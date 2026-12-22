@@ -12,10 +12,10 @@ package sandbox
 import (
 	"errors"
 	"fmt"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the Landlock calls are raw system calls, which no wrapper in x/sys makes
 	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the Landlock call numbers, constants and structs are in x/sys alone
 )
 
 // sandbox.go builds on every system, so it writes the rights and the scopes as numbers. They are the
@@ -49,7 +49,7 @@ func (linuxKernel) landlockABI() (int, int, error) {
 func landlockAnswer(flag uintptr) (int, error) {
 	n, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, flag)
 	if errno != 0 {
-		return 0, errno
+		return 0, errno //nolint:wrapcheck // landlockReady wraps it, and says Landlock is not here
 	}
 	return int(n), nil
 }
@@ -93,7 +93,7 @@ func newRuleset(handledFS, scoped uint64, rules []heldRule) (int, error) {
 
 // addRule grants r's rights beneath r's open folder in ruleset.
 func addRule(ruleset int, r heldRule) error {
-	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.allowed, Parent_fd: int32(r.fd)}
+	attr := unix.LandlockPathBeneathAttr{Allowed_access: r.allowed, Parent_fd: int32(r.fd)}                                                                 //nolint:gosec // G115: a descriptor is an int32 in the kernel
 	_, _, errno := syscall.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, uintptr(ruleset), unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&attr)), 0, 0, 0) //nolint:gosec // G103: the call takes its struct by address, and x/sys has no wrapper
 	if errno != 0 {
 		return fmt.Errorf("the kernel did not take the rule for %s: %w", r.dir, errno)
@@ -104,7 +104,7 @@ func addRule(ruleset int, r heldRule) error {
 // restrictSelf restricts this thread, and no other, to ruleset.
 func restrictSelf(ruleset int) error {
 	if _, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_RESTRICT_SELF, uintptr(ruleset), 0, 0); errno != 0 {
-		return errno
+		return errno //nolint:wrapcheck // applyLinux wraps it, and says the ruleset could not be set
 	}
 	return nil
 }

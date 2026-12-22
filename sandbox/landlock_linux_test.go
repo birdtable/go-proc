@@ -5,10 +5,10 @@ package sandbox
 import (
 	"errors"
 	"runtime"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the rows want the kernel's own errnos, and close a ruleset by its descriptor
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: a row takes its own descriptor table by unshare and asks for a descriptor by fcntl, in x/sys alone
 )
 
 // onItsOwnThread runs f on a thread of its own, locked and never unlocked, so
@@ -72,14 +72,14 @@ func TestARuleRefusedLeavesNoRulesetOpen(t *testing.T) {
 	t.Parallel()
 	err := onItsOwnThread(func() error {
 		if err := unix.Unshare(unix.CLONE_FILES); err != nil {
-			return err
+			return err //nolint:wrapcheck // the row fails with it
 		}
 		fd, err := newRuleset(landlockAccessFSABI6, 0, nil)
 		if err != nil {
 			return err
 		}
 		if err := syscall.Close(fd); err != nil {
-			return err
+			return err //nolint:wrapcheck // the row fails with it
 		}
 		if _, err := newRuleset(landlockAccessFSABI6, 0, []heldRule{{pathRule{"/none", landlockAccessFSRead}, -1}}); err == nil {
 			t.Error("a rule for no open folder was taken")
