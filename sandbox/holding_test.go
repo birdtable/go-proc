@@ -326,7 +326,7 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	t.Parallel()
 	head := `(version 1)(allow default)(deny network*)(deny file-read* file-write*)(allow file-read-data (literal "/"))`
-	mounts := `(deny file-mount file-unmount file-write-mount file-write-umount)` // after every grant
+	mounts := `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)` // after every grant
 	root := `(allow file-read-metadata (literal (param "AN0")))`
 	exec := `(deny process-exec*)(allow process-exec* (literal "/usr/bin/true")`
 	tail := `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)(deny signal)(allow signal (target same-sandbox))`

@@ -1015,7 +1015,7 @@ const (
 // macosHolding ends with their names. macosMounts denies every mount and unmount, after the grants.
 const (
 	macosFiles  = `(deny file-read* file-write*)`
-	macosMounts = `(deny file-mount file-unmount file-write-mount file-write-umount)`
+	macosMounts = `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)`
 	macosRoot   = `(allow file-read-data (literal "/"))`
 	macosExec   = `(deny process-exec*)`
 	macosPlace  = `(deny file-write-unlink file-write-create`
