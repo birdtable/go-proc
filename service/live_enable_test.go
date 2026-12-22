@@ -47,8 +47,10 @@ func newLoginUnit(t *testing.T) loginUnit {
 		if err := Remove(ctx, u.p, u.run); err != nil {
 			t.Errorf("the made-up unit %s could not be removed after the test: %v", u.p.Name, err)
 		}
-		for _, pid := range u.ran(t) {
-			_, _, _ = u.run(ctx, []string{"taskkill.exe", "/F", "/PID", strconv.Itoa(pid)})
+		// Only the last run can be running still, and only while its pid is a PowerShell's: Windows gives
+		// the pid of a program that ended to another.
+		if pids := u.ran(t); len(pids) > 0 {
+			_, _, _ = u.run(ctx, []string{"taskkill.exe", "/F", "/PID", strconv.Itoa(pids[len(pids)-1]), "/FI", "IMAGENAME eq powershell.exe"})
 		}
 	})
 	return u

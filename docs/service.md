@@ -229,12 +229,14 @@ no plist there. What follows from that, on macOS alone:
     the new one.
 
 A plan that names nothing to start it is refused with an error that matches ErrNoLogin, and ErrUsage
-too, before anything is written or run: by Enable on Linux when the unit or a socket unit of the plan
-has no target in its [Install] section, and by both calls on Windows when the task has no trigger, or
-has one that is not a LogonTrigger or a BootTrigger. Enable of a changed plan is refused with
-ErrUsage, before anything is written, when something that runs has to stop for it, and the error names
-Install, which stops it: on Linux a socket unit that is new, changed or no longer in the plan while it
-or the service runs, and on macOS a label launchd holds whose plist on disk is not the plan's.
+too, before anything is written or run: by Enable on Linux when the [Install] section of the unit or of
+a socket unit of the plan names no target and no alias, and by both calls on Windows when the task has
+no trigger, or has one that is not a LogonTrigger or a BootTrigger. A Linux unit with an alias alone is
+taken, and Query then reads it Enabled, but it starts at login only if another unit that does names
+that alias. Enable of a changed plan is refused with ErrUsage, before anything is written, when
+something that runs has to stop for it, and the error names Install, which stops it: on Linux a socket
+unit that is new, changed or no longer in the plan while it or the service runs, and on macOS a label
+launchd holds whose plist on disk is not the plan's.
 
 The tests ask each system's own tool what is set, and that a program that runs keeps its pid. None
 logs out and in or restarts a computer: that systemd starts an enabled unit, launchd a plist in its

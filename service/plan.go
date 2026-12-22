@@ -136,10 +136,10 @@ var ErrPercent = errors.New("a % in the task's command, arguments or working fol
 var ErrUsage = errors.New("the plan is refused before anything is written or run")
 
 // ErrNoLogin is Enable, or on Windows Disable, of a plan that names nothing to start it at login or
-// boot, so the call has nothing to set: on Linux a unit or a socket unit of the plan with no target
-// in its [Install] section, and on Windows a task with no trigger, or with one that is not a
-// LogonTrigger or a BootTrigger. It is refused before anything is written or run, and matches
-// ErrUsage too.
+// boot, so the call has nothing to set: on Linux a unit or a socket unit of the plan whose [Install]
+// names no target and no alias, and on Windows a task with no trigger, or with one that is not a
+// LogonTrigger or a BootTrigger. A unit with an alias alone is taken, and starts only if another unit
+// names that alias. The refusal is before anything is written or run, and matches ErrUsage too.
 var ErrNoLogin = errors.New("the plan names nothing that starts it at login or boot")
 
 // errAbsent, errPercent, errUsage and errNoLogin are what each call returns and matches for

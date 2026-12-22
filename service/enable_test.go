@@ -150,10 +150,10 @@ func ofScope(argvs [][]string, s Scope) [][]string {
 }
 
 // TestAPlanWithNothingToStartItAtLoginIsRefusedByName: Enable of a Linux plan whose unit, or whose
-// socket unit, names no target in [Install], and Enable and Disable of a Windows task with no trigger,
-// or with one that is not at login or boot, is an error that matches ErrNoLogin and ErrUsage, with
-// nothing written or run. No other refusal matches ErrNoLogin. A unit whose [Install] names an alias
-// or a RequiredBy is taken.
+// socket unit, names no target and no alias in [Install], and Enable and Disable of a Windows task with
+// no trigger, or with one that is not at login or boot, is an error that matches ErrNoLogin and
+// ErrUsage, with nothing written or run. No other refusal matches ErrNoLogin. A
+// unit whose [Install] names an alias or a RequiredBy is taken.
 //
 // What it costs when this fails: a caller is told a unit starts at login that nothing will start, or a
 // task that fires every hour stops firing when its login setting is turned off.
