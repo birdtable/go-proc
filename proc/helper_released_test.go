@@ -94,7 +94,7 @@ func unnamedIgnored(by string) int {
 	sends := 0
 	end := unnamedEnd{signal: func(int, syscall.Signal) error { sends++; return nil }, ask: stillChild}
 	var late error
-	gone := func(leader int) { late = reapedByItself(leader) }
+	gone := func(leader int) { late = reapedElsewhere(leader) }
 	var err error
 	if by == "start" {
 		_, err = treeBy(end, func(leader, _ int) { gone(leader) }, "exit-code", "0")
@@ -112,15 +112,16 @@ func unnamedIgnored(by string) int {
 	return wrote(fmt.Fprintf(os.Stdout, "sends %d failed %t\n", sends, err != nil))
 }
 
-// reapedByItself returns once pid, a child of this process that exits by itself, is no child of it
-// any more, this process ignoring SIGCHLD. It sends nothing.
-func reapedByItself(pid int) error {
-	for until := time.Now().Add(goneWithin); time.Now().Before(until); time.Sleep(time.Millisecond) { //nolint:forbidigo // tests.isolation.6: the kernel reaps the leader and tells this process nothing, so it is asked after until it is no child, for goneWithin at most
+// reapedElsewhere returns once pid, a child of this process that exits, is no child of it any more: the
+// kernel has reaped it, where this process ignores SIGCHLD, or a Wait in another goroutine has. It sends
+// nothing.
+func reapedElsewhere(pid int) error {
+	for until := time.Now().Add(goneWithin); time.Now().Before(until); time.Sleep(time.Millisecond) { //nolint:forbidigo // tests.isolation.6: what reaps the leader tells this caller nothing, so it is asked after until it is no child, for goneWithin at most
 		if is, err := stillChild(pid); err != nil || !is {
 			return err
 		}
 	}
-	return fmt.Errorf("the leader %d was still a child %v after its start, with SIGCHLD ignored", pid, goneWithin)
+	return fmt.Errorf("the leader %d was still an unreaped child after %v", pid, goneWithin)
 }
 
 // reapedByTheKernel kills pid, a child of this process, which ignores SIGCHLD, and returns once no

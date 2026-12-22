@@ -111,7 +111,7 @@ func endsUnnamed() unnamedEnd { return unnamedEnd{signal: syscall.Kill, ask: sti
 
 // errUnnamedRuns is a started leader that cannot be named and may run on, as whether its pid is still
 // its own could not be asked.
-var errUnnamedRuns = errors.New("proc: whether the started program's pid is still its own could not be read, so the program was not killed by it and may run on; it is reaped when it exits")
+var errUnnamedRuns = errors.New("proc: whether the started program's pid is still its own could not be read, so the program may not have been killed and may run on; it is reaped when it exits")
 
 // end kills the leader cmd started, with the group its pid names, and reaps it: the leader by itself
 // too, since one in another group is not reached by its pid's group. fd is the leader's pidfd, or
@@ -123,7 +123,7 @@ var errUnnamedRuns = errors.New("proc: whether the started program's pid is stil
 // nothing more is sent by it: what the leader had started runs on. The leader's own kill goes by fd
 // where there is one, which names no other process and needs no ask. The gap left is from the ask's
 // return to the kill: a leader reaped in it, and its pid taken again in it, which takes the system's
-// whole run of pids.
+// whole run of pids. A later child of this process that has taken the freed pid is a yes too, as rarely.
 //
 // An ask that fails is a no, and its error is given. The leader may then be running with nothing
 // sent to it, so its reap is left to a goroutine and not waited for, and errUnnamedRuns is given too.

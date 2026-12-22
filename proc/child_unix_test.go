@@ -134,8 +134,8 @@ func TestAnUnnamedLeaderIsSentNothingOnceItsPidIsFree(t *testing.T) {
 
 // TestAnUnnamedLeaderThatCannotBeAskedAfterIsLeftAndNotWaitedFor: an ask that fails, planted, of a
 // leader that runs on: nothing is sent by its pid, the reaper is let go, and the end returns, the
-// leader still running, with the ask's error and errUnnamedRuns. This test then kills the leader, which the
-// end's goroutine reaps.
+// leader still running, with the ask's error and errUnnamedRuns. This test then kills the leader, and
+// waits until the end's goroutine has reaped it.
 //
 // What it costs when this fails: Start never returns, waiting for a program nothing ended; or sends
 // SIGKILL by a pid it could not tell to be the program's.
@@ -144,7 +144,15 @@ func TestAnUnnamedLeaderThatCannotBeAskedAfterIsLeftAndNotWaitedFor(t *testing.T
 	c := unnamedLeader(t, "hold-while", strconv.Itoa(os.Getpid()))
 	pid := c.Process.Pid
 	// The leader holds until this kill, so it is not reaped before it and the pid is its own.
-	t.Cleanup(func() { _ = signalPid(syscall.Kill, pid, syscall.SIGKILL) })
+	t.Cleanup(func() {
+		if err := signalPid(syscall.Kill, pid, syscall.SIGKILL); err != nil {
+			t.Errorf("killing the leader %d this test started: %v", pid, err)
+			return
+		}
+		if err := reapedElsewhere(pid); err != nil {
+			t.Error(err)
+		}
+	})
 	signal, all := recorded()
 	let := 0
 	done := make(chan error, 1)
