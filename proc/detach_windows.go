@@ -87,9 +87,10 @@ func detachFromTerminal(c *exec.Cmd) {
 // is in that job, so every process it starts is in the job too. The tree's job does not end its
 // processes when its handles close: once the guard's kill on close is lifted, the tree outlives this
 // process. With EndWithParent it is not lifted, and this process keeps the guard's handle, the only
-// one, until the leader is reaped. The leader is given a handle of the tree's job, which keeps the name while the leader
-// lives, since Windows drops an object's name once its last handle closes; this process closes its
-// own before it returns. A name some job already has is not taken: the job is not this one's.
+// one, until the leader is reaped. The leader is given a handle of the tree's job, which keeps the
+// name while the leader lives, since Windows drops an object's name once its last handle closes;
+// this process closes its own before it returns. A name some job already has is not taken: the job
+// is not this one's.
 func detach(cmd *process, d Detached, _ procRoot, _ string) (Tree, error) {
 	return detachWith(cmd, d, nil)
 }
@@ -111,11 +112,11 @@ const (
 )
 
 // detachWith is detach, which reads d's Priority, Breakaway, AllowBreakaway and EndWithParent alone, as
-// cmd holds the rest. With AllowBreakaway the tree's job and the guard let go what asks from before the leader is in
-// them, as it may ask in its first instruction, before the guard's kill on close is lifted. at,
-// given only by a test of the package, is called at each startStage with the leader's pid, or at
-// stageAsked the asked process's, before this process closes its handles of the guard and the tree's
-// job; production code passes nil.
+// cmd holds the rest. With AllowBreakaway the tree's job and the guard let go what asks from before
+// the leader is in them, as it may ask in its first instruction, before the guard's kill on close is
+// lifted. at, given only by a test of the package, is called at each startStage with the leader's
+// pid, or at stageAsked the asked process's, before this process closes its handles of the guard and
+// the tree's job; production code passes nil.
 func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error) {
 	if d.Breakaway {
 		if err := ownJobRefuses(); err != nil {
@@ -187,12 +188,13 @@ func jobName() string {
 
 // admit makes cmd's program, its SysProcAttr set, suspended, in guard and then in job (born), so it
 // runs no instruction outside them, gives the leader its handle of job, resumes it, and, without
-// d.EndWithParent, lifts guard's kill on close, keeping what guard lets go. While it is still suspended the leader is checked: with
-// d.Breakaway, to have left every job of this process's (outerJobRefuses), and with PriorityReset, to
-// be in the ordinary class (classRefuses). A leader not made is no tree, and nothing runs. A leader
-// that did not leave, is in another class, is not given its handle, not resumed, or whose guard is not
-// lifted, is ended with guard, and with what it started that did not leave, and reaped: what it costs
-// is the tree, which Start does not give. at is detachWith's.
+// d.EndWithParent, lifts guard's kill on close, keeping what guard lets go. While it is still
+// suspended the leader is checked: with d.Breakaway, to have left every job of this process's
+// (outerJobRefuses), and with PriorityReset, to be in the ordinary class (classRefuses). A leader not
+// made is no tree, and nothing runs. A leader that did not leave, is in another class, is not given
+// its handle, not resumed, or whose guard is not lifted, is ended with guard, and with what it
+// started that did not leave, and reaped: what it costs is the tree, which Start does not give. at is
+// detachWith's.
 func admit(guard, job windows.Handle, cmd *process, d Detached, at func(startStage, int)) (*Leader, error) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	l, err := born(cmd, guard, job)

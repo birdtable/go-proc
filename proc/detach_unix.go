@@ -38,9 +38,10 @@ func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
 
 // detachWith is detach, with reaper the reaper's program and arguments of a d with EndWithParent, and
 // beforeGive handed the reaper's pid once the leader has started and before the reaper has its group;
-// a test of the package gives its own, and nil is no hook. The reaper starts before the leader, so the leader is never
-// without one, and is handed the leader's group at once. One gone by then is a start that fails, its
-// leader ended as one that cannot be named is. The Leader lets it go by its letGo.
+// a test of the package gives its own, and nil is no hook. The reaper starts before the leader, so
+// the leader is never without one, and is handed the leader's group at once. One gone by then is a
+// start that fails, its leader ended as one that cannot be named is. The Leader lets it go by its
+// letGo.
 func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []string, beforeGive func(reaper int)) (Tree, error) {
 	if d.Priority == PriorityReset {
 		runtime.LockOSThread()

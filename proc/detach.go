@@ -93,11 +93,13 @@ type Detached struct {
 	// On Linux and macOS a reaper holds it, as Cmd.EndWithParent's does: /bin/sh, here in a session of
 	// its own, in / with no environment, started before the leader and reading a pipe whose one write
 	// end this process holds, close on exec. When this process dies the kernel closes that end, and
-	// the reaper kills the leader's process group by SIGKILL. A reaper that cannot start refuses the
-	// Start, one that ended before it was handed the group fails it, and neither leaves a tree. One
-	// that died later is named in Leader.Wait's error, beside the leader's state. On Windows this
-	// process holds a Job Object that ends the tree when its last handle closes, as the kernel closes
-	// it at this process's death.
+	// the reaper kills the leader's process group by SIGKILL. An exec closes that end too, so a process
+	// that replaces itself by exec ends the tree, though its pid lives on. A reaper that cannot start
+	// refuses the Start, one that ended before it was handed the group fails it, and neither leaves a
+	// tree. One that died later is named in Leader.Wait's error, beside the leader's state. After
+	// Leader.Release a leader that has exited stays a zombie until this process ends, as without the
+	// field. On Windows this process holds a Job Object that ends the tree when its last handle
+	// closes, as the kernel closes it at this process's death.
 	//
 	// What it does not reach: on Linux and macOS, a process that left the leader's group, by setsid or
 	// setpgid. Each Run makes a group of its own, so a program the tree starts by Run is not reached,

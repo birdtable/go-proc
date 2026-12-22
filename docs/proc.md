@@ -8,12 +8,13 @@ The reference for [`proc`](../proc). The package doc on
 - **Limits.** `Limits.TreeMemory` caps the memory of the whole tree, on Linux (in a cgroup systemd
   delegated) and on Windows. `Limits.Contained` also keeps a Linux tree from leaving that limit.
 - **Peak memory.** `Cmd.ReadPeak` reports the most memory the run held.
-- **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, unless you ask otherwise, and
-  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process. It starts at the
-  caller's own priority; `Detached.Priority` of `PriorityReset` starts it at the system's ordinary one
-  from a caller that runs low, on Windows, where it is refused if a job around the caller holds its
-  processes to another priority class, and on Linux and macOS, where a process may not lower its
-  own nice, is refused from any nice but 0, so nothing starts at a priority you did not ask for.
+- **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, unless you
+  ask otherwise, and `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process. It
+  starts at the caller's own priority; `Detached.Priority` of `PriorityReset` starts it at the
+  system's ordinary one from a caller that runs low, on Windows, where it is refused if a job around
+  the caller holds its processes to another priority class, and on Linux and macOS, where a process
+  may not lower its own nice, is refused from any nice but 0, so nothing starts at a priority you did
+  not ask for.
 - **A tree that leaves the job it is started in, on Windows.** There a tree `Start` makes from inside
   a job, as a program under `Run` or in another `Start` tree is, ends with that job. To outlive it,
   both sides ask: the run sets `Cmd.AllowBreakaway`, or the outer tree `Detached.AllowBreakaway`, and
@@ -33,7 +34,8 @@ The reference for [`proc`](../proc). The package doc on
   and macOS a `/bin/sh` reaper, in a process group of its own, kills the run's group once the pipe
   your process holds closes; on Linux the program also gets its parent death signal. On Windows every
   run's job already ends with your process. A process that left the group, by `setsid` or `setpgid`,
-  is not reached on Linux and macOS.
+  is not reached on Linux and macOS. There an exec closes the pipe too, so if your process replaces
+  itself by exec while the run is going, the run's group ends, though your pid lives on.
 - **A detached tree that ends with your process.** `Detached.EndWithParent` does the same for a tree
   `Start` makes, which without it outlives you. On Linux and macOS the same reaper holds it, in a session
   of its own, and on Windows a job your process keeps open. It holds until `Leader.Wait` reaps the
@@ -42,7 +44,9 @@ The reference for [`proc`](../proc). The package doc on
   and macOS a process that left the leader's group is not reached: each `Run` inside the tree makes a
   group of its own, so that run sets `Cmd.EndWithParent` too. Nor is a tree whose starter dies between
   the leader's start and the reaper's reading of its group. Call `Wait` even where something else reaps
-  the leader, as an ignored SIGCHLD does, so the reaper lets go of the group's id.
+  the leader, as an ignored SIGCHLD does, so the reaper lets go of the group's id. On Linux and
+  macOS the tree also ends if your process replaces itself by exec, though your pid lives on, and
+  after `Leader.Release` a leader that has exited stays a zombie until your process ends.
 - **Running in the foreground.** `proc.Foreground` runs a program with your own stdin, stdout and
   stderr, in a tree of its own that `Stop` and `EndTreeID` reach by the id it hands you, passes it the
   signals you name, and once it exits ends what it left behind: one SIGTERM and up to a minute
