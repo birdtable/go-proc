@@ -141,7 +141,7 @@ func TestBehindRunSignalsAProgramEndsItsOwnChildAndAGrandchildInItsOwnSession(t 
 // itself, and the inner program runs, and is refused signal 0 to this test's process as the outer
 // one is.
 //
-// It goes red on macOS when the profile's text differs from call to call. On Linux no small change
+// It goes red on macOS when the profile's deny differs from call to call. On Linux no small change
 // turns it red: a Landlock domain nests in another by itself.
 //
 // What it costs when this fails: a tool that confines its tests cannot run behind a caller that
