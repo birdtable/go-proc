@@ -209,9 +209,9 @@ what does not run stays so. Query's Enabled says which is set, also for a unit t
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Enable | the files written, then daemon-reload and enable of the service and its socket units, with no --now | the plist written, and no launchctl command that changes anything | schtasks /create /f of the plan's XML with each trigger's Enabled true |
+| Enable | the files written, then daemon-reload and enable of the service and its socket units, with no --now | the plist written, and no launchctl command that changes anything; a label on launchd's disabled list is not told apart (below) | schtasks /create /f of the plan's XML with each trigger's Enabled true |
 | Disable | disable of the service and its socket units, with no --now; the files stay | the plist removed | schtasks /create /f of the plan's XML with each trigger's Enabled false |
-| Enabled is read from | UnitFileState | a plist at the plan's path | the Settings' Enabled and the triggers': one that is on, or a task with none |
+| Enabled is read from | UnitFileState | a plist at the plan's path, and not launchd's disabled list (below) | the Settings' Enabled and the triggers': one that is on, or a task with none |
 
 Enable of a plan that was never installed installs it, and Start then runs it. Disable of one that is
 not installed is no error and writes nothing. Each ends by asking the tool, and an answer other than
@@ -239,6 +239,12 @@ no plist there. What follows from that, on macOS alone:
   - Disable, then a changed plan, then Enable, while the old program runs, leaves the old program
     running, and a later Install finds the plist unchanged and leaves it too. Stop and then Start takes
     the new one.
+
+launchd also keeps a list of disabled labels, which outlives a login: launchctl disable
+gui/<uid>/<label> puts a label on it. This package does not read that list. For a label on it Enable
+writes the plist and returns nil, and Query's Enabled is true, but by launchd's manual the unit does
+not start at login until launchctl enable gui/<uid>/<label> is run (system/<label> for a System plan,
+at boot). That is from reading the code and the manual: it has not been tried.
 
 A plan that names nothing to start it is refused with an error that matches ErrNoLogin, and ErrUsage
 too, before anything is written or run: by Enable on Linux when the [Install] section of the unit or of
