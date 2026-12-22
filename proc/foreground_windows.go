@@ -90,7 +90,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 // foreRest ends what tree id, whose job is job, still holds once its leader has exited, and says
 // whether it held a process then, which it is given up to wait to end by itself (foreDrain). killed
 // is whether the context's end had ended the tree: the job is then waited for until its count of
-// active processes gives none (emptied), before what it holds is read, so a process only late to exit
+// active processes gives none (emptiedBy), before what it holds is read, so a process only late to exit
 // is not left. A process left is ended here, and waited for until it has ended (endJobTree) and the
 // job counts none. These waits, not foreDrain's, share one endSettle: a wait that took it all leaves
 // the next none, and the kill is sent and what is alive read after it all the same. A process still

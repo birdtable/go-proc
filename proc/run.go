@@ -554,7 +554,8 @@ const (
 	// HeldNotEnded is a console host Windows started for the tree, or a process of the tree that had
 	// begun to exit, waited for up to five seconds once such processes alone were left, and still in
 	// the job's listing after the wait, its own handle not having said it had ended before that
-	// listing was read.
+	// listing was read. So is a process the run's kill reached whose own handle had not said it had
+	// ended five seconds after the kill, though the job no longer counted it: its pid alone is given.
 	HeldNotEnded HeldWhy = "not-ended"
 	// HeldNotNamed is a process that is not a console host Windows started for the tree: its image is
 	// another, its parent is outside the job, or either could not be read. So is each process of a
@@ -656,7 +657,9 @@ type Result struct {
 	// read again, for about a second at most. A count still above zero whose listing, read after it
 	// and holding as many, holds nothing but the program and such hosts that had ended is a count
 	// that lags behind processes that have ended, and Left is false. A count that cannot be read is
-	// true, and so is a listing that still holds fewer processes than the count at its last read.
+	// true, and so is a listing that still holds fewer processes than the count at its last read. A
+	// process the kill reached whose own handle has not said it has ended within the five seconds Run
+	// waits for it is left, whatever the count.
 	//
 	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
 	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
@@ -682,7 +685,9 @@ type Result struct {
 	// for; or one HeldUnread entry for a count, listing, snapshot or wait that failed. A listing that
 	// still held fewer processes than the count at its last read gives each process it held, the
 	// program aside, HeldNotNamed with its parent and no image before the wait, and as above after
-	// it, then one HeldUnread entry. Held may be empty though Left is true: a run whose Left is
+	// it, then one HeldUnread entry. After those comes each process the kill reached that had not ended
+	// within Run's wait for it and that none of them names, HeldNotEnded with its pid alone. Held may be
+	// empty though Left is true: a run whose Left is
 	// WhyEscaped's alone names nothing.
 	//
 	// On Linux, macOS and the BSDs it is nil: Linux's scan of /proc stops at the first process of the
@@ -1032,10 +1037,13 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 // When Run returns, the program has ended, WhyUnkillable aside, and so has each process of its tree
 // the kill reached on Windows and macOS, while on Linux and the BSDs each has been sent SIGKILL and
 // may take a moment more to exit, unless the run had a cgroup, which is removed once it is empty.
-// On Windows Run learns that from the job's count of live processes alone, and waits for it only
-// after a kill, for five seconds at most: at that bound, or at a count that cannot be read, it
-// returns with no error for it, and Left and Held say what the tree held. A run whose tree ended by
-// itself has no such wait.
+// On Windows Run learns that from the job's count of live processes and from the handle of each
+// process it found in the job just before the kill, and waits for both only after a kill, for five
+// seconds at most in all: at that bound it returns with no error for it, and Left and Held say what
+// the tree held. A count that cannot be read ends the wait for the count alone. A process started
+// between that look and the kill, and one Run could not open, are waited for by the count alone,
+// which can reach none a moment before such a process has ended. A run whose tree ended by itself has
+// no such wait.
 func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := c.refused(); err != nil {
 		return Result{Code: -1}, err

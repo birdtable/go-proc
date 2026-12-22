@@ -25,7 +25,7 @@ type planted struct {
 	reads int
 }
 
-// live is the count, as emptied reads it.
+// live is the count, as emptiedBy reads it.
 func (p *planted) live() (int, error) {
 	p.reads++
 	switch {
@@ -37,8 +37,8 @@ func (p *planted) live() (int, error) {
 	return 0, nil
 }
 
-// TestEmptiedWaitsForTheJobsCountAndNoLongerThanItsBound: emptied goes on reading a count that holds
-// a process, emptyPause apart, and returns at the first that holds none; at a count that is never
+// TestEmptiedWaitsForTheJobsCountAndNoLongerThanItsBound: emptiedBy goes on reading a count that
+// holds a process, emptyPause apart, and returns at the first that holds none; at a count that is never
 // none it returns once endSettle has passed; and at one that cannot be read, or that is none at
 // once, it returns at that one read. The counts are planted and the clock is synctest's. A count
 // still read at twice the bound is given as none, so a wait with no bound fails here and does not
@@ -63,14 +63,14 @@ func TestEmptiedWaitsForTheJobsCountAndNoLongerThanItsBound(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				from := time.Now()
-				emptied(func() (int, error) {
+				emptiedBy(func() (int, error) {
 					if time.Since(from) > 2*endSettle {
 						return 0, nil
 					}
 					return c.count.live()
-				})
+				}, from.Add(endSettle))
 				if took := time.Since(from); took != c.took || c.reads != 0 && c.count.reads != c.reads {
-					t.Errorf("emptied took %v and %d reads, want %v and %d reads (0 is any number)", took, c.count.reads, c.took, c.reads)
+					t.Errorf("emptiedBy took %v and %d reads, want %v and %d reads (0 is any number)", took, c.count.reads, c.took, c.reads)
 				}
 			})
 		})

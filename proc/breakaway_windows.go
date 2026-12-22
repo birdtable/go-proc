@@ -22,9 +22,12 @@ var (
 )
 
 // inAnyJob is whether any job holds the process h names, by IsProcessInJob with no job named.
-func inAnyJob(h windows.Handle) (bool, error) {
+func inAnyJob(h windows.Handle) (bool, error) { return jobHolds(0, h) }
+
+// jobHolds is whether job, or with 0 any job, holds the process h names, by IsProcessInJob.
+func jobHolds(job, h windows.Handle) (bool, error) {
 	var in int32
-	r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob").Call(uintptr(h), 0, uintptr(unsafe.Pointer(&in))) //nolint:gosec // G103: the call writes its answer to in, by its address
+	r, _, err := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob").Call(uintptr(h), uintptr(job), uintptr(unsafe.Pointer(&in))) //nolint:gosec // G103: the call writes its answer to in, by its address
 	if r == 0 {
 		return false, fmt.Errorf("proc: reading whether a job holds a process: %w", err)
 	}

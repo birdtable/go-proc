@@ -387,7 +387,11 @@ import (
 // for too (priority_darwin.go 5), and the docs of Cmd, WhyUnkillable and Left (run.go 8).
 // 25276 is that 25262 and 14: Foreground's ask before it passes a signal on to its program's group
 // (foreground_unix.go 12), and the third gap a run's ask leaves, in its comment (proc_unix.go 2).
-const Ceiling = 25276
+// 25375 is that 25276 and 99 of Run's wait on Windows for each process it killed to have ended by its
+// own handle: the handles kept and the wait for them (emptied_windows.go 44), when a run keeps, waits
+// for and closes them (proc_windows.go 44), whether a job holds a process (breakaway_windows.go 3), and
+// the docs of Run, Left and Held (run.go 8).
+const Ceiling = 25375
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

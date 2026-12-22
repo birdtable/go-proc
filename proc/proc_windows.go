@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec" //nolint:depguard // proc is the runner: a child's exit other than 0 is an exec.ExitError, as Run reads it
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,6 +51,11 @@ type group struct {
 	// wait reads, which a test of the package plants.
 	killed bool
 	live   func() (int, error)
+	// kept is each process terminate found in the job before it ended it, open until stop, and over
+	// whether one has ended, by its handle, which wait asks after the count and a test of the package
+	// plants.
+	kept []keptProcess
+	over func(windows.Handle) bool
 	// peak is the job's PeakProcessMemoryUsed, read as the job ends, and peakRead whether it was.
 	peak     uint64
 	peakRead bool
@@ -101,7 +107,7 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	if err := holdJob(job, Limits{Processes: lim.Processes}, false); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: setting the child's job to kill on close, and its limits: %w", err), windows.CloseHandle(job))
 	}
-	g := &group{cmd: cmd, job: job, live: liveOf(job), grace: grace, lim: lim}
+	g := &group{cmd: cmd, job: job, live: liveOf(job), over: hasEnded, grace: grace, lim: lim}
 	if lim != (Limits{}) {
 		if g.watch, err = watch(job, hit); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(job))
@@ -385,8 +391,16 @@ func (g *group) kill() error {
 	return g.terminate()
 }
 
-// terminate ends every process in the job, the caller holding the lock, and notes that it did.
+// terminate ends every process in the job, the caller holding the lock, and notes that it did. It
+// first opens each process the job lists, for wait to wait for: the job's count can reach none before
+// a process it ended has, and only the process's own handle says that it has. It is ended by the
+// job alone, never by its pid. A process started between the listing and the job's end, one that
+// could not be opened, and each one of a job that could not be listed, are waited for by the count
+// alone.
 func (g *group) terminate() error {
+	if pids, err := listed(g.job); err == nil {
+		g.kept = keepEach(g.job, pids, g.kept)
+	}
 	if err := windows.TerminateJobObject(g.job, 1); err != nil {
 		return fmt.Errorf("proc: ending the child's job: %w", err)
 	}
@@ -426,31 +440,57 @@ func (g *group) wasCut() bool {
 // waited for when it has begun. killed is how the job's ends went, a break that could not be sent
 // with them, and waited is the reap's, as exec's Wait gives it.
 //
-// The job's end only starts each process's, so wait then waits until the job counts none, once and
-// for a bounded time (emptied): before it reads what is left, where a cancel had ended the job, so a
-// process only late to exit is not left; and after it, where the child exited and left a process,
-// which is ended here. A job the child left empty is waited for in neither. The lock is not held
-// through the wait.
+// The job's end only starts each process's, so wait then waits until each has ended, once and for a
+// bounded time (settle): before it reads what is left, where a cancel had ended the job, so a process
+// only late to exit is not left; and after it, where the child exited and left a process, which is
+// ended here, or where the kill a grace left for later came between the two. A process that has not
+// ended at the bound is left. A job the child left empty is waited for in neither. The lock is not
+// held through the wait.
 func (g *group) wait() (killed, waited error) {
 	waited = g.reap()
 	cut := g.wasKilled()
+	var late []HeldProcess
 	if cut {
-		emptied(g.live)
+		late = g.settle()
 	}
 	g.left, g.held = jobLeft(g.job, g.leader.Pid(), g.countLag)
 	// A kill that fails here is stop's to say, which ends the job again.
-	if g.left && !cut && g.kill() == nil {
-		emptied(g.live)
+	if !cut && (g.left && g.kill() == nil || g.wasKilled()) {
+		late = g.settle()
 	}
+	g.leave(late)
 	killed = g.stop()
 	g.mu.Lock()
-	late, fired, unsent := g.late, g.fired, g.unsent
+	timer, fired, unsent := g.late, g.fired, g.unsent
 	g.mu.Unlock()
-	if late != nil && !late.Stop() {
+	if timer != nil && !timer.Stop() {
 		<-fired
 		killed = errors.Join(killed, gone(g.lateErr))
 	}
 	return errors.Join(unsent, killed), waited
+}
+
+// settle waits, once terminate ended the job, until the job counts no process and each process kept
+// has ended, for up to endSettle in all, as long as Unix's kills of a group go on. It gives the kept
+// that had not ended by then. A count that cannot be read ends the count's part of the wait alone.
+func (g *group) settle() []HeldProcess {
+	deadline := time.Now().Add(endSettle)
+	emptiedBy(g.live, deadline)
+	g.mu.Lock()
+	kept := g.kept
+	g.mu.Unlock()
+	return unended(kept, g.over, deadline)
+}
+
+// leave adds each of late, a process the kill had not ended at settle's bound, to what is left, but
+// one jobLeft named.
+func (g *group) leave(late []HeldProcess) {
+	for _, p := range late {
+		g.left = true
+		if !slices.ContainsFunc(g.held, func(h HeldProcess) bool { return h.Pid == p.Pid }) {
+			g.held = append(g.held, p)
+		}
+	}
 }
 
 // leftOver is whether the job held a live process once the child's wait returned, and the wait after
@@ -461,9 +501,9 @@ func (g *group) leftOver() bool { return g.left }
 func (g *group) heldOver() []HeldProcess { return g.held }
 
 // stop reads the job's peak, then ends every process in the job, reads what the job said of its
-// limits to its end, and closes the job and the child's handle held; a second stop does nothing. The
-// job keeps its peak until its handle closes, so the reading is the run's whole, whatever ended the
-// job before it. It waits for no process: wait has.
+// limits to its end, and closes the job, the child's handle held and each process's kept; a second
+// stop does nothing. The job keeps its peak until its handle closes, so the reading is the run's
+// whole, whatever ended the job before it. It waits for no process: wait has.
 func (g *group) stop() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -479,6 +519,10 @@ func (g *group) stop() error {
 	if g.pinned != 0 {
 		released = windows.CloseHandle(g.pinned)
 	}
+	for _, k := range g.kept {
+		released = errors.Join(released, windows.CloseHandle(k.h))
+	}
+	g.kept = nil
 	return errors.Join(ended, g.watch.stop(), windows.CloseHandle(g.job), released)
 }
 
