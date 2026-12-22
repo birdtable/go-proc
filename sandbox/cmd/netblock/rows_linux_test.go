@@ -113,6 +113,8 @@ func osRow(ctx context.Context, row string, rest []string) (string, bool) {
 		return uintptr(n)
 	}
 	switch row {
+	case "files":
+		return tryFiles(ctx, rest), true
 	case "own_socket":
 		return ownSocket(ctx), true
 	case "send":

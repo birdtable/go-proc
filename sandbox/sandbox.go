@@ -169,6 +169,11 @@ func runNoSignals() error { return noBlock{noSignals{}} }
 // its arguments after its name; environ is the environment the program gets. It returns only with
 // why the program did not run: ErrUsage, the step of the block that failed, which matches
 // ErrNoBlock, or the exec's error.
+//
+// After any error but ErrUsage, what was set by then stays: on Linux no_new_privs and the Landlock
+// ruleset on this goroutine's thread, which it stays locked to and no other goroutine is held by, and
+// the seccomp filter, with no_new_privs, on every thread; and on Linux and macOS every descriptor above
+// stderr marked close-on-exec, so a caller that must not go on with that ends its process.
 func Run(path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {
@@ -197,6 +202,10 @@ func Run(path string, args, environ []string) error {
 // sandbox starts inside another only with the same profile, so Run or RunHolding inside RunSignals,
 // and RunSignals inside either, match ErrNoBlock and run nothing. What a caller may claim is in
 // https://github.com/birdtable/go-proc/blob/main/docs/sandbox.md.
+//
+// After any error but ErrUsage, what was set by then stays: on Linux no_new_privs and the Landlock
+// ruleset on this goroutine's thread, which it stays locked to and no other goroutine is held by, so a
+// caller that must not go on with that ends its process.
 func RunSignals(path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {
@@ -336,6 +345,9 @@ type Folders struct {
 // judged, each as that search finds it, are ErrUsage, naming the file. On macOS
 // nothing is read and none is added: the system's libraries need no folder, and a #! script is not
 // refused, but held to the program that runs it, as Folders says.
+//
+// After any error but ErrUsage, what was set by then stays, as Run's docs say, and the ruleset then holds
+// this goroutine's thread to the folders as well, so a caller that must not go on with that ends its process.
 func RunHolding(f Folders, path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {

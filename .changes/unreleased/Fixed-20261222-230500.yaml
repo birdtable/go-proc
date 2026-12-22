@@ -1,0 +1,4 @@
+kind: Fixed
+body: |-
+    `sandbox`: the docs of `Run`, `RunHolding` and `RunSignals` say what stays set on the caller after an error: whatever was set by then. On Linux that is `no_new_privs` and the Landlock ruleset on the goroutine's thread, and from `Run` and `RunHolding` the seccomp filter on every thread. The two also leave every descriptor above stderr marked close-on-exec, on macOS too. No other goroutine is under Landlock, so a program started from one is not held to the folders. A caller that must not go on with that ends its process. Nothing the calls do has changed.
+time: 2026-12-22T23:05:00.000000+00:00
