@@ -55,7 +55,7 @@ func releasedModes(mode string, args []string) (int, bool) {
 func heldTree(mode string, args ...string) (tree Tree, reaper int, err error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return Tree{}, 0, err
+		return Tree{}, 0, fmt.Errorf("finding the test binary, to start it as the helper %s: %w", mode, err)
 	}
 	root, err := procOwn(procFS{dir: procMount})
 	if err != nil {

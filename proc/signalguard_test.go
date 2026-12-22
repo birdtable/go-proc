@@ -30,7 +30,7 @@ func signalsUnguarded(dir string) []string {
 func packageFiles(dir string) (map[string]string, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing the Go files in %q: %w", dir, err)
 	}
 	if len(names) == 0 {
 		return nil, fmt.Errorf("no Go file in %q", dir)
@@ -39,7 +39,7 @@ func packageFiles(dir string) (map[string]string, error) {
 	for _, name := range names {
 		text, err := os.ReadFile(name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("reading a Go file of the package: %w", err)
 		}
 		files[filepath.Base(name)] = string(text)
 	}
@@ -171,7 +171,7 @@ func buildsOnUnix(name string, f *ast.File) (bool, error) {
 			}
 			expr, err := constraint.Parse(c.Text)
 			if err != nil {
-				return false, err
+				return false, fmt.Errorf("parsing %q: %w", c.Text, err)
 			}
 			for _, goos := range []string{"linux", "darwin", "freebsd"} {
 				if holds, _ := couldHold(expr, goos); holds {
