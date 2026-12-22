@@ -95,8 +95,9 @@ var (
 // SIGTTIN or SIGTTOU, is not continued, so a signal passed on to it stays pending, and only the
 // context's end, whose SIGKILL ends a stopped process, or a Stop ends the run. A process that left the tree's group, and whose every ancestor in the tree had exited
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
-// where there is one, is not Foreground's. A system with no tree to name, or a Fore refused as
-// Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
+// where there is one, is not Foreground's. On Windows the tree's job lets no process leave it, so a
+// Start with Detached.Breakaway from inside it is ErrNoBreakaway. A system with no tree to name, or
+// a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
 // context that has already ended, as Run starts nothing then.
 func Foreground(ctx context.Context, f Fore) (ForeResult, error) {
 	return foreground(ctx, f, procFS{dir: procMount}, foreKill())

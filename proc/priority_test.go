@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -68,7 +69,7 @@ func TestPriorityLowStartsTheProgramAndItsChildBelowTheCaller(t *testing.T) {
 // at a priority the caller never named, here the caller's own.
 func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 	t.Parallel()
-	for _, p := range []Priority{PriorityNormal - 1, PriorityLow + 1, PriorityNormal} {
+	for _, p := range []Priority{PriorityNormal - 1, PriorityReset, PriorityReset + 1, PriorityNormal} {
 		file := filepath.Join(t.TempDir(), "made")
 		c := helperCmd(t, "touch", file)
 		c.Priority = p
@@ -84,6 +85,104 @@ func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 		if !errors.Is(holds, errPriority) || !errors.Is(err, errPriority) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotHeld) || res.Code != -1 || !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("Priority %d: Holds %v, Run %v, Code %d, the file %v; want both refused with errPriority, not ErrNotHeld, and no file", p, holds, err, res.Code, statErr)
 		}
+	}
+}
+
+// TestAResetTreeStartsAtTheSystemsOrdinaryPriorityOrNotAtAll: a caller at the
+// lowest priority there is, which it set on itself, starts a detached tree. It is set, not a
+// PriorityLow run's: that one is ten below its own caller's nice, so the ordinary one where that
+// caller's nice is -10, as a CI runner's may be. With Detached.Priority PriorityReset, on
+// Windows the leader and the process it starts both read NORMAL_PRIORITY_CLASS, and on Unix, whose
+// caller cannot lower its own nice, nothing starts and the error wraps ErrRefused and ErrNotHeld.
+// With PriorityNormal both read the caller's lowest priority. From a caller at the ordinary
+// priority, PriorityReset gives both that one on every system.
+//
+// What it costs when this fails: a background worker that starts the work itself leaves that work,
+// and every build and test below it, behind everything else on the machine, or believes it did not.
+func TestAResetTreeStartsAtTheSystemsOrdinaryPriorityOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	caller, err := ownPriority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unnamed(treeIDHere) != nil || !lowHere {
+		if _, err := Start(Detached{Path: "./x", Priority: PriorityReset}); !errors.Is(err, errors.ErrUnsupported) {
+			t.Fatalf("a PriorityReset start where no tree starts: %v, want errors.ErrUnsupported", err)
+		}
+		return
+	}
+	both := func(p int) string { return fmt.Sprintf("self %d\nchild %d\n", p, p) }
+	fromLow, fromOwn := "refused\n", "refused\n"
+	if resetRaises {
+		fromLow = both(ordinaryPriority)
+	}
+	if resetRaises || caller == ordinaryPriority {
+		fromOwn = both(ordinaryPriority)
+	}
+	for _, r := range []struct {
+		name string
+		from int
+		tree Priority
+		want string
+	}{
+		{"PriorityReset from the lowest priority", lowestPriority, PriorityReset, fromLow},
+		{"PriorityNormal from the lowest priority", lowestPriority, PriorityNormal, both(lowestPriority)},
+		{"PriorityReset from the test's own priority", caller, PriorityReset, fromOwn},
+	} {
+		res, err := Run(t.Context(), helperCmd(t, "priority-tree", strconv.Itoa(int(r.tree)), strconv.Itoa(r.from)))
+		if err != nil || res.Code != 0 || string(res.Stdout) != r.want {
+			t.Errorf("%s: %v, Code %d, stdout %q, stderr %q; want %q", r.name, err, res.Code, res.Stdout, res.Stderr, r.want)
+		}
+	}
+}
+
+// TestADetachedPriorityOtherThanNormalAndResetIsRefused: Start with a Priority below
+// PriorityNormal, PriorityLow, or above PriorityReset is refused with an error that wraps ErrRefused
+// and not ErrNotHeld, gives no tree, and the helper that would make a file makes none.
+//
+// What it costs when this fails: a caller that asks for a low tree, which Start does not make, gets
+// one at its own priority and is not told.
+func TestADetachedPriorityOtherThanNormalAndResetIsRefused(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []Priority{PriorityNormal - 1, PriorityLow, PriorityReset + 1} {
+		file := filepath.Join(t.TempDir(), "made")
+		tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "touch", file}, Priority: p})
+		if tree.Leader != nil {
+			_, _ = tree.Leader.Wait() // ended before the file is looked for; the row fails below
+		}
+		want := errDetachedPriority
+		if no := unnamed(treeIDHere); no != nil {
+			want = no
+		}
+		if _, statErr := os.Stat(file); !errors.Is(err, want) || errors.Is(err, ErrNotHeld) || tree != (Tree{}) || !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("Detached.Priority %d: %+v, %v, the file %v; want no tree, %v and no file", p, tree, err, statErr, want)
+		}
+	}
+}
+
+// TestAResetFromANiceOtherThanZeroIsRefused: resetFrom, which a PriorityReset start on Unix reads
+// the caller's nice by, refuses every nice but 0, a raised one too, and a nice it could not read, with
+// an error that wraps ErrRefused, ErrNotHeld and the read's own.
+//
+// What it costs when this fails: a tree the caller asked to start at the ordinary nice starts at
+// another, and the caller is told it holds.
+func TestAResetFromANiceOtherThanZeroIsRefused(t *testing.T) {
+	t.Parallel()
+	failed := errors.New("no nice")
+	if err := resetFrom(0, nil); err != nil {
+		t.Errorf("nice 0: %v, want none", err)
+	}
+	for _, nice := range []int{-20, -1, 1, 19} {
+		if err := resetFrom(nice, nil); !errors.Is(err, ErrRefused) || !errors.Is(err, ErrNotHeld) {
+			t.Errorf("nice %d: %v, want ErrRefused and ErrNotHeld", nice, err)
+		}
+	}
+	if err := resetFrom(0, failed); !errors.Is(err, ErrRefused) || !errors.Is(err, ErrNotHeld) || !errors.Is(err, failed) {
+		t.Errorf("a nice that could not be read: %v, want ErrRefused, ErrNotHeld and the read's error", err)
 	}
 }
 

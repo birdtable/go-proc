@@ -38,7 +38,7 @@ func TestAProcessIsMadeInItsJobs(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = windows.CloseHandle(job) })
-		if err := killOnClose(job, true); err != nil {
+		if err := killOnClose(job, true, false); err != nil {
 			t.Fatal(err)
 		}
 		jobs = append(jobs, job)
@@ -295,7 +295,7 @@ func TestBornStartsAProgramAsExecDoes(t *testing.T) {
 					return 0, err
 				})
 				byBorn := run("born", func(cmd *process) (int, error) {
-					job, err := killingJob("readback's job")
+					job, err := killingJob("readback's job", false)
 					if err != nil {
 						return 0, err
 					}

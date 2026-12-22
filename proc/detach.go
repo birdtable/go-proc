@@ -42,6 +42,40 @@ type Detached struct {
 	// Output is the file the program's stdout and stderr go to; nil, or a closed file, is the null
 	// device, the safe default. The program reads nothing: its stdin is the null device.
 	Output *os.File
+	// Priority is the priority the program starts at, and every process it starts inherits:
+	// PriorityNormal, the zero value, the caller's own, or PriorityReset, the system's ordinary one,
+	// as each value says. Any other value is refused, PriorityLow too.
+	Priority Priority
+	// Breakaway, on Windows, starts the tree out of every Job Object the caller is in, so no end of
+	// those jobs ends it. The zero value, false, nests the tree's job in the caller's, and a caller's
+	// job that ends its processes ends the tree too. From a caller in no job the two are the same.
+	//
+	// It is whole or it is nothing: where any job the caller is in does not allow breakaway, its own
+	// or one outside that, Start starts nothing and the error matches ErrNoBreakaway, and a caller
+	// that takes the nested tree instead asks again without it. Of go-proc's own jobs, a run's allows
+	// it with Cmd.AllowBreakaway, which is refused beside any Limits, and a Start tree's with its
+	// AllowBreakaway; a Foreground's and a JoinTree's never do. A job that does not allow it is a
+	// refusal even where it would never have ended the tree, since Start cannot read an outer job's
+	// limits.
+	// A tree that leaves keeps the priority it inherited, a PriorityLow run's included, unless
+	// Priority is PriorityReset.
+	//
+	// On every other system it changes nothing: Run's kill reaches each process descended from its
+	// program, across sessions, as read when it fires, so a tree started inside a run is not promised
+	// to outlive that run.
+	Breakaway bool
+	// AllowBreakaway, on Windows, lets a process of this tree leave it by asking to, as a Start with
+	// Breakaway from inside it does. The zero value, false, lets none leave, so Stop reaches the whole
+	// tree. Breakaway is this tree leaving its caller; AllowBreakaway is others leaving this tree.
+	//
+	// It costs the tree its hold on every such process: any program of the tree may ask, by
+	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts, and Stop and Interrupt do not reach one
+	// that left, nor do Usage and Pids count it. A process that does not ask stays in the tree. The
+	// leader may ask from its first instruction, so one that asked and left before Start returned is
+	// not ended if this process dies in that moment, as the rest of the tree is.
+	//
+	// On every other system it changes nothing.
+	AllowBreakaway bool
 }
 
 // Tree is a tree Start started.
@@ -71,6 +105,11 @@ var errStale = ErrStale
 // handles ErrStale handles it. No job is opened and nothing is signalled, and the tree runs on. On
 // every other system no call returns it.
 var ErrOtherSession = errors.New("proc: the tree id is of another session than this process's, and nothing was signalled")
+
+// ErrNoBreakaway is a Start with Detached.Breakaway on Windows from a caller in a Job Object that
+// lets no process leave it: nothing was started. The error says whether that job is the caller's own
+// or one outside it. On every other system no call returns it.
+var ErrNoBreakaway = errors.New("proc: a job the caller is in allows no breakaway, so the tree cannot leave it and was not started")
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
 // without it a process that took a reaped leader's pid would be taken for the leader, and its group
@@ -109,19 +148,23 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // Start starts d's program detached and returns its tree. On Unix the program leads a session of
 // its own, so the hangup a terminal sends when it closes does not reach it; on Windows it has no
 // console, so none opens, and is in a Job Object of its own. On Windows a caller that is in a job
-// cannot start a tree out of it: the tree's job is nested in the caller's, and a caller's job that
-// ends its processes ends the tree too, and a console program the tree starts opens a console, and
-// its window, unless it is started with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader
-// is made in its tree's job, and in a job that ends it if the caller dies before the tree is whole,
-// before its first instruction, so a caller killed while Start runs leaves no process; a Windows
-// older than Windows 10 and Windows Server 2016, which cannot make a process in a job, starts
-// nothing, and the error wraps ErrNotHeld. Every process the program starts is in its tree unless it leaves, as on Unix a new session does. A d refused as Run
+// starts the tree in it, unless Detached.Breakaway asks for one that leaves: the tree's job is
+// nested in the caller's, and a caller's job that ends its processes ends the tree too. A Breakaway
+// start from a caller in a job makes one more process, sort.exe of the system's folder, for a
+// moment, to learn whether an outer job kept the leader, which is still suspended then; Start ends
+// it before it returns, and a caller killed in that moment leaves it to end by itself, at once. On
+// Windows a console program the tree starts opens a console, and its window, unless it is started
+// with CREATE_NO_WINDOW or DETACHED_PROCESS. On Windows the leader is made in its tree's job, and
+// in a job that ends it if the caller dies before the tree is whole, before its first instruction,
+// so a caller killed while Start runs leaves no process; a Windows older than Windows 10 and
+// Windows Server 2016, which cannot make a process in a job, starts nothing, and the error wraps
+// ErrNotHeld. Every process the program starts is in its tree unless it leaves, as on Unix a new
+// session does, and on Windows one that asks to, where AllowBreakaway is set. A d refused as Run
 // refuses a Cmd's Path starts nothing, and so does a system with no tree to name, and on Linux a
 // /proc that is not the root of a proc file system or not this pid namespace's own: the error then
 // wraps errors.ErrUnsupported. On Linux a failed close of the descriptor that check opened is an
 // error returned with the tree, which runs: a caller that has an error and a Tree with an ID stops
-// the tree by it, which no later call can name again.
-// Interrupt asks a started tree to stop, and Stop kills it.
+// the tree by it, which no later call can name again. Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})
 }
@@ -155,6 +198,9 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 	if err != nil {
 		return Tree{}, err
 	}
+	if d.Priority != PriorityNormal && d.Priority != PriorityReset {
+		return Tree{}, errDetachedPriority
+	}
 	if err := pathRefused(d.Path); err != nil {
 		return Tree{}, err
 	}
@@ -173,12 +219,13 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 	if !noFile(d.Output) {
 		cmd.Stdout, cmd.Stderr = d.Output, d.Output
 	}
-	return detach(cmd, root, here)
+	return detach(cmd, d, root, here)
 }
 
 // Stop kills every process of the tree id names, at once: on Unix by SIGKILL to its process group,
 // only while its leader is the process Start or Foreground started and not yet reaped, the guard Run's kill keeps;
-// on Windows by ending its Job Object. An id whose leader is gone is ErrStale, and one Start does not
+// on Windows by ending its Job Object, which a process that left the tree, as Detached.AllowBreakaway
+// lets it, is not in. An id whose leader is gone is ErrStale, and one Start does not
 // give here is refused; neither signals anything. On Linux so is a /proc that is a link, is not the
 // root of a proc file system, or is not this pid namespace's own, before any file below it is read as
 // a process's, with an error that wraps errors.ErrUnsupported; every read after goes below the one

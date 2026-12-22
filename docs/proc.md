@@ -9,7 +9,23 @@ The reference for [`proc`](../proc). The package doc on
   delegated) and on Windows. `Limits.Contained` also keeps a Linux tree from leaving that limit.
 - **Peak memory.** `Cmd.ReadPeak` reports the most memory the run held.
 - **Detached trees.** `proc.Start` starts a program in a tree that outlives the caller, and
-  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process.
+  `proc.Interrupt` and `proc.Stop` ask it to stop and end it from any process. It starts at the
+  caller's own priority; `Detached.Priority` of `PriorityReset` starts it at the system's ordinary one
+  from a caller that runs low, on Windows, where it is refused if a job around the caller holds its
+  processes to another priority class, and on Linux and macOS, where a process may not lower its
+  own nice, is refused from any nice but 0, so nothing starts at a priority you did not ask for.
+- **A tree that leaves the job it is started in, on Windows.** There a tree `Start` makes from inside
+  a job, as a program under `Run` or in another `Start` tree is, ends with that job. To outlive it,
+  both sides ask: the run sets `Cmd.AllowBreakaway`, or the outer tree `Detached.AllowBreakaway`, and
+  the program inside starts its tree with `Detached.Breakaway`. Every job around the caller has to
+  let the tree go: a run inside a `Start` tree needs both set, and a `Foreground` or `JoinTree` one
+  never does. Where any does not, `Start` starts nothing and the error matches
+  `proc.ErrNoBreakaway`, never a tree that is still held. What it costs: any program of a run or a
+  tree that allows it can leave by asking, not only one go-proc starts. One that left a run outlives
+  it, its timeout and your program, so a run with it and any `Limits` is refused; `Cmd.Priority` goes
+  with it. One that left a tree is not reached by `Stop` or `Interrupt`, nor counted by `Usage` or
+  `Pids`. On Linux and macOS these fields change nothing: there a run's kill reaches the processes
+  descended from its program, so a tree started inside a run may end with it.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies
@@ -87,7 +103,9 @@ whose middle process had already exited, is reparented to init or a subreaper an
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
 job's handle: held open, the handle keeps the job, and that process, alive after your program
-exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. A child is made in its job
+exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. With
+`Cmd.AllowBreakaway` a process of the tree leaves the job by asking, and is then past the run's kill,
+as with `Detached.AllowBreakaway` it is past `Stop`. A child is made in its job
 before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
 an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
@@ -127,7 +145,7 @@ never quietly gives you less. What each system refuses, by name:
 |---|---|---|---|---|---|---|
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process; `WatchExits` on a kernel without `pidfd_open` (before 5.3), where it is refused, or where `/proc` gives no boot and namespaces to read a start in (mounted with `subset=pid`, or a `boot_id` bound over) | a kernel older than 6.12, a processor other than amd64 or arm64, or Landlock turned off or without its erratum 2 | nothing | a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a `sandbox-exec` that cannot start or set its profile | nothing | an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
-| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession` | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
+| Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession`; `Cmd.AllowBreakaway` with any `Limits`; `Detached.Breakaway` from a job that doesn't let the tree go, with `ErrNoBreakaway`; `Detached.Priority` of `PriorityReset` from a job that holds its processes to another class | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
 | FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Cmd.EndWithParent`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines`, `CmdlinesContext`, `Footprint`, `SwitchesOf` and `WatchExits`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps

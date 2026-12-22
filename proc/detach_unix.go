@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec" //nolint:depguard // proc is the runner: the leader Start starts is an exec.Cmd
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -29,8 +30,16 @@ func detachFromTerminal(c *exec.Cmd) {
 // is killed, with the group its pid names, and reaped: the leader by itself too, since a leader in
 // another group is not reached by its pid's group. On Linux the Leader sends by a copy of the pidfd
 // os took from clone for the leader, where os holds one (clonePidfd), and sets none in cmd itself;
-// a copy not handed to a Leader is closed.
-func detach(cmd *process, r procRoot, here string) (Tree, error) {
+// a copy not handed to a Leader is closed. A PriorityReset start reads the nice and forks on one
+// thread, held for both, since Linux keeps a nice per thread.
+func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
+	if d.Priority == PriorityReset {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		if err := resetFrom(ownNice()); err != nil {
+			return Tree{}, err
+		}
+	}
 	detachFromTerminal(cmd)
 	held := clonePidfd(cmd, (*os.Process).WithHandle)
 	if err := cmd.Start(); err != nil {

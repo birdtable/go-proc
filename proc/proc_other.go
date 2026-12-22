@@ -32,7 +32,7 @@ func graceHeld(bool) bool { return false }
 const treeIDHere = idNone
 
 // detach starts nothing here: there is no tree to name.
-func detach(*process, procRoot, string) (Tree, error) { return Tree{}, errNoTree }
+func detach(*process, Detached, procRoot, string) (Tree, error) { return Tree{}, errNoTree }
 
 // killer is nothing here: Stop stops nothing.
 type killer struct{}
@@ -66,6 +66,9 @@ func (*group) useProcs(func(func(procRoot) error) error) {}
 
 // useCountLag does nothing: this system has no job to count.
 func (*group) useCountLag(int) {}
+
+// allowBreakaway does nothing: Run refuses every run here, with errNoTree.
+func (*group) allowBreakaway(bool) error { return nil }
 
 // holdParent does nothing: Run refuses every run here, with errNoTree.
 func (*group) holdParent(bool, []string, func(int)) {}

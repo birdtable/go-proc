@@ -72,7 +72,8 @@ func TestForegroundRefusesWhatItCannotHold(t *testing.T) {
 		{"a bare name", Fore{Path: "go"}, ErrRefused},
 		{"a Grace", Fore{Path: exe, Grace: time.Second}, nil},
 		{"a Forward of SIGKILL", Fore{Path: exe, Forward: []os.Signal{os.Kill}}, errForeSignal},
-		{"a Priority none of the package's", Fore{Path: exe, Priority: PriorityLow + 1}, errPriority},
+		{"a Priority none of the package's", Fore{Path: exe, Priority: PriorityReset + 1}, errPriority},
+		{"PriorityReset, a detached tree's alone", Fore{Path: exe, Priority: PriorityReset}, errPriority},
 	} {
 		if c.want == nil && !unsupported {
 			continue

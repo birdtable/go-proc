@@ -147,9 +147,13 @@ func testBudgeter(t *testing.T, host string, hosted bool, budgets string) (*budg
 // What it costs when this fails: a tier past its budget passes, or one inside it fails, on a kind of
 // host the budget step holds; or a kind of host with no budget is held to one. Each row is a real
 // hatch budget, the elapsed seconds 5 against a budget of 1 and of 100, run for the three systems'
-// hosts: the host is the budgeter's, so every row runs on every system the test does.
+// hosts: the host is the budgeter's, so every row runs on every system the test does. A row writes its
+// start itself, so hatch is run once before the rows, as start does before it takes the time: its first
+// download and build are not in the seconds a row is held to.
 func TestBudgetEndIsRedOverTheBudgetAndGreenInside(t *testing.T) {
 	t.Parallel()
+	first, _, _ := testBudgeter(t, "darwin-arm64", false, budgets(t, 100))
+	_ = first.load(t.Context()) // a hatch that does not run gives no load, and fails the rows below
 	for _, c := range []struct {
 		tier, host string
 		hosted     bool
