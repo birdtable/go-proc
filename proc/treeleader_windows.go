@@ -18,13 +18,16 @@ import (
 // has reaped the process or been released, as os's own handle is, and from then Kill answers
 // EINVAL, as an *os.Process's does there. A Leader collected with h open closes it by its cleanup,
 // as an *os.Process closes its own; closing h stops the cleanup, so h is closed once. mu keeps h
-// from closing while Kill ends the process by it.
+// from closing while Kill ends the process by it. letGo, of a tree with EndWithParent, lets go the job
+// that ends the tree with this process, and is nil once called and where nothing holds it: wait calls
+// it, and release and the cleanup never do.
 type leading struct {
 	p       *os.Process
 	mu      sync.Mutex
 	h       windows.Handle // 0 once closed
 	closer  func(windows.Handle) error
 	cleanup runtime.Cleanup
+	letGo   func() error
 }
 
 // newLeader is the Leader of the process p, whose handle CreateProcess returned as h, closed by
@@ -55,14 +58,26 @@ func (l *leading) send(sig os.Signal) error {
 	return l.p.Signal(sig) // EWINDOWS, or os's answer for a Process reaped or released
 }
 
-// wait reaps the process by p, and closes h once it is reaped. A wait that fails leaves h open, for
-// release or the cleanup.
+// wait reaps the process by p, and once it is reaped lets go what holds a tree with EndWithParent and
+// closes h. A wait that fails lets go nothing, and leaves h open, for release or the cleanup.
 func (l *leading) wait() (*os.ProcessState, error) {
 	state, err := l.p.Wait()
 	if err == nil {
-		err = l.closeHandle()
+		err = errors.Join(l.lettingGo(), l.closeHandle())
 	}
 	return state, err
+}
+
+// lettingGo calls letGo, once.
+func (l *leading) lettingGo() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	letGo := l.letGo
+	l.letGo = nil
+	if letGo == nil {
+		return nil
+	}
+	return letGo()
 }
 
 // release releases p and closes h.

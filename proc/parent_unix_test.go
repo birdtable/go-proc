@@ -140,7 +140,7 @@ func forkingGroupEnds(t *testing.T, try int) bool {
 	if _, err := io.ReadFull(r, make([]byte, 1)); err != nil {
 		t.Fatalf("try %d: the chain wrote nothing: %v", try, err)
 	}
-	l, err := newLifeline(reaperArgv())
+	l, err := newLifeline(reaperArgv(), false)
 	if err != nil {
 		t.Fatalf("try %d: %v", try, err)
 	}

@@ -60,6 +60,12 @@ func treeHelper(t *testing.T, how string) (Tree, *bufio.Reader) {
 // helperTree starts the helper mode with args detached, as treeHelper starts the tree helper.
 func helperTree(t *testing.T, mode string, args ...string) (Tree, *bufio.Reader) {
 	t.Helper()
+	return detachedHelper(t, Detached{}, mode, args...)
+}
+
+// detachedHelper is helperTree with d's other fields.
+func detachedHelper(t *testing.T, d Detached, mode string, args ...string) (Tree, *bufio.Reader) {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +75,8 @@ func helperTree(t *testing.T, mode string, args ...string) (Tree, *bufio.Reader)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
-	tree, err := Start(Detached{Path: exe, Args: append([]string{helperMode + mode}, args...), Output: w})
+	d.Path, d.Args, d.Output = exe, append([]string{helperMode + mode}, args...), w
+	tree, err := Start(d)
 	_ = w.Close()
 	if err != nil {
 		t.Fatal(err)

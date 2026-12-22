@@ -16,7 +16,9 @@ import (
 // os.ErrProcessDone once reaped, as an *os.Process answers then, and EINVAL once released. mu is
 // held by each send for its check and its send, and by wait for its mark and its reap, so no signal
 // goes out between the two, and the pid is the leader's while a sender holds it. gone is Wait's
-// error once the leader was found reaped elsewhere.
+// error once the leader was found reaped elsewhere. letGo, of a tree with EndWithParent, lets go what
+// ends the tree with this process, and is nil once called and where nothing holds it: wait calls it,
+// and release and the collector never do.
 type leading struct {
 	p      *os.Process
 	fd     *os.File
@@ -25,6 +27,7 @@ type leading struct {
 	mu     sync.Mutex
 	ended  error
 	gone   error
+	letGo  func() error
 }
 
 // asLeader is the Leader of the process exec started, which sends by fd, its pidfd, where fd is not
@@ -64,6 +67,9 @@ func (l *leading) send(sig os.Signal) error {
 // pid the kernel gave to another process. A leader reaped elsewhere is ended by lost, whichever
 // call finds it: Linux's waitid in exitOf answers ECHILD for it, while a kqueue on macOS and the
 // BSDs finds no process and reads it as exited, so there the reap after it, p's, answers ECHILD.
+// What holds a tree with EndWithParent is let go between the exit and the reap, while the group's id is
+// still the leader's; its error is joined to wait's, beside the state. A Leader released while the
+// wait went is not let go by it.
 func (l *leading) wait() (*os.ProcessState, error) {
 	l.mu.Lock()
 	ended, gone := l.ended, l.gone
@@ -92,15 +98,29 @@ func (l *leading) wait() (*os.ProcessState, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	var goErr error
+	if l.ended == nil {
+		goErr = l.lettingGo()
+	}
 	closeErr := l.ending(os.ErrProcessDone)
 	state, err := l.p.Wait()
 	if errors.Is(err, syscall.ECHILD) {
 		state, err = nil, l.lost(err)
 	}
-	if closeErr != nil {
-		err = errors.Join(err, closeErr)
+	if goErr != nil || closeErr != nil {
+		err = errors.Join(err, goErr, closeErr)
 	}
 	return state, err
+}
+
+// lettingGo calls letGo, once, with mu held.
+func (l *leading) lettingGo() error {
+	letGo := l.letGo
+	l.letGo = nil
+	if letGo == nil {
+		return nil
+	}
+	return letGo()
 }
 
 // lost marks the leader ended, as a reap does, once its exit wait or its reap answers ECHILD, with
@@ -110,9 +130,10 @@ func (l *leading) wait() (*os.ProcessState, error) {
 // another Wait then marked and reaped the leader, comes here too, its exit wait or its reap
 // answering ECHILD: it and every Wait after it say "reaped elsewhere" for a leader this Leader
 // reaped, which Leader.Wait's doc names. ended is set already then, so no send goes out either way.
-// A failed close of the pidfd is joined to the error, which is still every later Wait's.
+// A failed close of the pidfd is joined to the error, which is still every later Wait's. What holds a
+// tree with EndWithParent is let go here too, as the group's id may come to name another group.
 func (l *leading) lost(err error) error {
-	closeErr := l.ending(os.ErrProcessDone)
+	closeErr := errors.Join(l.lettingGo(), l.ending(os.ErrProcessDone))
 	if l.gone == nil {
 		l.gone = fmt.Errorf("the leader was reaped elsewhere, by another wait in this process or with SIGCHLD ignored: %w", err)
 	}
