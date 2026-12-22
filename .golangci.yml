@@ -1098,6 +1098,11 @@ linters:
       - path: (^|/)proc/(sink|stream)_test\.go$
         linters: [forbidigo]
         source: "t\\.Skip\\(\"release tier: waits out a 3 s Timeout\"\\)"
+      # tests.admission.5: the same skip under -short, for the live row that waits 150 s for Task
+      # Scheduler to try a task again. The daily run's ci-live runs it. Stays while the row waits.
+      - path: (^|/)service/live_restart_test\.go$
+        linters: [forbidigo]
+        source: "t\\.Skip\\(\"daily run: waits 150 s for a task to be tried again\"\\)"
       # The start rule (message "proc-test-start:") holds proc's test files that build on Windows, and no other file. The
       # files of startTestProcess itself start processes, and the test files that build only off
       # Windows are not held by it. Stays for as long as the tests start processes on Windows.
