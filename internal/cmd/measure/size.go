@@ -394,11 +394,11 @@ import (
 // 25504 is that 25375 and 129 of OnPath, whether a name is a program on a PATH the caller gives: the
 // look, PathHit, ErrProgramName and their docs (onpath.go 69), what this user may execute on Unix
 // (onpath_other.go 25), and a program and a shell's script told apart on Windows (onpath_windows.go 35).
-// 25576 is that 25504 and 72 of the Landlock calls made in the module, so that sandbox brings no C into
+// 25577 is that 25504 and 73 of the Landlock calls made in the module, so that sandbox brings no C into
 // a program with cgo on: the calls, their numbers held to x/sys's and why they are not go-landlock's
-// (landlock_linux.go 110), less what called it (kernel_linux.go 41), and the ask for /proc/self/fd's
-// words and the docs (sandbox.go 3).
-const Ceiling = 25576
+// (landlock_linux.go 110), less what called it (kernel_linux.go 47), and the block's own ask for
+// /proc/self/fd, its words and the docs (sandbox.go 10).
+const Ceiling = 25577
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
