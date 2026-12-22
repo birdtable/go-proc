@@ -257,7 +257,7 @@ func (g *group) cancel() error {
 	}
 	err := g.reached(g.signalled(syscall.SIGTERM))
 	g.sendNested(true)
-	if err != nil && !errors.Is(err, errUnasked) {
+	if err != nil {
 		return endOnce(err)
 	}
 	fired := make(chan struct{})
@@ -497,7 +497,7 @@ func (g *group) reapLater(done <-chan error) {
 // An answer of errDenied closes unreached, once, and so does errUnasked: the leader may run on, sent
 // nothing. errReaped does not, as the wait for the leader's exit then answers by itself.
 func (g *group) reached(err error) error {
-	if (errors.Is(err, errDenied) || errors.Is(err, errUnasked)) && !g.told {
+	if errors.Is(err, errDenied) && !g.told {
 		g.told = true
 		close(g.unreached)
 	}
@@ -542,7 +542,7 @@ func (g *group) sendOurs(pid int, sig syscall.Signal) error {
 	err := g.ours(pid)
 	if err == nil {
 		var why error
-		err = signalGroup(g.signal, g.pause, pid, sig, killAgain, func() bool { why = g.ours(pid); return why == nil })
+		err = signalGroup(g.signal, g.pause, pid, sig, killAgain, nil)
 		if errors.Is(err, errGuardGone) {
 			err = why
 		}
@@ -566,7 +566,7 @@ func (g *group) ours(pid int) error {
 	case g.reaped:
 		return errReaped
 	case g.ask == nil:
-		return nil
+		return errUnasked
 	}
 	is, err := g.ask(pid)
 	if err != nil {
