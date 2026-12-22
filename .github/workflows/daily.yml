@@ -23,7 +23,7 @@ permissions:
   actions: read
 jobs:
   nightly:
-    uses: birdtable/ci/.github/workflows/go-nightly.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@main
     with:
       fetch-depth: 0
       prepare: .github/ci/prepare.sh
@@ -33,12 +33,12 @@ jobs:
       count: '3'
       fuzztime: 3m
       extra-checks: '[{"task":"ci-live", "systems":["ubuntu-latest", "macos-latest", "windows-latest"]}]'
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+      - uses: birdtable/ci/actions/verdict@main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -50,10 +50,8 @@ jobs:
       issues: write
       actions: write
     steps:
-      # The report writes, so it runs at a full commit, passed again as ref.
-      - uses: birdtable/ci/actions/nightly-report@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+      - uses: birdtable/ci/actions/nightly-report@main
         with:
-          ref: 4fd87015dc8c24fac38f2cf29ba79f15dc496982
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
           vuln: ${{ needs.nightly.outputs.vuln }}
