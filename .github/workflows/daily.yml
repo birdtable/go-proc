@@ -33,7 +33,7 @@ jobs:
       count: '3'
       fuzztime: 3m
       extra-checks: '[{"task":"ci-live", "systems":["ubuntu-latest", "macos-latest", "windows-latest"]}]'
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
