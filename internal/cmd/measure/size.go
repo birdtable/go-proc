@@ -352,15 +352,15 @@ import (
 // (limits.go 3), the docs of the two trees that let nothing go (foreground.go 1, usage.go 1), and the
 // group's nothing elsewhere (proc_unix.go 3, proc_other.go 3). 24291 is that 24288 and 3 of
 // Detached.AllowBreakaway's doc: what EndTreeID still reaches of a process that left, and that one
-// that left outlives a start that fails (detach.go 3). 24492 is that 24291 and 201 of
+// that left outlives a start that fails (detach.go 3). 24497 is that 24291 and 206 of
 // Detached.EndWithParent, a detached tree that ends when its starter dies: the field with its doc and
-// its check (detach.go 37), the reaper in a session of its own and the write end a dropped Leader
+// its check (detach.go 39), the reaper in a session of its own and the write end a dropped Leader
 // does not close (parent_unix.go 66), its start before the leader, the hand-over of the group and the
 // end of a start it fails (detach_unix.go 27), the guard job kept open on Windows (detach_windows.go
 // 29), what Leader.Wait lets go between the exit and the reap, and Release never does
-// (treeleader_other.go 21, treeleader_windows.go 15, treeleader.go 5), and Cmd.EndWithParent's doc of
+// (treeleader_other.go 21, treeleader_windows.go 15, treeleader.go 8), and Cmd.EndWithParent's doc of
 // an exec (run.go 1).
-const Ceiling = 24492
+const Ceiling = 24497
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
