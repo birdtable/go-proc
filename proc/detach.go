@@ -105,9 +105,11 @@ type Detached struct {
 	// setpgid. Each Run makes a group of its own, so a program the tree starts by Run is not reached,
 	// unless that run sets Cmd.EndWithParent too, nor is a tree it starts by Start. Nor does it reach
 	// the tree where this process dies in the moment between the leader's start and the reaper's
-	// reading of its group. A leader reaped by no Wait of its Leader, as another wait of this process
-	// or an ignored SIGCHLD reaps it, leaves the reaper holding its group's id, which a new group may
-	// take once no process of the old one is left: call Wait there, which lets go.
+	// reading of its group. A leader reaped by no Wait of its Leader, as a wait-any loop of this
+	// process or an ignored SIGCHLD reaps it, leaves the reaper holding its group's id, which a new
+	// group may take once no process of the old one is left. Where that may happen, keep the Leader and
+	// call Wait, which lets go: after Leader.Release, or once the Leader is dropped, nothing lets the
+	// reaper go, and when this process dies it kills whichever group has the id by then.
 	//
 	// On every other system Start with it is refused, with an error that wraps ErrRefused and
 	// ErrNotHeld, and nothing starts.

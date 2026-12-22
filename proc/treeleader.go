@@ -58,5 +58,8 @@ func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
 // its own, so a caller that starts many trees and keeps only their IDs holds those handles until
 // the collector runs. Neither lets go a tree started with Detached.EndWithParent: it still ends with
 // this process, and what holds it, a reaper and a descriptor on Linux and macOS and a job's handle on
-// Windows, stays until then.
+// Windows, stays until then. So on Linux and macOS, where something else in this process may reap the
+// leader of such a tree (a wait-any loop, or SIGCHLD ignored), keep the Leader and call Wait instead:
+// after Release, or once the Leader is dropped, nothing lets the reaper go, and it holds a group's id
+// that a new group may take.
 func (l *Leader) Release() error { return l.release() }
