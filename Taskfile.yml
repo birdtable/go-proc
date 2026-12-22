@@ -4,9 +4,9 @@ version: "3"
 # nothing is installed on the machine. A tier is a task whose members run together
 # (deps:), each member with a timeout: on its cmds line, go-run's, never under a minute
 # and at least three times the member's measured time, so a first run that builds the
-# pinned tool fits too. A member waits only for one it needs; none of these needs
-# another, so none waits. Each tier's budget step is tools/gate's budget, which has hatch budget
-# hold it to its budget in budgets.yaml: the
+# pinned tool fits too. A member waits only for one it needs. One is waited for, verify: it reads
+# the module cache that the others' go commands download into. Each tier's budget step is
+# tools/gate's budget, which has hatch budget hold it to its budget in budgets.yaml: the
 # commit and release tiers by their elapsed seconds. The push tier runs no test and no budget step.
 # hatch is pinned in tools/hatch.mod and called through go tool, as
 # test calls hatch tests.
@@ -228,9 +228,14 @@ tasks:
       - cmd: '{{.TOOL}}/govulncheck.mod govulncheck ./...'
         timeout: 10m
 
+  # It ends before the other members of task ci and of the release tier start: on Windows go mod verify
+  # fails on a zip that another go command is still writing. The download is first, as go mod verify
+  # passes over a module that is not in the cache.
   verify:
-    desc: go mod verify, and go mod tidy would change nothing
+    desc: go mod verify over every module of go.mod, and go mod tidy would change nothing
     cmds:
+      - cmd: go mod download
+        timeout: 5m
       - cmd: go mod verify
         timeout: 2m
       - cmd: go mod tidy -diff
@@ -349,7 +354,14 @@ tasks:
   # Run alone, it is no claim of done: green CI at the head is.
   ci:
     desc: every check CI's checks job runs, for each system, the tests and govulncheck aside; alone, no claim of done
-    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, verify, licenses, notice-check, no-c, changelog, example]
+    deps: [verify]
+    cmds:
+      - task: ci-members
+
+  # ci-members is task ci without verify, which has ended when these start.
+  ci-members:
+    internal: true
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, licenses, notice-check, no-c, changelog, example]
 
   # The release tier is task ci with task test, the whole suite, task vuln and the staged secret scan,
   # on one machine.
@@ -359,6 +371,7 @@ tasks:
       - cmd: '{{.BUDGET}} release start $$'
         silent: true
         timeout: 1m
+      - task: verify
       - task: release-members
       - cmd: '{{.BUDGET}} release end $$'
         silent: true
@@ -366,7 +379,7 @@ tasks:
 
   release-members:
     internal: true
-    deps: [ci, test, vuln, secrets-staged]
+    deps: [ci-members, test, vuln, secrets-staged]
 
   # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
   ci-checks:
