@@ -9,6 +9,7 @@ import (
 // a Script and no Program, and with a .exe in another folder both are given, the .exe's folder first
 // or last. A file of the name that is empty, holds one # or other text is neither, nor is a .cmd, .bat
 // or .com, or a .exe.bat, with PATHEXT naming all of them. A quoted entry is one folder, its ; with it.
+// A device is neither, asked by nul's own device path: only before Windows 11 is a folder's nul.exe one.
 //
 // What it costs when this fails: a caller takes a file only a shell runs for one Windows starts, or a
 // batch file, which Run refuses, for a program.
@@ -38,4 +39,9 @@ func TestOnWindowsOnPathTellsAShellsScriptFromAProgram(t *testing.T) {
 
 	split := plant(t, filepath.Join(tmp, "a;b"), "tool.exe", "", 0o600)
 	wantHit(t, "a quoted entry holding ;", "tool", pathOf(`"`+filepath.Dir(split)+`"`, filepath.Dir(exe)), PathHit{Program: split})
+
+	const nul = `\\.\nul`
+	if program, script := startable(nul), shellScript(nul); program || script {
+		t.Errorf("the device %s: a program %t, a shell's script %t, want neither", nul, program, script)
+	}
 }
