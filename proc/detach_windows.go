@@ -168,7 +168,10 @@ func letGuardGo(guard windows.Handle, allows bool) error {
 	if err := liftGuard(guard, allows); err != nil {
 		return fmt.Errorf("%w, so what is left of the tree ends with this process", err)
 	}
-	return windows.CloseHandle(guard)
+	if err := windows.CloseHandle(guard); err != nil {
+		return fmt.Errorf("proc: closing the leader's guard job: %w", err)
+	}
+	return nil
 }
 
 // liftGuard lifts guard's kill on close, keeping what guard lets go.

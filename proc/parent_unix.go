@@ -53,7 +53,7 @@ type heldEnd int
 func heldFrom(w *os.File) (heldEnd, error) {
 	conn, err := w.SyscallConn()
 	if err != nil {
-		return 0, err
+		return 0, err //nolint:wrapcheck // newLifeline wraps it, and names the pipe
 	}
 	var fd int
 	var dupErr error
@@ -86,7 +86,9 @@ func (e heldEnd) WriteString(s string) (int, error) {
 }
 
 // Close closes the descriptor.
-func (e heldEnd) Close() error { return os.NewSyscallError("close", syscall.Close(int(e))) }
+func (e heldEnd) Close() error {
+	return os.NewSyscallError("close", syscall.Close(int(e))) //nolint:wrapcheck // it names the call, and each caller joins or wraps it
+}
 
 // newLifeline starts the reaper, argv, before the leader. A reaper that cannot start refuses the
 // run or the tree, which starts nothing. detached is a tree's: a session of its own, and a heldEnd.

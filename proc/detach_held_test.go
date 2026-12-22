@@ -81,7 +81,7 @@ func treePidOf(t *testing.T, what, wrote string) treePid {
 	t.Cleanup(func() {
 		if now, err := StartOf(pid); err == nil && now.Equal(born) {
 			if p, err := os.FindProcess(pid); err == nil {
-				_ = p.Kill()
+				_ = endTestProcess(&process{Process: p})
 			}
 		}
 	})
