@@ -18,7 +18,7 @@ const prGetNoNewPrivs = 39
 // test's own program, whose load folders it tells, is nil
 // with Linux's Block, every field true, and the process has set nothing:
 // no_new_privs, the first step the block
-// takes, is still unset on this thread. Good folders hold the program, named by its real file;
+// takes, is still unset on this thread, CheckSignals asked too. Good folders hold the program, named by its real file;
 // folders that leave its folder out are ErrUsage.
 //
 // What it costs when this fails: the ask starts the block on its caller's own process, or says no on a
@@ -47,6 +47,9 @@ func TestCheckOnThisLinuxKernelSaysYesAndSetsNothing(t *testing.T) {
 	}
 	if b, err = Check(Folders{}, ""); err != nil || b != linuxGives() {
 		t.Fatalf("Check with no folders: Block %+v, %v, want Linux's, %+v", b, err, linuxGives())
+	}
+	if _, err := CheckSignals(); err != nil {
+		t.Errorf("CheckSignals: %v", err)
 	}
 	set, _, errno := syscall.RawSyscall(syscall.SYS_PRCTL, prGetNoNewPrivs, 0, 0)
 	if errno != 0 {

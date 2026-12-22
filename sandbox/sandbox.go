@@ -37,8 +37,8 @@
 //
 // On macOS the descriptors and streams are as on Linux, and the program is run by the system
 // sandbox with a profile that denies every network operation, the ioctl TIOCSTI, every
-// mach-lookup but the directory service's, and another process's task ports, and allows the rest:
-// a signal to a process outside, and launchd, stay open there. It is not containment: launchd
+// mach-lookup but the directory service's, another process's task ports, and a signal to a process
+// outside, and allows the rest: launchd stays open there. It is not containment: launchd
 // starts the account's agents outside it, and no probe proves it at run time. Of the task ports it
 // refuses the control port, by which a debugger attaches and takes what a process holds, its
 // sockets among them, and the read, inspect and name ports, to a caller signed with no
@@ -76,10 +76,17 @@
 // added come from the program's own bytes and never count toward holding it. The system sandbox
 // holds every exec too, so a program behind the block starts only programs beneath the folders.
 //
+// RunSignals sets a block of signals alone: the program, and every process it starts, signals no
+// process outside, and the network, the files, the terminal and every descriptor and stream the
+// caller hands on stay as they were. It is for a program that is trusted and may still signal by a
+// wrong number, a test suite among them: kill(-1) behind it ends what runs behind it and nothing
+// else. On Linux it is no_new_privs and Landlock's signal scope, with no filter and no probe, and on
+// macOS the system sandbox with a profile of the signal clauses alone. CheckSignals asks first.
+//
 // Every error of Run that says the block could not be set matches ErrNoBlock,
 // and a program that could not be started behind a block that was set does
 // not, so a caller tells the two apart with errors.Is, never by the text. So
-// does every error of RunHolding. ErrNoBlock wraps errors.ErrUnsupported.
+// does every error of RunHolding and of RunSignals. ErrNoBlock wraps errors.ErrUnsupported.
 //
 // Check asks first: it checks the program and the folders as RunHolding does and asks the system whether it gives
 // the block, and sets nothing and starts nothing. A caller that asks it before it starts its own
@@ -103,13 +110,14 @@ import (
 	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
 
-// ErrUsage is Run or RunHolding given a program not named by its absolute
+// ErrUsage is Run, RunHolding or RunSignals given a program not named by its absolute
 // path, or a folder RunHolding or Check would not hold, or a program whose
 // load folders they cannot tell, or one the folders do not hold. Nothing is
 // set or run.
 var ErrUsage = errors.New("the block does not take it, so nothing is set or run")
 
-// ErrNoBlock is matched, with errors.Is, by every error of Run and Check that says the block could
+// ErrNoBlock is matched, with errors.Is, by every error of Run, RunHolding, RunSignals, Check and
+// CheckSignals that says the block could
 // not be set: a system that gives none, which matches ErrNoSystem too, a step the kernel refused, a standard stream that is a
 // socket of another family, a probe that did not hold, and on macOS the system sandbox that could
 // not be started or did not set the profile in its dry run. The program was not run. It wraps
@@ -118,7 +126,7 @@ var ErrUsage = errors.New("the block does not take it, so nothing is set or run"
 // error's text stays the step's own: ErrNoBlock's text is never in it.
 var ErrNoBlock = fmt.Errorf("the network block could not be set, so the program is not run: %w", errors.ErrUnsupported)
 
-// errUsage and errNoBlock are what Run, RunHolding and Check return and match for ErrUsage and
+// errUsage and errNoBlock are what this package's functions return and match for ErrUsage and
 // ErrNoBlock: the values those were given here, so a value a caller or a dependency stores in either
 // later, nil included, changes what a match finds and never lets a program run unblocked.
 var errUsage, errNoBlock = ErrUsage, ErrNoBlock
@@ -130,7 +138,8 @@ type noBlock struct{ err error }
 func (e noBlock) Error() string   { return e.err.Error() }
 func (e noBlock) Unwrap() []error { return []error{errNoBlock, e.err} }
 
-// ErrNoSystem is matched, with errors.Is, by the error of Run, RunHolding and Check on a system
+// ErrNoSystem is matched, with errors.Is, by the error of Run, RunHolding, RunSignals, Check and
+// CheckSignals on a system
 // that gives no block at all, Windows and FreeBSD among them: a known gap of the system, which no
 // change to the host fills. Each such error matches ErrNoBlock too. A step that this host refused
 // where the system gives the block, as on Linux an older kernel, Landlock off or no seccomp filter
@@ -146,6 +155,18 @@ var errNoSystem = ErrNoSystem
 // runNone is Run on a system with no block: it refuses, and runs nothing.
 func runNone() error { return noBlock{errNoSystem} }
 
+// noSignals is errNoSystem for the block of signals, which says nothing of the network.
+type noSignals struct{}
+
+func (noSignals) Error() string {
+	return "this system gives no block of signals sandbox can set (Linux sets Landlock's signal scope, macOS runs " +
+		sandboxProgram + "), so the program is not run with the signals open"
+}
+func (noSignals) Unwrap() error { return errNoSystem }
+
+// runNoSignals is RunSignals on a system with no block: it refuses, and runs nothing.
+func runNoSignals() error { return noBlock{noSignals{}} }
+
 // Run sets the block on this process and execs the program at path, its absolute path, with args,
 // its arguments after its name; environ is the environment the program gets. It returns only with
 // why the program did not run: ErrUsage, the step of the block that failed, which matches
@@ -158,6 +179,47 @@ func Run(path string, args, environ []string) error {
 	return runHere(named{}, path, argv, environ)
 }
 
+// RunSignals sets a block of signals alone on this process and execs the program at path, its
+// absolute path, with args and environ as Run takes them. The program and every process it starts
+// signal each other, one in a session of its own too, and a signal to a process outside, signal 0
+// among them, is EPERM: the caller's own parent, and a program behind another RunSignals beside it.
+// Nothing else is closed. Every descriptor and stream reaches the program as a plain exec hands it
+// on, one marked close-on-exec alone left behind, and a stream may be a socket of any family. It
+// returns only with why the program did not run, as Run does.
+//
+// It keeps a wrong number from a process outside, and is not containment: a daemon, the service
+// manager and a shared terminal stay open, and each can be asked to signal for the program. On
+// Linux a setuid program behind it runs without its privilege, and the kernel must give Landlock
+// ABI 6 or later with erratum 2. On macOS a setuid program, /bin/ps among them, does not start
+// behind it, SIGIO and SIGURG sent through F_SETOWN pass no check of the system sandbox, and a
+// program the system sandbox cannot start is its exit code 71, after the exec, not an error here.
+//
+// RunSignals inside RunSignals runs its program: on Linux the inner block is narrower, so its
+// program signals nothing of the outer one's, and on macOS the two are one block. On macOS a system
+// sandbox starts inside another only with the same profile, so Run or RunHolding inside RunSignals,
+// and RunSignals inside either, match ErrNoBlock and run nothing. What a caller may claim is in
+// https://github.com/birdtable/go-proc/blob/main/docs/sandbox.md.
+func RunSignals(path string, args, environ []string) error {
+	argv, err := usage(path, args)
+	if err != nil {
+		return err
+	}
+	return runSignalsHere(path, argv, environ)
+}
+
+// CheckSignals says whether RunSignals could set its block here, and sets nothing and starts
+// nothing. It asks for what RunSignals uses and no more: on Linux Landlock at ABI 6 or later with
+// erratum 2, not Run's filter or its temporary folder, and on macOS the system sandbox's program.
+// Each no matches ErrNoBlock, and on any other system ErrNoSystem too. A yes is a Block with
+// Signals alone true. A step the system refuses can still refuse the run itself: on macOS
+// CheckSignals says yes inside another sandbox, where RunSignals then refuses.
+func CheckSignals() (Block, error) {
+	if err := checkSignalsHere(); err != nil {
+		return Block{}, err
+	}
+	return Block{Signals: true}, nil
+}
+
 // usage is the program's argv, path then args, in a slice of its own, or ErrUsage, naming path,
 // when path is not absolute.
 func usage(path string, args []string) ([]string, error) {
@@ -167,9 +229,9 @@ func usage(path string, args []string) ([]string, error) {
 	return append([]string{path}, args...), nil
 }
 
-// Block is what the block Check found closes on this system: each field is
+// Block is what the block Check or CheckSignals found closes on this system: each field is
 // true where it is closed to the program and every process it starts, and
-// false where it is left open. Check returns the zero Block, nothing closed,
+// false where it is left open. Both return the zero Block, nothing closed,
 // with every error.
 type Block struct {
 	// Network is every socket that reaches the network, and a Unix socket
@@ -183,7 +245,7 @@ type Block struct {
 	// outside, by TIOCSTI, and on Linux TIOCLINUX.
 	Terminal bool
 	// Signals is a signal to a process outside: Linux closes it by Landlock's
-	// scope, and macOS's profile leaves it open.
+	// scope, and macOS by the profile.
 	Signals bool
 	// ServiceManager is the system's service manager, which starts a program
 	// outside the block for whoever asks: Linux's is reached by a Unix
@@ -199,7 +261,7 @@ func blockOn(goos string) Block {
 	case "linux":
 		return Block{Network: true, Daemons: true, Terminal: true, Signals: true, ServiceManager: true}
 	case "darwin":
-		return Block{Network: true, Daemons: true, Terminal: true}
+		return Block{Network: true, Daemons: true, Terminal: true, Signals: true}
 	}
 	return Block{}
 }
@@ -290,7 +352,7 @@ func (n named) with(dirs []string) named {
 // and elsewhere nothing, so the answer there is no, matching ErrNoSystem. Each such no matches ErrNoBlock. A nil error is
 // a block the run would set, though a step the kernel refuses, or a probe that does not hold, can
 // still refuse the run itself, and with it the Block that block is: on Linux every field true, and
-// on macOS Signals and ServiceManager false.
+// on macOS every field but ServiceManager.
 func Check(f Folders, path string) (Block, error) {
 	var n named
 	if len(f.ReadWrite)+len(f.ReadOnly) > 0 || f.Probe != "" {
@@ -315,7 +377,7 @@ func Check(f Folders, path string) (Block, error) {
 // in the order it starts them, so a caller that holds every program it starts to a trust walk can
 // walk these too, before a run. On macOS they are the system sandbox, /usr/bin/sandbox-exec, which
 // runs the program, and /usr/bin/true, which the sandbox runs first behind the same profile in a dry
-// run; each is started by that path, never looked up. Elsewhere Programs is nil: on Linux the block
+// run, for RunSignals too; each is started by that path, never looked up. Elsewhere Programs is nil: on Linux the block
 // is set on this process and starts no program of the system's, and where there is no block nothing
 // runs. Each call gives a new slice, the caller's to change.
 func Programs() []string { return programsHere() }
@@ -586,6 +648,9 @@ type macKernel interface {
 	// what it wrote to stderr; err is a child that could not be run, never one that ran, but for
 	// errUnsignalled.
 	dryRun(path string, args []string) (code int, stderr []byte, err error)
+	// execInheriting is exec with each descriptor and stream handed on as its own mark says, for
+	// the block of signals: exec's own start closes every one above stderr whatever its mark.
+	execInheriting(prog string, argv, env []string) error
 }
 
 // errUnsignalled is a dry run that ran and whose exit no SIGCHLD the runtime took said within
@@ -603,13 +668,36 @@ func runLinux(k kernel, arch string, n named, prog string, argv, environ []strin
 	if err := applyLinux(k, arch, n); err != nil {
 		return noBlock{fmt.Errorf("%w: the program is not run", err)}
 	}
-	return fmt.Errorf("%s could not be started behind the block: %w", prog, execd(k, prog, argv, environ))
+	return fmt.Errorf("%s could not be started behind the block: %w", prog, execd(k.exec, prog, argv, environ))
 }
 
-// execd execs path with argv through k, and says why it did not: the exec's
+// runLinuxSignals is RunSignals' Linux block through k: no_new_privs, which Landlock asks for, and
+// a ruleset of the signal scope alone, then the exec. The kernel's Landlock is asked first, so one
+// that lacks the scope refuses with nothing set. No filter and no probe: neither closes a signal.
+func runLinuxSignals(k kernel, prog string, argv, environ []string) error {
+	// Landlock restricts the thread that asks, and the exec runs on it.
+	runtime.LockOSThread()
+	_, err := landlockReady(k, outsideSignals)
+	if err == nil {
+		if err = k.noNewPrivs(); err != nil {
+			err = fmt.Errorf("no_new_privs could not be set: %w", err)
+		}
+	}
+	if err == nil {
+		if err = k.restrict(0, landlockScopeSignal, nil); err != nil {
+			err = fmt.Errorf("the landlock ruleset could not be set: %w", err)
+		}
+	}
+	if err != nil {
+		return noBlock{fmt.Errorf("%w: the program is not run", err)}
+	}
+	return fmt.Errorf("%s could not be started behind the block of signals: %w", prog, execd(k.exec, prog, argv, environ))
+}
+
+// execd execs path with argv through exec, and says why it did not: the exec's
 // own error, or that the exec returned. It never returns nil.
-func execd(k streamKernel, path string, argv, environ []string) error {
-	err := k.exec(path, argv, environ)
+func execd(exec func(prog string, argv, env []string) error, path string, argv, environ []string) error {
+	err := exec(path, argv, environ)
 	if err == nil {
 		err = errors.New("the exec returned")
 	}
@@ -629,7 +717,7 @@ func applyLinux(k kernel, arch string, n named) error {
 	if err := streams(k); err != nil {
 		return err
 	}
-	abi, err := landlockReady(k)
+	abi, err := landlockReady(k, outsideSockets)
 	if err != nil {
 		return err
 	}
@@ -671,16 +759,22 @@ func filterFor(arch string) (filterArch, error) {
 	return f, nil
 }
 
-// landlockReady is the Landlock ABI k speaks, or why the block cannot be set
-// on it: no Landlock, an ABI below 6, or an ABI of 6 or later without erratum
-// 2. It sets nothing.
-func landlockReady(k landlockAsker) (int, error) {
+// What each block scopes out by Landlock, as landlockReady's refusals name it.
+const (
+	outsideSockets = "the abstract Unix sockets outside"
+	outsideSignals = "the signals to processes outside"
+)
+
+// landlockReady is the Landlock ABI k speaks, or why the block, which scopes
+// out what, cannot be set on it: no Landlock, an ABI below 6, or an ABI of 6
+// or later without erratum 2. It sets nothing.
+func landlockReady(k landlockAsker, what string) (int, error) {
 	abi, errata, err := k.landlockABI()
 	switch {
 	case err != nil:
-		return 0, fmt.Errorf("landlock is not here, so the abstract Unix sockets outside cannot be scoped out: %w", err)
+		return 0, fmt.Errorf("landlock is not here, so %s cannot be scoped out: %w", what, err)
 	case abi < landlockScopeABI:
-		return 0, fmt.Errorf("landlock speaks ABI %d, and scoping out the abstract Unix sockets outside needs %d (Linux 6.12)", abi, landlockScopeABI)
+		return 0, fmt.Errorf("landlock speaks ABI %d, and scoping out %s needs %d (Linux 6.12)", abi, what, landlockScopeABI)
 	case errata&landlockErratumSignalScope == 0:
 		return 0, fmt.Errorf("landlock speaks ABI %d without erratum 2, so go-landlock takes it for ABI 5 and cannot make the ruleset with the scopes; the signal scope there is stricter, not weaker", abi)
 	}
@@ -695,7 +789,7 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	if _, err := filterFor(arch); err != nil {
 		return noBlock{err}
 	}
-	if _, err := landlockReady(k); err != nil {
+	if _, err := landlockReady(k, outsideSockets); err != nil {
 		return noBlock{err}
 	}
 	if n.holds() {
@@ -721,7 +815,16 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	return nil
 }
 
-// checkMac is Check's ask on macOS: the system sandbox's program, as stat
+// checkLinuxSignals is CheckSignals' ask of the Linux system through k: Landlock with the signal
+// scope, and nothing else, with nothing set.
+func checkLinuxSignals(k landlockAsker) error {
+	if _, err := landlockReady(k, outsideSignals); err != nil {
+		return noBlock{err}
+	}
+	return nil
+}
+
+// checkMac is Check's ask on macOS, and CheckSignals': the system sandbox's program, as stat
 // finds it, is a file that runs.
 func checkMac(stat func(string) (os.FileInfo, error)) error {
 	st, err := stat(sandboxProgram)
@@ -848,15 +951,22 @@ func streams(k streamKernel) error {
 //   - another process's task ports denied (mach-priv-task-port). On macOS 27.2 a caller signed
 //     with no entitlement is refused the control port of a target signed with get-task-allow,
 //     which a debugger attaches by, and its read, inspect and name ports. A caller
-//     signed with the debugger entitlement was not tried.
+//     signed with the debugger entitlement was not tried;
+//   - every signal denied but one to a process of the same sandbox (macosSignal): the program and
+//     what it starts. The program's own kill(-1) reaches those alone.
 //
 // macosNetwork and macosRest are the profile's two halves, between which a block that holds the
-// files puts its file clauses, so the ioctl, mach-lookup and task-port clauses stay last.
+// files puts its file clauses, so the ioctl, mach-lookup, task-port and signal clauses stay last.
+//
+// macosSignals is RunSignals' profile: the signal clauses alone. Its text is the same on every call,
+// since a system sandbox starts inside another only when their profiles are the same.
 const (
 	sandboxProgram = "/usr/bin/sandbox-exec"
 	macosNetwork   = `(version 1)(allow default)(deny network*)`
-	macosRest      = `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)`
+	macosRest      = `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)` + macosSignal
 	macosProfile   = macosNetwork + macosRest
+	macosSignal    = `(deny signal)(allow signal (target same-sandbox))`
+	macosSignals   = `(version 1)(allow default)` + macosSignal
 )
 
 // macosFiles is the clause that denies every file read and write, and macosRoot the one read it
@@ -949,6 +1059,21 @@ func runMac(k macKernel, n named, prog string, argv, environ []string) error {
 	return sandboxed(k, profile, params, prog, argv, environ)
 }
 
+// runMacSignals is RunSignals' macOS block through k: prog run by the system sandbox with
+// macosSignals, after a dry run of it. The caller's descriptors and streams are neither marked nor
+// read, before the dry run or after, and the exec hands each on as its mark says; the dry run's
+// macNoop may inherit them, and reads none. ForkLock is held into the exec, as sandboxed holds it,
+// so none that another goroutine has made and not yet marked reaches the program.
+func runMacSignals(k macKernel, prog string, argv, environ []string) error {
+	head, err := trySandbox(k, macosSignals, nil, prog)
+	if err != nil {
+		return err
+	}
+	syscall.ForkLock.Lock()
+	defer syscall.ForkLock.Unlock()
+	return unstarted(prog, execd(k.execInheriting, sandboxProgram, slices.Concat(head, argv), environ))
+}
+
 // macNoop is the program of the macOS block's dry run: it reads nothing and exits 0, and a held
 // profile that grants no folder still runs it, as a system program.
 const macNoop = "/usr/bin/true"
@@ -957,21 +1082,15 @@ const macNoop = "/usr/bin/true"
 // sandbox's: once it succeeds, nothing here runs again, and a sandbox that then fails to set the
 // profile would exit before the program with a code a program might give too (65 for a profile or a
 // parameter it refuses). So the same profile and params are first set in a dry run, around macNoop
-// in place of the program, and one that does not exit 0 refuses the run, matching ErrNoBlock,
+// in place of the program (trySandbox), and one that does not exit 0 refuses the run, matching ErrNoBlock,
 // before the exec. The descriptors above stderr are marked to close at exec again after the dry
 // run, and one that cannot be refuses the run too. An exec that fails or returns leaves the block
 // unset too. A program the sandbox cannot start, behind a profile it set, is its exit after the
 // exec (71), which Run never sees.
 func sandboxed(k macKernel, profile string, params []string, prog string, argv, environ []string) error {
-	head := slices.Concat([]string{sandboxProgram}, params, []string{"-p", profile})
-	code, said, err := k.dryRun(sandboxProgram, slices.Concat(head[1:], []string{macNoop}))
-	switch {
-	case errors.Is(err, errUnsignalled):
-		return noBlock{fmt.Errorf("%s ran its dry run of the profile, but %w, so no block is set and %s is not run", sandboxProgram, err, prog)}
-	case err != nil:
-		return noBlock{fmt.Errorf("%s could not be started for its dry run of the profile, so no block is set and %s is not run: %w", sandboxProgram, prog, err)}
-	case code != 0:
-		return noBlock{fmt.Errorf("%s did not set the profile in its dry run (it exited %d: %q), so no block is set and %s is not run", sandboxProgram, code, firstLine(said), prog)}
+	head, err := trySandbox(k, profile, params, prog)
+	if err != nil {
+		return err
 	}
 	// The dry run's fork and wait sit between streams' marking and the exec, up to its bound; a
 	// descriptor another goroutine opened unmarked in that time would reach the program, so the
@@ -986,7 +1105,28 @@ func sandboxed(k macKernel, profile string, params []string, prog string, argv, 
 	if err := k.closeAtExec(3); err != nil {
 		return noBlock{fmt.Errorf("the descriptors above stderr could not be marked to close at exec again after the dry run, so no block is set and %s is not run: %w", prog, err)}
 	}
-	err = execd(k, sandboxProgram, slices.Concat(head, argv), environ)
+	return unstarted(prog, execd(k.exec, sandboxProgram, slices.Concat(head, argv), environ))
+}
+
+// trySandbox is the dry run of profile and params through k, around macNoop: the system sandbox's
+// argv up to the program, which prog's own argv follows, or why the profile was not shown to set,
+// which matches ErrNoBlock and says prog is not run.
+func trySandbox(k macKernel, profile string, params []string, prog string) ([]string, error) {
+	head := slices.Concat([]string{sandboxProgram}, params, []string{"-p", profile})
+	code, said, err := k.dryRun(sandboxProgram, slices.Concat(head[1:], []string{macNoop}))
+	switch {
+	case errors.Is(err, errUnsignalled):
+		return nil, noBlock{fmt.Errorf("%s ran its dry run of the profile, but %w, so no block is set and %s is not run", sandboxProgram, err, prog)}
+	case err != nil:
+		return nil, noBlock{fmt.Errorf("%s could not be started for its dry run of the profile, so no block is set and %s is not run: %w", sandboxProgram, prog, err)}
+	case code != 0:
+		return nil, noBlock{fmt.Errorf("%s did not set the profile in its dry run (it exited %d: %q), so no block is set and %s is not run", sandboxProgram, code, firstLine(said), prog)}
+	}
+	return head, nil
+}
+
+// unstarted is the refusal of a system sandbox whose exec failed or returned, by err.
+func unstarted(prog string, err error) error {
 	return noBlock{fmt.Errorf("%s could not be started, so no block is set and %s is not run: %w", sandboxProgram, prog, err)}
 }
 

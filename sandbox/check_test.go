@@ -243,17 +243,17 @@ func linuxGives() Block {
 	return Block{Network: true, Daemons: true, Terminal: true, Signals: true, ServiceManager: true}
 }
 
-// macGives is the Block macOS's block is, as the README's table says it: the profile leaves a
-// signal to a process outside open, and launchd, which a process reaches by its bootstrap port.
-func macGives() Block { return Block{Network: true, Daemons: true, Terminal: true} }
+// macGives is the Block macOS's block is, as the README's table says it: the profile leaves
+// launchd open, which a process reaches by its bootstrap port.
+func macGives() Block { return Block{Network: true, Daemons: true, Terminal: true, Signals: true} }
 
 // TestEachSystemsBlockSaysWhatItClosesAndWhatItLeavesOpen: the Block Check returns with a yes is,
-// on Linux, every field true; on macOS, Signals and ServiceManager false and the rest true; and on
+// on Linux, every field true; on macOS, ServiceManager false and the rest true; and on
 // a system with no block, nothing closed. Check returns it only with nil: its refusals are each the
 // zero Block.
 //
-// What it costs when this fails: a caller asks first and is told macOS closes the signals of processes
-// outside, or launchd, and runs there a program it would hold only behind a block that does.
+// What it costs when this fails: a caller asks first and is told macOS closes launchd, and runs
+// there a program it would hold only behind a block that does.
 func TestEachSystemsBlockSaysWhatItClosesAndWhatItLeavesOpen(t *testing.T) {
 	t.Parallel()
 	ran := 0
@@ -263,8 +263,8 @@ func TestEachSystemsBlockSaysWhatItClosesAndWhatItLeavesOpen(t *testing.T) {
 			t.Errorf("%s: %+v, want %+v", goos, got, want)
 		}
 	}
-	if !macGives().Network || macGives().Signals || macGives().ServiceManager {
-		t.Errorf("macOS's Block %+v, want the network closed and signals and launchd open", macGives())
+	if !macGives().Network || !macGives().Signals || macGives().ServiceManager {
+		t.Errorf("macOS's Block %+v, want the network and signals closed and launchd open", macGives())
 	}
 	if ran < 4 {
 		t.Fatalf("ran %d systems", ran)

@@ -394,4 +394,6 @@ func TestThisSystemsLoaderNamesTheReleaseItsLibcNames(t *testing.T) {
 	}
 }
 
-func systemChild([]string) (int, bool) { return 0, false }
+// systemChild is the exit of the test binary as a program only some systems' rows run: on Linux
+// those of the block of signals.
+func systemChild(args []string) (int, bool) { return signalsChild(args) }

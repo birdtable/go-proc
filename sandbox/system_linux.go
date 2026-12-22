@@ -15,6 +15,14 @@ func runHere(n named, prog string, argv, environ []string) error {
 // nothing set.
 func checkHere(n named) error { return checkLinux(linuxKernel{}, builtArch, n) }
 
+// runSignalsHere is RunSignals on Linux: Landlock's signal scope set on this process, then the exec.
+func runSignalsHere(prog string, argv, environ []string) error {
+	return runLinuxSignals(linuxKernel{}, prog, argv, environ)
+}
+
+// checkSignalsHere is CheckSignals on Linux: Landlock asked of this kernel, with nothing set.
+func checkSignalsHere() error { return checkLinuxSignals(linuxKernel{}) }
+
 // blockHere is the Block Check says Linux gives: its row of blockOn.
 func blockHere() Block { return blockOn("linux") }
 

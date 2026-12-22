@@ -364,8 +364,13 @@ import (
 // 24503 and 151 of load.Busy, how many CPUs are busy on Windows: the call, its checks and its
 // arithmetic, with their docs (busy.go 94), GetSystemTimes and the refusal of a second processor group
 // (busy_windows.go 43), the refusal elsewhere (busy_other.go 13), and the package doc naming it
-// (load.go 1).
-const Ceiling = 24654
+// (load.go 1). 24829 is that 24654 and 175 of sandbox's block of signals alone: RunSignals and
+// CheckSignals with their docs, the refusal where there is no block, the Linux steps, the macOS
+// profile and its dry run, which Run's block shares, and the signal clauses in Run's own profile
+// (sandbox.go 140), the macOS start that keeps each descriptor's mark (spawn_darwin.go 9,
+// kernel_darwin.go 4), and each system's half (system_darwin.go 8, system_linux.go 8,
+// system_other.go 6).
+const Ceiling = 24829
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

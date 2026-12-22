@@ -211,7 +211,7 @@ func failSpawnsUnderLoad(t *testing.T, n, failAt int) {
 		if i == failAt {
 			exec = failed
 		}
-		if err := spawnExec(exec, missing, []string{missing}, nil); !errors.Is(err, syscall.ENOENT) {
+		if err := spawnExec(exec, spawnCloexecDefault, missing, []string{missing}, nil); !errors.Is(err, syscall.ENOENT) {
 			t.Fatalf("spawn %d of a program that is not there gave %v, want ENOENT", i, err)
 		}
 		if (i+1)%beatEvery == 0 {

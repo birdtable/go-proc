@@ -19,8 +19,8 @@ import (
 // reaches the exec without this process becoming the sandbox.
 var errExecKept = errors.New("the exec, recorded and not taken")
 
-// execKept is the macOS kernel, with its real dry run, whose exec is
-// recorded in ran and refused.
+// execKept is the macOS kernel, with its real dry run, whose exec, either
+// one, is recorded in ran and refused.
 type execKept struct {
 	darwinKernel
 	ran []string
@@ -29,6 +29,10 @@ type execKept struct {
 func (k *execKept) exec(prog string, argv, _ []string) error {
 	k.ran = append([]string{prog}, argv...)
 	return errExecKept
+}
+
+func (k *execKept) execInheriting(prog string, argv, env []string) error {
+	return k.exec(prog, argv, env)
 }
 
 // TestTheMacSandboxRefusingAProfileInItsDryRunIsErrNoBlockAndNothingIsRun:
