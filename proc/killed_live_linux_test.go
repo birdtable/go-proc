@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"syscall" //nolint:depguard // arch.ports.23: the row sends SIGKILL by kill, as signalPid takes it
 	"testing"
 	"time"
 
@@ -58,12 +59,12 @@ func killToHangUp(t *testing.T, mib int) time.Duration {
 		t.Fatal(err)
 	}
 	if line, err := bufio.NewReader(r).ReadString('\n'); err != nil || line != "done\n" {
-		_ = child.Process.Kill()
+		_ = signalPid(syscall.Kill, child.Process.Pid, syscall.SIGKILL)
 		_ = child.Wait()
 		t.Fatalf("hog-hold %d wrote %q (%v), want done", mib, line, err)
 	}
 	begun := time.Now()
-	if err := child.Process.Kill(); err != nil {
+	if err := signalPid(syscall.Kill, child.Process.Pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	p := []unix.PollFd{{Fd: int32(r.Fd()), Events: unix.POLLIN}} //nolint:gosec // G115: a descriptor os gave is an int, which poll keeps as an int32

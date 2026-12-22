@@ -19,7 +19,9 @@ import (
 const reads = 3000
 
 // startShTree starts /bin/sh -c script as a tree, and once the test ends kills what is left of the
-// tree's group, its leader gone or not, and reaps the leader unless reaped is set.
+// tree's group and reaps the leader, unless reaped is set. A test sets it once its Wait has returned,
+// whatever that gave: with the leader reaped, the group's id may be another group's, so nothing is
+// sent, and what the script left ends itself.
 //
 // A Detached tree outlives its parent by design, so a test binary killed before its cleanups run (a
 // -timeout panic, a killed run, Ctrl-C) leaves the tree running. Every script given here therefore
@@ -32,10 +34,11 @@ func startShTree(t *testing.T, script string, reaped *bool) Tree {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		endGroup(tree.Leader.Pid())
-		if reaped == nil || !*reaped {
-			_, _ = tree.Leader.Wait() // a leader killed above is only reaped here
+		if reaped != nil && *reaped {
+			return
 		}
+		endGroup(tree.Leader.Pid())
+		_, _ = tree.Leader.Wait() // a leader killed above is only reaped here
 	})
 	return tree
 }
@@ -135,10 +138,11 @@ func TestUsageOfATreeWhoseLeaderExitedReadsTheChildLeft(t *testing.T) {
 	t.Parallel()
 	reaped := false
 	tree := startShTree(t, "sleep 60 &", &reaped)
-	if state, err := tree.Leader.Wait(); err != nil || !state.Success() {
+	state, err := tree.Leader.Wait()
+	reaped = true
+	if err != nil || !state.Success() {
 		t.Fatalf("the leader: %v, %v, want it to exit 0", state, err)
 	}
-	reaped = true
 	u, err := Usage(tree.ID)
 	if err != nil || u.Live != 1 {
 		t.Fatalf("Usage of a tree whose leader exited = %+v, %v, want 1 live", u, err)
@@ -180,10 +184,11 @@ func TestUsageRefusesAnIDThisProcessDidNotGive(t *testing.T) {
 	if err := Stop(tree.ID); err != nil {
 		t.Fatalf("Stop: %v", err)
 	}
-	if _, err := tree.Leader.Wait(); err != nil {
+	_, err := tree.Leader.Wait()
+	reaped = true
+	if err != nil {
 		t.Fatalf("reaping the leader Stop ended: %v", err)
 	}
-	reaped = true
 	if u, err := Usage(tree.ID); !errors.Is(err, ErrStale) || u != (TreeUsage{}) {
 		t.Errorf("Usage of a tree with no process left = %+v, %v, want nothing and ErrStale", u, err)
 	}

@@ -20,9 +20,11 @@ import (
 // as an *os.Process closes its own; closing h stops the cleanup, so h is closed once. mu keeps h
 // from closing while Kill ends the process by it. letGo, of a tree with EndWithParent, lets go the job
 // that ends the tree with this process, and is nil once called and where nothing holds it: wait calls
-// it, and release and the cleanup never do.
+// it, and release and the cleanup never do. id is the pid the leader was started with, which pid gives
+// whatever a Release leaves in p.
 type leading struct {
 	p       *os.Process
+	id      int
 	mu      sync.Mutex
 	h       windows.Handle // 0 once closed
 	closer  func(windows.Handle) error
@@ -34,12 +36,12 @@ type leading struct {
 // closer, windows.CloseHandle but in a row. The cleanup closes h by closer alone, and holds nothing
 // of the Leader, so the Leader can be collected.
 func newLeader(p *os.Process, h windows.Handle, closer func(windows.Handle) error) *Leader {
-	l := &Leader{leading{p: p, h: h, closer: closer}}
+	l := &Leader{leading{p: p, id: p.Pid, h: h, closer: closer}}
 	l.cleanup = runtime.AddCleanup(l, func(h windows.Handle) { _ = closer(h) }, h) //nolint:errcheck // a collected Leader has no caller to give the close's error to, as os's own cleanup has none
 	return l
 }
 
-func (l *leading) pid() int { return l.p.Pid }
+func (l *leading) pid() int { return l.id }
 
 // kill ends the process by h, with exit code 1, as an *os.Process's Kill does by its own handle.
 func (l *leading) kill() error {

@@ -18,9 +18,12 @@ import (
 // goes out between the two, and the pid is the leader's while a sender holds it. gone is Wait's
 // error once the leader was found reaped elsewhere. letGo, of a tree with EndWithParent, lets go what
 // ends the tree with this process, and is nil once called and where nothing holds it: wait calls it,
-// and release and the collector never do.
+// and release and the collector never do. id is the pid the leader was started with, which pid gives:
+// Release sets p's own to -1, which kill(2) takes as every process this one may signal. No send goes
+// by id.
 type leading struct {
 	p      *os.Process
+	id     int
 	fd     *os.File
 	sender func(pid int, sig syscall.Signal) error
 	exitOf func(pid int) error
@@ -34,10 +37,10 @@ type leading struct {
 // nil, and by its pid otherwise. A Leader dropped unreaped and unreleased leaves fd to the collector,
 // which closes an *os.File.
 func asLeader(p *os.Process, fd *os.File) *Leader {
-	return &Leader{leading{p: p, fd: fd, sender: syscall.Kill, exitOf: exited}}
+	return &Leader{leading{p: p, id: p.Pid, fd: fd, sender: syscall.Kill, exitOf: exited}}
 }
 
-func (l *leading) pid() int { return l.p.Pid }
+func (l *leading) pid() int { return l.id }
 
 func (l *leading) kill() error { return l.send(os.Kill) }
 
