@@ -79,8 +79,8 @@ func (s startedTree) kill(t *testing.T) {
 	_ = s.starter.Wait() // its end is the kill's
 }
 
-// runsOn fails the row unless every p still runs once each has had endSettle to end.
-func runsOn(t *testing.T, when string, ps ...treePid) {
+// stillRun fails the row unless every p still runs once each has had endSettle to end.
+func stillRun(t *testing.T, when string, ps ...treePid) {
 	t.Helper()
 	settled := time.After(endSettle)
 	ends := make([]<-chan error, len(ps))
@@ -127,7 +127,7 @@ func TestADetachedTreeWithEndWithParentEndsWhenItsStarterIsKilled(t *testing.T) 
 		t.Parallel()
 		s := startsTree(t, "loose", startTestProcess)
 		s.kill(t)
-		runsOn(t, "once the starter was killed", s.leader, s.grandchild)
+		stillRun(t, "once the starter was killed", s.leader, s.grandchild)
 	})
 }
 
@@ -141,9 +141,9 @@ func TestADetachedTreeWithEndWithParentEndsWhenItsStarterIsKilled(t *testing.T) 
 func TestTheReapOfALeaderWithEndWithParentEndsNothing(t *testing.T) {
 	t.Parallel()
 	s := startsTree(t, "reaped", startTestProcess)
-	runsOn(t, "once the leader was reaped", s.grandchild)
+	stillRun(t, "once the leader was reaped", s.grandchild)
 	s.kill(t)
-	runsOn(t, "once the leader was reaped and then the starter killed", s.grandchild)
+	stillRun(t, "once the leader was reaped and then the starter killed", s.grandchild)
 }
 
 // TestALeaderLetGoOfLeavesATreeWithEndWithParentHeld: a starter of a tree with EndWithParent
@@ -158,7 +158,7 @@ func TestALeaderLetGoOfLeavesATreeWithEndWithParentHeld(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			s := startsTree(t, how, startTestProcess)
-			runsOn(t, "with the Leader "+how, s.leader, s.grandchild)
+			stillRun(t, "with the Leader "+how, s.leader, s.grandchild)
 			s.kill(t)
 			goneBy(t, s.leader)
 			goneBy(t, s.grandchild)

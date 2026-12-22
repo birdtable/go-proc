@@ -48,7 +48,7 @@ func TestATreeThatLeftItsStartersJobsEndsWithTheStarterWhereAsked(t *testing.T) 
 				return
 			}
 			closeJob()
-			runsOn(t, "once the starter was killed and its job closed", s.leader, s.grandchild)
+			stillRun(t, "once the starter was killed and its job closed", s.leader, s.grandchild)
 		})
 	}
 }
