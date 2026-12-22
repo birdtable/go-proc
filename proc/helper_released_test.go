@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,14 +13,19 @@ import (
 	"time"
 )
 
-// releasedModes runs the released-ignored mode, and says whether mode and args are it:
+// releasedModes runs the released-ignored and unnamed-ignored modes, and says whether mode and args
+// are one of them:
 //
+//   - unnamed-ignored <start|foreground>: unnamedIgnored's.
 //   - released-ignored <binary>: ignores SIGCHLD, starts the helper hold-while <binary> as a tree with
 //     EndWithParent, reads the leader's pid, releases its Leader, kills the leader by that pid and waits
 //     until no process has it, then calls Leader.Wait. It writes "released ", whether Release gave no
 //     error, " refused ", whether Wait gave no state and EINVAL, " reaper ", whether the reaper still
 //     runs after both, and a newline. It lets the reaper go before it exits, an error's return too.
 func releasedModes(mode string, args []string) (int, bool) {
+	if mode == "unnamed-ignored" && len(args) == 1 {
+		return unnamedIgnored(args[0]), true
+	}
 	if mode != "released-ignored" || len(args) != 1 {
 		return 0, false
 	}
@@ -53,23 +59,68 @@ func releasedModes(mode string, args []string) (int, bool) {
 // heldTree starts the helper mode with args as a tree with EndWithParent, as Start does, and gives
 // its reaper's pid too, which Start tells nobody.
 func heldTree(mode string, args ...string) (tree Tree, reaper int, err error) {
+	tree, err = treeBy(endsUnnamed(), func(_, pid int) { reaper = pid }, mode, args...)
+	return tree, reaper, err
+}
+
+// treeBy starts the helper mode with args as a tree with EndWithParent, as Start does, but for end, how
+// a leader that cannot be named is ended, and began, which is handed the leader's pid and the reaper's
+// once both have started and before the tree is named.
+func treeBy(end unnamedEnd, began func(leader, reaper int), mode string, args ...string) (tree Tree, err error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return Tree{}, 0, fmt.Errorf("finding the test binary, to start it as the helper %s: %w", mode, err)
+		return Tree{}, fmt.Errorf("finding the test binary, to start it as the helper %s: %w", mode, err)
 	}
 	root, err := procOwn(procFS{dir: procMount})
 	if err != nil {
-		return Tree{}, 0, err
+		return Tree{}, err
 	}
 	defer func() { err = errors.Join(err, root.close()) }()
 	here, err := place(root)
 	if err != nil {
-		return Tree{}, 0, err
+		return Tree{}, err
 	}
 	cmd := exec.Command(exe, append([]string{helperMode + mode}, args...)...) //nolint:gosec,noctx // the test binary itself, as a helper; the tree outlives every context
 	cmd.Env = Bare("GORACE")
-	tree, err = detachWith(cmd, Detached{EndWithParent: true}, root, here, detachSeams{reaper: reaperArgv(), beforeGive: func(pid int) { reaper = pid }, end: endsUnnamed()})
-	return tree, reaper, err
+	return detachWith(cmd, Detached{EndWithParent: true}, root, here, detachSeams{reaper: reaperArgv(), beforeGive: func(reaper int) { began(cmd.Process.Pid, reaper) }, end: end})
+}
+
+// unnamedIgnored ignores SIGCHLD and starts the helper exit-code 0, as Start does where by is start and
+// as Foreground does where it is foreground, and waits, before the tree is named, until the kernel has
+// reaped it. It writes "sends ", how many signals were sent by number, which are counted and not sent,
+// " failed ", whether the start was an error, and a newline.
+func unnamedIgnored(by string) int {
+	signal.Ignore(syscall.SIGCHLD)
+	sends := 0
+	end := unnamedEnd{signal: func(int, syscall.Signal) error { sends++; return nil }, ask: stillChild}
+	var late error
+	gone := func(leader int) { late = reapedByItself(leader) }
+	var err error
+	if by == "start" {
+		_, err = treeBy(end, func(leader, _ int) { gone(leader) }, "exit-code", "0")
+	} else {
+		var exe string
+		if exe, err = os.Executable(); err != nil {
+			return wrote(0, err)
+		}
+		_, err = foreground(context.Background(), Fore{Path: exe, Args: []string{helperMode + "exit-code", "0"}, Env: Bare("GORACE"), Forward: []os.Signal{}},
+			procFS{dir: procMount}, foreSeams{end: end, began: gone})
+	}
+	if late != nil {
+		return wrote(0, late)
+	}
+	return wrote(fmt.Fprintf(os.Stdout, "sends %d failed %t\n", sends, err != nil))
+}
+
+// reapedByItself returns once pid, a child of this process that exits by itself, is no child of it
+// any more, this process ignoring SIGCHLD. It sends nothing.
+func reapedByItself(pid int) error {
+	for until := time.Now().Add(goneWithin); time.Now().Before(until); time.Sleep(time.Millisecond) { //nolint:forbidigo // tests.isolation.6: the kernel reaps the leader and tells this process nothing, so it is asked after until it is no child, for goneWithin at most
+		if is, err := stillChild(pid); err != nil || !is {
+			return err
+		}
+	}
+	return fmt.Errorf("the leader %d was still a child %v after its start, with SIGCHLD ignored", pid, goneWithin)
 }
 
 // reapedByTheKernel kills pid, a child of this process, which ignores SIGCHLD, and returns once no
