@@ -26,7 +26,7 @@ go tool -modfile=tools/task.mod task test       # the whole suite, with the race
 
 - `pre-commit` runs on each commit: formatting, vet, lint and the fastest tests.
 - `pre-push` runs on each push, in a few seconds, and builds, vets, lints and tests nothing: it is
-  `hatch leak`, which checks what the push would publish, and `hatch fmt`, gofmt. leak refuses a
+  `hatch leak`, which checks what the push would publish, and `gofmt -l`. leak refuses a
   change under `hooks/` (unless `HATCH_ALLOW_HOOKS=1` is set for that push), text the shared
   public-text patterns refuse, names from a private list, and secrets. The private list is a file
   named by `GRAGAS_NAMES_FILE`, and with that unset the push is refused, so a push from outside the
