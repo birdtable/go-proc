@@ -4,7 +4,7 @@
 //
 //	go -C tools/gate run . -top <the repository's top> <step> [arguments]
 //
-// and its steps are lint, namespace, licenses and notice-check, each the member of that
+// and its steps are lint, namespace, licenses, notice-check and no-c, each the member of that
 // name, licenses for linux, darwin and windows by GOOS; lint-gate and build, the gate-lint member and
 // the build member's build of the gate itself; and budget, each tier's budget step (budget.go says
 // how). A step's exit is 0 when it holds, 1 when it does not or could not finish, or when a line it
@@ -54,6 +54,7 @@ func steps() map[string]step {
 		"namespace":    namespaceStep,
 		"licenses":     licensesStep,
 		"notice-check": noticeStep,
+		"no-c":         noCStep,
 		"build":        buildStep,
 		"budget":       budgetStep,
 	}
@@ -135,7 +136,7 @@ func runStep(ctx context.Context, all map[string]step, args []string, stdout, st
 		args = args[2:]
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, namespace, licenses, notice-check, lint-gate, build or budget")
+		fmt.Fprintln(stderr, "gate: a step is the first argument: lint, namespace, licenses, notice-check, no-c, lint-gate, build or budget")
 		return 2
 	}
 	s, ok := all[args[0]]
@@ -433,35 +434,15 @@ func namespaceStep(ctx context.Context, args []string, stdout, stderr io.Writer)
 	return nil
 }
 
-// outside is each line "<import path> <module path>" of go list whose package lies under mod's path
-// but whose module is not mod: a package go-licenses' --ignore of mod, which goes by prefix, would
-// pass though it is not of that module.
-func outside(list, mod string) []string {
-	var out []string
-	for line := range strings.Lines(list) {
-		f := strings.Fields(line)
-		if len(f) == 2 && strings.HasPrefix(f[0], mod) && f[1] != mod {
-			out = append(out, strings.TrimSpace(line))
-		}
-	}
-	return out
-}
-
-// psxModule is the one module licenses takes under the permissive half of a dual licence,
-// "BSD-3-Clause OR GPL-2.0-only", which go-landlock pulls in on Linux: go-licenses reports the
-// GPL-2.0 half, so it is ignored, and by string prefix, which psx holds to that module alone.
-const psxModule = "kernel.org/pub/linux/libs/security/libcap/psx"
-
 // allowedLicenses are the licences a dependency of the build may carry.
 const allowedLicenses = "BSD-2-Clause,BSD-3-Clause,MIT,Apache-2.0,ISC"
 
 // licenseSystems are the systems licenses reads, each by its own GOOS.
 func licenseSystems() []string { return []string{"linux", "darwin", "windows"} }
 
-// licensesStep is the licenses member, for linux, darwin and windows, each by its GOOS: first psx,
-// then go-licenses, pinned in tools/go-licenses.mod, which fails on a licence outside
-// allowedLicenses. go list and go-licenses read the packages of the build for the GOOS of their
-// environment, so one run reads one system's, and the host decides nothing. go tool -n builds
+// licensesStep is the licenses member, for linux, darwin and windows, each by its GOOS:
+// go-licenses, pinned in tools/go-licenses.mod, fails on a licence outside allowedLicenses. It reads
+// the packages of the build for the GOOS of its environment, so one run reads one system's, and the host decides nothing. go tool -n builds
 // go-licenses once for the machine it runs on; GOOS goes to go-licenses alone, as go tool with GOOS
 // set would build it for that system and could not start it here.
 func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -469,11 +450,6 @@ func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		return err
 	}
 	systems := licenseSystems()
-	for _, goos := range systems {
-		if err := psx(ctx, goos, psxModule, stderr); err != nil {
-			return err
-		}
-	}
 	bin, err := tool(ctx, "go-licenses")
 	if err != nil {
 		return err
@@ -481,7 +457,7 @@ func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	var res []result
 	for _, goos := range systems {
 		c := command(ctx, []string{"CGO_ENABLED=0", "GOOS=" + goos}, bin,
-			"check", "./...", "--allowed_licenses="+allowedLicenses, "--ignore", psxModule)
+			"check", "./...", "--allowed_licenses="+allowedLicenses)
 		out, err := c.CombinedOutput()
 		res = append(res, result{out, err})
 	}
@@ -492,23 +468,54 @@ func licensesStep(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	return nil
 }
 
-// psx fails on any package of the build for goos under mod's path whose module is not mod, so that
-// go-licenses' --ignore of mod reaches that module and no other.
-func psx(ctx context.Context, goos, mod string, stderr io.Writer) error {
-	c := command(ctx, []string{"GOOS=" + goos}, "go", "list", "-deps", "-f", "{{if .Module}}{{.ImportPath}} {{.Module.Path}}{{end}}", "./...")
-	c.Stderr = child(stderr)
-	list, err := c.Output()
-	if err != nil {
-		return fmt.Errorf("go list for %s: %w", goos, err)
+// noCArches are the architectures noCStep reads the Linux build for.
+func noCArches() []string { return []string{"amd64", "arm64"} }
+
+// linuxCalls is the package sandbox makes its Linux calls by: a list without it is not the Linux
+// build's, and proves nothing.
+const linuxCalls = "golang.org/x/sys/unix"
+
+// noCStep is the no-c member: with cgo on, no package that sandbox or netblock is built from on Linux,
+// the standard library's among them, has a cgo file, so a program that imports sandbox needs no C
+// compiler for it. It reads the imports of those two alone: a program that imports net besides has
+// the standard library's C with cgo on.
+func noCStep(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if err := noArgs("no-c", args, stderr); err != nil {
+		return err
 	}
-	if bad := outside(string(list), mod); len(bad) != 0 {
-		fmt.Fprintf(stderr, "licenses: %s: a package under %s's path that is not of that module, which its ignore would pass:\n", goos, mod)
-		for _, l := range bad {
-			fmt.Fprintln(stderr, l)
+	for _, arch := range noCArches() {
+		c := command(ctx, []string{"GOOS=linux", "GOARCH=" + arch, "CGO_ENABLED=1"}, "go", "list", "-deps",
+			"-f", "{{.ImportPath}}{{range .CgoFiles}} {{.}}{{end}}", "./sandbox", "./sandbox/cmd/netblock")
+		c.Stderr = child(stderr)
+		list, err := c.Output()
+		if err != nil {
+			return fmt.Errorf("go list for linux/%s: %w", arch, err)
 		}
-		return errRed
+		if bad := withC(string(list)); len(bad) != 0 {
+			fmt.Fprintf(stderr, "no-c: linux/%s: with cgo on, sandbox is built from:\n%s\n", arch, strings.Join(bad, "\n"))
+			return errRed
+		}
 	}
+	fmt.Fprintf(stdout, "no-c: held for linux on %s\n", strings.Join(noCArches(), ", "))
 	return nil
+}
+
+// withC is what is wrong with list, a line "<import path> [cgo file]..." for each package: each line
+// that names a cgo file, and a list without linuxCalls.
+func withC(list string) []string {
+	var bad []string
+	linux := false
+	for line := range strings.Lines(list) {
+		f := strings.Fields(line)
+		if len(f) > 1 {
+			bad = append(bad, strings.TrimSpace(line))
+		}
+		linux = linux || len(f) > 0 && f[0] == linuxCalls
+	}
+	if !linux {
+		bad = append(bad, "no "+linuxCalls+", so the list is not the Linux build's")
+	}
+	return bad
 }
 
 // noticeStep hands measure notice-check the modules of the non-test build on linux, darwin and

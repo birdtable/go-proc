@@ -27,7 +27,7 @@ type unsafeAt struct {
 // no other: seccomp takes its program by address and package syscall has no
 // wrapper for it, so kernel_linux.go passes the pointer in the call's own
 // arguments, with a nolint for gosec's G103 on the line. The Landlock calls
-// are go-landlock's, and openat2 is x/sys unix's Openat2.
+// are landlock_linux.go's, held by a test of their own, and openat2 is x/sys unix's Openat2.
 func rawUnsafe() []unsafeAt {
 	return []unsafeAt{
 		{"uintptr(a.seccomp)", 3, "uintptr(unsafe.Pointer(&fprog))"},

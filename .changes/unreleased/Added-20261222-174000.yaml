@@ -1,6 +1,0 @@
-kind: Added
-body: |-
-    `proc.OnPath` says whether a name is a program on a `PATH` you give it, for a caller that asks what another process would find. It reads no `PATH` of its own process, unlike `exec.LookPath`, and starts nothing. `PathHit.Program` is the first file the system starts itself: on Unix one your user may execute, on Windows `name.exe`. `PathHit.Script`, on Windows alone, is the first file of exactly that name that starts with `#!`, which a shell runs and Windows does not.
-      - Empty and relative entries are skipped, and the answer doesn't say so. `PATHEXT` is not read, so a `.com`, `.bat` or `.cmd` file is not found.
-      - A name that is empty, `.` or `..`, or holds a separator or a NUL, is refused with an error that matches `proc.ErrProgramName`.
-time: 2026-12-22T17:40:00.000000+00:00

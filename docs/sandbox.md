@@ -12,8 +12,9 @@ the program runs under the system sandbox with the network and signals to proces
 and is not contained. Elsewhere the program is not run. What RunSignals gives, which is less, is
 [below](#signals-alone). A caller may not say a program is contained on macOS, nor that a file a
 process outside the block reads later, a shell's profile or a git hook beneath a read-write folder,
-is protected. A kernel at Landlock ABI 6 or later without erratum 2 is taken for one with no block,
-since go-landlock takes it for ABI 5 and cannot make the ruleset with the scopes.
+is protected. A kernel at Landlock ABI 6 or later without erratum 2 is taken for one with no block:
+its signal scope is stricter than the block's, so a thread that restricts itself further cannot
+signal the others of its process.
 
 With RunHolding the program itself is held to the folders, as a file like any other. Its real file,
 where its path ends once each symbolic link on it is followed, must be beneath a folder the caller
@@ -228,6 +229,5 @@ path is 86 bytes or more is refused with ErrNoBlock, by Run, RunHolding and Chec
 error names the folder and the length it could reach, never the kernel's bare EINVAL. Name a
 shorter folder in `Folders.Probe`, or in TMPDIR for Run.
 
-RunHolding also needs /proc mounted on
-Linux, since it names each folder to go-landlock by its descriptor's /proc/self/fd path; without
-it the run is refused with ErrNoBlock, and Check with folders says so first.
+RunHolding also needs /proc mounted on Linux: without /proc/self/fd the run is refused with
+ErrNoBlock, and Check with folders says so first.

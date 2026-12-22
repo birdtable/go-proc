@@ -4,24 +4,20 @@ package sandbox
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"unsafe"
 
-	"github.com/landlock-lsm/go-landlock/landlock"
-	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
 )
 
 // sunPath is the kernel's own: a uint holds neither difference unless syscall's sockaddr_un holds sunPath bytes.
 const _, _ = uint(sunPath - len(syscall.RawSockaddrUnix{}.Path)), uint(len(syscall.RawSockaddrUnix{}.Path) - sunPath)
 
-// linuxKernel is the kernel the Linux block asks, through package syscall,
-// and through go-landlock for the Landlock ruleset.
+// linuxKernel is the kernel the Linux block asks, through package syscall and
+// x/sys. Its Landlock calls are in landlock_linux.go.
 type linuxKernel struct{}
 
 // noNewPrivs sets no_new_privs on the thread runLinux locks: x/sys's Prctl
@@ -42,23 +38,7 @@ func (linuxKernel) stdioFamilies() ([3]int, error) {
 	})
 }
 
-// landlockABI asks go-landlock's call for the ABI the kernel speaks, and
-// for the errata it has fixed. A kernel that answers no errata, which one
-// older than the errata has, has fixed none.
-func (linuxKernel) landlockABI() (int, int, error) {
-	abi, err := ll.LandlockGetABIVersion()
-	if err != nil {
-		return 0, 0, err
-	}
-	errata, err := ll.LandlockGetErrata()
-	if err != nil {
-		errata = 0
-	}
-	return abi, errata, nil
-}
-
-// procFDs stats /proc/self/fd, by which restrictHeld names each rule's
-// folder to go-landlock.
+// procFDs stats /proc/self/fd, without which RunHolding runs nothing.
 func (linuxKernel) procFDs() error {
 	_, err := os.Stat("/proc/self/fd")
 	return err
@@ -70,19 +50,12 @@ func (linuxKernel) tempFolder() (string, error) {
 	return filepath.EvalSymlinks(os.TempDir())
 }
 
-// errNoRuleset is go-landlock making no ruleset for a block that asks for
-// one: a descriptor below zero, which it gives when there is nothing to
-// enforce.
-var errNoRuleset = errors.New("go-landlock made no ruleset, so nothing would restrict the program")
-
-// restrict makes the ruleset through go-landlock's Config.NewRulesetFD, with
-// each rule's folder opened here first, and restricts this thread to it.
-// go-landlock opens the paths it is given and follows a symbolic link, so a
-// folder is opened by O_PATH with no link followed in any name of its path,
-// and named to go-landlock by its descriptor (restrictHeld): the rule then
-// grants the folder that was opened, even if a link took its place, or the
-// place of a folder above it, since it was checked. Each descriptor is
-// closed once the ruleset is made.
+// restrict makes the ruleset, with each rule's folder opened here first, and
+// restricts this thread to it. A folder is opened by O_PATH with no link
+// followed in any name of its path, and given to the kernel by its descriptor
+// (restrictHeld): the rule then grants the folder that was opened, even if a
+// link took its place, or the place of a folder above it, since it was
+// checked. Each descriptor is closed once the ruleset is made.
 func (linuxKernel) restrict(handledFS, scoped uint64, rules []pathRule) (err error) {
 	held, err := openRules(rules)
 	defer func() {
@@ -120,26 +93,6 @@ func openRules(rules []pathRule) ([]heldRule, error) {
 		held = append(held, heldRule{r, dir})
 	}
 	return held, nil
-}
-
-// restrictHeld makes the ruleset from rules whose folders are open, each
-// named to go-landlock by its descriptor's /proc/self/fd path and never by
-// its own, and restricts this thread to it.
-func restrictHeld(handledFS, scoped uint64, rules []heldRule) error {
-	cfg := landlock.Config{HandledAccessFS: landlock.AccessFSSet(handledFS), Scoped: landlock.ScopedSet(scoped)}
-	lrules := make([]landlock.Rule, 0, len(rules))
-	for _, r := range rules {
-		lrules = append(lrules, landlock.PathAccess(landlock.AccessFSSet(r.allowed), "/proc/self/fd/"+strconv.Itoa(r.fd)))
-	}
-	fd, flags, err := cfg.NewRulesetFD(lrules...)
-	if err != nil {
-		return fmt.Errorf("go-landlock could not make the ruleset: %w", err)
-	}
-	if fd < 0 {
-		return errNoRuleset
-	}
-	err = ll.LandlockRestrictSelf(fd, flags)
-	return errors.Join(err, syscall.Close(fd))
 }
 
 // holdOutside binds the probe's two Unix sockets in a folder made for them

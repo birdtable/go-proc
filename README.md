@@ -168,7 +168,7 @@ netblock --read-write /work --read-only /usr -- /usr/bin/make lint
 | [`keep`](https://pkg.go.dev/github.com/birdtable/go-proc/keep) | Keeps one child running through `proc` for each item of a list it reads again and again. |
 | [`awake`](https://pkg.go.dev/github.com/birdtable/go-proc/awake) | Keeps the machine from idle sleep while a process runs: `caffeinate` on macOS and `systemd-inhibit` on Linux, run through `proc`, and a power request on Windows. |
 | [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service) | Installs, starts, queries and removes one service or timer, the user's or the computer's. Built on [`go-systemd`](https://github.com/coreos/go-systemd)'s `unit` package. |
-| [`sandbox`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox) | Runs a program with the network closed and its files held to folders. Built on [`go-landlock`](https://github.com/landlock-lsm/go-landlock) on Linux. |
+| [`sandbox`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox) | Runs a program with the network closed and its files held to folders, by Landlock and seccomp on Linux and `sandbox-exec` on macOS. |
 | [`sandbox/cmd/netblock`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox/cmd/netblock) | `sandbox` as a command. |
 | [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load) | The load average and the CPUs online, or `ErrNoAverage` where the system keeps none, and on Windows how many CPUs are busy. Built on [`gopsutil`](https://github.com/shirou/gopsutil) on Linux. |
 | [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory) | The machine's memory, swap, memory pressure and boot time. Built on [`procfs`](https://github.com/prometheus/procfs) on Linux. |
@@ -227,8 +227,8 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
 - [**`kardianos/service`**](https://github.com/kardianos/service): runs your own Go program as a
   service. go-proc's `service` installs any program, and you run the system's tool.
 - [**`go-landlock`**](https://github.com/landlock-lsm/go-landlock): restricts your own process on
-  Linux. `sandbox` builds on it with seccomp, adds macOS, and gives an error where the block can't
-  be held.
+  Linux. `sandbox` runs another program behind Landlock and seccomp, adds macOS, and gives an error
+  where the block can't be held.
 
 ## Status
 

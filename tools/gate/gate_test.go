@@ -17,7 +17,7 @@ import (
 // take, passes and checks nothing.
 func TestRunRefusesAStepOrArgumentsItDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{nil, {"nope"}, {"lint", "x"}, {"test-short"}, {"notice-check", "x"}, {"build", "x"}, {"lint-gate", "x"}, {"psx"}, {"licenses", "x"}, {"namespace"}, {"namespace", "-nope", "./proc/"}, {"namespace", "-cached", "./proc/"}} {
+	for _, args := range [][]string{nil, {"nope"}, {"lint", "x"}, {"test-short"}, {"notice-check", "x"}, {"build", "x"}, {"lint-gate", "x"}, {"psx"}, {"no-c", "x"}, {"licenses", "x"}, {"namespace"}, {"namespace", "-nope", "./proc/"}, {"namespace", "-cached", "./proc/"}} {
 		var out, errs bytes.Buffer
 		if code := run(context.Background(), args, &out, &errs); code != 2 {
 			t.Errorf("run(%q) exited %d, and want 2: %s%s", args, code, &out, &errs)
@@ -120,16 +120,23 @@ func keys(ks []key) []string {
 	return out
 }
 
-// What it costs when this fails: licenses' ignore of psx, which goes by prefix, passes a package of
-// another module under psx's path.
-func TestOutsideNamesAPackageUnderThePathOfAnotherModule(t *testing.T) {
+// What it costs when this fails: a package with C comes back under sandbox, or the step reads a list
+// that is not the Linux build's, and passes.
+func TestWithCNamesEachPackageWithACgoFileAndAListThatIsNotLinuxs(t *testing.T) {
 	t.Parallel()
-	const psx = "kernel.org/pub/linux/libs/security/libcap/psx"
-	list := psx + " " + psx + "\n" +
-		psx + "/sub " + psx + "\n" +
-		psx + "x/evil example.com/evil\n" +
-		"github.com/birdtable/go-proc/proc github.com/birdtable/go-proc\n"
-	if got, want := outside(list, psx), []string{psx + "x/evil example.com/evil"}; !slices.Equal(got, want) {
-		t.Errorf("outside is %q, and want %q", got, want)
+	const psx = "kernel.org/pub/linux/libs/security/libcap/psx psx.go psx_cgo.go"
+	for _, c := range []struct {
+		list string
+		want []string
+	}{
+		{"errors\n" + linuxCalls + "\n", nil},
+		{"errors\n" + psx + "\n" + linuxCalls + "\n", []string{psx}},
+		{"net cgo_linux.go\n" + linuxCalls + "\n", []string{"net cgo_linux.go"}},
+		{"errors\n", []string{"no " + linuxCalls + ", so the list is not the Linux build's"}},
+		{"", []string{"no " + linuxCalls + ", so the list is not the Linux build's"}},
+	} {
+		if got := withC(c.list); !slices.Equal(got, c.want) {
+			t.Errorf("withC(%q) is %q, and want %q", c.list, got, c.want)
+		}
 	}
 }
