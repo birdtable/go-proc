@@ -52,7 +52,8 @@ func heldNames() map[string]map[string]string {
 // macOS Disclaim shim's of the program, where disclaimShim calls disclaimExec, which execs it as its
 // own responsible process, and init hands in syscall.Exec, for no path, to put the open-file limit
 // back; and the sandbox block's of the program on Linux and on macOS, where spawnExec execs it and
-// syscall.Exec is handed in for the same reason.
+// syscall.Exec is handed in for the same reason. RunSignals' block execs on Linux through the same
+// function, and on macOS through one of its own, which names both again.
 func want() []string {
 	return []string{
 		// The Disclaim shim (ruling issuecomment-7276118442): posix_spawn with POSIX_SPAWN_SETEXEC and the
@@ -64,6 +65,10 @@ func want() []string {
 		"proc/shim_linux.go shimStart syscall.Exec",
 		"sandbox/kernel_darwin.go (darwinKernel).exec spawnExec",
 		"sandbox/kernel_darwin.go (darwinKernel).exec syscall.Exec",
+		// RunSignals' macOS start (ruling issuecomment-7950538475): POSIX_SPAWN_SETEXEC alone, so each
+		// descriptor and stream goes on as its own mark says, where exec's start closes all but the streams.
+		"sandbox/kernel_darwin.go (darwinKernel).execInheriting spawnExec",
+		"sandbox/kernel_darwin.go (darwinKernel).execInheriting syscall.Exec",
 		"sandbox/kernel_linux.go (linuxKernel).exec syscall.Exec",
 	}
 }
@@ -417,16 +422,17 @@ func extra(got, want []string) (more, missing []string) {
 }
 
 // TestTheModuleExecsOnlyAtTheExecsWantNames: the module's non-test source names syscall.Exec,
-// x/sys/unix's Exec, the sandbox's spawnExec or proc's disclaimExec only at its five execs, each
+// x/sys/unix's Exec, the sandbox's spawnExec or proc's disclaimExec only at its six execs, each
 // once: the Linux shim's of its second stage (shimSteps) and of the program (shimStart); the macOS
 // Disclaim shim's of the program, where it names both disclaimExec and syscall.Exec; and the
-// sandbox block's of the program on Linux, and on macOS, where it names both spawnExec and
-// syscall.Exec. It names each package's spawnAddr, posix_spawn's trampoline, only in its one file,
-// sandbox/spawn_darwin.go and proc/libc_darwin.go, where spawnExec and disclaimExec call it. A raw
-// execve is not this row's: the raw-syscall lint row keeps it to a file built for one system.
+// sandbox blocks' of the program on Linux, and on macOS, Run's (exec) and RunSignals'
+// (execInheriting), where each names both spawnExec and syscall.Exec. It names each package's
+// spawnAddr, posix_spawn's trampoline, only in its one file, sandbox/spawn_darwin.go and
+// proc/libc_darwin.go, where spawnExec and disclaimExec call it. A raw execve is not this row's:
+// the raw-syscall lint row keeps it to a file built for one system.
 //
 // What it costs when this fails: a new exec in the library replaces a process's image outside the
-// five whose environment, descriptors and privileges the shims and the block hold, and lint passes
+// six whose environment, descriptors and privileges the shims and the blocks hold, and lint passes
 // it once its line carries a //nolint, or, through spawnExec, disclaimExec or rawSyscall6 with
 // spawnAddr, with none.
 func TestTheModuleExecsOnlyAtTheExecsWantNames(t *testing.T) {
@@ -437,7 +443,7 @@ func TestTheModuleExecsOnlyAtTheExecsWantNames(t *testing.T) {
 	}
 	more, missing := extra(got, want())
 	for _, s := range more {
-		t.Errorf("an exec that is none of the five: %s; route it through a shim or the block, or name it in want with why", s)
+		t.Errorf("an exec that is none of the six: %s; route it through a shim or the block, or name it in want with why", s)
 	}
 	for _, s := range missing {
 		t.Errorf("an exec want names is not in the source: %s; take it out of want with the code", s)

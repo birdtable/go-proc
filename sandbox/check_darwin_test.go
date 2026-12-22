@@ -11,11 +11,11 @@ import (
 
 // TestCheckOnThisMacSaysWhichBlockItGives: on macOS, where sandbox-exec is there as the tests need,
 // Check with good folders and with none is nil with macOS's Block: the network, daemons by
-// mach-lookup and the terminal closed, and a signal to a process outside and launchd open. Good
+// mach-lookup, the terminal and a signal to a process outside closed, and launchd open. Good
 // folders hold the program, named by its real file; folders that leave its folder out are ErrUsage.
 //
-// What it costs when this fails: a caller asks first on macOS and is told the signals of processes
-// outside, or launchd, are closed, which the profile leaves open.
+// What it costs when this fails: a caller asks first on macOS and is told launchd is closed, which
+// the profile leaves open.
 func TestCheckOnThisMacSaysWhichBlockItGives(t *testing.T) {
 	t.Parallel()
 	dir := realTemp(t, "rw", "ro")

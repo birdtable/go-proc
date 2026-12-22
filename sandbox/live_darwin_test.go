@@ -34,7 +34,8 @@ const (
 const looker = "sandbox-looker"
 
 // systemChild is the exit of the test binary as a program only macOS's rows run, the mover or the
-// looker, when args, the process's arguments after its name, start with mover or looker.
+// looker, when args, the process's arguments after its name, start with mover or looker, or as one
+// the rows of the block of signals run.
 func systemChild(args []string) (int, bool) {
 	switch {
 	case len(args) > 0 && args[0] == mover:
@@ -42,7 +43,7 @@ func systemChild(args []string) (int, bool) {
 	case len(args) > 0 && args[0] == looker:
 		return looked(os.NewFile(1, "stdout"), args[1:]), true
 	}
-	return 0, false
+	return signalsChild(args)
 }
 
 // looked makes the call args[0] names on each path after it, and writes to out why when one is not

@@ -18,6 +18,14 @@ func runHere(n named, prog string, argv, environ []string) error {
 // checkHere is Check on macOS: the system sandbox's program is there to run.
 func checkHere(named) error { return checkMac(os.Stat) }
 
+// runSignalsHere is RunSignals on macOS: the system sandbox, with the signals' profile.
+func runSignalsHere(prog string, argv, environ []string) error {
+	return runMacSignals(darwinKernel{}, prog, argv, environ)
+}
+
+// checkSignalsHere is CheckSignals on macOS: the system sandbox's program is there to run.
+func checkSignalsHere() error { return checkMac(os.Stat) }
+
 // blockHere is the Block Check says macOS gives: its row of blockOn.
 func blockHere() Block { return blockOn("darwin") }
 

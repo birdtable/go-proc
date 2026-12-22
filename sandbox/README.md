@@ -43,6 +43,13 @@ default: // the block was set, and the program could not start
 }
 ```
 
+To keep a program from signalling anything but what it starts, and close nothing else, as for a test
+suite that ends processes by number:
+
+```go
+err := sandbox.RunSignals("/usr/bin/make", []string{"test"}, environ)
+```
+
 Ask first, with no side effects:
 
 ```go
@@ -66,7 +73,11 @@ for _, p := range sandbox.Programs() {
 - `Run(path, args, environ)`: set the block on this process and exec the program. Files stay open.
 - `RunHolding(folders, path, args, environ)`: the same, and every file outside the folders is
   denied, reads included. The program's loader and libraries are added read-only for you.
+- `RunSignals(path, args, environ)`: a block of signals alone. The program and what it starts signal
+  each other and no process outside. The network, the files, the streams and every descriptor are as
+  without it.
 - `Check(folders, path)`: would the block be set here, and which `Block` is it? Sets nothing.
+- `CheckSignals()`: the same for `RunSignals`. It asks only for what `RunSignals` uses.
 - `Programs()`: the system's own programs the block starts here, by absolute path, so you can
   check them before a run. On macOS: `/usr/bin/sandbox-exec` and `/usr/bin/true`. Elsewhere: none.
 - `Block`: what the block closes (`Network`, `Daemons`, `Terminal`, `Signals`, `ServiceManager`).
@@ -80,8 +91,10 @@ for _, p := range sandbox.Programs() {
 
 - **Linux 6.12 or later (amd64, arm64):** no privilege and no namespace. Landlock ABI 6 or later
   with erratum 2, a seccomp filter, and a probe before every run that proves the block holds. If
-  any step is missing, the program is not run.
-- **macOS:** the system sandbox, `sandbox-exec`, with a profile that denies the network.
+  any step is missing, the program is not run. `RunSignals` needs Landlock alone, on any
+  architecture, and has no probe.
+- **macOS:** the system sandbox, `sandbox-exec`, with a profile that denies the network and signals
+  to processes outside, or for `RunSignals` those signals alone.
 - **Windows, FreeBSD and anything else:** no block, so the program is not run (`ErrNoSystem`).
 
 ## What it does not hold
@@ -89,9 +102,14 @@ for _, p := range sandbox.Programs() {
 Know these before you rely on it.
 
 - **macOS is not containment.** launchd answers behind the profile, so a program can start a loaded
-  agent of the account, which runs outside the sandbox with the network open. It can also signal a
-  process outside. Apple marks `sandbox-exec` deprecated, and there is no probe at run time.
-  `Check` says so: `Signals` and `ServiceManager` are false there.
+  agent of the account, which runs outside the sandbox with the network open. Apple marks
+  `sandbox-exec` deprecated, and there is no probe at run time. `Check` says so: `ServiceManager` is
+  false there. A signal to a process outside is refused from v0.44.0 on; before it, it was open.
+- **`RunSignals` stops a wrong number, not an attacker.** launchd, systemd, a daemon and a shared
+  terminal stay open, and each can be asked to signal for the program.
+- **On macOS one block starts inside another only with the same profile.** `Run` inside `RunSignals`,
+  or the reverse, is `ErrNoBlock`, and so is `Run` of v0.44.0 inside `Run` of an earlier version.
+  [docs/sandbox.md](../docs/sandbox.md#a-block-inside-another) has the table.
 - **A file something outside the block runs later** (a shell profile, a git hook beneath a
   read-write folder) is not protected.
 - **Linux does not hold a file's metadata** (`stat`), and a descriptor open before the block, a
@@ -123,7 +141,8 @@ Know these before you rely on it.
 
 Say what you can prove: on Linux, the program runs with the network closed and its files held to
 the folders you named and the folders its loader and libraries load from. On macOS, it runs under
-the system sandbox with the network denied, and is not contained. [docs/sandbox.md](../docs/sandbox.md) has the full list, with the probe, the daemons it
+the system sandbox with the network and signals to processes outside denied, and is not contained.
+[docs/sandbox.md](../docs/sandbox.md) has the full list, with the probe, the daemons it
 closes and the folders it refuses.
 
 ## Reference

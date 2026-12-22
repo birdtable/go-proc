@@ -14,7 +14,7 @@ import (
 // with ErrNoBlock and ErrNoSystem, which say this system gives no block at all,
 // and match errors.ErrUnsupported, and never with
 // ErrUsage: the program is one Run takes, and the block is what is missing.
-// Check's Block is the zero one, nothing closed.
+// Check's Block is the zero one, nothing closed. RunSignals and CheckSignals refuse the same way.
 //
 // What it costs when this fails: a caller on a system with no block is told its line is wrong, or runs
 // the program with the network open.
@@ -27,7 +27,10 @@ func TestRunAndCheckRefuseWhereTheSystemGivesNoBlock(t *testing.T) {
 	dir := realTemp(t, "rw")
 	b, checked := Check(Folders{}, self)
 	held, checkedHolding := Check(Folders{ReadWrite: []string{dir}}, self)
+	signals, checkedSignals := CheckSignals()
 	for claim, err := range map[string]error{
+		"RunSignals":         RunSignals(self, []string{"-test.run=^$"}, nil),
+		"CheckSignals":       checkedSignals,
 		"Run":                Run(self, []string{"-test.run=^$"}, nil),
 		"RunHolding":         RunHolding(Folders{ReadWrite: []string{dir}}, self, []string{"-test.run=^$"}, nil),
 		"Check":              checked,
@@ -37,8 +40,8 @@ func TestRunAndCheckRefuseWhereTheSystemGivesNoBlock(t *testing.T) {
 			t.Errorf("%s: %v, want ErrNoBlock, ErrNoSystem and errors.ErrUnsupported, never ErrUsage", claim, err)
 		}
 	}
-	if b != (Block{}) || held != (Block{}) {
-		t.Errorf("Check: Block %+v, and %+v with folders, want nothing closed", b, held)
+	if b != (Block{}) || held != (Block{}) || signals != (Block{}) {
+		t.Errorf("Check: Block %+v, %+v with folders, and CheckSignals: %+v, want nothing closed", b, held, signals)
 	}
 }
 

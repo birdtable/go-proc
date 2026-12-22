@@ -144,6 +144,10 @@ func (k *fakeKernel) exec(prog string, argv, _ []string) error {
 	k.ran = append([]string{prog}, argv...)
 	return k.step("exec")
 }
+func (k *fakeKernel) execInheriting(prog string, argv, _ []string) error {
+	k.ran = append([]string{prog}, argv...)
+	return k.step("execInheriting")
+}
 func (k *fakeKernel) dryRun(path string, args []string) (int, []byte, error) {
 	k.dried = append([]string{path}, args...)
 	if err := k.step("dryRun"); err != nil {
@@ -349,7 +353,7 @@ func lastOf(calls []string) string {
 // profile in a dry run of the sandbox around /usr/bin/true, marks the
 // descriptors again, and execs the
 // system sandbox by its absolute path with the profile that denies the
-// network, then the program and its arguments.
+// network and signals to processes outside, then the program and its arguments.
 //
 // What it costs when this fails: the sandbox is started with a profile that lets the network through, or
 // without the check of the streams, and the program has the network.
@@ -363,7 +367,7 @@ func TestTheMacBlockChecksTheStreamsThenRunsTheSandbox(t *testing.T) {
 	if want := []string{sandboxProgram, "-p", macosProfile, macNoop}; !slices.Equal(k.dried, want) {
 		t.Errorf("the dry run was %q, want %q, the profile around a program that does nothing", k.dried, want)
 	}
-	want := append([]string{"/usr/bin/sandbox-exec", "/usr/bin/sandbox-exec", "-p", `(version 1)(allow default)(deny network*)(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)`}, member()...)
+	want := append([]string{"/usr/bin/sandbox-exec", "/usr/bin/sandbox-exec", "-p", `(version 1)(allow default)(deny network*)(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)(deny signal)(allow signal (target same-sandbox))`}, member()...)
 	if !slices.Equal(k.ran, want) {
 		t.Errorf("the program run was %q, want %q", k.ran, want)
 	}
@@ -435,7 +439,7 @@ func TestEachStepOfTheMacBlockThatFailsRefusesTheRun(t *testing.T) {
 }
 
 // TestRunTakesAProgramByItsAbsolutePathOnly: a program that is not named by
-// its absolute path is a usage error from Run and RunHolding on every
+// its absolute path is a usage error from Run, RunHolding and RunSignals on every
 // system, before any step is set, so the tests' own process is never
 // blocked. The error names the program and speaks of no command line: no
 // command and no --.
@@ -452,6 +456,7 @@ func TestRunTakesAProgramByItsAbsolutePathOnly(t *testing.T) {
 		for call, err := range map[string]error{
 			"Run":        Run(path, []string{"lint"}, nil),
 			"RunHolding": RunHolding(Folders{ReadWrite: []string{dir + "/rw"}}, path, nil, nil),
+			"RunSignals": RunSignals(path, []string{"lint"}, nil),
 		} {
 			ran++
 			if !errors.Is(err, ErrUsage) {
@@ -466,7 +471,7 @@ func TestRunTakesAProgramByItsAbsolutePathOnly(t *testing.T) {
 			}
 		}
 	}
-	if ran < 2*len(paths) {
+	if ran < 3*len(paths) {
 		t.Fatalf("ran %d calls", ran)
 	}
 }
