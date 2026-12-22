@@ -369,8 +369,11 @@ import (
 // profile and its dry run, which Run's block shares, and the signal clauses in Run's own profile
 // (sandbox.go 140), the macOS start that keeps each descriptor's mark (spawn_darwin.go 9,
 // kernel_darwin.go 4), and each system's half (system_darwin.go 8, system_linux.go 8,
-// system_other.go 6).
-const Ceiling = 24829
+// system_other.go 6). 24924 is that 24829 and 95 of the wait on Windows for a killed job to be empty:
+// the wait on the job's count and its bound (emptied_windows.go 34), Run's use of it (proc_windows.go
+// 28) and Foreground's (foreground_windows.go 18), and the docs of what has ended when Run, Foreground
+// and Stop return (run.go 10, foreground.go 1, detach.go 4).
+const Ceiling = 24924
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

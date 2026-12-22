@@ -28,6 +28,10 @@ import (
 //
 //   - pipe-nested <pipe> <then>: starts a holding helper, writes its own pid and the holder's to
 //     the named pipe, waits for a byte back, then exits 0, or holds.
+//   - pipe-scribble <pipe> <then> <file>: as pipe-nested, but the process it starts is scribble <file>,
+//     which has written to the file by the time the two pids are in the pipe.
+//   - scribble <file>: appends a byte to file, writes "wrote" and a newline to stdout, then goes on
+//     appending, a byte at a time and scribbleMax bytes at most, and holds.
 //   - runner-ok: runs a write helper with Run, inside the job this helper is in, and exits 0 when
 //     it ran to its own exit with its output whole.
 //   - runner-hold <pipe>: runs pipe-nested <pipe> hold with Run, and lives as long as it does.
@@ -57,6 +61,10 @@ func systemHelper(mode string, args []string) (int, bool) {
 		return stopBrk(), true
 	case mode == "pipe-nested" && len(args) == 2:
 		return pipeNested(args[0], args[1]), true
+	case mode == "pipe-scribble" && len(args) == 3:
+		return pipeScribble(args[0], args[1], args[2]), true
+	case mode == "scribble" && len(args) == 1:
+		return scribble(args[0]), true
 	case mode == "runner-ok" && len(args) == 0:
 		res, err := runner("write", "3", "0", "exit")
 		if err == nil && (res.Code != 0 || string(res.Stdout) != "ooo") {
@@ -115,18 +123,67 @@ func pipeNested(pipe, how string) int {
 	if err != nil {
 		return wrote(0, err)
 	}
+	return pipeTold(pipe, how, child.Process.Pid)
+}
+
+// pipeTold writes this helper's pid and child to the named pipe, waits for a byte back, then exits 0,
+// or holds.
+func pipeTold(pipe, how string, child int) int {
 	f, err := os.OpenFile(pipe, os.O_RDWR, 0)
 	if err != nil {
 		return wrote(0, err)
 	}
 	defer f.Close()
-	if code := wrote(fmt.Fprintf(f, "%d %d\n", os.Getpid(), child.Process.Pid)); code != 0 {
+	if code := wrote(fmt.Fprintf(f, "%d %d\n", os.Getpid(), child)); code != 0 {
 		return code
 	}
 	if _, err := f.Read(make([]byte, 1)); err != nil {
 		return wrote(0, err)
 	}
 	return then(how)
+}
+
+// scribbleMax is the most bytes a scribble helper appends, so one nothing ends fills no disk.
+const scribbleMax = 64 << 20
+
+// pipeScribble is the pipe-scribble helper.
+func pipeScribble(pipe, how, file string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	child := &process{Path: exe, Args: []string{exe, helperMode + "scribble", file}}
+	out, err := child.StdoutPipe()
+	if err != nil {
+		return wrote(0, err)
+	}
+	if err := startTestProcess(child); err != nil {
+		return wrote(0, err)
+	}
+	if line, err := bufio.NewReader(out).ReadString('\n'); err != nil {
+		return wrote(0, fmt.Errorf("the scribble helper said %q: %w", line, err))
+	}
+	return pipeTold(pipe, how, child.Process.Pid)
+}
+
+// scribble is the scribble helper.
+func scribble(file string) int {
+	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return wrote(0, err)
+	}
+	defer f.Close()
+	for n := range scribbleMax {
+		if code := wrote(f.Write([]byte{'s'})); code != 0 {
+			return code
+		}
+		if n == 0 {
+			if code := wrote(fmt.Fprintln(os.Stdout, "wrote")); code != 0 {
+				return code
+			}
+		}
+	}
+	return then("hold")
 }
 
 // runner runs the test binary as the helper of mode with args, under Run.

@@ -45,6 +45,11 @@ type group struct {
 	ended bool
 	// cut is set once a cancel ended the job.
 	cut bool
+	// killed is set once terminate ended the job. Set by the child's exit, it has wait wait for the job
+	// to hold no process before it reads what is left; live is the job's count of active processes that
+	// wait reads, which a test of the package plants.
+	killed bool
+	live   func() (int, error)
 	// peak is the job's PeakProcessMemoryUsed, read as the job ends, and peakRead whether it was.
 	peak     uint64
 	peakRead bool
@@ -96,7 +101,7 @@ func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTer
 	if err := holdJob(job, Limits{Processes: lim.Processes}, false); err != nil {
 		return nil, errors.Join(fmt.Errorf("proc: setting the child's job to kill on close, and its limits: %w", err), windows.CloseHandle(job))
 	}
-	g := &group{cmd: cmd, job: job, grace: grace, lim: lim}
+	g := &group{cmd: cmd, job: job, live: liveOf(job), grace: grace, lim: lim}
 	if lim != (Limits{}) {
 		if g.watch, err = watch(job, hit); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(job))
@@ -380,12 +385,20 @@ func (g *group) kill() error {
 	return g.terminate()
 }
 
-// terminate ends every process in the job, the caller holding the lock.
+// terminate ends every process in the job, the caller holding the lock, and notes that it did.
 func (g *group) terminate() error {
 	if err := windows.TerminateJobObject(g.job, 1); err != nil {
 		return fmt.Errorf("proc: ending the child's job: %w", err)
 	}
+	g.killed = true
 	return nil
+}
+
+// wasKilled is whether terminate ended the job.
+func (g *group) wasKilled() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.killed
 }
 
 // holdParent does nothing: every run's job already ends its whole tree when the caller dies
@@ -412,9 +425,23 @@ func (g *group) wasCut() bool {
 // the grace, and the rest of its tree is ended then. An end a cancel left for later is stopped, or
 // waited for when it has begun. killed is how the job's ends went, a break that could not be sent
 // with them, and waited is the reap's, as exec's Wait gives it.
+//
+// The job's end only starts each process's, so wait then waits until the job counts none, once and
+// for a bounded time (emptied): before it reads what is left, where a cancel had ended the job, so a
+// process only late to exit is not left; and after it, where the child exited and left a process,
+// which is ended here. A job the child left empty is waited for in neither. The lock is not held
+// through the wait.
 func (g *group) wait() (killed, waited error) {
 	waited = g.reap()
+	cut := g.wasKilled()
+	if cut {
+		emptied(g.live)
+	}
 	g.left, g.held = jobLeft(g.job, g.leader.Pid(), g.countLag)
+	// A kill that fails here is stop's to say, which ends the job again.
+	if g.left && !cut && g.kill() == nil {
+		emptied(g.live)
+	}
 	killed = g.stop()
 	g.mu.Lock()
 	late, fired, unsent := g.late, g.fired, g.unsent
@@ -426,7 +453,8 @@ func (g *group) wait() (killed, waited error) {
 	return errors.Join(unsent, killed), waited
 }
 
-// leftOver is whether the job held a live process once the child's wait returned.
+// leftOver is whether the job held a live process once the child's wait returned, and the wait after
+// a cancel's kill with it.
 func (g *group) leftOver() bool { return g.left }
 
 // heldOver is what the job held once the child's wait returned, as jobLeft named it.
@@ -434,8 +462,8 @@ func (g *group) heldOver() []HeldProcess { return g.held }
 
 // stop reads the job's peak, then ends every process in the job, reads what the job said of its
 // limits to its end, and closes the job and the child's handle held; a second stop does nothing. The
-// job keeps its peak until its handle closes, so the reading, taken first, is the run's whole,
-// whatever the end did.
+// job keeps its peak until its handle closes, so the reading is the run's whole, whatever ended the
+// job before it. It waits for no process: wait has.
 func (g *group) stop() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()

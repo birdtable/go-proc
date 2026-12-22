@@ -282,6 +282,10 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 // On a system with no tree to name the error wraps errors.ErrUnsupported.
 // Stop asks nothing first: Interrupt asks the tree to stop, with a signal its programs can catch.
 //
+// Stop waits for no process to exit, but on macOS, where it kills until no live process of the group
+// answers: on Windows and Linux it returns once the kill is sent, and a process of the tree may run
+// for a moment more. Leader.Wait waits for the tree's leader, and for that process alone.
+//
 // An id is a name, not a capability: on Unix anyone may build one for a session leader from its pid
 // and start time, which the system shows, so holding one proves nothing. What holds is the kill's own
 // permission check, which an id does not widen. On Windows an id is a session's number and a job's
