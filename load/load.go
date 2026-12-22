@@ -9,7 +9,8 @@
 // fails. Windows keeps no load average (gopsutil makes one up from a processor queue; load takes
 // none of it), so there, on every other system, and when the source cannot be read or parsed, Read
 // returns an error that matches ErrNoAverage and errors.ErrUnsupported, never a zero Reading in its
-// place. It starts no program.
+// place. On Windows Busy gives another figure, how many CPUs were busy over a window, which is no load
+// average. It starts no program.
 package load
 
 import (

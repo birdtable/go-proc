@@ -360,8 +360,12 @@ import (
 // 29), what Leader.Wait lets go between the exit and the reap, and Release never does
 // (treeleader_other.go 21, treeleader_windows.go 15, treeleader.go 8), and Cmd.EndWithParent's doc of
 // an exec (run.go 1). 24503 is that 24497 and 6 of Leader.Pid kept after Release, where it was -1 on
-// Unix, with its doc (treeleader_other.go 3, treeleader_windows.go 2, treeleader.go 1).
-const Ceiling = 24503
+// Unix, with its doc (treeleader_other.go 3, treeleader_windows.go 2, treeleader.go 1). 24654 is that
+// 24503 and 151 of load.Busy, how many CPUs are busy on Windows: the call, its checks and its
+// arithmetic, with their docs (busy.go 94), GetSystemTimes and the refusal of a second processor group
+// (busy_windows.go 43), the refusal elsewhere (busy_other.go 13), and the package doc naming it
+// (load.go 1).
+const Ceiling = 24654
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

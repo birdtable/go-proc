@@ -26,6 +26,12 @@ kernel	TestReadOnWindowsIsTheRunningVersion	windows	On Windows, Read's release i
 kernel	TestWSLIsAKernelMicrosoftBuilt	all	A kernel is WSL's when "microsoft" appears, in any case, in its release or version: WSL1's 4.4.0-19041-Microsoft and WSL2's -microsoft-standard-WSL2 are, and a distribution's own kernel, macOS's and one with no name are not.
 kernel	TestWSLIsFalseOffLinux	darwin,windows	On macOS and Windows, WSL is false with no error.
 kernel	TestWSLOnLinuxAsksTheRunningKernel	linux	On Linux, WSL is whether the kernel Read gives is one Microsoft built, with no error.
+load	TestBusyEndsWithItsCtx	windows	On Windows, a ctx that ended before Busy, or ends in its window, ends it then, with the zero BusyReading and an error that matches the ctx's cause.
+load	TestBusyIsRefusedAsUnsupportedOffWindows	linux,darwin	On Linux and macOS, Busy gives the zero BusyReading and an error that matches errors.ErrUnsupported, whatever the window.
+load	TestBusyIsTheShareOfTheTimeThatWasNotIdleTimesTheCPUs	all	Busy's figure is the share of the time that passed that was not idle, times the CPUs: 0 when all of it was idle, and CPUs when none was.
+load	TestBusyRefusesAWindowTooShortForTheCounters	windows	On Windows, Busy refuses a window under 100 milliseconds, zero and below included, with the zero BusyReading and an error that names the window.
+load	TestBusyRefusesCountersThatGiveNoFigure	all	Counters that went back, did not move or give a figure outside 0 to CPUs, and a count of CPUs that changed in the window, are an error with the zero BusyReading, never a figure made to fit.
+load	TestBusyRefusesMoreThanOneProcessorGroup	windows	On Windows, Busy refuses a machine of more than one processor group with an error that matches errors.ErrUnsupported.
 load	TestOnlineIsTheActiveProcessorsOfEveryGroup	windows	On Windows, Online counts the processors active in every processor group: at least runtime.NumCPU() and at most GetMaximumProcessorCount over every group.
 load	TestReadRefusesWithErrNoAverageOnWindows	windows	On Windows, Read returns the zero Reading and an error that matches ErrNoAverage and errors.ErrUnsupported, as Windows keeps no load average.
 memory	TestAvailableIsFreePurgeableAndExternalFromOneSnapshot	darwin	On macOS, Read's Available is exactly its Free, Purgeable and External from one snapshot, its Speculative at most its External and so not added again, and its Inactive above 0, at most the Total and within 5% of vm_stat's inactive pages times its page size.

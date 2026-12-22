@@ -170,7 +170,7 @@ netblock --read-write /work --read-only /usr -- /usr/bin/make lint
 | [`service`](https://pkg.go.dev/github.com/birdtable/go-proc/service) | Installs, starts, queries and removes one service or timer, the user's or the computer's. Built on [`go-systemd`](https://github.com/coreos/go-systemd)'s `unit` package. |
 | [`sandbox`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox) | Runs a program with the network closed and its files held to folders. Built on [`go-landlock`](https://github.com/landlock-lsm/go-landlock) on Linux. |
 | [`sandbox/cmd/netblock`](https://pkg.go.dev/github.com/birdtable/go-proc/sandbox/cmd/netblock) | `sandbox` as a command. |
-| [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load) | The load average and the CPUs online, or `ErrNoAverage` where the system keeps none. Built on [`gopsutil`](https://github.com/shirou/gopsutil) on Linux. |
+| [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load) | The load average and the CPUs online, or `ErrNoAverage` where the system keeps none, and on Windows how many CPUs are busy. Built on [`gopsutil`](https://github.com/shirou/gopsutil) on Linux. |
 | [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory) | The machine's memory, swap, memory pressure and boot time. Built on [`procfs`](https://github.com/prometheus/procfs) on Linux. |
 | [`kernel`](https://pkg.go.dev/github.com/birdtable/go-proc/kernel) | The running kernel's release and version, by `uname` on Unix and `RtlGetVersion` on Windows, and whether you run under WSL. |
 
@@ -192,9 +192,9 @@ A figure a system doesn't give is left unset, never a zero. go-proc's own tests 
 
 ## Platforms
 
-Tested in CI on Linux (amd64), macOS (arm64) and Windows (amd64) on every pull request, and daily
-on main on those three and on Linux and Windows on arm64 and macOS on amd64. Built on Solaris,
-illumos and AIX.
+Tested in CI on Linux (amd64), macOS (arm64) and Windows (amd64) on a pull request once a
+maintainer asks for the full run, and daily on main on those three and on Linux and Windows on
+arm64 and macOS on amd64. Built on Solaris, illumos and AIX.
 
 Where a system can't hold what you ask, you get an error before anything starts. A run this
 system can't make wraps `proc.ErrRefused`, and a call it has no way to make wraps
@@ -240,7 +240,7 @@ each held by a test.
 
 - [API reference](https://pkg.go.dev/github.com/birdtable/go-proc)
 - [proc on each system](docs/proc.md), [sandbox](docs/sandbox.md), [service](docs/service.md) and [kernel](docs/kernel.md) in depth
-- Each package but `proc` has a README of its own, such as [keep's](keep/README.md).
+- Each package above but `proc` and `sandbox/cmd/netblock` has a README of its own, such as [keep's](keep/README.md).
 - [Contributing](CONTRIBUTING.md), and the [issue forms](https://github.com/birdtable/go-proc/issues/new/choose) for a bug or a feature
 
 ## Security
