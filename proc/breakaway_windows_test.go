@@ -443,6 +443,68 @@ func TestATreeThatAllowsBreakawayLetsGoOnlyWhatAsks(t *testing.T) {
 	}
 }
 
+// TestEndTreeIDEndsWhatLeftOnlyWhileItsParentRuns: a second tree that left a first one with Breakaway is
+// ended by EndTreeID of the first while the process that started it runs, here the first one's leader.
+// Where that process has exited, here a program of a run of the leader's, nothing leads from the first
+// tree to the second: it runs on, and its own Stop ends it.
+//
+// What it costs when this fails: the docs of AllowBreakaway name the wrong processes, so a caller that
+// ends a tree by EndTreeID leaves one it counted on ending, or ends a session host that was to stay.
+func TestEndTreeIDEndsWhatLeftOnlyWhileItsParentRuns(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	for _, c := range []struct {
+		name string
+		by   []string // the mode the leader runs, before leave-by's own arguments
+		ends bool
+	}{
+		{"its parent runs", []string{"leave-by"}, true},
+		{"its parent has exited", []string{"run-asks", "leave-by"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := watching(t)
+			args := slices.Concat(c.by[1:], []string{"true", strconv.Itoa(int(PriorityNormal)), w.name})
+			first, said := leads(t, Detached{Breakaway: true, AllowBreakaway: true}, nil, c.by[0], args...)
+			got := lines(t, said, 3)
+			if got["done"] != "0 true" {
+				t.Fatalf("the leader's helper gave %q, want 0 and a mode", got["done"])
+			}
+			second := TreeID(got["id"])
+			t.Cleanup(func() { _ = Stop(second) }) // one that has ended is stale
+			tree := w.opened(t)
+			end, err := EndTreeID(first.ID, 0)
+			if err != nil {
+				t.Fatalf("EndTreeID of the first tree = %+v, %v, want nil", end, err)
+			}
+			if c.ends {
+				for i, h := range tree {
+					if !endsIn(t, h, endsWithin) {
+						t.Errorf("process %d of the second tree still runs %v after EndTreeID of the first, want it ended, as its parent ran", i+1, endsWithin)
+					}
+				}
+				return
+			}
+			for i, h := range tree {
+				pid, err := windows.GetProcessId(h)
+				if err != nil {
+					t.Fatalf("the pid of process %d of the second tree: %v", i+1, err)
+				}
+				// What it ended is asked too: a process just ended may not have exited yet, so it reads as running.
+				if _, took := signalledHas(end, int(pid)); took || endsIn(t, h, 0) {
+					t.Errorf("process %d of the second tree, pid %d, ended with EndTreeID of the first, which ended %v, want it running, as its parent had exited", i+1, pid, end.Signalled)
+				}
+			}
+			if err := Stop(second); err != nil {
+				t.Errorf("Stop of the second tree: %v, want nil", err)
+			}
+			ended(t, "the second tree, stopped by its id", tree)
+		})
+	}
+}
+
 // TestATreeThatDoesNotAllowBreakawayLetsNothingLeave: in a first tree started with Breakaway alone, by
 // a caller in no job, a Start with Breakaway is ErrNoBreakaway and leaves no process: by its leader,
 // where the error names the caller's own job and no process is made, and by a program of a run with
