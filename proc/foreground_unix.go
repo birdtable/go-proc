@@ -137,7 +137,7 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 // exits. A no sends nothing and is no error, as the wait for the exit then answers; an ask that fails
 // sends nothing and is one. A group gone, or out of reach (EPERM), is no error.
 func (t foreRef) pass(sig syscall.Signal) error {
-	if is, err := t.ask(t.pid); err != nil || !is {
+	if _, err := t.ask(t.pid); err != nil {
 		return err
 	}
 	if err := signalPid(t.kill, -t.pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) && !errors.Is(err, syscall.EPERM) {

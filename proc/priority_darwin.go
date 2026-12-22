@@ -107,8 +107,8 @@ func shimStarted(by unnamedEnd, cmd *process, r, ew *os.File, written <-chan str
 		<-written
 		return nil
 	}
-	is, askErr := by.ask(cmd.Process.Pid)
-	if is && askErr == nil {
+	_, askErr := by.ask(cmd.Process.Pid)
+	if askErr == nil {
 		_ = signalPid(by.signal, cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // a shim that exited already is not killed, and is reaped alike
 	}
 	_ = ew.Close() //nolint:errcheck // the writer's end, closed under it so it ends

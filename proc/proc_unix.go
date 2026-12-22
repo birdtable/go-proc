@@ -568,16 +568,12 @@ func (g *group) ours(pid int) error {
 	case g.ask == nil:
 		return nil
 	}
-	is, err := g.ask(pid)
+	_, err := g.ask(pid)
 	if err != nil {
 		if g.askErr == nil {
 			g.askErr = fmt.Errorf("proc: the program's process group was not sent a signal, and may run on: %w", err)
 		}
 		return errUnasked
-	}
-	if !is {
-		g.reaped = true
-		return errReaped
 	}
 	return nil
 }
