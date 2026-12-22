@@ -452,10 +452,13 @@ func TestATreeThatDoesNotAllowBreakawayLetsNothingLeave(t *testing.T) {
 		"asks":          {"refused": "own", "stages": "-", "left": "0", "done": "0 true"},
 		"run-asks asks": {"refused": "outer", "stages": "guarded,asked", "left": "0", "done": "0 true"},
 	} {
-		args := strings.Fields(mode)
-		_, said := leads(t, Detached{Breakaway: true}, nil, args[0], args[1:]...)
-		if got := lines(t, said, 4); !maps.Equal(got, want) {
-			t.Errorf("%s in a tree with no AllowBreakaway: %q, want %q", mode, got, want)
-		}
+		t.Run(mode, func(t *testing.T) { // its own test, as lines ends one that has failed
+			t.Parallel()
+			args := strings.Fields(mode)
+			_, said := leads(t, Detached{Breakaway: true}, nil, args[0], args[1:]...)
+			if got := lines(t, said, 4); !maps.Equal(got, want) {
+				t.Errorf("%s in a tree with no AllowBreakaway: %q, want %q", mode, got, want)
+			}
+		})
 	}
 }
