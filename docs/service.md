@@ -89,9 +89,10 @@ RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
 ### A program that crashes on Windows (RestartOnFailure)
 
 On Windows the task a Description renders does not bring back a program that crashed: Task Scheduler
-tries again only one it could not start. A live test watches each case for 150 seconds: a program
-that exits with 3, run by Start and by a trigger, one ended by taskkill /F and one ended by Stop each
-ran once, and one that was not there at Start ran once it was put there, with no second Start.
+tries again only one it could not start. A live test in CI's daily run watches each case for 150
+seconds: a program that exits with 3, run by Start and by a trigger, one ended by taskkill /F and one
+ended by Stop each ran once, and one that was not there at Start ran once it was put there, with no
+second Start.
 
 For a program that has to come back there, make the task's program one that keeps the worker running,
 as [`keep`](../keep/README.md) does. It runs a child again however it ended, after exit 0 too, so it

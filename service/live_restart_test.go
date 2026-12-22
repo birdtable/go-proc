@@ -74,10 +74,6 @@ func failedStart(t *testing.T, system string) loginUnit {
 	program := filepath.Join(folder, "app.exe")
 	u := restarted(t, filepath.Join(folder, "pids"), Description{Argv: []string{program, "/c", "echo 0 >>pids"}, Dir: folder})
 	installed(t, u.p, u.run)
-	out, code, err := u.run(t.Context(), []string{"schtasks", "/query", "/tn", u.p.Name, "/xml"})
-	if held := bytes.ReplaceAll(out, []byte{0}, nil); err != nil || code != 0 || !bytes.Contains(held, []byte("<Count>999</Count>")) {
-		t.Errorf("the system holds the task as (exit %d, %v) %s\nwant the plan's count of 999", code, err, held)
-	}
 	if got := taskResult(t, u.run, u.p.Name); got != taskNotRunYet {
 		t.Errorf("before the first start the last run result is %#x, want %#x", got, taskNotRunYet)
 	}
@@ -104,14 +100,33 @@ func failedStart(t *testing.T, system string) loginUnit {
 	return u
 }
 
+// TestATaskIsHeldWithItsRestartCountOnWindows: built with -tags live, on Windows, a made-up task with
+// RestartOnFailure, installed and never started, is held by the system with the count of 999 the plan
+// wrote. On another system it checks nothing, since only Task Scheduler has the setting.
+//
+// What it costs when this fails: Task Scheduler takes the task and drops its setting, and a program that
+// could not be started is not tried again.
+func TestATaskIsHeldWithItsRestartCountOnWindows(t *testing.T) {
+	t.Parallel()
+	if here().goos != "windows" {
+		return
+	}
+	u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
+	installed(t, u.p, u.run)
+	out, code, err := u.run(t.Context(), []string{"schtasks", "/query", "/tn", u.p.Name, "/xml"})
+	if held := bytes.ReplaceAll(out, []byte{0}, nil); err != nil || code != 0 || !bytes.Contains(held, []byte("<Count>999</Count>")) {
+		t.Errorf("the system holds the task as (exit %d, %v) %s\nwant the plan's count of 999", code, err, held)
+	}
+}
+
 // TestATaskIsTriedAgainWhenItsProgramCouldNotStartAndNotWhenItEndedOnWindows: built with -tags live,
 // on Windows, five made-up tasks with RestartOnFailure, side by side, and one wait of 150 seconds. The
 // first is started once with no program there, and its last run result reads "file not found"; its
 // program is then put there, and has run by the end of the wait with no second Start. The other four
 // ran once and not again in the 150 seconds after they ended: a program that exits with 3, run by
-// Start and by a trigger, one ended by taskkill /F, and one ended by Stop. The system holds the count
-// of 999 the plan wrote. On another system it checks nothing, since only Task Scheduler reads the
-// setting so.
+// Start and by a trigger, one ended by taskkill /F, and one ended by Stop. On another system it checks
+// nothing, since only Task Scheduler reads the setting so. It takes about six minutes, so on Windows
+// CI's daily run is what runs it: the live job of a pull request and of main is -short and skips it.
 //
 // What it costs when this fails: the docs tell a person that a program that crashed on Windows stays
 // down, or that one that could not start is tried again, and Windows does otherwise.
@@ -119,6 +134,9 @@ func TestATaskIsTriedAgainWhenItsProgramCouldNotStartAndNotWhenItEndedOnWindows(
 	t.Parallel()
 	if here().goos != "windows" {
 		return
+	}
+	if testing.Short() {
+		t.Skip("daily run: waits 150 s for a task to be tried again")
 	}
 	const most = 150 * time.Second // two of the task's intervals of a minute, and a margin
 	system := filepath.Join(os.Getenv("SystemRoot"), "System32")

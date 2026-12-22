@@ -2,7 +2,11 @@
 set -eo pipefail
 out="$RUNNER_TEMP/live.log"
 status=0
-go test -tags live -count=1 -v ./service/ > "$out" 2>&1 || status=$?
+# The daily run, started by its schedule or by hand, runs every test, with twice go's own limit of 10
+# minutes. Any other run is -short, which skips a test that waits for minutes.
+limit=-short
+case "$GITHUB_EVENT_NAME" in schedule | workflow_dispatch) limit=-timeout=20m ;; esac
+go test -tags live -count=1 -v "$limit" ./service/ > "$out" 2>&1 || status=$?
 cat "$out"
 passed=$(grep -cE '^\s*--- PASS' "$out" || true)
 failed=$(grep -cE '^\s*--- FAIL' "$out" || true)
