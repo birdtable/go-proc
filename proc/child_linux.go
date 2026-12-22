@@ -7,6 +7,9 @@ import (
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: whether a pid is still this process's unreaped child is asked by waitid with WNOHANG, which x/sys alone gives
 )
 
+// leaderAsk is what Run asks before each send by its program's pid: stillChild.
+func leaderAsk() func(pid int) (bool, error) { return stillChild }
+
 // stillChild is whether pid is a child of this process not yet reaped, running or exited, asked at
 // once and leaving it unreaped: waitid with WNOHANG and WNOWAIT. While it is, no other process can
 // have the pid. ECHILD is no: it was reaped, by a wait of this process or, with SIGCHLD ignored, by

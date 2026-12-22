@@ -379,8 +379,13 @@ import (
 // of it (foreground_unix.go 11), EndTree's wait (endtree_windows.go 22), the one bound Foreground's
 // waits share (foreground_windows.go 16, emptied_windows.go 3), and their docs (detach.go 4,
 // foreground.go 3, endtree.go 1). 25123 is that 25122 and 1 of the doc of what an ending on Windows
-// gives with its error (detach_windows.go 1).
-const Ceiling = 25123
+// gives with its error (detach_windows.go 1). 25262 is that 25123 and 139 of a run that asks, before
+// each signal by its program's number, whether the program is still its unreaped child: the ask, its two
+// answers but yes, and what a run's end does with each (proc_unix.go 106), the tree's read kept only
+// after a yes and its members sent their own signal where the group's was withheld (nested_unix.go 10),
+// each system's ask (child_linux.go 3, child_darwin.go 3, child_other.go 4), the macOS shim's kill asked
+// for too (priority_darwin.go 5), and the docs of Cmd, WhyUnkillable and Left (run.go 8).
+const Ceiling = 25262
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

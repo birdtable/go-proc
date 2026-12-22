@@ -42,7 +42,9 @@ func (*group) useCountLag(int) {}
 // its children to another parent, after which no read finds them through it, so the read comes first.
 // The leader aside, they are nested, and those of the run's own group, which the group's signal
 // reaches, are noted. A read that fails leaves no snapshot, so the next step of the kill reads again,
-// and its error is the run's; a system that names no tree reads none, with no error. With g.mu held.
+// and its error is the run's; a system that names no tree reads none, with no error. The leader is told
+// by its pid alone, so whether that is still its own is asked once the table is read and before any of
+// it is kept (ours): a no leaves an empty snapshot, and an ask that fails none. With g.mu held.
 func (g *group) snapNested() {
 	pid, ok := g.leaderPid()
 	g.killing = true
@@ -62,6 +64,12 @@ func (g *group) snapNested() {
 		if !ok {
 			g.nested = map[int]uint64{}
 			return nil
+		}
+		if err := g.ours(pid); err != nil {
+			if errors.Is(err, errReaped) {
+				g.nested = map[int]uint64{}
+			}
+			return nil // a failed ask's error is kept in askErr
 		}
 		g.born, g.nested, g.ownGroup = e.born, map[int]uint64{}, map[int]bool{}
 		g.keepNested(tab, treeOf(tab, pid, e.born, true, false))
@@ -84,7 +92,8 @@ func (g *group) keepNested(tab map[int]tabEntry, tree map[int]uint64) {
 // growNested reads the processes again, once a kill has fired, and adds each new child of a process
 // of the snapshot or of the leader, before the group's SIGKILL, as EndTree reads again before its
 // kill: a process started during the Grace, in a session of its own, by a member the group's kill
-// then ends, is in it. A snapshot not yet read is read now. With g.mu held.
+// then ends, is in it. A snapshot not yet read is read now. The leader is held to its start time here,
+// so a process that took its pid gives no child, and nothing is asked. With g.mu held.
 func (g *group) growNested() {
 	pid, ok := g.leaderPid()
 	if !g.killing || !ok {
@@ -112,17 +121,18 @@ func (g *group) growNested() {
 
 // sendNested sends each nested process outside the run's own group SIGTERM where term is set, and
 // else SIGKILL, each only while its start time reads as the snapshot gave it (EndTree's end): a
-// process that took a pid since is sent nothing, and one of the group has had the group's own. A
-// process gone, or out of reach (EPERM), is no error. With g.mu held.
+// process that took a pid since is sent nothing, and one of the group has had the group's own, or,
+// where that was withheld, is sent its own here. A process gone, or out of reach (EPERM), is no error.
+// With g.mu held.
 func (g *group) sendNested(term bool) {
 	if len(g.nested) == 0 {
 		return
 	}
 	err := g.onProcs(func(r procRoot) error {
-		s := unixSteps(r, 0, 0, false)
+		s := unixStepsBy(r, 0, 0, false, g.signal)
 		var errs []error
 		for _, pid := range slices.Sorted(maps.Keys(g.nested)) {
-			if !g.ownGroup[pid] {
+			if g.withheld || !g.ownGroup[pid] {
 				_, err := s.end(pid, g.nested[pid], term)
 				errs = append(errs, err)
 			}
@@ -132,12 +142,12 @@ func (g *group) sendNested(term bool) {
 	g.nestedErr = errors.Join(g.nestedErr, err)
 }
 
-// nestedFault is how reading and signalling the nested processes went: the run's error beside the
-// group's kill, never dropped as a group already gone is.
+// nestedFault is how reading and signalling the nested processes went, and the first ask after the
+// leader that failed: the run's error beside the group's kill, never dropped as a group already gone is.
 func (g *group) nestedFault() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.nestedErr
+	return errors.Join(g.askErr, g.nestedErr)
 }
 
 // nestedLeft is whether a process of tree, a snapshot whose kill has been sent, is still alive once

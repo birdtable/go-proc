@@ -319,6 +319,54 @@ func TestTheShimsEnvironmentIsReadWholeOrNotAtAll(t *testing.T) {
 	}
 }
 
+// TestAShimNoLongerThisProcesssChildIsSentNothing: a shim's report ends its start, and the ask after its
+// pid is planted, as is the signal, which is recorded and not sent. A yes, the control, sends SIGKILL to
+// the shim's pid; a no sends nothing, and an ask that fails sends nothing and is in the error. Each gives
+// the report's error, and closes the end the environment is written to.
+//
+// What it costs when this fails: in a caller that ignores SIGCHLD, a PriorityLow start that fails kills a
+// process that has taken the shim's pid; or a shim that waits for its environment is left running.
+func TestAShimNoLongerThisProcesssChildIsSentNothing(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		is    bool
+		err   error
+		sends int
+	}{"yes": {true, nil, 1}, "no": {false, nil, 0}, "failed": {false, errAsk, 0}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shim := holding(t)
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			er, ew, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = er.Close() })
+			if _, err := w.WriteString("the test's report"); err != nil {
+				t.Fatal(err)
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			signal, all := recorded()
+			by := unnamedEnd{signal: signal, ask: func(int) (bool, error) { return c.is, c.err }}
+			got := shimStarted(by, shim, r, ew, nil, nil)
+			if !errors.Is(got, errLowHelper) || errors.Is(got, errAsk) != (c.err != nil) {
+				t.Errorf("the start's error: %v, want the report's, and the failed ask's: %t", got, c.err != nil)
+			}
+			if want := slices.Repeat([]sent{{shim.Process.Pid, syscall.SIGKILL}}, c.sends); !slices.Equal(*all, want) {
+				t.Errorf("the start sent %v, want %v", *all, want)
+			}
+			if err := ew.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("closing the environment's end again: %v, want it closed already", err)
+			}
+		})
+	}
+}
+
 // fmtErr is err's text, or "" for nil.
 func fmtErr(err error) string {
 	if err == nil {
