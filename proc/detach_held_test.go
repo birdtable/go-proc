@@ -4,6 +4,7 @@ package proc
 
 import (
 	"bufio"
+	"io"
 	"os"
 	"strconv"
 	"testing"
@@ -19,7 +20,9 @@ type startedTree struct {
 
 // startsTree has the detach-parent helper of how, started by start, start a tree whose leader and
 // grandchild hold while this test binary lives, so neither ends with the starter by itself. It gives
-// them once the starter has done what how says. What still runs as the test ends is ended.
+// them once the starter has done what how says. A starter of dropped is told to only once the tree's
+// lines are read and its processes found, so a tree the collector ends is the row's to name, and no
+// line is waited for that an ended tree never writes. What still runs as the test ends is ended.
 func startsTree(t *testing.T, how string, start func(*process) error) startedTree {
 	t.Helper()
 	exe, err := os.Executable()
@@ -32,19 +35,34 @@ func startsTree(t *testing.T, how string, start func(*process) error) startedTre
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	starter := &process{Path: exe, Args: []string{exe, helperMode + "detach-parent", how, strconv.Itoa(os.Getpid())}, Stdout: w, Stderr: w}
+	in, err := starter.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = start(starter)
 	_ = w.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { reap(starter) })
-	got := lines(t, bufio.NewReader(r), 4)
-	if got["did"] != how {
-		t.Fatalf("the starter wrote that it did %q, want %q", got["did"], how)
+	out, told := bufio.NewReader(r), how == "dropped"
+	n := 4
+	if told {
+		n = 3 // all but what it did
 	}
+	got := lines(t, out, n)
 	s := startedTree{starter: starter, grandchild: treePidOf(t, "grandchild", got["grandchild"])}
 	if how != "reaped" {
 		s.leader = treePidOf(t, "leader", got["leader"])
+	}
+	if told {
+		if _, err := io.WriteString(in, "\n"); err != nil {
+			t.Fatalf("telling the starter to go on: %v", err)
+		}
+		got = lines(t, out, 1)
+	}
+	if got["did"] != how {
+		t.Fatalf("the starter wrote that it did %q, want %q", got["did"], how)
 	}
 	return s
 }

@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +57,9 @@ func parentModes(mode string, args []string) (int, bool) {
 
 // detachParent is the detach-parent helper. how is held, with EndWithParent, or loose, without it;
 // leaves and leaves-loose, those two with Breakaway; or one with EndWithParent and then a step:
-// released, whose Leader is released, dropped, whose Leader is collected, and reaped, whose leader
-// exits 0 once it has started its own child, and is reaped by Leader.Wait.
+// released, whose Leader is released, dropped, whose Leader is collected once a line is read from
+// stdin, and reaped, whose leader exits 0 once it has started its own child, and is reaped by
+// Leader.Wait.
 func detachParent(how, binary string) int {
 	exe, err := os.Executable()
 	if err != nil {
@@ -83,7 +85,9 @@ func detachParent(how, binary string) int {
 	case "released":
 		err = tree.Leader.Release()
 	case "dropped":
-		err = collected(&tree)
+		if _, err = bufio.NewReader(os.Stdin).ReadString('\n'); err == nil {
+			err = collected(&tree)
+		}
 	case "reaped":
 		_, err = tree.Leader.Wait()
 	default:
