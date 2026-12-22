@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`proc.Leader.Pid` gives the pid the leader was started with after `Leader.Release` and after `Leader.Wait`, on every system. On Unix it gave -1 after `Release`, as an `*os.Process`''s own `Pid` is there, and a kill(2) of -1 reaches every process the caller may signal. Send no signal to the pid once the leader is reaped or released: it may be another process''s by then. `Leader.Kill` and `Leader.Signal` send nothing after either, as before.'
+time: 2026-12-22T11:40:00.000000+00:00
