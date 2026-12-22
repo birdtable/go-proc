@@ -11,7 +11,8 @@ import (
 // TestProgramsAreEveryProgramTheMacBlockStartsAndNoOther: the programs the macOS block starts, on a
 // fake kernel, with and without folders, are Programs' list on macOS, each started by its path and
 // none missing from the list or left on it unstarted: the path Check stats, the path the dry run
-// starts and the program the sandbox runs in it, and the path the exec starts. Off macOS the list is
+// starts and the program the sandbox runs in it, and the path the exec starts. The block of signals
+// starts none that is not listed. Off macOS the list is
 // nil, on Linux, Windows and FreeBSD alike.
 //
 // What it costs when this fails: a caller that walks Programs' list before a run walks a path the
@@ -44,6 +45,16 @@ func TestProgramsAreEveryProgramTheMacBlockStartsAndNoOther(t *testing.T) {
 			if !slices.Contains(started, p) {
 				t.Errorf("with %v: Programs lists %q, which the block never starts (%q)", n, p, started)
 			}
+		}
+	}
+	k := &fakeKernel{fail: "execInheriting", failWith: errors.New("unused")}
+	_ = macSignalsBlock(k)
+	if len(k.dried) == 0 || len(k.ran) == 0 {
+		t.Fatalf("the block of signals: dry run %q, exec %q; want each made", k.dried, k.ran)
+	}
+	for _, p := range []string{k.dried[0], k.dried[len(k.dried)-1], k.ran[0]} {
+		if !slices.Contains(want, p) {
+			t.Errorf("the block of signals starts %q, which Programs %q does not list", p, want)
 		}
 	}
 	for _, goos := range []string{"linux", "windows", "freebsd"} {

@@ -42,7 +42,8 @@ func behind(self, report string, calls []string, act ...string) []string {
 // program did not run, and what each wrote.
 func ranBehind(t *testing.T, calls []string, act ...string) (int, string) {
 	t.Helper()
-	report := filepath.Join(t.TempDir(), "report")
+	// By its real path: a link on it is ErrUsage where RunHolding holds its folder.
+	report := filepath.Join(realTemp(t), "report")
 	code, said := started(t, os.Environ(), behind(selfPath(t), report, calls, act...))
 	for i := range calls {
 		if why, err := os.ReadFile(report + strconv.Itoa(i)); err == nil {
@@ -185,7 +186,7 @@ func TestBehindRunSignalsLoopbackAndTheFilesAreAsWithout(t *testing.T) {
 // dials it, and hangs up.
 func greeter(t *testing.T, greeting string) string {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +229,7 @@ func TestRunSignalsHandsOnEachDescriptorAndStreamAsItsMarkSays(t *testing.T) {
 		if err := os.WriteFile(report+"0.in", []byte("held by the caller\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		c, err := net.Dial("tcp", addr)
+		c, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", addr)
 		if err != nil {
 			t.Fatal(err)
 		}

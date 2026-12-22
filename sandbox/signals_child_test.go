@@ -4,6 +4,7 @@ package sandbox
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -100,7 +101,7 @@ func signalsCalled(call, report, prog string, args []string) int {
 	default:
 		err = fmt.Errorf("no call %q", call)
 	}
-	_ = os.WriteFile(report, []byte(fmt.Sprint(err)), 0o600)
+	_ = os.WriteFile(report, fmt.Append(nil, err), 0o600)
 	if errors.Is(err, ErrNoBlock) {
 		return signalsNoBlock
 	}
@@ -262,7 +263,9 @@ func endsItsOwn(std streamFiles) error {
 // reaches dials addr, on loopback, reads what it is sent, writes it to path, reads it back and says
 // it.
 func reaches(out io.Writer, addr, path string) error {
-	c, err := net.DialTimeout("tcp", addr, 30*time.Second)
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return err
 	}

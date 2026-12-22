@@ -8,8 +8,9 @@ The reference for [`sandbox`](../sandbox). The package doc on
 On Linux 6.12 or later, the program runs with the network closed, and with RunHolding its files
 held to the named folders and the folders its loader and libraries load from, proved by the probe
 before each run. On macOS
-the program runs under the system sandbox with the network denied, and is not contained. Elsewhere
-the program is not run. A caller may not say a program is contained on macOS, nor that a file a
+the program runs under the system sandbox with the network and signals to processes outside denied,
+and is not contained. Elsewhere the program is not run. What RunSignals gives, which is less, is
+[below](#signals-alone). A caller may not say a program is contained on macOS, nor that a file a
 process outside the block reads later, a shell's profile or a git hook beneath a read-write folder,
 is protected. A kernel at Landlock ABI 6 or later without erratum 2 is taken for one with no block,
 since go-landlock takes it for ABI 5 and cannot make the ruleset with the scopes.
@@ -104,9 +105,9 @@ ids the exec runs with, must say yes, as the owner's bits decide for the owner, 
 
   - On macOS launchd answers behind the profile: a process reaches it by its bootstrap port, so a
     program can start any loaded agent of the account, which runs outside the sandbox with the
-    network open, and it can signal a process outside. Apple marks sandbox-exec deprecated, and
-    macOS has no probe at run time: the dry run before each run shows only that the sandbox sets
-    the profile. Check says so in its Block: Signals and ServiceManager are false there.
+    network open. Apple marks sandbox-exec deprecated, and macOS has no probe at run time: the dry
+    run before each run shows only that the sandbox sets the profile. Check says so in its Block:
+    ServiceManager is false there.
   - A file that a process outside the block runs later, such as a shell's profile or a git hook, is
     outside a network block on both systems. With no folder the block closes ways to the network,
     not writes; with folders, such a file can be written only beneath a read-write one.
@@ -137,6 +138,62 @@ ids the exec runs with, must say yes, as the owner's bits decide for the owner, 
   - The block takes no user namespace and no mount namespace, so a program sees every file's real
     owner, and it scrubs no *_SOCK or *_HOST variable from the environment: a variable only names a
     socket, which the block refuses.
+
+## Signals alone
+
+RunSignals closes one thing: a signal from the program, or from anything it starts, to a process
+outside the block is refused with EPERM, signal 0 among them. That holds for the caller's own
+parent, and for a program behind another RunSignals beside it. The program signals what it starts,
+one in a session of its own too. On Linux it is Landlock's signal scope, and on macOS the system
+sandbox with the profile `(deny signal)(allow signal (target same-sandbox))`, the rest allowed. By
+the kernels' source a kill(-1), or a signal to a group, reaches only the processes behind the block;
+no test sends one.
+
+The network, the files and the standard streams are as without the block, and a stream may be a
+socket of any family. Each descriptor is handed on as a plain exec hands it on: one marked
+close-on-exec stays behind, and any other reaches the program. A caller keeps a descriptor back by
+marking it.
+
+A caller may say that a wrong process number in the program ends nothing outside. A caller may not
+say the program is contained:
+
+  - launchd, systemd, a daemon and a terminal shared with a process outside stay open, and each can
+    be asked to signal, or to start a program outside the block that does.
+  - On Linux a setuid or setgid program behind the block runs without its privilege, since Landlock
+    needs no_new_privs. On macOS one does not start behind any system sandbox, /bin/ps among them,
+    and behind Run it did not before v0.44.0 either.
+  - On macOS SIGIO and SIGURG, sent by the kernel for a descriptor whose owner F_SETOWN set, pass no
+    check of the system sandbox. A process that sets no handler for them ignores both.
+  - On Linux the kernel judges SIGIO by the process that called F_SETOWN, as it was then. So a
+    descriptor whose owner the caller set before the block, and handed on, still signals that owner.
+    A pidfd handed on is no way round: the kernel judges the process that sends by it.
+  - On macOS a program the system sandbox cannot start is the sandbox's exit 71, after the exec, not
+    an error from RunSignals. Apple marks sandbox-exec deprecated.
+
+CheckSignals asks for what RunSignals uses and sets nothing. On Linux that is Landlock at ABI 6 or
+later with erratum 2, on any architecture; Run's filter, temporary folder and probe are not needed.
+On macOS it is the system sandbox's program, so inside another sandbox CheckSignals can say yes where
+RunSignals then refuses.
+
+## A block inside another
+
+On Linux RunSignals inside RunSignals is set, and is the narrower of the two: the inner program
+signals nothing of the outer one's.
+
+On macOS a system sandbox starts inside another only when both have the same profile, and then the
+two are one block. Any other is refused by the dry run with ErrNoBlock, and the program is not run:
+
+| Inner | Outer | On macOS |
+|---|---|---|
+| RunSignals | RunSignals | runs |
+| Run | Run, both v0.44.0, or both of one earlier version | runs |
+| Run of v0.44.0 | Run of an earlier version | ErrNoBlock |
+| Run of an earlier version | Run of v0.44.0 | refused by that version's own dry run, which v0.4.0 and later have |
+| Run or RunHolding | RunSignals | ErrNoBlock |
+| RunSignals | Run or RunHolding | ErrNoBlock |
+
+The profile of Run and RunHolding changed in v0.44.0, which closed signals to processes outside
+there. A program behind either that signalled one on macOS is refused from that version on.
 
 ## What a local daemon can do
 
