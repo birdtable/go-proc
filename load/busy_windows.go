@@ -12,7 +12,7 @@ import (
 func sample() (cpuTimes, error) {
 	kernel32 := windows.NewLazySystemDLL("kernel32.dll") // x/sys wraps neither call
 	groups, _, err := kernel32.NewProc("GetActiveProcessorGroupCount").Call()
-	if groups == 0 {
+	if groups &= 0xffff; groups == 0 { // a WORD: the call leaves the bits above it undefined
 		return cpuTimes{}, fmt.Errorf("GetActiveProcessorGroupCount: %w", err)
 	}
 	if err := oneGroup(groups); err != nil {

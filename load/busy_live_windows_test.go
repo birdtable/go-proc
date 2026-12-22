@@ -13,14 +13,15 @@ import (
 // other package's tests beside them, and one after the other.
 
 // TestBusyLiveRisesUnderASpinnerACPU: the least busy of five windows is at least half the machine's
-// CPUs higher while a goroutine a CPU spins than before. Each is judged against the other: a hosted
-// runner is never quite idle. The spinners are this test's own goroutines, and end with it, or at
-// their ctx's 30 seconds.
+// CPUs higher while a goroutine a CPU spins than the least busy window before. A hosted runner is
+// still busy with the build at first, so the windows before go on until one is under a quarter of the
+// CPUs, or 50 are read. The spinners are this test's own goroutines, and end with it, or at their
+// ctx's 30 seconds.
 //
 // What it costs when this fails: Busy gives a figure that a full machine does not raise, and a caller
 // goes on starting work on it.
 func TestBusyLiveRisesUnderASpinnerACPU(t *testing.T) { //nolint:paralleltest // serial: it reads the whole machine's load, which a parallel row adds to
-	quiet := leastBusy(t)
+	quiet := leastBusy(t, 50, 0.25)
 	ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
 	var spinners sync.WaitGroup
 	defer spinners.Wait()
@@ -31,24 +32,28 @@ func TestBusyLiveRisesUnderASpinnerACPU(t *testing.T) { //nolint:paralleltest //
 			}
 		})
 	}
-	full := leastBusy(t)
+	full := leastBusy(t, 5, 0)
 	t.Logf("of %d CPUs, %.2f busy before and %.2f under a spinner each", quiet.CPUs, quiet.Busy, full.Busy)
 	if full.Busy < quiet.Busy+float64(quiet.CPUs)/2 {
 		t.Errorf("%.2f CPUs busy under a spinner on each of %d, and %.2f before; want at least half the CPUs more", full.Busy, quiet.CPUs, quiet.Busy)
 	}
 }
 
-// leastBusy is the least busy of five windows of 200 milliseconds.
-func leastBusy(t *testing.T) BusyReading {
+// leastBusy is the least busy of windows of 200 milliseconds: as many as most says, or fewer when one
+// is under the share low of the CPUs.
+func leastBusy(t *testing.T, most int, low float64) BusyReading {
 	t.Helper()
 	var least BusyReading
-	for i := range 5 {
+	for i := range most {
 		r, err := Busy(t.Context(), 200*time.Millisecond)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if i == 0 || r.Busy < least.Busy {
 			least = r
+		}
+		if r.Busy < low*float64(r.CPUs) {
+			break
 		}
 	}
 	return least
