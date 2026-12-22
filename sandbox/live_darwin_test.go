@@ -16,9 +16,10 @@ import (
 )
 
 // mover is the first argument that makes the test binary a program that moves a file by one call,
-// as the next three arguments name it: link, clone, rename or swap, the file and where to. Its exit
-// is 0 when the call is made, moverDenied when the kernel refuses it with EPERM, and moverFailed for
-// any other error, which it writes to stdout.
+// as the next three arguments name it: link, clone, rename or swap, the file and where to. With two
+// arguments more, FIFOs, it takes its turn as the shaper does. Its exit is 0 when the call is made,
+// moverDenied when the kernel refuses it with EPERM, and moverFailed for any other error, which it
+// writes to stdout.
 const mover = "sandbox-mover"
 
 // The mover's exits when the call is not made.
@@ -33,15 +34,19 @@ const (
 // one is refused with EPERM, and moverFailed for any other error, each written to stdout.
 const looker = "sandbox-looker"
 
-// systemChild is the exit of the test binary as a program only macOS's rows run, the mover or the
-// looker, when args, the process's arguments after its name, start with mover or looker, or as one
-// the rows of the block of signals run.
+// systemChild is the exit of the test binary as a program only macOS's rows run, the mover, the looker,
+// the shaper or the granter, when args, the process's arguments after its name, start with its name, or
+// as one the rows of the block of signals run.
 func systemChild(args []string) (int, bool) {
 	switch {
 	case len(args) > 0 && args[0] == mover:
 		return moved(os.NewFile(1, "stdout"), args[1:]), true
 	case len(args) > 0 && args[0] == looker:
 		return looked(os.NewFile(1, "stdout"), args[1:]), true
+	case len(args) > 0 && args[0] == shaper:
+		return shaped(os.NewFile(1, "stdout"), args[1:]), true
+	case len(args) > 0 && args[0] == granter:
+		return granted(args[1:]), true
 	}
 	return signalsChild(args)
 }
@@ -141,11 +146,18 @@ func TestBehindTheMacBlockEachFolderAboveAFolderIsStattedAndNothingElse(t *testi
 }
 
 // moved makes the call args name: link(2), clonefile(2), rename(2) or renamex_np(2) with
-// RENAME_SWAP, from args[1] to args[2], and writes to out why when the call is not made.
+// RENAME_SWAP, from args[1] to args[2], after the FIFOs' turn where two more are named, and writes to
+// out why when the call is not made.
 func moved(out io.Writer, args []string) int {
-	if len(args) != 3 {
-		_, _ = fmt.Fprintln(out, "the mover takes a call, a file and where to")
+	if len(args) != 3 && len(args) != 5 {
+		_, _ = fmt.Fprintln(out, "the mover takes a call, a file, where to, and two FIFOs or none")
 		return moverFailed
+	}
+	if len(args) == 5 {
+		if err := inTurn(args[3], args[4]); err != nil {
+			_, _ = fmt.Fprintln(out, "the mover's turn:", err)
+			return moverFailed
+		}
 	}
 	from, to := args[1], args[2]
 	var err error

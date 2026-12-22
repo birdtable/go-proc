@@ -105,10 +105,15 @@ Know these before you rely on it.
   agent of the account, which runs outside the sandbox with the network open. Apple marks
   `sandbox-exec` deprecated, and there is no probe at run time. `Check` says so: `ServiceManager` is
   false there. A signal to a process outside is refused from v0.44.0 on; before it, it was open.
+- **On macOS a read-write folder grants what is beneath it, not the folder itself.** The program
+  cannot remove, move, swap or make again a folder you named. If it makes its output folder again,
+  name a folder above it. A read-only folder beneath a read-write one is refused there, however its
+  letters are written.
 - **`RunSignals` stops a wrong number, not an attacker.** launchd, systemd, a daemon and a shared
   terminal stay open, and each can be asked to signal for the program.
 - **On macOS one block starts inside another only with the same profile.** `Run` inside `RunSignals`,
-  or the reverse, is `ErrNoBlock`, and so is `Run` of v0.44.0 inside `Run` of an earlier version.
+  or the reverse, is `ErrNoBlock`, and so is `Run` of v0.44.0 or later inside `Run` of an earlier
+  version, and `RunHolding` of v0.47.0 inside that of an earlier version.
   [docs/sandbox.md](../docs/sandbox.md#a-block-inside-another) has the table.
 - **A file something outside the block runs later** (a shell profile, a git hook beneath a
   read-write folder) is not protected.

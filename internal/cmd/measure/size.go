@@ -410,7 +410,17 @@ import (
 // leader_linux.go 10).
 // 26260 is that 26257 and 3 of the docs of Restart and RestartOnFailure, which say what Task Scheduler
 // runs again and what it does not (describe.go 3).
-const Ceiling = 26260
+// 26358 is that 26260 and 98 of a read-write folder on macOS that grants what is beneath it and not the
+// folder itself: the clause, the folders it names, the ask of their names before a run and the docs of
+// Folders and Check (sandbox.go 63), the disk's name of a folder (kernel_darwin.go 28), and Check's own
+// ask (system_darwin.go 7). 26367 is that 26358 and 9 of a read-only folder beneath a read-write one on
+// macOS that is refused however its letters are written (sandbox.go 9). 26368 is that 26367 and 1 of the
+// clause on mounts in the macOS profile that holds files (sandbox.go 1). 26470 is that 26368 and 102 of a
+// folder on macOS named through a link or a ".." beneath a read-write one, which is refused: the refusal
+// and its docs (sandbox.go 61), the walk of a folder told apart from a program's (program.go 15), each
+// system's real path (system_darwin.go 7, system_linux.go 10, system_other.go 8) and the flag's doc
+// (kernel_darwin.go 1).
+const Ceiling = 26470
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

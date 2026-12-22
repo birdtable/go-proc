@@ -277,6 +277,10 @@ func blockOn(goos string) Block {
 // and libraries are not the caller's: RunHolding adds them, read from the program's own bytes, and
 // of them only the loader's own folder counts toward holding the program.
 //
+// On macOS a read-write folder grants what is beneath it, not the folder itself: the program cannot
+// remove, move, swap or make again a folder ReadWrite names. A caller whose program makes its own
+// output folder again grants a folder above it.
+//
 // Probe is the folder the Linux probe makes its own folder under, by its absolute path: empty, it
 // is the temporary folder, os.TempDir(), as it is for Run. It names no folder the program reaches,
 // so it must exist, be a folder and lie outside ReadWrite and ReadOnly, or RunHolding and Check
@@ -293,10 +297,12 @@ type Folders struct {
 // RunHolding is Run with the program's files held to folders. It takes at least one folder: Run is
 // the block that leaves the files open. A folder that is not an absolute path, does not exist or is
 // not a folder, one named twice, under any name, and a read-only folder beneath a read-write one,
-// which could be written, are ErrUsage, and nothing is set or run. So is a program whose real file
-// no folder reaches, or, on macOS, one whose path goes through a link in a folder none reaches, as
-// Folders says, once the load folders are added. Every error that says the block could not be set
-// matches ErrNoBlock, as Run's.
+// which could be written, on macOS however its letters are written, are ErrUsage, and nothing is set
+// or run. So is, on macOS, a folder named through a link or a ".." that is beneath a read-write
+// folder: name it by its real path, which the error gives. So is a program whose real file no folder
+// reaches, or, on macOS, one whose path goes through a link in a folder none reaches, as Folders says,
+// once the load folders are added. Every error that says the block could not be set matches ErrNoBlock,
+// as Run's.
 //
 // To the folders it adds, read-only, those the program needs to load, which no caller names. On
 // Linux they are the folder of its loader and of each library it needs, by their real paths, as a
@@ -346,6 +352,9 @@ func (n named) with(dirs []string) named {
 // read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this architecture and Landlock
 // at ABI 6 or later with erratum 2, and with folders /proc/self/fd, without which RunHolding runs
 // nothing, and a temporary folder outside them for the probe; on macOS the system sandbox's program,
+// and with a read-write folder, beside any other or where a name goes through a link (/tmp and /var are
+// two) or a "..", the disk's name of each folder, read-only ones too, and of the one each such link is in
+// or ".." leads to, which a folder that cannot be opened for reading does not give;
 // and elsewhere nothing, so the answer there is no, matching ErrNoSystem. Each such no matches ErrNoBlock. A nil error is
 // a block the run would set, though a step the kernel refuses, or a probe that does not hold, can
 // still refuse the run itself, and with it the Block that block is: on Linux every field true, and
@@ -390,10 +399,18 @@ func programsOn(goos string) []string {
 
 // named is the folders a block holds the files to, each by its real path,
 // with no symbolic link in it: the empty one leaves the files open. probe is
-// the real path of Folders.Probe, "" for the temporary folder.
+// the real path of Folders.Probe, "" for the temporary folder. crossed is
+// each of them whose name leaves a place on the way, on macOS alone.
 type named struct {
 	readWrite, readOnly []string
 	probe               string
+	crossed             []crossing
+}
+
+// crossing is a folder's name as walked, with the list it is in and as the caller wrote it.
+type crossing struct {
+	kind, name string
+	walked
 }
 
 // holds says whether n holds the files at all.
@@ -410,9 +427,13 @@ func holding(folders Folders) (named, error) {
 		into  *[]string
 	}{{"read-write", folders.ReadWrite, &n.readWrite}, {"read-only", folders.ReadOnly, &n.readOnly}} {
 		for _, name := range list.names {
-			resolved, err := realFolder(list.kind, name)
+			w, err := realFolder(list.kind, name)
 			if err != nil {
 				return named{}, err
+			}
+			resolved := w.file
+			if len(w.left) > 0 {
+				n.crossed = append(n.crossed, crossing{list.kind, name, w})
 			}
 			if first, ok := seen[resolved]; ok {
 				return named{}, fmt.Errorf("the folder %q is named twice, as %s and as %q: %w", resolved, first, name, errUsage)
@@ -434,10 +455,11 @@ func holding(folders Folders) (named, error) {
 	if folders.Probe == "" {
 		return n, nil
 	}
-	probe, err := realFolder("probe", folders.Probe)
+	w, err := realFolder("probe", folders.Probe)
 	if err != nil {
 		return named{}, err
 	}
+	probe := w.file
 	for _, d := range append(slices.Clip(n.readWrite), n.readOnly...) {
 		if beneath(probe, d, string(filepath.Separator)) {
 			return named{}, fmt.Errorf("the probe folder %q is beneath the held folder %q, so the probe's refusal could not be shown: %w", probe, d, errUsage)
@@ -447,23 +469,24 @@ func holding(folders Folders) (named, error) {
 	return n, nil
 }
 
-// realFolder is name, a kind folder, by its real path, or ErrUsage when it
-// is not an absolute path, does not exist or is not a folder.
-func realFolder(kind, name string) (string, error) {
+// realFolder is name, a kind folder, as this system walks it, file its real
+// path, or ErrUsage when it is not an absolute path, does not exist or is not
+// a folder.
+func realFolder(kind, name string) (walked, error) {
 	if !filepath.IsAbs(name) {
-		return "", fmt.Errorf("the %s folder %q is not an absolute path: %w", kind, name, errUsage)
+		return walked{}, fmt.Errorf("the %s folder %q is not an absolute path: %w", kind, name, errUsage)
 	}
-	resolved, err := filepath.EvalSymlinks(name)
+	w, err := realHere(name)
 	if err == nil {
 		var st os.FileInfo
-		if st, err = os.Stat(resolved); err == nil && !st.IsDir() {
+		if st, err = os.Stat(w.file); err == nil && !st.IsDir() {
 			err = errors.New("it is not a folder")
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("the %s folder %q cannot be held (%w): %w", kind, name, err, errUsage)
+		return walked{}, fmt.Errorf("the %s folder %q cannot be held (%w): %w", kind, name, err, errUsage)
 	}
-	return resolved, nil
+	return w, nil
 }
 
 // beneath says whether p is dir or beneath it, by the separator sep.
@@ -650,6 +673,9 @@ type macKernel interface {
 	// execInheriting is exec with each descriptor and stream handed on as its own mark says, for
 	// the block of signals: exec's own start closes every one above stderr whatever its mark.
 	execInheriting(prog string, argv, env []string) error
+	// folderName is the disk's own name of the folder at path, an absolute path, which the caller may
+	// spell in other letters where the volume takes either.
+	folderName(path string) (string, error)
 }
 
 // errUnsignalled is a dry run that ran and whose exit no SIGCHLD the runtime took said within
@@ -985,11 +1011,14 @@ const (
 // back the exec of a file beneath a folder and of macNoop, the dry run's program: on macOS 27.2,
 // without it, a program behind the block starts any program on the machine, and with it a program
 // outside the folders, a link to one, and a #! script whose interpreter is outside exit 71 from the
-// system sandbox.
+// system sandbox. macosPlace opens the clause that holds each read-write folder itself in place, which
+// macosHolding ends with their names. macosMounts denies every mount and unmount, after the grants.
 const (
-	macosFiles = `(deny file-read* file-write*)`
-	macosRoot  = `(allow file-read-data (literal "/"))`
-	macosExec  = `(deny process-exec*)`
+	macosFiles  = `(deny file-read* file-write*)`
+	macosMounts = `(deny file-mount file-unmount file-write-mount file-write-umount)`
+	macosRoot   = `(allow file-read-data (literal "/"))`
+	macosExec   = `(deny process-exec*)`
+	macosPlace  = `(deny file-write-unlink file-write-create`
 )
 
 // macosHolding is the profile that holds the files to n, and the sandbox's -D parameters that carry
@@ -1003,7 +1032,13 @@ const (
 // its folders is. No such folder is listed or read, and nothing beside them, a folder's sibling
 // among them, is given anything; nor is a symbolic link above the real path, such as /var or /tmp,
 // so a path through one is resolved outside the block.
-func macosHolding(n named) (string, []string) {
+//
+// A read-write folder grants what is beneath it, not the folder itself: after the grants the
+// profile denies removing, moving and making each read-write folder, by its literal name and the
+// parameter its grant reads, and each of inPlace, HE and its place, the further ones n.inPlace
+// gives. What else a program does to a folder it may write, its mode and times among them, stays
+// granted. With no read-write folder there is no such clause.
+func macosHolding(n named, inPlace []string) (string, []string) {
 	if !n.holds() {
 		return macosProfile, nil
 	}
@@ -1024,18 +1059,29 @@ func macosHolding(n named) (string, []string) {
 	}
 	ro := clause("file-read*", "RO", n.readOnly)
 	rw := clause("file-read* file-write*", "RW", n.readWrite)
-	var up strings.Builder
-	for i, d := range n.ancestors() {
-		name := "AN" + strconv.Itoa(i)
-		params = append(params, "-D", name+"="+d)
-		up.WriteString(` (literal (param "` + name + `"))`)
+	literals := func(key string, dirs []string) string {
+		var c strings.Builder
+		for i, d := range dirs {
+			name := key + strconv.Itoa(i)
+			params = append(params, "-D", name+"="+d)
+			c.WriteString(` (literal (param "` + name + `"))`)
+		}
+		return c.String()
+	}
+	place := ""
+	if len(n.readWrite) > 0 {
+		var own strings.Builder
+		for i := range n.readWrite {
+			own.WriteString(` (literal (param "RW` + strconv.Itoa(i) + `"))`)
+		}
+		place = macosPlace + own.String() + literals("HE", inPlace) + ")"
 	}
 	meta := ""
-	if up.Len() > 0 {
-		meta = "(allow file-read-metadata" + up.String() + ")"
+	if up := literals("AN", n.ancestors()); up != "" {
+		meta = "(allow file-read-metadata" + up + ")"
 	}
 	exec := macosExec + `(allow process-exec* (literal "` + macNoop + `")` + all.String() + ")"
-	return macosNetwork + macosFiles + macosRoot + ro + rw + meta + exec + macosRest, params
+	return macosNetwork + macosFiles + macosRoot + ro + rw + macosMounts + place + meta + exec + macosRest, params
 }
 
 // ancestors is each folder above a folder of n's, by the slash, from the root down and once each,
@@ -1058,14 +1104,102 @@ func (n named) ancestors() []string {
 	return up
 }
 
-// runMac is Run's macOS block through k, with the files held to n: the
-// streams checked and the descriptors above stderr marked, then prog run by
-// the system sandbox, after a dry run of the same profile.
+// inPlace is each further name the macOS block holds in place beside the read-write folders as the
+// caller spelled them, once each and sorted: each read-write folder, and each folder between one
+// read-write folder and another it is beneath, by the names the disk gives them through folderName.
+// A read-only folder that is a read-write one, or beneath one, by those names is ErrUsage, as holding
+// refuses it in the caller's own letters, and so is a folder of n's crossed that leaves a place beneath
+// a read-write one, by the names as walked or by the disk's. One folder alone that crosses nothing, or
+// read-only ones alone, need no name and none is asked: the grant and the denial read the same
+// parameter. A name that cannot be told matches ErrNoBlock.
+func (n named) inPlace(folderName func(string) (string, error)) ([]string, error) {
+	if len(n.readWrite) == 0 || len(n.readWrite)+len(n.readOnly) < 2 && len(n.crossed) == 0 {
+		return nil, nil
+	}
+	if err := n.crossesNone(n.readWrite, func(d string) (string, error) { return d, nil }); err != nil {
+		return nil, err
+	}
+	told := func(d string) (string, error) {
+		name, err := folderName(d)
+		if err != nil {
+			return "", noBlock{fmt.Errorf("the disk's name of the folder %q cannot be told, so no block can be set: %w", d, err)}
+		}
+		return name, nil
+	}
+	disk, err := n.onDisk(told)
+	if err == nil {
+		err = n.crossesNone(disk, told)
+	}
+	if err != nil {
+		return nil, err
+	}
+	var more []string
+	for _, d := range disk {
+		for a := d; slices.ContainsFunc(disk, func(h string) bool { return beneathSlash(a, h) }); a = path.Dir(a) {
+			if !slices.Contains(n.readWrite, a) && !slices.Contains(more, a) {
+				more = append(more, a)
+			}
+			if a == "/" {
+				break
+			}
+		}
+	}
+	slices.Sort(more)
+	return more, nil
+}
+
+// onDisk is each of n's read-write folders by the disk's name, in their order, or ErrUsage when a
+// read-only one is one of them, or beneath one, by the disk's names.
+func (n named) onDisk(told func(string) (string, error)) ([]string, error) {
+	var disk []string
+	for i, d := range slices.Concat(n.readWrite, n.readOnly) {
+		name, err := told(d)
+		if err != nil {
+			return nil, err
+		}
+		if i < len(n.readWrite) {
+			disk = append(disk, name)
+			continue
+		}
+		if at := slices.IndexFunc(disk, func(rw string) bool { return beneathSlash(name, rw) }); at >= 0 {
+			return nil, fmt.Errorf("the read-only folder %q is beneath the read-write folder %q, by the disk's names of both, so it could be written: %w", d, n.readWrite[at], errUsage)
+		}
+	}
+	return disk, nil
+}
+
+// crossesNone is nil when no folder of n's crossed leaves a place beneath one of readWrite, n's
+// read-write folders by the names folderName gives, which is asked for the folder each such place is
+// in. Otherwise it is ErrUsage, naming the folder as the caller did, the place, the read-write folder
+// and the real path to name instead.
+func (n named) crossesNone(readWrite []string, folderName func(string) (string, error)) error {
+	for _, c := range n.crossed {
+		for _, l := range c.left {
+			in, err := folderName(path.Dir(l))
+			if err != nil {
+				return err
+			}
+			at := path.Join(in, path.Base(l))
+			if i := slices.IndexFunc(readWrite, func(rw string) bool { return at != rw && beneathSlash(at, rw) }); i >= 0 {
+				return fmt.Errorf("the %s folder %q is named through %q, a link or a folder left by .., beneath the read-write folder %q: name it by its real path %q: %w", c.kind, c.name, l, n.readWrite[i], c.file, errUsage)
+			}
+		}
+	}
+	return nil
+}
+
+// runMac is Run's macOS block through k, with the files held to n: the names of n's folders asked,
+// the streams checked and the descriptors above stderr marked, then prog run by the system sandbox,
+// after a dry run of the same profile.
 func runMac(k macKernel, n named, prog string, argv, environ []string) error {
+	inPlace, err := n.inPlace(k.folderName)
+	if err != nil {
+		return err
+	}
 	if err := streams(k); err != nil {
 		return noBlock{fmt.Errorf("%w: the program is not run", err)}
 	}
-	profile, params := macosHolding(n)
+	profile, params := macosHolding(n, inPlace)
 	return sandboxed(k, profile, params, prog, argv, environ)
 }
 

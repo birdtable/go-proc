@@ -308,48 +308,73 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // the network, ioctl and mach-lookup clauses are kept whole. It gives back
 // the metadata alone of each folder above a folder, by its literal name and
 // a parameter, once, from the root down, and of none that is a folder or
-// beneath one; with nothing above, it has no such clause at all. Without
-// folders the profile is the one that leaves the files open, with no
-// parameter.
+// beneath one; with nothing above, it has no such clause at all. After the
+// grants it denies every mount and unmount, and then removing, moving and
+// making each read-write folder
+// itself, by its literal name and the grant's own parameter; and, where one
+// is beneath another, each folder between them and each one's name on the
+// disk where the caller spelled it otherwise. A read-write folder beneath a
+// read-only one adds no further name, and with no read-write folder there
+// is no such clause. Without folders the profile is the one that leaves the
+// files open, with no parameter.
 //
 // What it costs when this fails: the profile leaves the files open, grants a folder more than its list,
 // carries a folder's name in its text, where a name could change what it allows, lets a program
-// behind the block start a program outside the folders, or gives the metadata of a folder that is not
+// behind the block start a program outside the folders, grants a read-write folder itself with what is
+// beneath it, or gives the metadata of a folder that is not
 // above one, or of every file.
 func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	t.Parallel()
 	head := `(version 1)(allow default)(deny network*)(deny file-read* file-write*)(allow file-read-data (literal "/"))`
+	mounts := `(deny file-mount file-unmount file-write-mount file-write-umount)` // after every grant
 	root := `(allow file-read-metadata (literal (param "AN0")))`
 	exec := `(deny process-exec*)(allow process-exec* (literal "/usr/bin/true")`
 	tail := `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)(deny signal)(allow signal (target same-sandbox))`
+	// place is the clause that holds the folders themselves in place, by their parameters.
+	place := func(params ...string) string {
+		c := `(deny file-write-unlink file-write-create`
+		for _, p := range params {
+			c += ` (literal (param "` + p + `"))`
+		}
+		return c + ")"
+	}
 	rows := []struct {
 		claim   string
 		n       named
 		profile string
 		params  []string
+		disk    map[string]string
 	}{
-		{"no folder", named{}, `(version 1)(allow default)(deny network*)` + tail, nil},
+		{"no folder", named{}, `(version 1)(allow default)(deny network*)` + tail, nil, nil},
 		{"read-write and read-only", named{readWrite: []string{"/w1", "/w2"}, readOnly: []string{"/r"}},
-			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + root +
+			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + mounts + place("RW0", "RW1") + root +
 				exec + ` (subpath (param "RO0")) (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
-			[]string{"-D", "RO0=/r", "-D", "RW0=/w1", "-D", "RW1=/w2", "-D", "AN0=/"}},
+			[]string{"-D", "RO0=/r", "-D", "RW0=/w1", "-D", "RW1=/w2", "-D", "AN0=/"}, nil},
 		{"read-write alone", named{readWrite: []string{"/w"}},
-			head + `(allow file-read* file-write* (subpath (param "RW0")))` + root + exec + ` (subpath (param "RW0")))` + tail,
-			[]string{"-D", "RW0=/w", "-D", "AN0=/"}},
+			head + `(allow file-read* file-write* (subpath (param "RW0")))` + mounts + place("RW0") + root + exec + ` (subpath (param "RW0")))` + tail,
+			[]string{"-D", "RW0=/w", "-D", "AN0=/"}, nil},
 		{"read-only alone", named{readOnly: []string{"/r1", "/r2"}},
-			head + `(allow file-read* (subpath (param "RO0")) (subpath (param "RO1")))` + root + exec + ` (subpath (param "RO0")) (subpath (param "RO1")))` + tail,
-			[]string{"-D", "RO0=/r1", "-D", "RO1=/r2", "-D", "AN0=/"}},
+			head + `(allow file-read* (subpath (param "RO0")) (subpath (param "RO1")))` + mounts + root + exec + ` (subpath (param "RO0")) (subpath (param "RO1")))` + tail,
+			[]string{"-D", "RO0=/r1", "-D", "RO1=/r2", "-D", "AN0=/"}, nil},
 		{"nested and shared ancestors", named{readWrite: []string{"/a/b/c", "/x/y/z"}, readOnly: []string{"/a"}},
-			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` +
+			head + `(allow file-read* (subpath (param "RO0")))(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + mounts + place("RW0", "RW1") +
 				`(allow file-read-metadata (literal (param "AN0")) (literal (param "AN1")) (literal (param "AN2")))` +
 				exec + ` (subpath (param "RO0")) (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
-			[]string{"-D", "RO0=/a", "-D", "RW0=/a/b/c", "-D", "RW1=/x/y/z", "-D", "AN0=/", "-D", "AN1=/x", "-D", "AN2=/x/y"}},
+			[]string{"-D", "RO0=/a", "-D", "RW0=/a/b/c", "-D", "RW1=/x/y/z", "-D", "AN0=/", "-D", "AN1=/x", "-D", "AN2=/x/y"}, nil},
+		{"a read-write folder beneath another, and the folder between them", named{readWrite: []string{"/w", "/w/x/y"}},
+			head + `(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + mounts + place("RW0", "RW1", "HE0") + root +
+				exec + ` (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
+			[]string{"-D", "RW0=/w", "-D", "RW1=/w/x/y", "-D", "HE0=/w/x", "-D", "AN0=/"}, nil},
+		{"a read-write folder beneath another, spelled in other letters than the disk's", named{readWrite: []string{"/w", "/w/X/Y"}},
+			head + `(allow file-read* file-write* (subpath (param "RW0")) (subpath (param "RW1")))` + mounts + place("RW0", "RW1", "HE0", "HE1") + root +
+				exec + ` (subpath (param "RW0")) (subpath (param "RW1")))` + tail,
+			[]string{"-D", "RW0=/w", "-D", "RW1=/w/X/Y", "-D", "HE0=/w/x", "-D", "HE1=/w/x/y", "-D", "AN0=/"}, map[string]string{"/w/X/Y": "/w/x/y"}},
 		{"the root itself, with nothing above it", named{readOnly: []string{"/"}},
-			head + `(allow file-read* (subpath (param "RO0")))` + exec + ` (subpath (param "RO0")))` + tail,
-			[]string{"-D", "RO0=/"}},
+			head + `(allow file-read* (subpath (param "RO0")))` + mounts + exec + ` (subpath (param "RO0")))` + tail,
+			[]string{"-D", "RO0=/"}, nil},
 	}
 	for _, r := range rows {
-		k := &fakeKernel{fail: "exec", failWith: errors.New("unused")}
+		k := &fakeKernel{fail: "exec", failWith: errors.New("unused"), names: r.disk}
 		err := macHolding(k, r.n)
 		want := append(append(append([]string{sandboxProgram, sandboxProgram}, r.params...), "-p", r.profile), member()...)
 		if !slices.Equal(k.ran, want) {
@@ -365,6 +390,60 @@ func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	}
 	if len(rows) == 0 {
 		t.Fatal("no rows ran")
+	}
+}
+
+// TestOnMacOSAReadOnlyFolderBeneathAReadWriteOneByTheDisksNamesIsRefusedAndRunsNothing: a read-only folder
+// that is a read-write one, or beneath one, by the names the disk gives both, however the caller
+// spelled them, is ErrUsage naming both as the caller did, and nothing is dried, run or marked. One that
+// is beneath none by those names is held, though its name begins with a read-write folder's.
+//
+// What it costs when this fails: a folder the caller named read-only is written.
+func TestOnMacOSAReadOnlyFolderBeneathAReadWriteOneByTheDisksNamesIsRefusedAndRunsNothing(t *testing.T) {
+	t.Parallel()
+	disk := map[string]string{"/W": "/w", "/W/ro": "/w/ro", "/W2": "/w2"}
+	rows := []struct {
+		claim, readOnly string
+	}{{"beneath", "/W/ro"}, {"the same folder", "/W"}}
+	for _, r := range rows {
+		k := &fakeKernel{names: disk}
+		err := macHolding(k, named{readWrite: []string{"/other", "/w"}, readOnly: []string{r.readOnly}})
+		if !errors.Is(err, ErrUsage) || errors.Is(err, ErrNoBlock) || !strings.Contains(err.Error(), `"`+r.readOnly+`"`) || !strings.Contains(err.Error(), `"/w"`) {
+			t.Errorf("%s: %v; want ErrUsage, never ErrNoBlock, naming %s and /w", r.claim, err, r.readOnly)
+		}
+		if len(k.calls) != 3 || lastOf(k.calls) != "folderName" || k.dried != nil || k.ran != nil {
+			t.Errorf("%s: the steps were %q, the dry run %q and the exec %q; want the names alone asked", r.claim, k.calls, k.dried, k.ran)
+		}
+	}
+	k := &fakeKernel{names: disk}
+	if err := macHolding(k, named{readWrite: []string{"/w"}, readOnly: []string{"/W2"}}); k.ran == nil {
+		t.Errorf("beside: %v, and no exec; want the program run", err)
+	}
+	if len(rows) < 2 {
+		t.Fatalf("ran %d rows", len(rows))
+	}
+}
+
+// TestOnMacOSAReadWriteFolderWhoseNameCannotBeToldIsRefusedAndRunsNothing: with two read-write
+// folders, a disk's name that cannot be told refuses the run before the dry run and the exec and
+// before a descriptor is marked, matching ErrNoBlock, naming the folder and wrapping why. With one
+// read-write folder no name is asked, so the same failure refuses nothing.
+//
+// What it costs when this fails: a run goes on without knowing which folders it holds in place, or a
+// caller with one read-write folder is refused for a name the block does not need.
+func TestOnMacOSAReadWriteFolderWhoseNameCannotBeToldIsRefusedAndRunsNothing(t *testing.T) {
+	t.Parallel()
+	k := &fakeKernel{fail: "folderName", failWith: syscall.EACCES}
+	err := macHolding(k, named{readWrite: []string{"/w1", "/w2"}})
+	if !errors.Is(err, ErrNoBlock) || errors.Is(err, ErrUsage) || !errors.Is(err, syscall.EACCES) || !strings.Contains(err.Error(), `"/w1"`) {
+		t.Errorf("two read-write folders: %v; want ErrNoBlock, never ErrUsage, naming /w1 and wrapping EACCES", err)
+	}
+	if !slices.Equal(k.calls, []string{"folderName"}) || k.dried != nil || k.ran != nil {
+		t.Errorf("two read-write folders: the steps were %q, the dry run %q and the exec %q; want the one ask and nothing after it", k.calls, k.dried, k.ran)
+	}
+	k = &fakeKernel{fail: "folderName", failWith: syscall.EACCES}
+	if err := macHolding(k, named{readWrite: []string{"/w1"}}); k.ran == nil || slices.Contains(k.calls, "folderName") {
+		t.Errorf("one read-write folder: the steps were %q and the exec %q, %v; want no name asked and the program run", k.calls, k.ran, err)
 	}
 }
 
@@ -399,8 +478,8 @@ func TestAFolderNameNeverChangesTheMacProfile(t *testing.T) {
 			{named{readWrite: []string{"/w"}, readOnly: []string{name}}, named{readWrite: []string{"/w"}, readOnly: []string{p}}},
 		} {
 			n := r.n
-			want, _ := macosHolding(r.plain)
-			profile, params := macosHolding(n)
+			want, _ := macosHolding(r.plain, nil)
+			profile, params := macosHolding(n, nil)
 			if profile != want {
 				t.Errorf("%q changed the profile to %q", name, profile)
 			}
