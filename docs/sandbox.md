@@ -27,6 +27,13 @@ bytes, its run path and the libraries it names, so they never count toward holdi
 bundled tool whose $ORIGIN run path, or a library it names by its full path, would put its own
 folder among them is refused unless the caller names that folder.
 
+On macOS a read-write folder grants what is beneath it, not the folder itself: a program behind the
+block cannot remove, move, swap or make again a folder named in ReadWrite. There, only what is
+granted by name is held in place, by its real path. A caller whose program makes its own output
+folder again grants a folder above it. On macOS a read-only folder beneath a read-write one is
+refused, however its letters are written. On macOS a folder named through a link or a `..` that is
+beneath a read-write folder is refused: name it by its real path.
+
 On Linux, the block is what enforces the folders: a program behind RunHolding reads and runs only
 beneath the caller's folders, its loader's folder, and the real folders of the libraries the load
 search vouched for, each beneath a folder the caller named or a built-in folder of the loader
@@ -187,14 +194,18 @@ two are one block. Any other is refused by the dry run with ErrNoBlock, and the 
 | Inner | Outer | On macOS |
 |---|---|---|
 | RunSignals | RunSignals | runs |
-| Run | Run, both v0.44.0, or both of one earlier version | runs |
-| Run of v0.44.0 | Run of an earlier version | ErrNoBlock |
-| Run of an earlier version | Run of v0.44.0 | refused by that version's own dry run, which v0.4.0 and later have |
+| Run | Run, both v0.44.0 or later, or both of one earlier version | runs |
+| Run of v0.44.0 or later | Run of an earlier version | ErrNoBlock |
+| Run of an earlier version | Run of v0.44.0 or later | refused by that version's own dry run, which v0.4.0 and later have |
+| RunHolding of v0.47.0 | RunHolding of an earlier version | ErrNoBlock |
+| RunHolding of an earlier version | RunHolding of v0.47.0 | refused by that version's own dry run, which v0.4.0 and later have |
 | Run or RunHolding | RunSignals | ErrNoBlock |
 | RunSignals | Run or RunHolding | ErrNoBlock |
 
 The profile of Run and RunHolding changed in v0.44.0, which closed signals to processes outside
-there. A program behind either that signalled one on macOS is refused from that version on.
+there. A program behind either that signalled one on macOS is refused from that version on. The
+profile of RunHolding changed again in v0.47.0, where a read-write folder grants what is beneath it
+and not the folder itself.
 
 ## What a local daemon can do
 

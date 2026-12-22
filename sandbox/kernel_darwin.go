@@ -5,14 +5,18 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/birdtable/go-proc/proc"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the disk's name of a folder is asked by F_GETPATH, which syscall gives no call for
 )
 
 // darwinKernel is the kernel the macOS block asks, through package syscall.
@@ -76,6 +80,31 @@ func (darwinKernel) exec(prog string, argv, env []string) error {
 
 func (darwinKernel) execInheriting(prog string, argv, env []string) error {
 	return spawnExec(syscall.Exec, 0, prog, argv, env) //nolint:forbidigo // as exec's
+}
+
+// folderName is fcntl(2) with F_GETPATH of the folder, opened for reading: the path the disk gives it,
+// in the letters it was made with. golang.org/x/sys has no call of its own for F_GETPATH, so the
+// buffer goes through FcntlFstore. That needs v0.49.0 or later, which hands the kernel the pointer as
+// one; v0.47.0 and v0.48.0 made it a number a call earlier, which is not safe for a buffer on the
+// stack. The buffer is PATH_MAX bytes, the most the kernel writes, and more than the Fstore_t it is
+// given as. No name on the path may be a link, O_NOFOLLOW_ANY: a folder is asked by its real path, so
+// one there was put there since, and the name told would be another folder's.
+func (darwinKernel) folderName(path string) (name string, err error) {
+	dir, err := os.OpenFile(path, os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW_ANY, 0) //nolint:gosec // G304: the folder its caller grants is what this opens, and no byte of it is read
+	if err != nil {
+		return "", fmt.Errorf("opening it for reading: %w", err)
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+	var buf [unix.PathMax]byte
+	if err := unix.FcntlFstore(dir.Fd(), unix.F_GETPATH, (*unix.Fstore_t)(unsafe.Pointer(&buf))); err != nil { //nolint:gosec // G103: the call takes it
+		return "", fmt.Errorf("fcntl(2) with F_GETPATH: %w", err)
+	}
+	var ended bool
+	name, _, ended = strings.Cut(string(buf[:]), "\x00")
+	if !ended || name == "" {
+		return "", errors.New("fcntl(2) with F_GETPATH gave no name")
+	}
+	return name, nil
 }
 
 // Bounds of the dry run: sandbox-exec sets a profile and runs macNoop, and

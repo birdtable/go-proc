@@ -49,7 +49,7 @@ func (k *execKept) execInheriting(prog string, argv, env []string) error {
 // tool failed where it never ran.
 func TestTheMacSandboxRefusingAProfileInItsDryRunIsErrNoBlockAndNothingIsRun(t *testing.T) {
 	t.Parallel()
-	held, heldParams := macosHolding(named{readWrite: []string{t.TempDir()}, readOnly: []string{"/usr"}})
+	held, heldParams := macosHolding(named{readWrite: []string{t.TempDir()}, readOnly: []string{"/usr"}}, nil)
 	rows := []struct {
 		claim   string
 		profile string

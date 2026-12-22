@@ -40,10 +40,12 @@ import (
 // refuses with EACCES before it reads the file, and execvp runs no shell for it, so RunHolding
 // refuses it first, whatever its first line, and a script whose interpreter is such a file.
 
-// walked is a program's path as the kernel follows it: each link it goes through, by its own
-// path, in order, and file, the real file it ends on.
+// walked is a program's or a folder's path as the kernel follows it: each link it goes through, by
+// its own path, in order; left, each of those links and each folder a ".." leaves but the root, by
+// its own path, in order; and file, the real file it ends on.
 type walked struct {
 	links []string
+	left  []string
 	file  string
 }
 
@@ -72,57 +74,70 @@ func heldf(prog, why string, args ...any) error {
 	return fmt.Errorf("the program %q cannot be held: %s: %w", prog, fmt.Sprintf(why, args...), errUsage)
 }
 
-// walk follows prog, an absolute path, as the kernel does: one name at a time from the root, a
+// follow follows name, an absolute path, as the kernel does: one name at a time from the root, a
 // link's target read and put in its place, from the root again when it is absolute, and ".."
 // taken in the folder the walk has reached, never by cleaning the text, so a ".." after a link
-// leaves the link's target and not its name. It refuses past maxLinks links, as the kernel does
-// with ELOOP, a name that is not there, a name after a file that is no folder, and a path that
-// does not end on a regular file. Every refusal is ErrUsage, naming prog.
-func walk(files linkFiles, prog string, maxLinks int) (walked, error) {
+// leaves the link's target and not its name. It gives where the path ends, as walked's file, and
+// that one's mode. It refuses past maxLinks links, as the kernel does with ELOOP, a name that is
+// not there, matching fs.ErrNotExist, and a name after a file that is no folder.
+func follow(files linkFiles, name string, maxLinks int) (walked, fs.FileMode, error) {
 	var w walked
 	cur, mode := "/", fs.ModeDir
-	rest := strings.Split(strings.TrimPrefix(prog, "/"), "/")
+	rest := strings.Split(strings.TrimPrefix(name, "/"), "/")
 	for len(rest) > 0 {
 		name := rest[0]
 		rest = rest[1:]
 		switch {
 		case !mode.IsDir():
-			return walked{}, heldf(prog, "it cannot be found: %q is not a folder", cur)
+			return walked{}, 0, fmt.Errorf("%q is not a folder", cur)
 		case name == "" || name == ".":
 			continue
 		case name == "..":
+			if cur != "/" {
+				w.left = append(w.left, cur)
+			}
 			cur = path.Dir(cur)
 			continue
 		}
 		next := path.Join(cur, name)
 		m, err := files.lstat(next)
 		if err != nil {
-			return walked{}, heldf(prog, "it cannot be found: %v", err)
+			return walked{}, 0, err
 		}
 		if m&fs.ModeSymlink == 0 {
 			cur, mode = next, m
 			continue
 		}
 		if len(w.links) == maxLinks {
-			return walked{}, heldf(prog, "it cannot be found: its path goes through more than %d links", maxLinks)
+			return walked{}, 0, fmt.Errorf("its path goes through more than %d links", maxLinks)
 		}
 		to, err := files.readlink(next)
 		if err == nil && to == "" {
 			err = errors.New("its target is empty")
 		}
 		if err != nil {
-			return walked{}, heldf(prog, "it cannot be found: the link %q cannot be read: %v", next, err)
+			return walked{}, 0, fmt.Errorf("the link %q cannot be read: %w", next, err)
 		}
-		w.links = append(w.links, next)
+		w.links, w.left = append(w.links, next), append(w.left, next)
 		if path.IsAbs(to) {
 			cur = "/"
 		}
 		rest = append(strings.Split(to, "/"), rest...)
 	}
-	if !mode.IsRegular() {
-		return walked{}, heldf(prog, "it is not a regular file: it is the file %q", cur)
-	}
 	w.file = cur
+	return w, mode, nil
+}
+
+// walk is prog, an absolute path, followed to the regular file it ends on. A path follow refuses,
+// and one that ends on anything else, is ErrUsage, naming prog.
+func walk(files linkFiles, prog string, maxLinks int) (walked, error) {
+	w, mode, err := follow(files, prog, maxLinks)
+	switch {
+	case err != nil:
+		return walked{}, heldf(prog, "it cannot be found: %v", err)
+	case !mode.IsRegular():
+		return walked{}, heldf(prog, "it is not a regular file: it is the file %q", w.file)
+	}
 	return w, nil
 }
 

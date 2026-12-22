@@ -2,6 +2,8 @@
 
 package sandbox
 
+import "path/filepath"
+
 // runHere is Run on a system with no block: it refuses, and runs nothing.
 func runHere(named, string, []string, []string) error { return runNone() }
 
@@ -20,6 +22,12 @@ func blockHere() Block { return Block{} }
 
 // programsHere is Programs on a system with no block: none, as nothing runs.
 func programsHere() []string { return nil }
+
+// realHere is a folder's real path, and no more of the way to it.
+func realHere(name string) (walked, error) {
+	file, err := filepath.EvalSymlinks(name)
+	return walked{file: file}, err //nolint:wrapcheck // realFolder wraps it, and names the folder
+}
 
 // loadHere is the folders a program needs to load on a system with no block: none, and the
 // program is not read, as runHere and checkHere refuse.

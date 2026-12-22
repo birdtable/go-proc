@@ -45,6 +45,8 @@ type fakeKernel struct {
 	dryCode int
 	drySaid []byte
 	dried   []string
+	// names are the names the disk gives folders, by the caller's path; one not in it has its own.
+	names map[string]string
 }
 
 // fakeHeld is the probe's sockets and file as the fake makes them.
@@ -154,6 +156,14 @@ func (k *fakeKernel) dryRun(path string, args []string) (int, []byte, error) {
 		return -1, nil, err
 	}
 	return k.dryCode, k.drySaid, nil
+}
+
+func (k *fakeKernel) folderName(path string) (string, error) {
+	name, ok := k.names[path]
+	if !ok {
+		name = path
+	}
+	return name, k.step("folderName")
 }
 
 // member is the program the tests run behind the block, and its arguments.
