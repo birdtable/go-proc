@@ -117,9 +117,10 @@ end) reaches every process descended from its program, across process groups and
 when the kill fires, and so do `EndTree` and `EndTreeID` as read when they are called; `Stop` reaches
 the tree's process group alone. Where your process ignores SIGCHLD, or reaps the program itself, and
 only there, the program's pid may be another process's once it has exited, so on Linux and macOS `Run`
-asks before each signal by that number and sends none once the program is no longer its child: what the
-program had started then runs on, unless the kill had read it or the run's cgroup on Linux holds it, and
-`Result.Left` is true. A process that left the tree before that read, by a double fork
+asks before each signal by that number, but for a last kill of a program still running once `Grace` and
+`Drain` are over, and sends none once the program is no longer its child: what the program had started
+then runs on, unless the kill had read it or the run's cgroup on Linux holds it, and `Result.Left` is
+true. A process that left the tree before that read, by a double fork
 whose middle process had already exited, is reparented to init or a subreaper and not reached; on
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the

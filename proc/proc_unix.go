@@ -555,12 +555,12 @@ func (g *group) sendOurs(pid int, sig syscall.Signal) error {
 // group can have it; else errReaped, for good, or errUnasked where the ask failed, which is a no for
 // this send alone. A system that cannot ask answers nil. With g.mu held.
 //
-// Three gaps are left. A leader the kernel reaps between the yes and the send may have its pid taken in it,
-// which takes the system's whole run of pids; a later child of this process that took it is a yes too.
-// And the reaper of EndWithParent, another process, cannot ask: it kills the group by its number where
-// this process dies after the kernel's reap and before the reaper is let go.
-// And a leader this process reaps between a yes at the SIGSTOP and a no at the SIGKILL leaves the members
-// that no snapshot holds stopped, with Left true.
+// Four gaps are left. A leader the kernel reaps between the yes and the send may have its pid taken in it,
+// which takes the system's whole run of pids; a later child of this process that took it is a yes too. The
+// reaper of EndWithParent, another process, cannot ask: it kills the group by its number where this process
+// dies after the kernel's reap and before the reaper is let go. A leader this process reaps between a yes at
+// the SIGSTOP and a no at the SIGKILL leaves the members no snapshot holds stopped, with Left true. And exec's
+// own last kill (prepare) asks nothing: it goes by the pid on macOS, and on a Linux where os has no pidfd.
 func (g *group) ours(pid int) error {
 	switch {
 	case g.reaped:

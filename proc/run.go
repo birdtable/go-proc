@@ -58,7 +58,7 @@ const (
 	// WhyUnkillable is a run whose tree no signal from this process reaches, on Unix: a process of it
 	// changed its user, as sudo does. Run returns without waiting for the program, which runs on until
 	// it ends by itself, and is reaped then. So is one whose program's pid Linux or macOS could not say
-	// is still its own: nothing is sent by it, and Run's error says why.
+	// is still its own: Run's error says why, and it may run on, or be killed once Grace and Drain are over.
 	WhyUnkillable = "unkillable"
 	// WhyLimit is a run whose tree passed one of its Limits, where the system says so: on Windows, where
 	// the Job Object says it, and the tree is killed then; on Linux, where the run set a TreeMemory and
@@ -212,10 +212,10 @@ const DefaultDrain = time.Second
 // Cmd is a program to run and the bounds of its run.
 //
 // Where this process ignores SIGCHLD, or reaps the program itself, and only there, the program's pid may
-// be another process's once it has exited. On Linux and macOS Run asks before each signal it sends by
-// that pid, or by the group of that number, and sends none once the program is no longer its child: what
-// the program had started then runs on, unless the run's kill had read it or, on Linux, the run's cgroup
-// holds it, and Result.Left is true. The BSDs cannot ask, and signal by the number.
+// be another process's once it has exited. On Linux and macOS Run asks before each signal by that
+// pid or its group's, but for a last kill of a program still running once Grace and Drain are over, and sends
+// none once it is no longer its child: what it had started then runs on, unless the run's kill had read it
+// or, on Linux, the run's cgroup holds it, and Result.Left is true. The BSDs cannot ask, and signal unasked.
 type Cmd struct {
 	// Path is the program: an absolute path, or a relative one with a separator in it (./tool,
 	// bin/tool, ..\tool.exe), resolved against Dir, or against this process's folder when Dir is
@@ -1009,9 +1009,9 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 	cmd.Dir, cmd.Env = c.Dir, env
 	// On Windows grouped moves these to the handles the child inherits, as exec takes none there.
 	cmd.ExtraFiles = extra
-	// Every stream Run gives cmd is a file (feed, piped), so exec copies nothing and waits on no
-	// copy. Past the grace and the drain after ctx ends, exec kills a leader still running; with
-	// neither, the cancel's own kill is all.
+	// Every stream Run gives cmd is a file (feed, piped), so exec copies nothing and waits on no copy. Past
+	// the grace and the drain after ctx ends, exec kills a leader still running, and nothing is asked first
+	// (ours): the last resort for one that left its group. With neither, the cancel's own kill is all.
 	cmd.WaitDelay = c.Grace + c.drain()
 	return cmd
 }

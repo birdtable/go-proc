@@ -155,8 +155,8 @@ var errAsk = errors.New("the test's ask fails")
 
 // TestARunThatCannotAskAfterItsProgramReturnsWithinItsBound: the ask fails, planted, and the program runs
 // on. Once the run is cut, and where its wait for the program's exit fails as well, uncut, the end comes
-// back with errUnkillable, Left true and the ask's error, and nothing is sent. The program still runs
-// then, and its reap is left to a goroutine.
+// back with errUnkillable, Left true and the ask's error, and the run itself sends nothing. The
+// program still runs then, and its reap is left to a goroutine.
 //
 // What it costs when this fails: Run never returns, past its Timeout too, waiting for a program that it
 // sent nothing; or it signals a number it could not tell to be its program's.
@@ -167,8 +167,12 @@ func TestARunThatCannotAskAfterItsProgramReturnsWithinItsBound(t *testing.T) {
 			t.Parallel()
 			c := unnamedLeader(t, "hold-while", strconv.Itoa(os.Getpid()))
 			pid := c.Process.Pid
-			// The program holds until this kill, so it is not reaped before it and the pid is its own.
+			// The program holds until this kill. Had it ended before, its pid could be another's, so this asks.
 			t.Cleanup(func() {
+				if is, err := stillChild(pid); !is || err != nil {
+					t.Errorf("the program %d is still this process's child: %t, %v, want true; it was sent nothing", pid, is, err)
+					return
+				}
 				if err := signalPid(syscall.Kill, pid, syscall.SIGKILL); err != nil {
 					t.Errorf("killing the program %d this test started: %v", pid, err)
 					return
