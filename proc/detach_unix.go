@@ -27,22 +27,32 @@ func detachFromTerminal(c *exec.Cmd) {
 // detach starts cmd as the leader of a session of its own, and names its tree by the leader's pid,
 // which is its group's, its start time, as r gives it, and here, where the id is good, which start
 // read before anything started. A leader whose start time cannot be read, or that leads no group of its own,
-// is killed, with the group its pid names, and reaped: the leader by itself too, since a leader in
-// another group is not reached by its pid's group. On Linux the Leader sends by a copy of the pidfd
+// is killed, with the group its pid names, and reaped (unnamedEnd). On Linux the Leader sends by a copy of the pidfd
 // os took from clone for the leader, where os holds one (clonePidfd), and sets none in cmd itself;
 // a copy not handed to a Leader is closed. A PriorityReset start reads the nice and forks on one
 // thread, held for both, since Linux keeps a nice per thread.
 func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
-	return detachWith(cmd, d, r, here, reaperArgv(), nil)
+	return detachWith(cmd, d, r, here, detaching())
 }
 
-// detachWith is detach, with reaper the reaper's program and arguments of a d with EndWithParent, and
-// beforeGive handed the reaper's pid once the leader has started and before the reaper has its group;
-// a test of the package gives its own, and nil is no hook. The reaper starts before the leader, so
+// detachSeams is what detachWith takes from a test of the package: reaper is the reaper's program and
+// arguments of a Detached with EndWithParent; beforeGive, nil for no hook, is handed the reaper's pid
+// once the leader has started and before the reaper has its group; and end is how a leader that
+// cannot be named is ended.
+type detachSeams struct {
+	reaper     []string
+	beforeGive func(reaper int)
+	end        unnamedEnd
+}
+
+// detaching is the detachSeams Start uses.
+func detaching() detachSeams { return detachSeams{reaper: reaperArgv(), end: endsUnnamed()} }
+
+// detachWith is detach, by the seams by. The reaper starts before the leader, so
 // the leader is never without one, and is handed the leader's group at once. One gone by then is a
 // start that fails, its leader ended as one that cannot be named is. The Leader lets it go by its
 // letGo.
-func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []string, beforeGive func(reaper int)) (Tree, error) {
+func detachWith(cmd *process, d Detached, r procRoot, here string, by detachSeams) (Tree, error) {
 	if d.Priority == PriorityReset {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -53,7 +63,7 @@ func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []stri
 	var line *lifeline
 	if d.EndWithParent {
 		var err error
-		if line, err = newLifeline(reaper, true); err != nil {
+		if line, err = newLifeline(by.reaper, true); err != nil {
 			return Tree{}, err
 		}
 	}
@@ -64,17 +74,14 @@ func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []stri
 	}
 	fd := held()
 	pid := cmd.Process.Pid
-	if line != nil && beforeGive != nil {
-		beforeGive(line.reaper.Process.Pid)
+	if line != nil && by.beforeGive != nil {
+		by.beforeGive(line.reaper.Process.Pid)
 	}
 	gave := line.give(pid)
 	pgid, born, err := leader(r, pid)
 	id, err := named(pid, pgid, born, here, err)
 	if err = errors.Join(gave, err); err != nil {
-		// This process is the leader's parent and has not reaped it, so its pid stays the leader's, and
-		// the reaper is let go before the reap.
-		killed := errors.Join(gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid))
-		return Tree{}, errors.Join(err, killed, line.release(gave == nil), cmd.Wait(), closeHeld(fd))
+		return Tree{}, errors.Join(err, by.end.end(cmd, fd, func() error { return line.release(gave == nil) }))
 	}
 	given(id)
 	l := asLeader(cmd.Process, fd)
@@ -92,14 +99,64 @@ func closeHeld(fd *os.File) error {
 	return fd.Close()
 }
 
-// killedAlone kills the started leader pid by itself, not yet reaped, so the pid is still its own: a
-// leader in another group is not reached by its pid's group. One that exited already may answer
-// ESRCH, which is no error here.
-func killedAlone(pid int) error {
-	if err := signalPid(syscall.Kill, pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
-		return err
+// unnamedEnd is how a leader this process started and cannot name is ended: signal is syscall.Kill,
+// and ask stillChild. A test of the package gives a signal that records, and an ask of its own.
+type unnamedEnd struct {
+	signal func(pid int, sig syscall.Signal) error
+	ask    func(pid int) (bool, error)
+}
+
+// endsUnnamed is the unnamedEnd Start and Foreground use.
+func endsUnnamed() unnamedEnd { return unnamedEnd{signal: syscall.Kill, ask: stillChild} }
+
+// errUnnamedRuns is a started leader that cannot be named and may run on, as whether its pid is still
+// its own could not be asked.
+var errUnnamedRuns = errors.New("proc: whether the started program's pid is still its own could not be read, so the program may not have been killed and may run on; it is reaped when it exits")
+
+// end kills the leader cmd started, with the group its pid names, and reaps it: the leader by itself
+// too, since one in another group is not reached by its pid's group. fd is the leader's pidfd, or
+// nil, and is closed here; letGo lets the reaper of EndWithParent go, before the reap.
+//
+// Where this process ignores SIGCHLD the kernel reaps the leader as it exits, and its pid, the
+// group's too, is then free for another process. So before every send by that number, the first
+// included, ask is asked whether pid is still this process's own unreaped child, and once it is not,
+// nothing more is sent by it: what the leader had started runs on. The leader's own kill goes by fd
+// where there is one, which names no other process and needs no ask. The gap left is from the ask's
+// return to the kill: a leader reaped in it, and its pid taken again in it, which takes the system's
+// whole run of pids. A later child of this process that has taken the freed pid is a yes too, as rarely.
+//
+// An ask that fails is a no, and its error is given. The leader may then be running with nothing
+// sent to it, so its reap is left to a goroutine and not waited for, and errUnnamedRuns is given too.
+func (e unnamedEnd) end(cmd *process, fd *os.File, letGo func() error) error {
+	pid := cmd.Process.Pid
+	var errs []error
+	var failed error
+	ours := func() bool {
+		var is bool
+		is, failed = e.ask(pid)
+		errs = append(errs, failed)
+		return is && failed == nil
 	}
-	return nil
+	if ours() {
+		if err := signalGroup(e.signal, func() {}, pid, syscall.SIGKILL, killAgain, ours); !errors.Is(err, errGuardGone) {
+			errs = append(errs, gone(err))
+		}
+	}
+	sends := fd != nil || ours()
+	if sends {
+		l := asLeader(cmd.Process, fd)
+		l.sender = e.signal
+		// One that has exited already may answer ESRCH, which is no error here.
+		if err := l.sendTo(syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, err)
+		}
+	}
+	errs = append(errs, letGo())
+	if !sends && failed != nil {
+		go func() { _ = cmd.Wait() }() //nolint:errcheck // the program nothing was sent to is reaped when it exits; the start has returned its error
+		return errors.Join(append(errs, errUnnamedRuns)...)
+	}
+	return errors.Join(append(errs, cmd.Wait(), closeHeld(fd))...)
 }
 
 // named is the id of the tree whose leader is pid, as leader read it: its group pgid and start time

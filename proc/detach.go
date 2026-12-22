@@ -202,7 +202,11 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // /proc that is not the root of a proc file system or not this pid namespace's own: the error then
 // wraps errors.ErrUnsupported. On Linux a failed close of the descriptor that check opened is an
 // error returned with the tree, which runs: a caller that has an error and a Tree with an ID stops
-// the tree by it, which no later call can name again. Interrupt asks a started tree to stop, and Stop kills it.
+// the tree by it, which no later call can name again. On Unix a program that has started and whose
+// tree cannot be named is killed, with its group, and the error returned; but where this process
+// ignores SIGCHLD and the program has exited by then, the system has reaped it and its pid may be
+// another's, so nothing is signalled by that number, and what the program had started runs on.
+// Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})
 }

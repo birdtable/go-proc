@@ -260,6 +260,35 @@ func sizeOf(file string) (int64, error) {
 	return fi.Size(), nil
 }
 
+// heldJob starts a helper that holds as a tree, ended with the test, and gives its id, its job and
+// the one process in it, by its pid and its creation time.
+func heldJob(t *testing.T) (TreeID, windows.Handle, TreeProcess) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "hold-while", strconv.Itoa(os.Getpid())}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, err := treeJob(tree.ID, thisSession, jobQuery|jobTerminate)
+	if err != nil {
+		t.Fatal(errors.Join(err, Stop(tree.ID)))
+	}
+	t.Cleanup(func() {
+		_ = windows.TerminateJobObject(job, 1)
+		_ = windows.CloseHandle(job)
+		_, _ = tree.Leader.Wait()
+	})
+	pid := tree.Leader.Pid()
+	born, _, err := createdAt(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tree.ID, job, TreeProcess{Pid: pid, Born: born}
+}
+
 // TestForegroundsEndWaitsForItsJobToEmpty: what Foreground does once its leader has exited, on a tree
 // Start made, whose process stands in for one the leader left. Where the context's end had ended the
 // tree and that process is late to end, until the third read of the job's count, which ends the job
@@ -271,48 +300,27 @@ func sizeOf(file string) (int64, error) {
 // says one that was only late to end was left, or takes longer for a tree that ended by itself.
 func TestForegroundsEndWaitsForItsJobToEmpty(t *testing.T) {
 	t.Parallel()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	held := func(t *testing.T) (TreeID, windows.Handle) {
-		t.Helper()
-		tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "hold-while", strconv.Itoa(os.Getpid())}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		job, err := treeJob(tree.ID, thisSession, jobQuery|jobTerminate)
-		if err != nil {
-			t.Fatal(errors.Join(err, Stop(tree.ID)))
-		}
-		t.Cleanup(func() {
-			_ = windows.TerminateJobObject(job, 1)
-			_ = windows.CloseHandle(job)
-			_, _ = tree.Leader.Wait()
-		})
-		return tree.ID, job
-	}
 	t.Run("late to end after the context's end", func(t *testing.T) {
 		t.Parallel()
-		id, job := held(t)
+		id, job, _ := heldJob(t)
 		reads := 0
-		left, err := foreRest(t.Context(), id, job, 0, true, func() (int, error) {
+		left, err := foreRest(t.Context(), id, job, 0, true, foreWatch{ended: hasEnded, live: func() (int, error) {
 			if reads++; reads == 3 {
 				if err := windows.TerminateJobObject(job, 1); err != nil {
 					return 0, fmt.Errorf("ending the job at the third read: %w", err)
 				}
 			}
 			return liveOf(job)()
-		})
+		}})
 		if left || err != nil || reads < 3 {
 			t.Errorf("left %v, %v, after %d reads of the job's count; want not left, no error and 3 reads or more", left, err, reads)
 		}
 	})
 	t.Run("left by the leader", func(t *testing.T) {
 		t.Parallel()
-		id, job := held(t)
+		id, job, _ := heldJob(t)
 		count := planted{held: 3}
-		if left, err := foreRest(t.Context(), id, job, 0, false, count.live); !left || err != nil || count.reads != 4 {
+		if left, err := foreRest(t.Context(), id, job, 0, false, foreWatch{live: count.live, ended: hasEnded}); !left || err != nil || count.reads != 4 {
 			t.Errorf("left %v, %v, after %d reads of the job's count; want left, no error and 4 reads", left, err, count.reads)
 		}
 	})
@@ -326,7 +334,7 @@ func TestForegroundsEndWaitsForItsJobToEmpty(t *testing.T) {
 		}
 		defer func() { _ = windows.CloseHandle(job) }()
 		count := planted{held: 3}
-		if left, err := foreRest(t.Context(), id, job, 0, false, count.live); left || err != nil || count.reads != 0 {
+		if left, err := foreRest(t.Context(), id, job, 0, false, foreWatch{live: count.live, ended: hasEnded}); left || err != nil || count.reads != 0 {
 			t.Errorf("left %v, %v, after %d reads of the job's count; want not left, no error and no read", left, err, count.reads)
 		}
 	})

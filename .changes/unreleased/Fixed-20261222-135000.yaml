@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'On Linux and macOS `proc.Start` and `proc.Foreground`, where a program has started and its tree cannot be named, no longer signal its pid or its group once the pid may be another process''s. Where your process ignores SIGCHLD the system reaps a program that exits at once, and the SIGKILL that followed could reach whichever process or group had taken the number. They now ask first whether the program is still an unreaped child, and send nothing by a number that is not; on Linux the program itself is killed by its pidfd where one is held. The start is the same error as before.'
+time: 2026-12-22T13:50:00.000000+00:00

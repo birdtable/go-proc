@@ -8,7 +8,6 @@ import (
 	"os/exec" //nolint:depguard // proc is the runner: Foreground starts the program its caller names, by a path never looked up, with arguments no shell reads
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -97,16 +96,20 @@ var (
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
 // where there is one, is not Foreground's. On Windows the tree's job lets no process leave it, so a
 // Start with Detached.Breakaway from inside it is ErrNoBreakaway, and Foreground returns once each
-// process it killed has exited, or ten seconds after the kill at most. A system with no tree to name, or
+// process it killed has exited. One that does not exit, stuck in its exit, is waited for five seconds
+// after the kill where the program had exited by itself, and after the context's end for ten seconds
+// and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
 // a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
-// context that has already ended, as Run starts nothing then.
+// context that has already ended, as Run starts nothing then. A program that has started and whose
+// tree cannot be named is ended as Start ends one, and as there, where this process ignores SIGCHLD
+// and the program has exited by then, nothing is signalled and what it had started runs on.
 func Foreground(ctx context.Context, f Fore) (ForeResult, error) {
-	return foreground(ctx, f, procFS{dir: procMount}, foreKill())
+	return foreground(ctx, f, procFS{dir: procMount}, foreBy())
 }
 
-// foreground is Foreground, with proc the mount procOwn checks and kill what sends each signal on
+// foreground is Foreground, with proc the mount procOwn checks and by what sends each signal on
 // Unix; a test of the package gives stand-ins.
-func foreground(ctx context.Context, f Fore, proc procFS, kill func(int, syscall.Signal) error) (ForeResult, error) {
+func foreground(ctx context.Context, f Fore, proc procFS, by foreSeams) (ForeResult, error) {
 	none := ForeResult{Code: -1}
 	if err := unnamed(treeIDHere); err != nil {
 		return none, err
@@ -134,7 +137,7 @@ func foreground(ctx context.Context, f Fore, proc procFS, kill func(int, syscall
 	}
 	// The program's stdio is this process's own, handed on: nothing is written here.
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr //nolint:forbidigo // cli.errors.3: Foreground's contract is the program writing to this process's own stdout and stderr
-	return foreTree(ctx, f, cmd, env, proc, kill)
+	return foreTree(ctx, f, cmd, env, proc, by)
 }
 
 // foreRefused is why f is not run here, or nil.

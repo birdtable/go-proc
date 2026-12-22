@@ -41,7 +41,7 @@ func reaperTree(t *testing.T, reaper []string, given func(reaper int), mode stri
 	t.Cleanup(func() { _ = r.Close() })
 	cmd := exec.Command(exe, append([]string{helperMode + mode}, args...)...) //nolint:gosec,noctx // the test binary itself, as a helper
 	cmd.Env, cmd.Stdout, cmd.Stderr = Bare("GORACE"), w, w
-	tree, err := detachWith(cmd, Detached{EndWithParent: true}, root, here, reaper, given)
+	tree, err := detachWith(cmd, Detached{EndWithParent: true}, root, here, detachSeams{reaper: reaper, beforeGive: given, end: endsUnnamed()})
 	_ = w.Close()
 	return tree, cmd, bufio.NewReader(r), err
 }

@@ -29,6 +29,8 @@ The reference for [`proc`](../proc). The package doc on
   descended from its program, so a tree started inside a run may end with it.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
+  On Windows both wait until each process has ended, not only until its exit code is set, and one that
+  outlasts the wait is in `TreeEnd.Alive`.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies
   while the run is going, by SIGKILL too, which no deferred call or handler of yours sees. On Linux
   and macOS a `/bin/sh` reaper, in a process group of its own, kills the run's group once the pipe
@@ -53,7 +55,9 @@ The reference for [`proc`](../proc). The package doc on
   (`DefaultLeft`), or the wait you set, or at once. On Unix the tree is not the terminal's foreground
   group, so a nil `Forward` passes it SIGINT, SIGQUIT, SIGHUP and SIGTERM, less any your process
   ignores (as under `nohup`), and the terminal's Ctrl+C or a hangup ends the tree with this process;
-  an empty `Forward` passes it none.
+  an empty `Forward` passes it none. Where your process ignores SIGCHLD, a program that exits before its
+  tree is named, here or in `Start`, is an error and nothing is signalled, as its pid may be another's by
+  then: what it had started runs on.
 - **Stopping on Ctrl+C.** `proc.StopContext(parent)` gives a context that ends when your process is
   asked to stop: on Unix by SIGINT, SIGTERM or SIGHUP, the signals a nil `Forward` passes on less
   SIGQUIT; on Windows by Ctrl+C, Ctrl+Break, or the console's close, logoff and shutdown events. A

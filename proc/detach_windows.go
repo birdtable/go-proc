@@ -362,17 +362,18 @@ func stopTree(id TreeID, k killer) error {
 }
 
 // inJob opens the job id names with access, checked against the session here reads, acts on it by
-// act and closes it. A failed act or close is an error that says what it was doing to tree id; one
-// treeJob refuses is treeJob's own.
+// act and closes it. A failed act or close is an error that says what it was doing to tree id, given
+// with what act gave, as an ending says what it ended and what is alive beside its error. One treeJob
+// refuses is treeJob's own, with a zero value.
 func inJob[T any](id TreeID, here sessionReader, access uint32, doing string, act func(windows.Handle) (T, error)) (T, error) {
-	var none T
 	job, err := treeJob(id, here, access)
 	if err != nil {
+		var none T
 		return none, err
 	}
 	v, err := act(job)
 	if err = errors.Join(err, windows.CloseHandle(job)); err != nil {
-		return none, fmt.Errorf("proc: %s tree %s: %w", doing, id, err)
+		return v, fmt.Errorf("proc: %s tree %s: %w", doing, id, err)
 	}
 	return v, nil
 }

@@ -31,7 +31,8 @@ import (
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec);
 //   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
-//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two.
+//     (sysctlInto, for pgrpInto), which x/sys's SysctlKinfoProcSlice makes in two;
+//   - waitid, whether a pid is still this process's own unreaped child (stillChild).
 //
 // The private functions, which libSystem re-exports from libquarantine and no public header
 // declares: responsibility_get_pid_responsible_for_pid, a process's responsible process, and
@@ -62,12 +63,13 @@ func afterExec()
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_proc_pidinfo proc_pidinfo "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_waitid waitid "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
-	pidPathAddr, sysctlAddr, pidInfoAddr                                     uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	pidPathAddr, sysctlAddr, pidInfoAddr, waitidAddr                         uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 )
 
 const (
@@ -92,6 +94,10 @@ const (
 	procPidTaskInfo = 4
 	taskInfoSize    = 96
 	cswOffset       = 80
+	// <sys/wait.h>'s P_PID, waitid's idtype for the one process its id names, and the size of
+	// <sys/signal.h>'s siginfo_t, as clang gives them on macOS 27.
+	waitPID     = 1
+	siginfoSize = 104
 	// responsibleSymbol is the private function a process's responsible process is asked by.
 	responsibleSymbol = "responsibility_get_pid_responsible_for_pid"
 )
@@ -156,6 +162,15 @@ func taskInfo(pid int) ([taskInfoSize / 4]int32, figureState) {
 func sysctlInto(mib []int32, buf unsafe.Pointer, n *uintptr) syscall.Errno {
 	// sysctl takes its name, its buffer and its size by address (G103).
 	_, _, errno := syscall6(sysctlAddr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(buf), uintptr(unsafe.Pointer(n)), 0, 0) //nolint:gosec // see above
+	return errno
+}
+
+// waitidNow is waitid(2) of the child pid, exited or not, which it neither waits for nor reaps. It
+// gives the call's errno, 0 where pid is an unreaped child of this process.
+func waitidNow(pid int) syscall.Errno {
+	var info [siginfoSize / 8]uint64
+	// waitid fills the siginfo by its address (G103), which nothing here reads.
+	_, _, errno := syscall6(waitidAddr, waitPID, uintptr(pid), uintptr(unsafe.Pointer(&info)), syscall.WEXITED|syscall.WNOHANG|syscall.WNOWAIT, 0, 0) //nolint:gosec // see above
 	return errno
 }
 
