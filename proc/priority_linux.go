@@ -61,7 +61,7 @@ func lowered(tid int, get func(which, who int) (int, error), set func(which, who
 // getpriority call gives 20 less the nice on Linux.
 func ownNice() (int, error) {
 	raw, err := unix.Getpriority(unix.PRIO_PROCESS, 0)
-	return 20 - raw, err
+	return 20 - raw, err //nolint:wrapcheck // resetFrom wraps it, and names the read
 }
 
 // idsSet is false: only macOS starts a PriorityLow run through its own binary (lowBySelf), whose

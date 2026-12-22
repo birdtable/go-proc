@@ -30,17 +30,20 @@ import (
 //     job refused it, "own", "outer", "other" or "none", then "stages " and each startStage reached,
 //     by commas, or "-", then "left " and how many of the processes those stages named still run,
 //     each line ended by a newline.
-//   - run-asks: runs asks by Run with Breakaway, and writes what it wrote.
+//   - asks-held: asks, whose process puts itself in a job that allows no breakaway once the leader
+//     is made, so Windows refuses the second process: "refused unasked" is an error that wraps
+//     that refusal, ERROR_ACCESS_DENIED, and not ErrNoBreakaway.
+//   - run-asks <mode>: runs mode, asks or asks-held, by Run with Breakaway, and writes what it wrote.
 //   - outside <pipe> <test> <binary>: runs the test named test in a test binary of its own, for a
 //     row that needs a caller in no job (outside).
 func breakawayModes(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "leave-by" && len(args) == 3:
 		return leaveBy(args[0] == "true", args[1], args[2]), true
-	case mode == "asks" && len(args) == 0:
-		return asks(), true
-	case mode == "run-asks" && len(args) == 0:
-		return runAsks(), true
+	case (mode == "asks" || mode == "asks-held") && len(args) == 0:
+		return asks(mode == "asks-held"), true
+	case mode == "run-asks" && len(args) == 1:
+		return runAsks(args[0]), true
 	case mode == "outside" && len(args) == 3:
 		return runOutside(args[0], args[1], args[2]), true
 	}
@@ -72,8 +75,20 @@ func leaveBy(leaves bool, priority, pipe string) int {
 	return wrote(0, err)
 }
 
-// asks is the asks helper.
-func asks() int {
+// holdSelf puts this process in a job of its own that allows no breakaway, and ends nothing.
+func holdSelf() error {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return fmt.Errorf("CreateJobObject: %w", err)
+	}
+	if err := windows.AssignProcessToJobObject(job, windows.CurrentProcess()); err != nil {
+		return fmt.Errorf("AssignProcessToJobObject: %w", err)
+	}
+	return nil
+}
+
+// asks is the asks helper, or with held the asks-held one.
+func asks(held bool) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
@@ -91,6 +106,9 @@ func asks() int {
 			return
 		}
 		made = append(made, h) // open until this helper exits, so the pid stays its process's own
+		if held && s == stageGuarded {
+			opened = errors.Join(opened, holdSelf())
+		}
 	})
 	left := 0
 	for _, h := range made {
@@ -107,6 +125,8 @@ func asks() int {
 		by = "own"
 	case errors.Is(err, ErrNoBreakaway) && errors.Is(err, errOuterJobHolds):
 		by = "outer"
+	case held && !errors.Is(err, ErrNoBreakaway) && errors.Is(err, windows.ERROR_ACCESS_DENIED):
+		by = "unasked"
 	}
 	if by == "other" || opened != nil {
 		return wrote(0, errors.Join(err, opened))
@@ -117,15 +137,15 @@ func asks() int {
 	return wrote(fmt.Fprintf(os.Stdout, "refused %s\nstages %s\nleft %d\n", by, strings.Join(stages, ","), left))
 }
 
-// runAsks is the run-asks helper.
-func runAsks() int {
+// runAsks is the run-asks helper of mode.
+func runAsks(mode string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
 	}
-	res, err := Run(context.Background(), Cmd{Path: exe, Args: []string{helperMode + "asks"}, Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, Breakaway: true})
+	res, err := Run(context.Background(), Cmd{Path: exe, Args: []string{helperMode + mode}, Env: Bare("GORACE"), Timeout: longEnough, MaxOutput: 1 << 20, Drain: drainWait, Breakaway: true})
 	if err != nil || res.Code != 0 {
-		return wrote(0, fmt.Errorf("the asks helper exited %d (%w): %s", res.Code, err, res.Stderr))
+		return wrote(0, fmt.Errorf("the %s helper exited %d (%w): %s", mode, res.Code, err, res.Stderr))
 	}
 	return wrote(os.Stdout.Write(res.Stdout))
 }
@@ -253,7 +273,9 @@ func runOutside(pipe, test, binary string) int {
 	}()
 	run := exec.CommandContext(ctx, exe, "-test.run=^"+test+"$", "-test.v", "-test.timeout="+outsideTest.String(), outsideMark) //nolint:gosec // the test binary itself
 	run.Dir, run.Env, run.Stdout, run.Stderr = given.Dir, given.Env, f, f
-	err = run.Run()
+	if err = startTestProcess(run); err == nil {
+		err = run.Wait()
+	}
 	if run.ProcessState == nil {
 		_, _ = fmt.Fprintf(f, "%v\n", err) // the exit line below fails the test whether or not this one is read
 		return wrote(fmt.Fprintln(f, "exit unstarted"))

@@ -88,11 +88,13 @@ func TestAPriorityThatIsNoneOfTheValuesIsRefused(t *testing.T) {
 	}
 }
 
-// TestAResetTreeStartsAtTheSystemsOrdinaryPriorityOrNotAtAll: a caller that itself runs at
-// PriorityLow, a run's program, starts a detached tree. With Detached.Priority PriorityReset, on
+// TestAResetTreeStartsAtTheSystemsOrdinaryPriorityOrNotAtAll: a caller at the
+// lowest priority there is, which it set on itself, starts a detached tree. It is set, not a
+// PriorityLow run's: that one is ten below its own caller's nice, so the ordinary one where that
+// caller's nice is -10, as a CI runner's may be. With Detached.Priority PriorityReset, on
 // Windows the leader and the process it starts both read NORMAL_PRIORITY_CLASS, and on Unix, whose
 // caller cannot lower its own nice, nothing starts and the error wraps ErrRefused and ErrNotHeld.
-// With PriorityNormal both read the caller's lowered priority. From a caller at the ordinary
+// With PriorityNormal both read the caller's lowest priority. From a caller at the ordinary
 // priority, PriorityReset gives both that one on every system.
 //
 // What it costs when this fails: a background worker that starts the work itself leaves that work,
@@ -119,17 +121,15 @@ func TestAResetTreeStartsAtTheSystemsOrdinaryPriorityOrNotAtAll(t *testing.T) {
 	}
 	for _, r := range []struct {
 		name string
-		from Priority
+		from int
 		tree Priority
 		want string
 	}{
-		{"PriorityReset from a low caller", PriorityLow, PriorityReset, fromLow},
-		{"PriorityNormal from a low caller", PriorityLow, PriorityNormal, both(lowPriority(caller))},
-		{"PriorityReset from the test's own priority", PriorityNormal, PriorityReset, fromOwn},
+		{"PriorityReset from the lowest priority", lowestPriority, PriorityReset, fromLow},
+		{"PriorityNormal from the lowest priority", lowestPriority, PriorityNormal, both(lowestPriority)},
+		{"PriorityReset from the test's own priority", caller, PriorityReset, fromOwn},
 	} {
-		c := helperCmd(t, "priority-tree", strconv.Itoa(int(r.tree)))
-		c.Priority = r.from
-		res, err := Run(t.Context(), c)
+		res, err := Run(t.Context(), helperCmd(t, "priority-tree", strconv.Itoa(int(r.tree)), strconv.Itoa(r.from)))
 		if err != nil || res.Code != 0 || string(res.Stdout) != r.want {
 			t.Errorf("%s: %v, Code %d, stdout %q, stderr %q; want %q", r.name, err, res.Code, res.Stdout, res.Stderr, r.want)
 		}

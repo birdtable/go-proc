@@ -47,7 +47,7 @@ func watching(t *testing.T) *watcher {
 // connect waits for a helper to open the pipe.
 func (w *watcher) connect() error {
 	if err := windows.ConnectNamedPipe(windows.Handle(w.f.Fd()), nil); err != nil && !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
-		return err
+		return fmt.Errorf("ConnectNamedPipe: %w", err)
 	}
 	return nil
 }

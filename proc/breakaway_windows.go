@@ -7,14 +7,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the SysProcAttr whose CreationFlags ask to leave the jobs, which package os does not name
 	"unsafe"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: whether a job holds a process, and what a job allows, are read by the Job Object calls
 )
 
-// What a Breakaway start is refused with, by which job holds it.
+// errNoBreakaway is what Start returns for ErrNoBreakaway, as errStale is for ErrStale, and the two
+// after it say which job holds the start.
 var (
+	errNoBreakaway   = ErrNoBreakaway
 	errOwnJobHolds   = fmt.Errorf("%w: the caller's own job does not set JOB_OBJECT_LIMIT_BREAKAWAY_OK", errNoBreakaway)
 	errOuterJobHolds = fmt.Errorf("%w: a job outside the caller's own does not let it go", errNoBreakaway)
 )
@@ -91,12 +93,12 @@ func outerJobRefuses(at func(startStage, int)) error {
 func asker() (*Leader, func() error, error) {
 	dir, err := windows.GetSystemDirectory()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("finding the system's folder: %w", err)
 	}
 	// Not os.Pipe, whose ends are inheritable until they are told not to be.
 	var r, w windows.Handle
 	if err := windows.CreatePipe(&r, &w, nil, 0); err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("making its stdin: %w", err)
 	}
 	stdin := os.NewFile(uintptr(r), "|0")
 	var none *os.File // a stream with no handle, where a nil one would be the null device (born)
@@ -111,10 +113,14 @@ func asker() (*Leader, func() error, error) {
 	}
 	return l, func() error {
 		// One that has ended already refuses the kill, and one the kill fails on ends as its stdin
-		// does: either way the wait says it is gone, so the kill's error adds nothing.
-		_ = l.Kill()
+		// does: where the wait says it is gone, how it went is no fault, and where it does not, the
+		// kill's error is given with the wait's.
+		killed := l.Kill()
 		err := windows.CloseHandle(w)
 		_, waited := l.Wait()
+		if waited != nil {
+			waited = errors.Join(waited, killed)
+		}
 		return errors.Join(closed, err, waited)
 	}, nil
 }

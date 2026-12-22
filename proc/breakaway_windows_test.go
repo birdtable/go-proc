@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -96,7 +97,8 @@ func TestBreakawayWithLimitsIsRefused(t *testing.T) {
 // process. From a program of a run with it, inside a run without, it is ErrNoBreakaway and says a
 // job outside the caller's own refused: Windows lets the leader leave the inner job and keeps it in
 // the outer in silence, and the leader and the process that was asked have both ended by the time
-// the start returns.
+// the start returns. Where the process to ask cannot be made, whether the leader left is not known:
+// the start fails with Windows' own refusal, not ErrNoBreakaway, and the leader has ended.
 //
 // What it costs when this fails: a caller that asked for a tree its run's end does not take gets one
 // that ends with the run, and is told it left; or a refused start leaves a suspended process that no
@@ -104,10 +106,12 @@ func TestBreakawayWithLimitsIsRefused(t *testing.T) {
 func TestAStartThatCannotLeaveEveryJobIsRefusedAndLeavesNoProcess(t *testing.T) {
 	t.Parallel()
 	for mode, want := range map[string]string{
-		"asks":     "refused own\nstages -\nleft 0\n",
-		"run-asks": "refused outer\nstages guarded,asked\nleft 0\n",
+		"asks":               "refused own\nstages -\nleft 0\n",
+		"run-asks asks":      "refused outer\nstages guarded,asked\nleft 0\n",
+		"run-asks asks-held": "refused unasked\nstages guarded\nleft 0\n",
 	} {
-		res, err := Run(t.Context(), helperCmd(t, mode))
+		args := strings.Fields(mode)
+		res, err := Run(t.Context(), helperCmd(t, args[0], args[1:]...))
 		if err != nil || res.Code != 0 || string(res.Stdout) != want {
 			t.Errorf("%s in a run with no Breakaway: %v, Code %d, stdout %q, stderr %q; want %q", mode, err, res.Code, res.Stdout, res.Stderr, want)
 		}

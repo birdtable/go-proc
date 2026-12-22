@@ -485,7 +485,8 @@ type Cmd struct {
 	// ends with the run, as before. The job lets a process go out of itself alone: a job this process
 	// is in still holds it, unless that one allows breakaway too. A run with Breakaway and any Limits
 	// is refused there, with an error that wraps ErrRefused, since what left would be past them;
-	// Priority is no limit, and goes with it.
+	// Priority is no limit, and goes with it: what left keeps the priority it inherited, unless it is
+	// a tree started with Detached.Priority PriorityReset.
 	//
 	// On every other system it changes nothing. There Run's kill reaches each process descended from
 	// the program, across sessions, as read when it fires, so a tree Start made from inside a run is

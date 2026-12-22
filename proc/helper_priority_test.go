@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 )
 
@@ -15,9 +16,9 @@ import (
 //   - priority-child: writes "child ", its own priority and a newline, and exits 0.
 //   - priority-from <p>: sets its own priority to p (setOwnPriority), runs priority through Run at
 //     PriorityLow, writes what it wrote to stdout, and exits 0.
-//   - priority-tree <p>: starts priority by Start with Detached.Priority p and this helper's stdout,
-//     waits for its leader, and exits 0; a start refused with ErrRefused and ErrNotHeld writes
-//     "refused" and a newline, and exits 0.
+//   - priority-tree <p> <own>: sets its own priority to own (setOwnPriority), starts priority by
+//     Start with Detached.Priority p and this helper's stdout, waits for its leader, and exits 0; a
+//     start refused with ErrRefused and ErrNotHeld writes "refused" and a newline, and exits 0.
 //   - priority-refused: writes "ids " and whether its effective ids are not its real ones (idsSet),
 //     runs priority through Run and through Foreground at PriorityLow, writes "run " and "fore ",
 //     each with whether its error is errLowSetID and its Code, each on a line of its own, and exits 0.
@@ -25,8 +26,8 @@ func priorityModes(mode string, args []string) (int, bool) {
 	if mode == "priority-from" && len(args) == 1 {
 		return priorityFrom(args[0]), true
 	}
-	if mode == "priority-tree" && len(args) == 1 {
-		return priorityTree(args[0]), true
+	if mode == "priority-tree" && len(args) == 2 {
+		return priorityTree(args[0], args[1]), true
 	}
 	if len(args) != 0 {
 		return 0, false
@@ -79,10 +80,16 @@ func priorityFrom(from string) int {
 	return wrote(os.Stdout.Write(res.Stdout))
 }
 
-// priorityTree is the priority-tree helper of p.
-func priorityTree(p string) int {
-	n, err := strconv.Atoi(p)
-	if err != nil {
+// priorityTree is the priority-tree helper of p and own. It holds its thread, whose nice alone
+// setOwnPriority sets on Linux, and which the start then forks from.
+func priorityTree(p, own string) int {
+	n, errN := strconv.Atoi(p)
+	o, errO := strconv.Atoi(own)
+	if err := errors.Join(errN, errO); err != nil {
+		return wrote(0, err)
+	}
+	runtime.LockOSThread()
+	if err := setOwnPriority(o); err != nil {
 		return wrote(0, err)
 	}
 	exe, err := os.Executable()

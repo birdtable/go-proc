@@ -15,6 +15,7 @@ func lowPriority(caller int) int { return caller }
 const (
 	ordinaryPriority = 0
 	resetRaises      = false
+	lowestPriority   = 0
 )
 
 // setOwnPriority is refused: no row of these systems sets its own priority.

@@ -55,6 +55,8 @@ type Detached struct {
 	// that takes the nested tree instead asks again without it. A run's job allows it only with
 	// Cmd.Breakaway, which is refused beside any Limits. A job that does not allow it is a refusal
 	// even where it would never have ended the tree, since Start cannot read an outer job's limits.
+	// A tree that leaves keeps the priority it inherited, a PriorityLow run's included, unless
+	// Priority is PriorityReset.
 	//
 	// On every other system it changes nothing: Run's kill reaches each process descended from its
 	// program, across sessions, as read when it fires, so a tree started inside a run is not promised
@@ -94,9 +96,6 @@ var ErrOtherSession = errors.New("proc: the tree id is of another session than t
 // lets no process leave it: nothing was started. The error says whether that job is the caller's own
 // or one outside it. On every other system no call returns it.
 var ErrNoBreakaway = errors.New("proc: a job the caller is in allows no breakaway, so the tree cannot leave it and was not started")
-
-// errNoBreakaway is what Start returns for ErrNoBreakaway, as errStale is for ErrStale.
-var errNoBreakaway = ErrNoBreakaway
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
 // without it a process that took a reaped leader's pid would be taken for the leader, and its group
