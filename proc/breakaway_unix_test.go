@@ -19,9 +19,11 @@ func TestBreakawayChangesNothingOnUnix(t *testing.T) {
 	if res, err := Run(t.Context(), c); err != nil || res.Code != 0 || string(res.Stdout) != "ooo" {
 		t.Errorf("a run with Breakaway: %v, Code %d, stdout %q, want ooo and 0", err, res.Code, res.Stdout)
 	}
-	c.Limits = Limits{Processes: 100}
-	if err := c.refused(); errors.Is(err, errBreakawayLimits) {
-		t.Errorf("Breakaway with Limits: %v, want no errBreakawayLimits", err)
+	c.Limits = Limits{TreeMemory: treeLimit} // held on Linux; a Unix that holds no limit refuses it either way
+	with := c.refused()
+	c.Breakaway = false
+	if without := c.refused(); !errors.Is(with, without) {
+		t.Errorf("Breakaway with TreeMemory: %v, want %v as without it", with, without)
 	}
 	if treeIDHere != idGroup {
 		return // a tree cannot be named on this Unix, so Start starts none
