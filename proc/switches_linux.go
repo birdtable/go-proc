@@ -26,37 +26,42 @@ func switchesOf(pid int) (s Switches, err error) {
 		return Switches{}, err
 	}
 	defer func() { err = errors.Join(err, r.close()) }()
-	tasks := strconv.Itoa(pid) + "/task"
-	names, err := r.names(tasks)
-	if readGone(err) {
-		return Switches{}, errNoProcess
-	}
+	tids, err := threadIDs(r, pid)
 	if err != nil {
-		return Switches{}, fmt.Errorf("proc: listing the threads of process %d: %w", pid, err)
+		return Switches{}, err
 	}
-	read := false
-	for _, tid := range pidNames(names) {
-		b, err := r.read(r.fd, tasks+"/"+strconv.Itoa(tid)+"/status")
+	for _, tid := range tids {
+		b, err := r.read(r.fd, strconv.Itoa(pid)+"/task/"+strconv.Itoa(tid)+"/status")
 		if readGone(err) {
 			continue
 		}
 		if err != nil {
 			return Switches{}, fmt.Errorf("proc: reading the status of thread %d of process %d: %w", tid, pid, err)
 		}
-		voluntary, involuntary, err := statusSwitches(string(b))
+		of, err := splitSwitches(string(b))
 		if err != nil {
 			return Switches{}, fmt.Errorf("proc: the status of thread %d of process %d: %w", tid, pid, err)
 		}
-		s.Voluntary += voluntary
-		s.Involuntary += involuntary
-		read = true
+		s = split(s.Voluntary+of.Voluntary, s.Involuntary+of.Involuntary)
 	}
-	if !read {
+	if !s.TotalRead {
 		return Switches{}, errNoProcess
 	}
-	s.Total = s.Voluntary + s.Involuntary
-	s.VoluntaryRead, s.InvoluntaryRead, s.TotalRead = true, true, true
 	return s, nil
+}
+
+// split is a Switches of the two counts and their sum, each read.
+func split(voluntary, involuntary uint64) Switches {
+	return Switches{Voluntary: voluntary, VoluntaryRead: true, Involuntary: involuntary, InvoluntaryRead: true, Total: voluntary + involuntary, TotalRead: true}
+}
+
+// splitSwitches is the Switches of a thread's status (statusSwitches).
+func splitSwitches(status string) (Switches, error) {
+	voluntary, involuntary, err := statusSwitches(status)
+	if err != nil {
+		return Switches{}, err
+	}
+	return split(voluntary, involuntary), nil
 }
 
 // ownSwitches is this process's switches by get, getrusage's RUSAGE_SELF: ru_nvcsw and ru_nivcsw,
@@ -71,10 +76,7 @@ func ownSwitches(get func(who int, ru *unix.Rusage) error) (Switches, error) {
 	if voluntary < 0 || involuntary < 0 {
 		return Switches{}, fmt.Errorf("proc: getrusage(RUSAGE_SELF) gave this process a negative count of context switches, %d voluntary and %d involuntary", voluntary, involuntary)
 	}
-	s := Switches{Voluntary: uint64(voluntary), Involuntary: uint64(involuntary)}
-	s.Total = s.Voluntary + s.Involuntary
-	s.VoluntaryRead, s.InvoluntaryRead, s.TotalRead = true, true, true
-	return s, nil
+	return split(uint64(voluntary), uint64(involuntary)), nil
 }
 
 // readGone is whether err is a read below the proc mount of a process or thread that has ended.

@@ -62,6 +62,7 @@ import (
 //     (argvPastCap).
 //   - fchdir-folder <dir>: opens dir by openFolder, gives it to shimFchdir, and writes "wd " and
 //     its own getcwd and "closed " and whether the descriptor is closed, then exits 0.
+//   - two-threads: holds two threads, one that waits and one that wakes when asked (twoThreads).
 //
 // Any other mode is cgroupModes's.
 func nsModes(mode string, args []string) (int, bool) {
@@ -72,6 +73,8 @@ func nsModes(mode string, args []string) (int, bool) {
 		return argvPastCap(), true
 	case mode == "fchdir-folder" && len(args) == 1:
 		return fchdirFolder(args[0]), true
+	case mode == "two-threads" && len(args) == 0:
+		return twoThreads(), true
 	case mode == "hog-hold" && len(args) == 1:
 		return hogHold(args[0]), true
 	case mode == "ns-place" && len(args) == 0:

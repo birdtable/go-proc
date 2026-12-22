@@ -403,7 +403,12 @@ import (
 // in its own XML (enable.go 348), the state read from the plist on disk and from the triggers, and the
 // parts of Install the two calls share (install.go 92), ErrNoLogin (plan.go 20), Stop of a label whose
 // plist is gone (run.go 9), and systemctl's enable with no --now (argv.go 4).
-const Ceiling = 26050
+// 26253 is that 26050 and 203 of ThreadsOf, a process's context switches thread by thread on Linux:
+// the call, Thread and their docs (threads.go 59), the read of each thread from its own folder held
+// open (threads_linux.go 123), its refusal elsewhere (threads_other.go 9), and the split of a
+// status's counts and of a stat's fields it shares with SwitchesOf and Table (switches_linux.go 2,
+// leader_linux.go 10).
+const Ceiling = 26253
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
