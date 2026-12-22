@@ -749,7 +749,7 @@ func detachAt(stage startStage, binary string, inherit bool) int {
 	cmd := exec.Command(exe, helperMode+"outlive", strconv.Itoa(os.Getpid()), binary) //nolint:gosec,noctx // the test binary itself, as a helper; the tree outlives every context
 	cmd.Env, cmd.Stdout, cmd.Stderr = Bare(), os.Stdout, os.Stdout
 	code := 0
-	_, err = detachWith(cmd, func(s startStage, pid int) {
+	_, err = detachWith(cmd, Detached{}, func(s startStage, pid int) {
 		if s != stage {
 			return
 		}
@@ -807,7 +807,7 @@ func race(kind, binary string) int {
 		cmd := exec.Command(exe, helperMode+"hold-while", binary) //nolint:gosec,noctx // the test binary itself, as a helper; the tree outlives every context
 		cmd.Env = Bare()
 		begun := time.Now()
-		_, err = detachWith(cmd, func(s startStage, pid int) {
+		_, err = detachWith(cmd, Detached{}, func(s startStage, pid int) {
 			switch s {
 			case stageGuarded:
 				_, _ = fmt.Fprintf(os.Stdout, "guarded %d %s\n", pid, time.Since(begun)) // a line not written is a run the test counts without its time

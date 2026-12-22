@@ -42,6 +42,10 @@ type Detached struct {
 	// Output is the file the program's stdout and stderr go to; nil, or a closed file, is the null
 	// device, the safe default. The program reads nothing: its stdin is the null device.
 	Output *os.File
+	// Priority is the priority the program starts at, and every process it starts inherits:
+	// PriorityNormal, the zero value, the caller's own, or PriorityReset, the system's ordinary one,
+	// as each value says. Any other value is refused, PriorityLow too.
+	Priority Priority
 }
 
 // Tree is a tree Start started.
@@ -155,6 +159,9 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 	if err != nil {
 		return Tree{}, err
 	}
+	if d.Priority != PriorityNormal && d.Priority != PriorityReset {
+		return Tree{}, errDetachedPriority
+	}
 	if err := pathRefused(d.Path); err != nil {
 		return Tree{}, err
 	}
@@ -173,7 +180,7 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 	if !noFile(d.Output) {
 		cmd.Stdout, cmd.Stderr = d.Output, d.Output
 	}
-	return detach(cmd, root, here)
+	return detach(cmd, d, root, here)
 }
 
 // Stop kills every process of the tree id names, at once: on Unix by SIGKILL to its process group,

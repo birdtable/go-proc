@@ -46,13 +46,23 @@ const (
 	// that no environment is in an argv another local user can read by ps, and one it reports a
 	// failure on.
 	PriorityLow
+	// PriorityReset is the system's ordinary priority, whatever the caller's, for Detached.Priority
+	// alone: a Cmd and a Fore refuse it. It is for a caller that runs low and starts the work itself.
+	// On Windows the leader is made in NORMAL_PRIORITY_CLASS, so it runs no instruction in another.
+	// On Unix the ordinary nice is 0, and an unprivileged process may not lower its own, so it holds
+	// only where the caller's nice is 0 already: from any other, or one that cannot be read, Start
+	// starts nothing, with an error that wraps ErrRefused and ErrNotHeld, and a caller that takes its
+	// own priority instead asks again with PriorityNormal.
+	PriorityReset
 )
 
 var (
-	errPriority   = fmt.Errorf("%w: Priority is none of PriorityNormal and PriorityLow", ErrRefused)
-	errNoPriority = notHeld{fmt.Errorf("%w: PriorityLow lowers the program's nice, which this system keeps for the whole process, so the start would lower the caller too: %w", ErrRefused, errors.ErrUnsupported)}
-	errLowSelf    = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path or file is unknown", ErrRefused)
-	errLowSetID   = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones, as they are here or as its set-user-id or set-group-id file would make them: %w", ErrRefused, errors.ErrUnsupported)}
+	errPriority         = fmt.Errorf("%w: Priority is none of PriorityNormal and PriorityLow", ErrRefused)
+	errDetachedPriority = fmt.Errorf("%w: Detached.Priority is none of PriorityNormal and PriorityReset", ErrRefused)
+	errNoReset          = notHeld{fmt.Errorf("%w: PriorityReset starts a tree at nice 0 only from a caller at nice 0, since a process may not lower its own nice, so nothing was started: %w", ErrRefused, errors.ErrUnsupported)}
+	errNoPriority       = notHeld{fmt.Errorf("%w: PriorityLow lowers the program's nice, which this system keeps for the whole process, so the start would lower the caller too: %w", ErrRefused, errors.ErrUnsupported)}
+	errLowSelf          = fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose path or file is unknown", ErrRefused)
+	errLowSetID         = notHeld{fmt.Errorf("%w: PriorityLow starts the program here through this process's own binary, whose shim starts nothing where the effective ids are not the real ones, as they are here or as its set-user-id or set-group-id file would make them: %w", ErrRefused, errors.ErrUnsupported)}
 )
 
 // priorityRefused is why a run or a Fore at p is not started here, or nil: a value that is none of
@@ -93,6 +103,18 @@ func lowSelfRefused(exeErr error, setID bool, mode fs.FileMode) error {
 		return fmt.Errorf("%w: %w", errLowSelf, exeErr)
 	case setID || mode&(fs.ModeSetuid|fs.ModeSetgid) != 0:
 		return errLowSetID
+	}
+	return nil
+}
+
+// resetFrom is why a PriorityReset start by a caller whose nice was read as nice, or not, by err, is
+// refused, or nil.
+func resetFrom(nice int, err error) error {
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: the caller's nice could not be read: %w", errNoReset, err)
+	case nice != 0:
+		return fmt.Errorf("%w: the caller's nice is %d", errNoReset, nice)
 	}
 	return nil
 }

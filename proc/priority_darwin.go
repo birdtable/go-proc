@@ -24,6 +24,9 @@ const (
 // the reason the shim gave follows it.
 var errLowHelper = notHeld{fmt.Errorf("%w: the shim that starts the program at PriorityLow could not: %w", ErrRefused, errors.ErrUnsupported)}
 
+// ownNice is this process's nice, which a child is born with.
+func ownNice() (int, error) { return syscall.Getpriority(syscall.PRIO_PROCESS, 0) }
+
 // reportMax is the most of a shim's report the check of its start reads: a reason is a line.
 const reportMax = 4096
 

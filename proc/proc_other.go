@@ -32,7 +32,7 @@ func graceHeld(bool) bool { return false }
 const treeIDHere = idNone
 
 // detach starts nothing here: there is no tree to name.
-func detach(*process, procRoot, string) (Tree, error) { return Tree{}, errNoTree }
+func detach(*process, Detached, procRoot, string) (Tree, error) { return Tree{}, errNoTree }
 
 // killer is nothing here: Stop stops nothing.
 type killer struct{}

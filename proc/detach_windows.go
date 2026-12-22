@@ -89,7 +89,9 @@ func detachFromTerminal(c *exec.Cmd) {
 // process. The leader is given a handle of the tree's job, which keeps the name while the leader
 // lives, since Windows drops an object's name once its last handle closes; this process closes its
 // own before it returns. A name some job already has is not taken: the job is not this one's.
-func detach(cmd *process, _ procRoot, _ string) (Tree, error) { return detachWith(cmd, nil) }
+func detach(cmd *process, d Detached, _ procRoot, _ string) (Tree, error) {
+	return detachWith(cmd, d, nil)
+}
 
 // startStage is a step of a detached start once the leader is in its guard job, at which a test of
 // the package acts by detachWith's at.
@@ -105,10 +107,10 @@ const (
 	stageFreed   startStage = "freed"
 )
 
-// detachWith is detach. at, given only by a test of the package, is called at each startStage with
+// detachWith is detach, which reads d's Priority alone, as cmd holds the rest. at, given only by a test of the package, is called at each startStage with
 // the leader's pid, before this process closes its handles of the guard and the tree's job;
 // production code passes nil.
-func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
+func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error) {
 	name := jobName()
 	id, err := sessionTree(name)
 	if err != nil {
@@ -119,6 +121,9 @@ func detachWith(cmd *process, at func(startStage, int)) (Tree, error) {
 		return Tree{}, err
 	}
 	detachFromTerminal(cmd)
+	if d.Priority == PriorityReset {
+		cmd.SysProcAttr.CreationFlags |= windows.NORMAL_PRIORITY_CLASS
+	}
 	var l *Leader
 	guard, err := killingJob("leader's guard job")
 	if err == nil {
