@@ -125,7 +125,8 @@ func runIgnored() int {
 	if err != nil {
 		return wrote(0, err)
 	}
-	cmd := &process{Path: exe, Args: []string{exe, helperMode + "exit-code", "0"}, Env: Bare("GORACE")}
+	cmd := exec.CommandContext(context.Background(), exe, helperMode+"exit-code", "0") //nolint:gosec // the test binary itself, as a helper
+	cmd.Env = Bare("GORACE")
 	g, err := grouped(cmd, 0, 0, Limits{}, nil, false)
 	if err != nil {
 		return wrote(0, err)
