@@ -4,7 +4,6 @@ package sandbox
 
 import (
 	"errors"
-	"math"
 	"runtime"
 	"syscall"
 	"testing"
@@ -54,16 +53,17 @@ func TestEachLandlockCallGivesTheKernelsOwnRefusal(t *testing.T) {
 }
 
 // TestARuleRefusedLeavesNoRulesetOpen: when the kernel refuses a rule, the ruleset made for it is
-// closed. The thread takes a descriptor table of its own with nothing above stderr in it, so no other
-// test's descriptor is in the way: the first ruleset, the control, is descriptor 3, and after a refused
-// rule 3 is open to nothing.
+// closed. The thread takes a copy of the descriptor table for its own, so no other test opens or closes
+// one in it, and nothing in it is closed, as the Go runtime polls through it: the first ruleset, the
+// control, is made and closed, a ruleset made next takes the same number, the lowest free, and after a
+// refused rule that number is open to nothing.
 //
 // What it costs when this fails: each run that is refused leaves a descriptor open in the caller, which
 // a caller that tries again and again runs out of.
 func TestARuleRefusedLeavesNoRulesetOpen(t *testing.T) {
 	t.Parallel()
 	err := onItsOwnThread(func() error {
-		if err := unix.CloseRange(3, math.MaxUint32, unix.CLOSE_RANGE_UNSHARE); err != nil {
+		if err := unix.Unshare(unix.CLONE_FILES); err != nil {
 			return err
 		}
 		fd, err := newRuleset(landlockAccessFSABI6, 0, nil)
@@ -73,14 +73,11 @@ func TestARuleRefusedLeavesNoRulesetOpen(t *testing.T) {
 		if err := syscall.Close(fd); err != nil {
 			return err
 		}
-		if fd != 3 {
-			t.Errorf("the control, a ruleset made: descriptor %d, want 3", fd)
-		}
 		if _, err := newRuleset(landlockAccessFSABI6, 0, []heldRule{{pathRule{"/none", landlockAccessFSRead}, -1}}); err == nil {
 			t.Error("a rule for no open folder was taken")
 		}
-		if _, err := unix.FcntlInt(3, unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
-			t.Errorf("descriptor 3 after a refused rule: %v, want EBADF, nothing open there", err)
+		if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); !errors.Is(err, syscall.EBADF) {
+			t.Errorf("descriptor %d after a refused rule: %v, want EBADF, nothing open there", fd, err)
 		}
 		return nil
 	})
