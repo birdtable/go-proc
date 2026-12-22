@@ -1,7 +1,6 @@
-// Package sandbox runs a program with the network closed, built on what the system gives: Landlock,
-// by go-landlock and never in its best-effort mode, and seccomp on Linux, and the system sandbox,
-// sandbox-exec, on macOS. It adds one block of them, refused and never weakened where the system
-// gives less. The app names the program and, for RunHolding, its folders. Run sets the block and
+// Package sandbox runs a program with the network closed, built on what the system gives: Landlock
+// and seccomp on Linux, and the system sandbox, sandbox-exec, on macOS. It adds one block of them,
+// refused and never weakened where the system gives less. The app names the program and, for RunHolding, its folders. Run sets the block and
 // execs the program, so the program and every process it starts run behind it. The block also
 // closes the ways a program asks a process outside it to act for it: a local daemon's socket, a
 // terminal, and on macOS a daemon reached by mach-lookup, though not launchd itself, which a
@@ -106,8 +105,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-
-	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
 
 // ErrUsage is Run, RunHolding or RunSignals given a program not named by its absolute
@@ -347,8 +344,8 @@ func (n named) with(dirs []string) named {
 // RunHolding checks them, the program's load folders are told and held with the rest, and what
 // RunHolding would refuse is ErrUsage, naming it; with none, the check is Run's, and path is not
 // read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this architecture and Landlock
-// at ABI 6 or later with erratum 2, and with folders /proc/self/fd, by which RunHolding names each
-// folder, and a temporary folder outside them for the probe; on macOS the system sandbox's program,
+// at ABI 6 or later with erratum 2, and with folders /proc/self/fd, without which RunHolding runs
+// nothing, and a temporary folder outside them for the probe; on macOS the system sandbox's program,
 // and elsewhere nothing, so the answer there is no, matching ErrNoSystem. Each such no matches ErrNoBlock. A nil error is
 // a block the run would set, though a step the kernel refuses, or a probe that does not hold, can
 // still refuse the run itself, and with it the Block that block is: on Linux every field true, and
@@ -488,16 +485,16 @@ const landlockScopeABI = 6
 // landlockErratumSignalScope is erratum 2 of the kernel's Landlock errata, bit 1 of the mask
 // landlock_create_ruleset answers when asked for them: the fix that lets a thread signal the other
 // threads of its own process when they are in another domain. Without it the signal scope is
-// stricter, not weaker, and the signals of processes outside are scoped out all the same. But
-// go-landlock takes a kernel at ABI 6 or later without it for ABI 5, and so cannot make the ruleset
-// with the scopes, and the block refuses such a kernel: on those kernels the block is narrower than
-// it was before go-landlock made the ruleset.
+// stricter, not weaker, and the signals of processes outside are scoped out all the same. But a
+// program there that restricts one of its threads further cannot signal between its own threads,
+// which the block leaves open, so the block refuses such a kernel.
 const landlockErratumSignalScope = 1 << 1
 
-// The Landlock scopes the block sets, as go-landlock names them.
+// The Landlock scopes the block sets, LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET and LANDLOCK_SCOPE_SIGNAL,
+// by their numbers, which landlock_linux.go holds to x/sys's.
 const (
-	landlockScopeAbstractUnixSocket = ll.ScopeAbstractUnixSocket
-	landlockScopeSignal             = ll.ScopeSignal
+	landlockScopeAbstractUnixSocket = 1 << 0
+	landlockScopeSignal             = 1 << 1
 )
 
 // landlockResolveUnixABI is the first Landlock ABI with landlockAccessFSResolveUnix
@@ -506,17 +503,17 @@ const (
 // the program makes itself.
 const (
 	landlockResolveUnixABI      = 9
-	landlockAccessFSResolveUnix = ll.AccessFSResolveUnix
+	landlockAccessFSResolveUnix = 1 << 16
 )
 
-// The Landlock file rights the block grants, as go-landlock names them: landlockAccessFSABI6 is
-// every right ABI 6 has, EXECUTE (bit 0) to IOCTL_DEV (bit 15), among them writing, making,
-// removing, truncating, linking or moving a file across folders (REFER), and an ioctl on a device;
-// landlockAccessFSRead is running, reading a file and listing a folder. RESOLVE_UNIX, from ABI 9,
-// is not among them, and is granted nowhere.
+// The Landlock file rights the block grants, by their numbers, which landlock_linux.go holds to
+// x/sys's: landlockAccessFSABI6 is every right ABI 6 has, EXECUTE (bit 0) to IOCTL_DEV (bit 15),
+// among them writing, making, removing, truncating, linking or moving a file across folders (REFER),
+// and an ioctl on a device; landlockAccessFSRead is running (bit 0), reading a file (bit 2) and
+// listing a folder (bit 3). RESOLVE_UNIX, from ABI 9, is not among them, and is granted nowhere.
 const (
-	landlockAccessFSABI6 = ll.AccessFSIoctlDev<<1 - 1
-	landlockAccessFSRead = ll.AccessFSExecute | ll.AccessFSReadFile | ll.AccessFSReadDir
+	landlockAccessFSABI6 = 1<<16 - 1
+	landlockAccessFSRead = 1<<0 | 1<<2 | 1<<3
 )
 
 // pathRule grants allowed beneath dir, a folder by its real path.
@@ -598,8 +595,8 @@ type landlockAsker interface {
 // folders, also what RunHolding needs for them.
 type linuxAsker interface {
 	landlockAsker
-	// procFDs says whether /proc/self/fd is there, by which restrict names
-	// each rule's folder to go-landlock.
+	// procFDs says whether /proc/self/fd is there, without which RunHolding
+	// runs nothing.
 	procFDs() error
 	// tempFolder is the real path of the temporary folder, under which
 	// holdOutside makes the probe's folder.
@@ -776,13 +773,13 @@ func landlockReady(k landlockAsker, what string) (int, error) {
 	case abi < landlockScopeABI:
 		return 0, fmt.Errorf("landlock speaks ABI %d, and scoping out %s needs %d (Linux 6.12)", abi, what, landlockScopeABI)
 	case errata&landlockErratumSignalScope == 0:
-		return 0, fmt.Errorf("landlock speaks ABI %d without erratum 2, so go-landlock takes it for ABI 5 and cannot make the ruleset with the scopes; the signal scope there is stricter, not weaker", abi)
+		return 0, fmt.Errorf("landlock speaks ABI %d without erratum 2, so its signal scope is stricter than the block's, not weaker: a thread that restricts itself further cannot signal the others of its process", abi)
 	}
 	return abi, nil
 }
 
 // checkLinux is Check's ask of the Linux system through k, for the machine arch: the filter, then
-// Landlock, when n holds folders /proc/self/fd, which RunHolding needs to name them, and the folder
+// Landlock, when n holds folders /proc/self/fd, without which RunHolding runs nothing, and the folder
 // the probe's folder is made under, n's probe or the temporary folder: short enough for its
 // sockets' paths, and with folders not beneath them, with nothing set.
 func checkLinux(k linuxAsker, arch string, n named) error {
@@ -794,7 +791,7 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	}
 	if n.holds() {
 		if err := k.procFDs(); err != nil {
-			return noBlock{fmt.Errorf("/proc/self/fd is not there, and RunHolding names each folder to go-landlock by it: %w", err)}
+			return noBlock{noProcFDs(err)}
 		}
 	}
 	temp := n.probe
@@ -813,6 +810,12 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 		}
 	}
 	return nil
+}
+
+// noProcFDs is why RunHolding runs nothing, and Check with folders says no, where /proc/self/fd is
+// not there: err is what met the ask for it.
+func noProcFDs(err error) error {
+	return fmt.Errorf("/proc/self/fd is not there, and RunHolding runs no program without /proc mounted: %w", err)
 }
 
 // checkLinuxSignals is CheckSignals' ask of the Linux system through k: Landlock with the signal

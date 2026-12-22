@@ -16,17 +16,17 @@ import (
 	"testing"
 	"unsafe"
 
-	ll "github.com/landlock-lsm/go-landlock/landlock/syscall"
+	"golang.org/x/sys/unix"
 )
 
-// landlockABI is the Landlock ABI the kernel speaks, as go-landlock asks
-// it, 0 when it has none.
+// landlockABI is the Landlock ABI the kernel speaks, asked of the kernel
+// itself and not of sandbox, whose answer these rows test, 0 when it has none.
 func landlockABI() int {
-	abi, err := ll.LandlockGetABIVersion()
-	if err != nil {
+	abi, _, errno := syscall.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
+	if errno != 0 {
 		return 0
 	}
-	return abi
+	return int(abi)
 }
 
 // pathSocketBlock is how a dial to a Unix socket on a path made outside goes

@@ -236,14 +236,9 @@ tasks:
       - cmd: go mod tidy -diff
         timeout: 2m
 
-  # One module is taken under the permissive half of a dual licence:
-  # kernel.org/pub/linux/libs/security/libcap/psx, which go-landlock pulls in on Linux. Its licence
-  # file reads "SPDX-License-Identifier: BSD-3-Clause OR GPL-2.0-only", and go-licenses reports the
-  # GPL-2.0 half. go-licenses ignores by string prefix, so tools/gate first fails on any package under
-  # that prefix whose module is not psx itself: the ignore reaches that one module and no other. The
-  # allowed licences and the psx path are tools/gate/main.go's constants, allowedLicenses and
-  # psxModule, as they were this task's arguments. Both read the build for linux, darwin and windows,
-  # each by its GOOS, so the host decides nothing: CI runs task ci on Linux alone.
+  # The allowed licences are tools/gate/main.go's constant, allowedLicenses. It reads the build for
+  # linux, darwin and windows, each by its GOOS, so the host decides nothing: CI runs task ci on Linux
+  # alone.
   licenses:
     desc: every dependency's licence is one we may ship, on linux, darwin and windows
     cmds:
@@ -261,6 +256,14 @@ tasks:
     desc: fail when NOTICE does not name each module of the non-test build on linux, darwin and windows at the version go.mod resolves, or names a module go.mod does not list
     cmds:
       - cmd: '{{.GATE}} notice-check'
+        timeout: 2m
+
+  # no-c reads the Linux build with cgo on, by GOOS, GOARCH and CGO_ENABLED, so it needs no C compiler
+  # and the host decides nothing.
+  no-c:
+    desc: fail when sandbox or netblock is built from a package with cgo files on linux, with cgo on
+    cmds:
+      - cmd: '{{.GATE}} no-c'
         timeout: 2m
 
   workflows:
@@ -346,7 +349,7 @@ tasks:
   # Run alone, it is no claim of done: green CI at the head is.
   ci:
     desc: every check CI's checks job runs, for each system, the tests and govulncheck aside; alone, no claim of done
-    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, verify, licenses, notice-check, changelog, example]
+    deps: [fmt, vet, lint, gate-vet, gate-lint, layers, workflows, taskfile, build, api, size, namespace, secrets, verify, licenses, notice-check, no-c, changelog, example]
 
   # The release tier is task ci with task test, the whole suite, task vuln and the staged secret scan,
   # on one machine.

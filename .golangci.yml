@@ -305,7 +305,7 @@ linters:
               desc: "login-service, correctness: a system service through the SCM or root, with no timer and no per-user Windows task without an administrator, both of which service does"
             - pkg: github.com/takama/daemon
               desc: "login-service, correctness: a system service through the SCM or root, with no timer and no per-user Windows task without an administrator, both of which service does"
-        # sandbox: the sandbox package holds the block, with go-landlock for the Landlock ruleset.
+        # sandbox: the sandbox package holds the block, its Landlock calls in landlock_linux.go.
         sandbox:
           files: ["$all"]
           deny:
@@ -317,13 +317,15 @@ linters:
               desc: "sandbox, correctness: a second process runner beside proc, Linux-only and on ptrace, so a caller on it loses the Windows tree kill"
             - pkg: github.com/tailscale/wf
               desc: "sandbox, correctness: WFP needs an administrator, and sandbox runs unprivileged"
-        # landlock-threads: psx comes with go-landlock, to restrict every thread, and only the sandbox
-        # package's own files call it.
+        # landlock-threads: go-landlock restricts every thread by psx, whose C is in each program that
+        # imports it with cgo on. The sandbox restricts the one thread it execs on, so it needs neither.
         landlock-threads:
-          files: ["$all", "!**/sandbox/*.go"]
+          files: ["$all"]
           deny:
+            - pkg: github.com/landlock-lsm/go-landlock
+              desc: "landlock-threads: go-landlock brings psx's C into every program that imports sandbox with cgo on; sandbox/landlock_linux.go makes the calls"
             - pkg: kernel.org/pub/linux/libs/security/libcap/psx
-              desc: "landlock-threads: psx is the sandbox package's, through go-landlock"
+              desc: "landlock-threads: psx is C with cgo on, and the block restricts the one thread it execs on"
         # std-synctest: a clock in a test is testing/synctest's, the only one that reaches the timers of
         # os/exec and context.
         std-synctest:
@@ -699,10 +701,6 @@ linters:
         - pattern: ^unix\.Exec$
           pkg: ^golang\.org/x/sys/unix$
           msg: "cli.process.1: start programs through the runner"
-        # This repo: go-landlock's BestEffort turns a refusal the kernel gives into a
-        # block that is not there. The sandbox asks for the ABI it needs and fails when it is absent.
-        - pattern: ^landlock\.Config\.BestEffort$
-          msg: "go-proc: BestEffort lowers a Landlock request the kernel refuses; ask for the ABI the block needs"
         # This repo: on Windows a process a test starts itself, outside the test binary's
         # job, outlives the binary when it is killed. proc's tests start one only through
         # startTestProcess, which puts it in that job; the exclusions below scope the rule to proc's
@@ -717,12 +715,12 @@ linters:
         - pattern: ^(syscall|unix)\.(AllThreads|Raw)?Syscall(6|9|12|15|18|N)?(NoError)?$
           pkg: ^(syscall|golang\.org/x/sys/unix)$
           msg: "raw-syscall: a raw system call is made only in a file built for one system"
-        # This repo (sandbox): Landlock is go-landlock's. Its named call numbers,
-        # constants and structs are not written again through golang.org/x/sys/unix or syscall. The row
-        # matches names: a raw call by its bare number is left to review.
+        # This repo (sandbox): Landlock's named call numbers, constants and structs are used in one
+        # file, sandbox/landlock_linux.go, and netblock's rows ask the kernel for its ABI; the exclusion
+        # below names both. The row matches names: a raw call by its bare number is left to review.
         - pattern: ^(unix|syscall)\.(SYS_LANDLOCK_[A-Z_]+|LANDLOCK_[A-Z0-9_]+|Landlock[A-Za-z]*Attr)$
           pkg: ^(syscall|golang\.org/x/sys/unix)$
-          msg: "landlock: Landlock goes through go-landlock, never a Landlock call number, constant or struct of our own"
+          msg: "landlock: a Landlock call number, constant or struct is used in sandbox/landlock_linux.go alone"
         # slot forbid-extra end
         # per-project (cli.errors.2, cli.look.4, cli.look.5, cli.output.5): the
         # shared UI module's literals and constructors, for example
@@ -1166,6 +1164,11 @@ linters:
       - path: _(linux|darwin|windows)(_(amd64|arm64))?(_test)?\.go$|(^|/)sandbox/cmd/netblock/proof_test\.go$
         linters: [forbidigo]
         text: "raw-syscall:"
+      # landlock: sandbox/landlock_linux.go is the one file that makes the Landlock calls. netblock's
+      # rows_linux_test.go asks the kernel for its ABI itself, so its rows do not take sandbox's answer.
+      - path: (^|/)sandbox/landlock_linux\.go$|(^|/)sandbox/cmd/netblock/rows_linux_test\.go$
+        linters: [forbidigo]
+        text: "landlock:"
       # tools/gate is the command Taskfile.yml calls in place of shell, a module of its own that the
       # gate-lint task lints on each system, by this file; no lint of the module loads its files, so
       # each tools/gate row reaches them alone. By the process lead's ruling of 26 Nov, a row is one

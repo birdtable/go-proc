@@ -1,0 +1,6 @@
+kind: Changed
+body: |-
+    `sandbox` no longer brings C into your program on Linux. It makes its Landlock calls itself, through `golang.org/x/sys/unix`, so `go-landlock` and `libcap/psx` leave go.mod, and with cgo on neither `sandbox` nor `netblock` needs a C compiler. The rights and scopes the kernel is given are the same.
+      - A program that also imports `net`, or go-proc's `memory`, still has the standard library's C with cgo on. Build with `CGO_ENABLED=0` or the `netgo` tag if you don't want it.
+      - Two errors that match `sandbox.ErrNoBlock` have new words, since they named go-landlock: the one for a kernel without Landlock erratum 2, and the one for a system with no `/proc/self/fd`. What is refused is the same.
+time: 2026-12-22T19:00:00.000000+00:00
