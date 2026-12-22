@@ -23,7 +23,7 @@ import (
 type TreeID string
 
 // Detached is a program to start detached: in a tree of its own, out of this process's session,
-// terminal and console, so it outlives both.
+// terminal and console, so it outlives both, and this process too unless EndWithParent is set.
 type Detached struct {
 	// Path is the program, taken and refused as Cmd's Path is: an absolute path, or a relative one
 	// with a separator in it (./tool, bin/tool, ..\tool.exe), resolved against Dir, or against this
@@ -79,6 +79,37 @@ type Detached struct {
 	//
 	// On every other system it changes nothing.
 	AllowBreakaway bool
+	// EndWithParent ends the tree when this process, the one that called Start, dies, by any end,
+	// SIGKILL and TerminateProcess included, which no deferred call or handler of this process sees.
+	// The zero value, false, leaves the tree running past this process.
+	//
+	// It holds until Leader.Wait has reaped the leader. That reap lets the tree go and ends nothing: a
+	// process the leader left behind runs on, and outlives this process, as without it. Nothing else
+	// lets go: a Leader that is released, or dropped and collected, leaves the tree held to this
+	// process's end, and what holds it with it. Stop, Interrupt, Usage, Pids and EndTreeID act on the
+	// tree as without it, from this process or another. With Breakaway the tree leaves this process's
+	// jobs and still ends with this process; with AllowBreakaway a process that left it is not held.
+	//
+	// On Linux and macOS a reaper holds it, as Cmd.EndWithParent's does: /bin/sh, here in a session of
+	// its own, in / with no environment, started before the leader and reading a pipe whose one write
+	// end this process holds, close on exec. When this process dies the kernel closes that end, and
+	// the reaper kills the leader's process group by SIGKILL. A reaper that cannot start refuses the
+	// Start, one that ended before it was handed the group fails it, and neither leaves a tree. One
+	// that died later is named in Leader.Wait's error, beside the leader's state. On Windows this
+	// process holds a Job Object that ends the tree when its last handle closes, as the kernel closes
+	// it at this process's death.
+	//
+	// What it does not reach: on Linux and macOS, a process that left the leader's group, by setsid or
+	// setpgid. Each Run makes a group of its own, so a program the tree starts by Run is not reached,
+	// unless that run sets Cmd.EndWithParent too, nor is a tree it starts by Start. Nor does it reach
+	// the tree where this process dies in the moment between the leader's start and the reaper's
+	// reading of its group. A leader reaped by no Wait of its Leader, as another wait of this process
+	// or an ignored SIGCHLD reaps it, leaves the reaper holding its group's id, which a new group may
+	// take once no process of the old one is left: call Wait there, which lets go.
+	//
+	// On every other system Start with it is refused, with an error that wraps ErrRefused and
+	// ErrNotHeld, and nothing starts.
+	EndWithParent bool
 }
 
 // Tree is a tree Start started.
@@ -189,6 +220,10 @@ type procFS struct {
 // start is Start, with proc the mount procOwn checks; a test of the package gives a stand-in. A
 // failed close of the mount's descriptor is an error with the tree, which then runs.
 func start(d Detached, proc procFS) (tree Tree, err error) {
+	// Before the tree's id is asked for, so a system with neither says which field it refuses.
+	if err := parentRefused(d.EndWithParent, parentHeld); err != nil {
+		return Tree{}, err
+	}
 	if err := unnamed(treeIDHere); err != nil {
 		return Tree{}, err
 	}

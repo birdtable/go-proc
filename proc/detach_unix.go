@@ -33,6 +33,14 @@ func detachFromTerminal(c *exec.Cmd) {
 // a copy not handed to a Leader is closed. A PriorityReset start reads the nice and forks on one
 // thread, held for both, since Linux keeps a nice per thread.
 func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
+	return detachWith(cmd, d, r, here, reaperArgv())
+}
+
+// detachWith is detach, with reaper the reaper's program and arguments of a d with EndWithParent; a
+// test of the package gives another. The reaper starts before the leader, so the leader is never
+// without one, and is handed the leader's group at once. One gone by then is a start that fails, its
+// leader ended as one that cannot be named is. The Leader lets it go by its letGo.
+func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []string) (Tree, error) {
 	if d.Priority == PriorityReset {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -40,21 +48,35 @@ func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
 			return Tree{}, err
 		}
 	}
+	var line *lifeline
+	if d.EndWithParent {
+		var err error
+		if line, err = newLifeline(reaper, true); err != nil {
+			return Tree{}, err
+		}
+	}
 	detachFromTerminal(cmd)
 	held := clonePidfd(cmd, (*os.Process).WithHandle)
 	if err := cmd.Start(); err != nil {
-		return Tree{}, err
+		return Tree{}, line.startFailed(err)
 	}
 	fd := held()
 	pid := cmd.Process.Pid
+	gave := line.give(pid)
 	pgid, born, err := leader(r, pid)
 	id, err := named(pid, pgid, born, here, err)
-	if err != nil {
-		// This process is the leader's parent and has not reaped it, so its pid stays the leader's.
-		return Tree{}, errors.Join(err, gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid), cmd.Wait(), closeHeld(fd))
+	if err = errors.Join(gave, err); err != nil {
+		// This process is the leader's parent and has not reaped it, so its pid stays the leader's, and
+		// the reaper is let go before the reap.
+		killed := errors.Join(gone(signalGroup(syscall.Kill, func() {}, pid, syscall.SIGKILL, killAgain, nil)), killedAlone(pid))
+		return Tree{}, errors.Join(err, killed, line.release(gave == nil), cmd.Wait(), closeHeld(fd))
 	}
 	given(id)
-	return Tree{ID: id, Leader: asLeader(cmd.Process, fd)}, nil
+	l := asLeader(cmd.Process, fd)
+	if line != nil {
+		l.letGo = func() error { return line.release(true) }
+	}
+	return Tree{ID: id, Leader: l}, nil
 }
 
 // closeHeld closes fd, a pidfd no Leader took, where there is one.

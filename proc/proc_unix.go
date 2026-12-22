@@ -177,7 +177,7 @@ func (g *group) start(context.Context) error {
 	var l *lifeline
 	if g.wantParent {
 		var err error
-		if l, err = newLifeline(g.reaper); err != nil {
+		if l, err = newLifeline(g.reaper, false); err != nil {
 			return err
 		}
 	}
