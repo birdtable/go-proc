@@ -1,8 +1,0 @@
-kind: Added
-body: |-
-    `sandbox.RunSignals` execs a program behind a block of signals alone, on Linux and macOS. The program and every process it starts signal each other, one in a session of its own too, and a signal to any process outside, signal 0 among them, is EPERM. The network, the files, the streams and every descriptor are as a plain exec gives them. `sandbox.CheckSignals` says whether that block could be set here, and sets nothing.
-      - Use it for a test suite that ends processes by number: a wrong number ends nothing of yours. It is not containment: launchd, systemd, a daemon and a shared terminal stay open, and each can be asked to signal.
-      - Linux needs Landlock at ABI 6 (Linux 6.12) with erratum 2, on any architecture. macOS uses `/usr/bin/sandbox-exec`. Where the block can't be set, both match `ErrNoBlock` and nothing is run; on every other system they match `ErrNoSystem` too.
-      - `RunSignals` inside `RunSignals` runs its program. On macOS `Run` or `RunHolding` inside `RunSignals`, or the reverse, is `ErrNoBlock`.
-      - `docs/sandbox.md` lists what stays open.
-time: 2026-12-22T12:45:00.000000+00:00

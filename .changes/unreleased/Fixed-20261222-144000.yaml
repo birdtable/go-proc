@@ -1,3 +1,0 @@
-kind: Fixed
-body: 'On Linux and macOS `proc.Run` asks, before each signal it sends by its program''s pid or process group, whether that program is still its own unreaped child, and sends nothing by the number where it is not. Where the caller ignores SIGCHLD, or reaps the program itself, the pid was free by then, and the run''s end could stop and kill another process group that had taken it. What the program had started and the run had not read runs on then, except in a run''s cgroup on Linux, and `Result.Left` is true. Where the system cannot say, nothing is sent by the number either, and the error is the run''s. `proc.Foreground` asks the same before it passes a signal on to its program''s process group.'
-time: 2026-12-22T14:40:00.000000+00:00
