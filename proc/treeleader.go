@@ -48,8 +48,8 @@ func (l *Leader) Signal(sig os.Signal) error { return l.send(sig) }
 // either way, as the leader is ended by the reap. The reap lets go a tree started with
 // Detached.EndWithParent, and ends nothing of it: what the leader left runs on, past this process too.
 // Where the reaper that held the tree on Linux and macOS had died, or the hold cannot be let go, the
-// error says so and the state is still the leader's. On Windows, Wait frees the leader's handle once it has reaped it; a Wait that fails leaves
-// the handle to Release, or to the collector.
+// error says so and the state is still the leader's. On Windows, Wait frees the leader's handle once
+// it has reaped it; a Wait that fails leaves the handle to Release, or to the collector.
 func (l *Leader) Wait() (*os.ProcessState, error) { return l.wait() }
 
 // Release gives the leader up without a Wait: its reap is left to the system, and Kill, Signal and
