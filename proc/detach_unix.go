@@ -33,14 +33,15 @@ func detachFromTerminal(c *exec.Cmd) {
 // a copy not handed to a Leader is closed. A PriorityReset start reads the nice and forks on one
 // thread, held for both, since Linux keeps a nice per thread.
 func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
-	return detachWith(cmd, d, r, here, reaperArgv())
+	return detachWith(cmd, d, r, here, reaperArgv(), nil)
 }
 
-// detachWith is detach, with reaper the reaper's program and arguments of a d with EndWithParent; a
-// test of the package gives another. The reaper starts before the leader, so the leader is never
+// detachWith is detach, with reaper the reaper's program and arguments of a d with EndWithParent, and
+// beforeGive handed the reaper's pid once the leader has started and before the reaper has its group;
+// a test of the package gives its own, and nil is no hook. The reaper starts before the leader, so the leader is never
 // without one, and is handed the leader's group at once. One gone by then is a start that fails, its
 // leader ended as one that cannot be named is. The Leader lets it go by its letGo.
-func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []string) (Tree, error) {
+func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []string, beforeGive func(reaper int)) (Tree, error) {
 	if d.Priority == PriorityReset {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -62,6 +63,9 @@ func detachWith(cmd *process, d Detached, r procRoot, here string, reaper []stri
 	}
 	fd := held()
 	pid := cmd.Process.Pid
+	if line != nil && beforeGive != nil {
+		beforeGive(line.reaper.Process.Pid)
+	}
 	gave := line.give(pid)
 	pgid, born, err := leader(r, pid)
 	id, err := named(pid, pgid, born, here, err)
