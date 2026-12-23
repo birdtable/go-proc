@@ -105,8 +105,8 @@ type foreRef struct {
 // grace says (foreRef.end), cut is ctx's cause, and the leader is waited for no longer than grace and
 // the larger of wait and endSettle more: ended is false for one still running then, which this process may not end.
 // An end that could not read a process, the leader or one of its tree, is made again until it can or
-// the leader has exited, within that same bound, with the SIGTERM only while grace lasts: its error is err's only at the bound, as
-// the Left end after an exit reads the tree itself.
+// the leader has exited, within that same bound, with the SIGTERM only while grace lasts. Its error is
+// err's only at the bound, as the Left end after an exit reads the tree itself.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
 	go func() { done <- exited(t.pid) }()

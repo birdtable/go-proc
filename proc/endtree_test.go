@@ -46,27 +46,37 @@ func TestTreeOfCrossesGroupsAndSkipsATakenPid(t *testing.T) {
 }
 
 // standIn is a system of processes for endAll: each pid's entry, whether a SIGTERM ends it, the
-// children a process forks once asked to stop, and the ends each got.
+// children a process forks once asked to stop, how many reads of whether a process is alive are still
+// to fail, each one where below 0, and the ends each got.
 type standIn struct {
 	tab      map[int]tabEntry
 	stubborn map[int]bool
 	forks    map[int]int
+	fails    map[int]int
 	ends     []string
 	clock    time.Time
 }
 
+// errStandInEntry is a stand-in read of one process that fails.
+var errStandInEntry = errors.New("a stand-in read of a process failed")
+
 func (s *standIn) steps() endedSteps {
+	alive := func(pid int, born uint64) (bool, error) {
+		if n := s.fails[pid]; n != 0 {
+			s.fails[pid] = n - 1
+			return true, unreadOf(pid, errStandInEntry)
+		}
+		e, ok := s.tab[pid]
+		return ok && e.born == born && !e.dead, nil
+	}
 	return endedSteps{
 		table: func() (map[int]tabEntry, error) { return maps.Clone(s.tab), nil },
-		alive: func(pid int, born uint64) (bool, error) {
-			e, ok := s.tab[pid]
-			return ok && e.born == born && !e.dead, nil
-		},
+		alive: alive,
 		end: func(pid int, born uint64, term bool) (bool, error) {
-			e, ok := s.tab[pid]
-			if !ok || e.born != born || e.dead {
-				return false, nil
+			if is, err := alive(pid, born); !is || err != nil {
+				return false, err
 			}
+			e := s.tab[pid]
 			word := "kill"
 			if term {
 				word = "term"
@@ -146,7 +156,93 @@ func TestEndAllRefusesATreeThatHoldsTheCaller(t *testing.T) {
 	}
 }
 
-// TestEndTreeRefusesAPidItMayNotEnd: a pid below 2, this process's own and a grace below 0 are refused
+// TestEndAllCountsAProcessItCannotReadAsAlive: a process of the tree whose state cannot be read is
+// sent nothing until it can be. One that reads at the next try is ended, by the SIGTERM where the
+// grace is still on, with no error; one that never reads is in Alive, and the error holds its read's.
+// The controls: with each read passing both are ended, and one that has gone since the tree was read
+// is sent nothing and is no error.
+//
+// What it costs when this fails: a caller with no file descriptor left is told that a tree has ended
+// which nobody signalled, or a signal goes to a pid nobody checked.
+func TestEndAllCountsAProcessItCannotReadAsAlive(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		fails int
+		gone  bool
+		term  bool
+		ends  []string
+		alive []TreeProcess
+	}{
+		"each read passes":               {ends: []string{"kill 2", "kill 3"}},
+		"gone":                           {gone: true, ends: []string{"kill 2"}},
+		"read at the next try":           {fails: 1, ends: []string{"kill 2", "kill 3"}},
+		"read at the next try, in grace": {fails: 1, term: true, ends: []string{"term 2", "term 3"}},
+		"never read":                     {fails: -1, ends: []string{"kill 2"}, alive: []TreeProcess{{3, 30}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &standIn{
+				tab:   map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}},
+				fails: map[int]int{3: c.fails},
+			}
+			steps := s.steps()
+			read := steps.table
+			steps.table = func() (map[int]tabEntry, error) {
+				tab, err := read()
+				if c.gone {
+					delete(s.tab, 3) // gone once the tree is read
+				}
+				return tab, err
+			}
+			end, err := endAll(steps, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, 2, 20, false, false) },
+				endPlan{what: "the tree", term: c.term, self: 99, grace: time.Second, settle: time.Second})
+			if !slices.Equal(s.ends, c.ends) || !slices.Equal(end.Alive, c.alive) {
+				t.Errorf("the ends sent = %v, Alive %v; want %v and %v", s.ends, end.Alive, c.ends, c.alive)
+			}
+			if unread := c.alive != nil; errors.Is(err, errStandInEntry) != unread || errors.Is(err, errTreeLives) != unread || !unread && err != nil {
+				t.Errorf("endAll = %v, want the failed read and a tree that lives: %v", err, unread)
+			}
+		})
+	}
+}
+
+// TestEndAllRefusesAFirstReadThatIsNotWhole: a first read of the processes that could not read one of
+// them ends nothing and is the error, as the caller may be in the tree through that one, and is never
+// ErrStale, though the one not read be the root. A caller that is the root's parent goes on with what
+// was read, where that holds the root, and has the read's error too.
+//
+// What it costs when this fails: a caller ends itself with a tree it is in, or is told that a tree
+// it could not read has ended before.
+func TestEndAllRefusesAFirstReadThatIsNotWhole(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		root int
+		part bool
+		ends []string
+	}{
+		"the root read":                      {root: 2},
+		"the root not read":                  {root: 7},
+		"by the root's parent":               {root: 2, part: true, ends: []string{"kill 2", "kill 3"}},
+		"by the root's parent, not read too": {root: 7, part: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &standIn{tab: map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}}}
+			steps := s.steps()
+			steps.table = func() (map[int]tabEntry, error) { return maps.Clone(s.tab), unreadOf(7, errStandInEntry) }
+			end, err := endAll(steps, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, c.root, 20, false, false) },
+				endPlan{what: "the tree", part: c.part, self: 99, settle: time.Second})
+			if !errors.Is(err, errStandInEntry) || errors.Is(err, ErrStale) {
+				t.Errorf("endAll = %v, want the failed read, and not ErrStale", err)
+			}
+			if !slices.Equal(s.ends, c.ends) || len(end.Signalled) != len(c.ends) || len(end.Alive) != 0 {
+				t.Errorf("the ends sent = %v, and %+v; want %v", s.ends, end, c.ends)
+			}
+		})
+	}
+}
+
+// TestEndTreeRefusesAPidItMayNotEnd:a pid below 2, this process's own and a grace below 0 are refused
 // before anything is read.
 func TestEndTreeRefusesAPidItMayNotEnd(t *testing.T) {
 	t.Parallel()

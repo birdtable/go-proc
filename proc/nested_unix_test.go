@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -184,7 +186,64 @@ func TestARunThatCannotLookAtWhatItsKillReachedIsLeft(t *testing.T) {
 	}
 }
 
-// TestARunsReadOfItsTreeThatFailsOnceIsReadAgain: a run with a Grace, whose program ignores SIGTERM,
+// unreadRun runs, by Run with a Timeout of three seconds, the helper run-nested, as nestedRun does,
+// with the first fails reads of whether the nested grandchild is alive, or each where fails is below
+// 0, failing with EMFILE. It gives what Run gave, and the grandchild's pid.
+func unreadRun(t *testing.T, fails int64) (res Result, pid int, err error) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "pid")
+	c := helperCmd(t, "run-nested", file, "-", strconv.Itoa(os.Getpid()))
+	c.Timeout = 3 * time.Second
+	var reads atomic.Int64
+	c.seam = &seams{entry: func(r procRoot, p int) (tabEntry, error) {
+		b, err := os.ReadFile(file)
+		if err == nil && string(b) == strconv.Itoa(p) {
+			if n := reads.Add(1); fails < 0 || n <= fails {
+				return tabEntry{}, syscall.EMFILE
+			}
+		}
+		return processEntry(r, p)
+	}}
+	res, err = Run(t.Context(), c)
+	if !endedWith(err, WhyDeadline) {
+		t.Fatalf("Run = %+v, %v, want it ended by its Timeout", res, err)
+	}
+	return res, readPid(t, file), err
+}
+
+// TestARunWithANestedProcessItCannotReadIsLeft: a run ended by its Timeout, whose nested run's
+// grandchild cannot be read at the kill nor after it, has Left true and the read's error, and the
+// grandchild was sent nothing: it runs on, until this test ends it by EndTree. The controls: one
+// whose read fails once is asked again and killed, and one whose reads all pass is killed, each with
+// Left false and no such error.
+//
+// What it costs when this fails: a caller out of file descriptors reads Left false, and starts on
+// what a process nobody signalled still holds.
+func TestARunWithANestedProcessItCannotReadIsLeft(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int64{"each read passes": 0, "the first read fails": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			res, pid, err := unreadRun(t, fails)
+			if res.Left || errors.Is(err, syscall.EMFILE) || !nestedEnded(t, pid) {
+				t.Errorf("Run: Left %v, %v; want Left false, no failed read, and the grandchild %d ended", res.Left, err, pid)
+			}
+		})
+	}
+	t.Run("no read passes", func(t *testing.T) {
+		t.Parallel()
+		res, pid, err := unreadRun(t, -1)
+		if !res.Left || !errors.Is(err, syscall.EMFILE) {
+			t.Errorf("Run: Left %v, %v; want Left true and the failed read", res.Left, err)
+		}
+		end, err := EndTree(pid, 0)
+		if _, sent := signalledHas(end, pid); !sent || err != nil {
+			t.Errorf("EndTree of the grandchild %d = %+v, %v; want it to have run on until now", pid, end, err)
+		}
+	})
+}
+
+// TestARunsReadOfItsTreeThatFailsOnceIsReadAgain:a run with a Grace, whose program ignores SIGTERM,
 // whose read of its tree fails at the kill's first signal reads it again before its SIGKILL, and so has ended its nested run's
 // grandchild once it returns; the failure is in its error.
 func TestARunsReadOfItsTreeThatFailsOnceIsReadAgain(t *testing.T) {

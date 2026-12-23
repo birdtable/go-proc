@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -379,7 +380,71 @@ func TestForegroundsLeftWaitEndsAtOnceOnAnEndedContext(t *testing.T) {
 	}
 }
 
-// TestForegroundPassesOnASignalDuringTheLeftWait: a SIGINT sent to the process that called
+// unreadFor is a read of one process that fails with EMFILE the first fails times it is asked for pid,
+// or each time where fails is below 0.
+func unreadFor(pid, fails int) entryRead {
+	return func(r procRoot, p int) (tabEntry, error) {
+		if p == pid && fails != 0 {
+			fails--
+			return tabEntry{}, syscall.EMFILE
+		}
+		return processEntry(r, p)
+	}
+}
+
+// TestForegroundsRelaySendsNothingToAProcessItCannotRead: a signal passed on to a tree whose leader
+// cannot be read is sent to nobody, and the read's failure is its error. The control, with the read
+// passing, sends it to the leader. The sender records and sends nothing.
+//
+// What it costs when this fails: a signal the caller passed on reaches nobody and no error says so.
+func TestForegroundsRelaySendsNothingToAProcessItCannotRead(t *testing.T) {
+	t.Parallel()
+	r, pid, born := foreTarget(t)
+	signal, all := recorded()
+	ref := foreRef{r: r, pid: pid, born: born, kill: signal, read: unreadFor(pid, -1)}
+	if err := ref.send(syscall.SIGINT); !errors.Is(err, syscall.EMFILE) || len(*all) != 0 {
+		t.Errorf("the relay to a leader it cannot read = %v, with %v sent; want EMFILE and nothing", err, *all)
+	}
+	ref.read = nil
+	if err := ref.send(syscall.SIGINT); err != nil || !slices.Equal(*all, []sent{{pid, syscall.SIGINT}}) {
+		t.Errorf("the relay to a leader it can read = %v, with %v sent; want one SIGINT to %d", err, *all, pid)
+	}
+}
+
+// TestForegroundsWaitAsksAgainAfterAProcessItCannotRead: the context's end, with no grace, of a leader
+// whose first two reads fail kills it once it reads: the wait ends with the leader's exit, with no
+// failed read in its error. One that never reads is not killed: the wait ends at its bound, with the
+// leader not ended and the read's error. The sender drops each signal to the group, so the leader's
+// own is the one that ends it.
+//
+// What it costs when this fails: a program Foreground was to end runs on for want of one read, or is
+// left with no word of why.
+func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"read at a later try": 2, "never read": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, pid, born := foreTarget(t)
+			alone := func(p int, sig syscall.Signal) error {
+				if p < 0 {
+					return nil
+				}
+				return syscall.Kill(p, sig)
+			}
+			ref := foreRef{r: r, pid: pid, born: born, kill: alone, ask: stillChild, read: unreadFor(pid, fails)}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var cut, err error
+			var ended bool
+			within(t, "Foreground's wait", func() { cut, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if read := fails > 0; !errors.Is(cut, context.Canceled) || ended != read || errors.Is(err, syscall.EMFILE) == read || read && err != nil {
+				t.Errorf("the wait: cut %v, error %v, ended %t; want the context's cause, ended %t, and the failed read only where it is not", cut, err, ended, read)
+			}
+		})
+	}
+}
+
+// TestForegroundPassesOnASignalDuringTheLeftWait:a SIGINT sent to the process that called
 // Foreground during the Left wait of 30 s reaches a leftover that ignores SIGTERM and exits on
 // SIGINT, so the run ends well before the 30 s.
 func TestForegroundPassesOnASignalDuringTheLeftWait(t *testing.T) {

@@ -47,8 +47,8 @@ func (*group) useCountLag(int) {}
 // The leader aside, they are nested, and those of the run's own group, which the group's signal
 // reaches, are noted. A read that fails leaves no snapshot, so the next step of the kill reads again,
 // and its error is the run's; one that could not read some process (errUnread) leaves what it read,
-// where that holds the leader, and its error is the run's too; a system that names no tree reads none, with no error. The leader is told
-// by its pid alone, so whether that is still its own is asked once the table is read and before any of
+// where that holds the leader, and its error is the run's too; a system that names no tree reads none,
+// with no error. The leader is told by its pid alone, so whether that is still its own is asked once the table is read and before any of
 // it is kept (ours): a no leaves an empty snapshot, and an ask that fails none. With g.mu held.
 func (g *group) snapNested() {
 	pid, ok := g.leaderPid()

@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -73,6 +74,52 @@ func TestEndingSignalsNoPidWhoseStartTimeChanged(t *testing.T) {
 	}
 	if _, sent := signalledHas(end, parent.Process.Pid); !sent {
 		t.Errorf("the parent was not signalled: %v", end.Signalled)
+	}
+}
+
+// TestEndingCountsAChildWhoseReadFailsAsAlive: a live child whose read fails with EMFILE, as with no
+// file descriptor left, is in Alive, is sent nothing and runs on, and the ending's error is the
+// read's. The control, the same child ended with its read passing, is signalled and has ended, with
+// no error.
+//
+// What it costs when this fails: a caller out of file descriptors is told that a process it never
+// signalled has ended.
+func TestEndingCountsAChildWhoseReadFailsAsAlive(t *testing.T) {
+	t.Parallel()
+	parent, child, _ := parentOf(t, "hold-while")
+	r, err := procOwn(procFS{dir: procMount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.close() })
+	root, err := processEntry(r, parent.Process.Pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := processEntry(r, child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := func(pid int, born uint64, read entryRead) (TreeEnd, error) {
+		return endAll(unixStepsBy(r, pid, born, false, syscall.Kill, read), func(tab map[int]tabEntry) map[int]uint64 {
+			return treeOf(tab, pid, born, false, false)
+		}, endPlan{what: "the tree", term: true, self: os.Getpid(), grace: time.Second, settle: time.Second})
+	}
+	got, err := end(parent.Process.Pid, root.born, func(r procRoot, pid int) (tabEntry, error) {
+		if pid == child {
+			return tabEntry{}, syscall.EMFILE
+		}
+		return processEntry(r, pid)
+	})
+	if _, sent := signalledHas(got, child); sent || !slices.Contains(got.Alive, TreeProcess{child, theirs.born}) || !errors.Is(err, syscall.EMFILE) {
+		t.Errorf("the ending of a tree whose child %d cannot be read = %+v, %v; want it in Alive, not signalled, and EMFILE", child, got, err)
+	}
+	if !runsNow(t, child, theirs.born) {
+		t.Errorf("the child %d that could not be read does not run on", child)
+	}
+	got, err = end(child, theirs.born, nil)
+	if _, sent := signalledHas(got, child); !sent || len(got.Alive) != 0 || err != nil || stillRuns(t, child, theirs.born) {
+		t.Errorf("the ending of the same child with its read passing = %+v, %v; want it signalled and ended", got, err)
 	}
 }
 

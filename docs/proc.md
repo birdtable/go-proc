@@ -30,7 +30,11 @@ The reference for [`proc`](../proc). The package doc on
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
   On Windows both wait until each process has ended, not only until its exit code is set, and one that
-  outlasts the wait is in `TreeEnd.Alive`.
+  outlasts the wait is in `TreeEnd.Alive`. On Linux and macOS a process whose state can't be read, as
+  when your process has no file descriptor left, isn't taken for one that has ended: it's sent
+  nothing until it can be read, and one that never can be is in `TreeEnd.Alive`, with the read's error.
+  On Linux, where the first read of the system's processes misses one that way, both refuse with that
+  error and nothing was signalled.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies
   while the run is going, by SIGKILL too, which no deferred call or handler of yours sees. On Linux
   and macOS a `/bin/sh` reaper, in a process group of its own, kills the run's group once the pipe
@@ -143,7 +147,8 @@ only there, the program's pid may be another process's once it has exited, so on
 asks before each signal by that number, but for a last kill of a program still running once `Grace` and
 `Drain` are over, and sends none once the program is no longer its child: what the program had started
 then runs on, unless the kill had read it or the run's cgroup on Linux holds it, and `Result.Left` is
-true. A process that left the tree before that read, by a double fork
+true. It's true too where the kill reached a process outside the run's group whose state then can't be
+read, but for one that has gone, and `Run`'s error holds the read's. A process that left the tree before that read, by a double fork
 whose middle process had already exited, is reparented to init or a subreaper and not reached; on
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
