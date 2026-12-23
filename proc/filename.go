@@ -1,6 +1,10 @@
 package proc
 
-import "github.com/birdtable/go-proc/internal/homevars"
+import (
+	"strings"
+
+	"github.com/birdtable/go-proc/internal/homevars"
+)
 
 // FileName is the file name the program id has on the system goos, named as runtime.GOOS names
 // one: id with .exe after it on windows, and id as given on every other system. It is for code that
@@ -21,4 +25,68 @@ func FileName(goos, id string) string {
 // name without its extension, so one that already ends in .exe is given a second on Windows.
 func LocalFileName(id string) string {
 	return FileName(homevars.Here, id)
+}
+
+// ProgramName is the program that name, a file name or a path, means on the system goos: the other
+// way of FileName. It is for code that reads a name another process or a person wrote, as argv[0] or
+// one out of the process table. goos, named as runtime.GOOS names one, is the system the name is of,
+// not the one it is read on.
+//
+// On windows it is what follows the last /, \ or :, without the dots and spaces it ends in, then
+// without one .exe in any case, in lower case as strings.ToLower gives it: tool, TOOL.EXE and
+// C:\bin\Tool.exe are all tool. On every other system it is what follows the last /, as written: a
+// backslash, a capital and .exe are part of a name there. A Mac's usual disk finds a program in any
+// case, and folding case for that is the caller's choice.
+//
+// On windows a name with a stream after it, such as tool.exe::$DATA, is read as the stream's name and
+// not as tool, so code that refuses a program by its name has to refuse a name with such a colon by
+// itself. strings.ToLower also folds the Kelvin sign to k and U+0130 to i, so code that allows a
+// program by its name has to compare the name as written too.
+//
+// Any other extension, as .cmd, .bat or .com, stays on the name, and so do quotes; CommandName takes
+// those three off too. Where nothing is left, as of an empty name or one that ends in a separator, it
+// is the empty string. Nothing is read from the disk, and programs in two folders may have one name,
+// so it is no proof of which file runs.
+// ProgramName(goos, FileName(goos, id)) is id for an id in lower case that holds no separator and no
+// .exe of its own.
+func ProgramName(goos, name string) string {
+	return bareName(goos, name, ".exe")
+}
+
+// CommandName is the command that name, a file name or a path, means on the system goos, whichever of
+// Windows' forms its file has. It is for code that refuses a command by its name, as a gate does.
+//
+// On windows it is what ProgramName gives, but the one ending taken off is any of .exe, .cmd, .bat
+// and .com, in any case: npm, NPM.CMD and C:\bin\npm.cmd are all npm. One ending alone goes, so
+// tool.cmd.exe is tool.cmd. The four are fixed and PATHEXT is not read: .ps1, .vbs and .js stay on the
+// name. On every other system it is what ProgramName gives.
+//
+// npm.exe and npm.cmd are two files with one answer, so code that allows a program by its name calls
+// ProgramName, and compares the name as written. What ProgramName says of a stream after the name and
+// of the letters strings.ToLower folds holds here too.
+func CommandName(goos, name string) string {
+	return bareName(goos, name, ".exe", ".cmd", ".bat", ".com")
+}
+
+// bareName is what follows the folder in name on the system goos, and on windows that without the dots
+// and spaces it ends in, in lower case, and then without the first of endings it ends in, once.
+func bareName(goos, name string, endings ...string) string {
+	if goos != "windows" {
+		return name[strings.LastIndex(name, "/")+1:]
+	}
+	name = name[strings.LastIndexAny(name, `/\:`)+1:]
+	name = strings.ToLower(strings.TrimRight(name, ". "))
+	for _, e := range endings {
+		if bare, ok := strings.CutSuffix(name, e); ok {
+			return bare
+		}
+	}
+	return name
+}
+
+// LocalProgramName is the program that name, a file name or a path, means on the system this process
+// runs on, as ProgramName gives it for that system. Code that reads a name of another system, as a
+// Windows program's under WSL, calls ProgramName.
+func LocalProgramName(name string) string {
+	return ProgramName(homevars.Here, name)
 }
