@@ -1,7 +1,0 @@
-kind: Added
-body: |-
-    `proc.NarrowUmask()` adds 022 to the process's umask on Unix, so that group and others can't write the files and folders that it, and every child started after it, makes. It never gives a right: a stricter mask, such as 077, stays as it is. On Windows it does nothing. It is the one exported name this adds.
-      - Call it once, first thing in `main`. For a moment the mask is 0777, and a file another goroutine makes in that moment has no rights at all, for its owner neither. A child started in that moment waits for it to pass.
-      - A file that was there before isn't covered, nor one whose mode a chmod sets, nor one made in a folder whose ACL hands a write right down: on Linux and on macOS that right gets past the umask.
-      - It doesn't make files private: group and others can still read them where the old mask let them.
-time: 2026-12-23T02:30:00.000000+00:00
