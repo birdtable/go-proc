@@ -58,9 +58,9 @@ type standIn struct {
 func (s *standIn) steps() endedSteps {
 	return endedSteps{
 		table: func() (map[int]tabEntry, error) { return maps.Clone(s.tab), nil },
-		alive: func(pid int, born uint64) bool {
+		alive: func(pid int, born uint64) (bool, error) {
 			e, ok := s.tab[pid]
-			return ok && e.born == born && !e.dead
+			return ok && e.born == born && !e.dead, nil
 		},
 		end: func(pid int, born uint64, term bool) (bool, error) {
 			e, ok := s.tab[pid]

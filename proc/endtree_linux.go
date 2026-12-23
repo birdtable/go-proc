@@ -3,6 +3,7 @@
 package proc
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -29,32 +30,56 @@ func processEntry(r procRoot, pid int) (tabEntry, error) {
 	if err := errors.Join(errP, errG, errB); err != nil {
 		return tabEntry{}, fmt.Errorf("the stat of process %d: %w", pid, err)
 	}
-	return tabEntry{ppid: ppid, pgid: pgid, born: born, dead: f[0] == "X" || f[0] == "Z" && !threadsOn(r, pid)}, nil
+	e := tabEntry{ppid: ppid, pgid: pgid, born: born, dead: f[0] == "X"}
+	if f[0] == "Z" {
+		on, err := threadsOn(r, pid)
+		if err != nil {
+			return tabEntry{}, fmt.Errorf("the threads of process %d: %w", pid, err)
+		}
+		e.dead = !on
+	}
+	return e, nil
 }
 
 // threadsOn is whether process pid's task folder below r holds a thread other than its leader. One
-// that cannot be read holds none: the process has gone.
-func threadsOn(r procRoot, pid int) bool {
+// that has gone holds none.
+func threadsOn(r procRoot, pid int) (bool, error) {
 	names, err := r.names(strconv.Itoa(pid) + "/task")
 	if err != nil {
-		return false
+		if readGone(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	return slices.ContainsFunc(names, func(n string) bool { return n != strconv.Itoa(pid) })
+	return slices.ContainsFunc(names, func(n string) bool { return n != strconv.Itoa(pid) }), nil
 }
 
 // processTable reads every process pidsBelow lists below r, and its stat. A process that ends
 // between the listing and its stat, or whose stat this process may not read, as one of another user
-// under hidepid, is left out: it is gone, or out of a signal's reach.
+// under hidepid, is left out: it is gone, or out of a signal's reach. One whose stat could not be read
+// for another reason is left out too, and the read of the others comes with the first such one's
+// errUnread and their count.
 func processTable(r procRoot) (map[int]tabEntry, error) {
 	pids, err := pidsBelow(r)
 	if err != nil {
 		return nil, err
 	}
 	tab := make(map[int]tabEntry, len(pids))
+	var first error
+	unread := 0
 	for _, pid := range pids {
-		if e, err := processEntry(r, pid); err == nil {
+		e, err := processEntry(r, pid)
+		switch {
+		case err == nil:
 			tab[pid] = e
+		case errors.Is(err, errNoProcess) || errors.Is(err, os.ErrPermission):
+		default:
+			first = cmp.Or(first, unreadOf(pid, err))
+			unread++
 		}
+	}
+	if first != nil {
+		return tab, fmt.Errorf("%d of %d processes: %w", unread, len(pids), first)
 	}
 	return tab, nil
 }

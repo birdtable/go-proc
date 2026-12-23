@@ -56,7 +56,7 @@ func endJobTree(id TreeID, settle time.Duration, ended func(windows.Handle) bool
 			return grown(tab, tree, true)
 		}
 		s := windowsSteps(job)
-		s.alive = func(pid int, born uint64) bool { return runsOn(pid, born, ended) }
+		s.alive = func(pid int, born uint64) (bool, error) { return runsOn(pid, born, ended), nil }
 		return endAll(s, start, endPlan{what: fmt.Sprintf("tree %s", id), self: os.Getpid(), settle: settle})
 	})
 }
@@ -69,7 +69,7 @@ func endJobTree(id TreeID, settle time.Duration, ended func(windows.Handle) bool
 func windowsSteps(job windows.Handle) endedSteps {
 	s := endedSteps{
 		table: func() (map[int]tabEntry, error) { return processTable(procRoot{}) },
-		alive: func(pid int, born uint64) bool { return runsOn(pid, born, hasEnded) },
+		alive: func(pid int, born uint64) (bool, error) { return runsOn(pid, born, hasEnded), nil },
 		end: func(pid int, born uint64, _ bool) (ended bool, err error) {
 			h, err := windows.OpenProcess(endAccess, false, uint32(pid)) //nolint:gosec // G115: a pid Windows listed, far below 2^32
 			if err != nil {

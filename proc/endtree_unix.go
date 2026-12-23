@@ -74,13 +74,18 @@ func endFrom(r procRoot, root int, born uint64, group bool, grace time.Duration)
 // only once its start time reads as the tree's read gave it, and to root's group, where group is
 // set, only while root leads it with the start time born. A process that answers ESRCH has gone, and
 // one that answers EPERM runs as another user and is out of reach: neither is an error, and the
-// second is in Alive after the kill.
+// second is in Alive after the kill. One whose start time could not be read, but for a process that
+// has gone (errNoProcess), is alive, sent nothing, and an errUnread.
 func unixSteps(r procRoot, root int, born uint64, group bool) endedSteps {
-	return unixStepsBy(r, root, born, group, syscall.Kill)
+	return unixStepsBy(r, root, born, group, syscall.Kill, nil)
 }
 
-// unixStepsBy is unixSteps with each signal sent by kill, syscall.Kill but in a test of the package.
-func unixStepsBy(r procRoot, root int, born uint64, group bool, kill func(int, syscall.Signal) error) endedSteps {
+// unixStepsBy is unixSteps with each signal sent by kill, syscall.Kill but in a test of the package,
+// and whether one process is alive read by read, processEntry where it is nil, as it is but in such a test.
+func unixStepsBy(r procRoot, root int, born uint64, group bool, kill func(int, syscall.Signal) error, read entryRead) endedSteps {
+	if read == nil {
+		read = processEntry
+	}
 	sig := func(term bool) syscall.Signal {
 		if term {
 			return syscall.SIGTERM
@@ -92,17 +97,23 @@ func unixStepsBy(r procRoot, root int, born uint64, group bool, kill func(int, s
 	}
 	s := endedSteps{
 		table: func() (map[int]tabEntry, error) { return processTable(r) },
-		alive: func(pid int, b uint64) bool {
-			e, err := processEntry(r, pid)
-			return err == nil && e.born == b && !e.dead
+		alive: func(pid int, b uint64) (bool, error) {
+			e, err := read(r, pid)
+			switch {
+			case errors.Is(err, errNoProcess):
+				return false, nil
+			case err != nil:
+				return true, unreadOf(pid, err)
+			}
+			return e.born == b && !e.dead, nil
 		},
 		whole: runCgroupsEnder(r),
 		pause: func() { time.Sleep(killPause) },
 		now:   time.Now,
 	}
 	s.end = func(pid int, b uint64, term bool) (bool, error) {
-		if !s.alive(pid, b) {
-			return false, nil
+		if is, err := s.alive(pid, b); !is || err != nil {
+			return false, err
 		}
 		return sent(signalPid(kill, pid, sig(term)))
 	}

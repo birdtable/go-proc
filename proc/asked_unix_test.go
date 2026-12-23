@@ -136,7 +136,7 @@ func TestARunKeepsNoTreeReadUnderANumberNoLongerItsPrograms(t *testing.T) {
 				reading = true
 				defer func() { reading = false }()
 				return withProcs(act)
-			})
+			}, nil)
 			if err := g.kill(); gone(err) != nil {
 				t.Errorf("the kill: %v, want no error", err)
 			}
