@@ -2,6 +2,7 @@
 package awake
 
 import (
+	_ "github.com/birdtable/go-proc/internal/systemd"
 	_ "github.com/birdtable/go-proc/load" // want layers-awake
 	_ "github.com/birdtable/go-proc/proc"
 )

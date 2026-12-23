@@ -2,17 +2,16 @@ package awake
 
 import (
 	"fmt"
-	"os"
 	"strconv"
+
+	"github.com/birdtable/go-proc/internal/systemd"
 )
 
-// The programs of the Linux hold, at the paths systemd, coreutils and the system install them, and
-// the folder that is there while systemd is the system's init, as sd_booted(3) reads it.
+// The programs of the Linux hold, at the paths systemd, coreutils and the system install them.
 const (
-	inhibit     = "/usr/bin/systemd-inhibit"
-	tail        = "/usr/bin/tail"
-	shell       = "/bin/sh"
-	systemdRuns = "/run/systemd/system"
+	inhibit = "/usr/bin/systemd-inhibit"
+	tail    = "/usr/bin/tail"
+	shell   = "/bin/sh"
 )
 
 // tailScript is what /bin/sh runs, which systemd-inhibit starts once logind has granted the lock: it
@@ -26,20 +25,21 @@ const helperSays = true
 
 // helper is systemd-inhibit's argv for pid.
 func helper(pid int) ([]string, error) {
-	return inhibitArgv(pid, program(), inhibit, tail, systemdRuns)
+	return inhibitArgv(pid, program(), inhibit, tail, systemd.IsInit)
 }
 
 // inhibitArgv is the argv of the systemd-inhibit at path that holds logind's block on sleep and idle,
 // named who, while the tail at tailPath waits for pid's end, run by /bin/sh once the lock is held so
-// that it first writes a line. A path that is no file, or a booted that is no folder, is errNoWay.
-func inhibitArgv(pid int, who, path, tailPath, booted string) ([]string, error) {
+// that it first writes a line. A path that is no file, or a booted that does not say that systemd is
+// this system's init, is errNoWay.
+func inhibitArgv(pid int, who, path, tailPath string, booted func() (bool, error)) ([]string, error) {
 	for _, p := range []string{path, tailPath} {
 		if !isFile(p) {
 			return nil, fmt.Errorf("%w: %s is no file", errNoWay, p)
 		}
 	}
-	if fi, err := os.Stat(booted); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("%w: systemd is not this system's init (%s is no folder)", errNoWay, booted)
+	if on, err := booted(); err != nil || !on {
+		return nil, fmt.Errorf("%w: systemd is not this system's init (%s is no folder)", errNoWay, systemd.Folder)
 	}
 	return []string{
 		path, "--what=sleep:idle", "--mode=block", "--who=" + who, "--why=pid " + strconv.Itoa(pid) + " runs",

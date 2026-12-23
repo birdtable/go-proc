@@ -22,6 +22,43 @@ gui/<uid> too. Only machine answers decide: exit codes, systemctl show's propert
 XML. No word a tool prints for a person is read, but on macOS that list and what Detail and Restart
 read (below), so a Windows in another display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
+## Is the manager running here (Check)
+
+HostManager says which manager this system has. Check(ctx, scope, run) says whether it runs here and
+answers for that scope, changes nothing, and needs neither root nor elevation. A yes is not leave to
+install: a System plan is still root's, or an elevated caller's, alone. Its answers:
+
+  - nil: the manager runs and answered.
+  - ErrNotRunning: a plain no, whose text says what was seen.
+  - ErrAbsent: a system with no manager this package drives.
+  - ErrUsage: a scope that is neither User nor System, or a nil runner.
+  - Any other error: the answer could not be read. It never matches ErrNotRunning, and its text is the
+    system's or the tool's own. Do not read it as a no.
+
+What it asks:
+
+  - Linux, System: whether /run/systemd/system is a folder, which says that systemd is the init, as
+    sd_booted(3) reads it. No program runs.
+  - Linux, User: that first, then systemctl --user show -p Version. Exit 0 with a Version is a yes.
+    systemctl exits 1 for every manager it did not reach, whatever the cause, so Check then looks for
+    the manager's socket, systemd/private, in XDG_RUNTIME_DIR and in /run/user/<uid>. With no socket
+    in either it is a no.
+  - macOS, System: nothing. launchd is the first process of every macOS, so the answer is nil.
+  - macOS, User: launchctl print-disabled gui/<uid>. Exit 0 is a yes, and exit 112 a no: launchd has
+    no login session of that account. 112 is launchctl's own number, which no document of Apple's
+    gives. It was seen on macOS 27.2.1, and a live test holds it on macOS in CI.
+  - Windows, either scope: the state of the Task Scheduler service (Schedule), from the system's
+    service manager with read access alone. No program runs, and no text in a display language is read.
+
+Three cases where a caller may expect a yes or a no, and the answer could not be read:
+
+  - XDG_RUNTIME_DIR is not set, as it may be under cron or sudo, while the user's manager runs.
+    systemctl does not find it, but its socket is in /run/user/<uid>.
+  - The user's systemd manager died and left its socket.
+  - Root asks for User on macOS: launchd answers gui/0 with another error than the one for no session.
+
+Check knows nothing of WSL's settings. kernel.WSL says whether this is WSL, where systemd may be off.
+
 ## The computer's units (System)
 
 A plan whose Scope is System is the computer's, not the user's. On Linux each call runs systemctl

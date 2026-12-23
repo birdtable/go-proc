@@ -455,7 +455,14 @@ import (
 // shim whose caller is of another version, as where the caller's file is replaced while it runs: the
 // older mode words, served as their version did (libc_darwin.go 23, priority_darwin.go 4), and the docs
 // of the shim's modes, Disclaim and PriorityLow (disclaim.go 3, run.go 7, priority.go 1).
-const Ceiling = 27216
+// 27412 is that 27216 and 196 of service.Check, which says whether the system's manager runs here and,
+// if not, why: the call, its doc and ErrNotRunning (check.go 130), the Task Scheduler service's state
+// (scheduler_windows.go 36, scheduler_other.go 6), what it asks and where the user's systemd manager
+// has its socket (host.go 23), and the package doc (plan.go 1). awake is as long as it was: its look
+// for systemd is internal/systemd's now, which this does not count. 27414 is that 27412 and 2 of the
+// docs of Check, on a Runner that gives systemctl another XDG_RUNTIME_DIR (check.go 1), and of
+// ErrUsage, which Check gives too (plan.go 1).
+const Ceiling = 27414
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

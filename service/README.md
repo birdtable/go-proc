@@ -46,6 +46,9 @@ hands in a fake.
 - `HostManager()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
   `ManagerLaunchd` on macOS, `ManagerTaskScheduler` on Windows, and `ManagerNone` elsewhere, so
   you branch on it, not on the system's name.
+- `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
+  `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
+  error is an answer that could not be read. It needs no root or elevation and changes nothing.
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
   does, and removing what is not installed succeeds.
 - `Enable`, `Disable`: set the unit to start at login, or at boot for a `System` plan, or not to.
