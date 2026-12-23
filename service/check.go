@@ -86,7 +86,7 @@ func systemdRuns(ctx context.Context, h host, s Scope, run Runner) error {
 	case s == System:
 		return nil
 	}
-	argv := []string{"systemctl", "--user", "show", "-p", "Version"}
+	argv := []string{systemctl, "--user", "show", "-p", "Version"}
 	out, code, err := ran(ctx, run, argv, 1) // a manager it did not reach, whatever the cause
 	if err != nil {
 		return err
@@ -120,7 +120,7 @@ const noSession = 112
 // sessionRuns is Check of User on macOS: whether launchd has the account's login session.
 func sessionRuns(ctx context.Context, h host, run Runner) error {
 	domain := "gui/" + strconv.Itoa(h.uid)
-	out, code, err := ran(ctx, run, []string{"launchctl", "print-disabled", domain}, noSession)
+	out, code, err := ran(ctx, run, []string{launchctl, "print-disabled", domain}, noSession)
 	if err != nil {
 		return err
 	}

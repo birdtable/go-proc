@@ -465,7 +465,17 @@ import (
 // LocalProgramName, the other way of FileName, and their docs (filename.go). 27482 is that 27454 and
 // 28 of CommandName, which takes .cmd, .bat and .com off too, its doc, and bareName, the one reading
 // of a name it shares with ProgramName (filename.go).
-const Ceiling = 27482
+// 27523 is that 27482 and 41 of service.Manager's Tool, KeepsDisabled and BootCommand, their docs and
+// the tools' names, which each argv takes from there (manager.go).
+// 27764 is that 27523 and 241 of service's Stored and Units, a unit's plan from its name and the names
+// that start with a prefix: the calls, their docs, the folder's and schtasks' listings and the refusal
+// of a plan with an empty file (stored.go 228), and Install, Enable, Disable, Stop and the plan's check
+// taking such a plan or refusing it (enable.go 6, install.go 3, plan.go 3), with
+// what Remove's doc says of one (install.go 1).
+// 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
+// own (plan.go). 27771 is that 27770 and 1 of Units' doc, on a socket unit with no service file
+// (stored.go).
+const Ceiling = 27771
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

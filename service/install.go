@@ -48,7 +48,8 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // folders that a plan for <stem>.service does not name is dropped too, as Install drops it. On macOS
 // a plist on disk is booted out by its path, so the Label it holds is dropped whatever it is, and a
 // plist whose bootout failed is kept, so a removal again can boot out what it loaded. Removing what
-// is not installed succeeds.
+// is not installed succeeds. A plan of Stored's whose Files[0].Body is empty names whatever unit the
+// system holds by that name, which may not be the caller's.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
@@ -70,6 +71,9 @@ func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 func install(ctx context.Context, h host, p Plan, run Runner) error {
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
+		return err
+	}
+	if err := p.hasBody(); err != nil {
 		return err
 	}
 	if err := socketFree(p.Socket); err != nil {
@@ -724,7 +728,7 @@ func dropLaunchd(ctx context.Context, t tool, p Plan, run Runner) error {
 
 // bootout runs argv when launchd holds label.
 func bootout(ctx context.Context, t tool, label string, argv []string, run Runner) error {
-	was, err := ask(ctx, "darwin", tool{query: []string{"launchctl", "print", t.session + "/" + label}}, run)
+	was, err := ask(ctx, "darwin", tool{query: []string{launchctl, "print", t.session + "/" + label}}, run)
 	if err != nil || !was.Installed {
 		return err
 	}
@@ -756,7 +760,7 @@ func parked(p Plan) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
 	}
-	return bytes.Equal(body, p.Files[0].Bytes()), nil
+	return len(body) > 0 && bytes.Equal(body, p.Files[0].Bytes()), nil
 }
 
 // plistThere is whether a plist, of any bytes, is at the plan's path, where launchd takes it at the

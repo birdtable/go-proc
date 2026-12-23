@@ -10,6 +10,19 @@ ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Window
 on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
 or none. A caller branches on it, not on the system's name.
 
+A Manager answers three more things. Each starts nothing and reads nothing, so a test asks any
+manager's answer on any system.
+
+  - Tool() is the program every call drives it by, and the first word of each argv the Runner is
+    given: systemctl, launchctl or schtasks, and "" for ManagerNone.
+  - KeepsDisabled() says whether a unit that Disable turned off stays installed, so the system keeps
+    the "off". It is true for systemd and Task Scheduler, and false for launchd, whose plist Disable
+    removes, and for ManagerNone.
+  - BootCommand() is the command a person runs so that their User units start at boot with nobody
+    logged in: loginctl enable-linger for systemd, to which the caller adds the account's name, and
+    nil for the others. No manager starts a unit that Description.Plan renders for User then by
+    itself. The package never runs the command, and does not say whether lingering is on already.
+
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
@@ -192,6 +205,60 @@ would misread, or whose file is outside its scope's folders, is refused with Err
 absent file matches fs.ErrNotExist. On Windows Program matches errors.ErrUnsupported: Task
 Scheduler keeps a task in its own store, and the package keeps no file of one.
 
+### A unit by its name alone (Stored, Units)
+
+Stored(name, scope) is the plan of a unit as this system has it stored, for a caller that holds no
+Description of it. The name is in the form Description.Name takes, and Plan.Name is what the system
+calls the unit. It runs no program.
+
+| System | Plan.Name | Plan.Files |
+|---|---|---|
+| Linux | `name.service` | `name.service` in the folder a Description's plan is written to, then `name.socket` of that folder when it is there |
+| macOS | `name` | `name.plist` in that folder |
+| Windows | `name` | one file with no path and no body, as the package keeps no file of a task |
+
+- **With the file there** its bytes are the Body, so every call takes the unit as it is, with one limit
+  on Linux: a file that holds a NUL, or a carriage return with no newline after it, is given by Stored,
+  and Query, Stop and Remove refuse that plan with ErrUsage. A plist whose Label is another name is an
+  error that says which.
+- **With no file there** the Body is empty. Query, Detail, Start, Stop, Restart and Remove take the plan,
+  as launchd can hold a label whose plist Disable removed, and so does Disable on Linux and macOS.
+  Install and Enable refuse it with ErrUsage before anything is written or run, and so does Disable on
+  Windows, which makes the task again from its XML. So on Windows these three need a Description's plan.
+- **Before a call that changes the unit**, a caller that means its own alone looks at Files[0].Body. With
+  no file there the plan names whatever unit the system holds by that name, a distribution's too: Start,
+  Stop, Restart and Remove act on that one, and so does Disable on Linux. On Windows the Body is always
+  empty.
+- **A link in the folder on Linux** is listed by Units and read through by Stored. A masked unit, a link
+  to /dev/null, gives an empty Body, and Remove deletes the link, which unmasks the unit. An alias or a
+  linked unit gives the text of the file it points at, and Stop and Remove act by the link's name.
+- **A timer on Linux** has a unit of its own, name.timer, which is not in the plan. Stop leaves it to
+  start the service again and Remove leaves it enabled, so take the timer's unit away first.
+- **A file that can't be read** is an error, never no file.
+- **Log and Socket are empty**, as a stored file doesn't say which of its paths they were. An Install or
+  Enable of a stored plan so makes no log owner-only and doesn't check what is at a socket's path.
+  Install a Description's plan where they matter.
+- On Linux, with the service's file gone, Remove doesn't know the enable links its [Install] section
+  named, and leaves any that are there.
+
+Units(ctx, prefix, scope, run) is the names of the units that start with prefix, sorted, in the form
+Stored takes. An empty prefix is refused with ErrUsage: the folder holds other programs' units, and a
+name may go straight into Remove. A name Stored refuses, as one with a capital or an @, or too long, is
+left out.
+
+- **Linux and macOS:** the .service or .plist files of the folder a Description's plan is written to.
+  No program runs. A folder that is not there gives none, and one that can't be read is an error. A
+  plist is listed by its file's name, and Stored refuses one whose Label is another. On Linux a socket
+  unit left with no service file is not listed, though Stored of its name gives it, so a caller that
+  removes what Units lists leaves it listening.
+- **Windows:** the tasks of the root folder in what `schtasks /query /fo csv /nh` prints, read by their
+  place in the row and by no word, as the words are in the display language. A listing with no row, or
+  with a row that doesn't start with a task's path, is an error. Task Scheduler has no folder of a
+  user's own, so either scope lists the user's tasks and the computer's, as far as the caller may
+  read them. A line that starts with no quote is passed over, as text for a person. Not seen: whether
+  schtasks can print an error about one task as such a line, among the rows and with exit code 0. That
+  task would be missing from the names, with no error.
+
 ## Start, Stop, Restart and Detail
 
 Start runs the unit now: systemctl --user start on Linux, launchctl kickstart gui/<uid>/<label> on
@@ -372,5 +439,6 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
   - Active on macOS and Windows. Neither tool gives a machine answer for whether the program runs
     now, so State.ActiveKnown is false there.
 
-What a person does that the install cannot do for them, such as loginctl enable-linger for a timer
-that runs while they are logged out, is the caller's to list beside its Plan and show.
+What a person does that the install cannot do for them is the caller's to list beside its Plan and
+show. For User units that start at boot with nobody logged in, that is the command
+HostManager().BootCommand() gives.

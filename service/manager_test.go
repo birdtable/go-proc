@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -70,6 +72,105 @@ func TestEachSystemsManagerIsTheOneItsPlanAndToolAreFor(t *testing.T) {
 		if m.String() != name {
 			t.Errorf("Manager(%d) is %q, want %q", int(m), m, name)
 		}
+	}
+}
+
+// TestAManagersAnswersAreWhatItsCallsDo: on a fake of each system's tool, each argv that Install,
+// Query, Start, Restart, Detail, Remove, Enable, Disable, Stop and Check give the Runner starts with
+// the manager's Tool, which is systemctl, launchctl or schtasks; and a unit that Disable turned off
+// reads, once it is stopped too, as installed and not enabled where KeepsDisabled is true, on Linux
+// and Windows, and as not installed where it is false, on macOS. For ManagerNone and a value that is
+// no manager Tool is "" and KeepsDisabled false.
+//
+// What it costs when this fails: a test's fake stands in for a tool the package never runs, or a
+// caller leaves the "off" to a system that forgets it, and shows a unit its user turned off as gone.
+func TestAManagersAnswersAreWhatItsCallsDo(t *testing.T) {
+	t.Parallel()
+	want := map[string]struct {
+		tool  string
+		keeps bool
+	}{"linux": {"systemctl", true}, "darwin": {"launchctl", false}, "windows": {"schtasks", true}}
+	yes := func() (bool, error) { return true, nil }
+	for goos, w := range want {
+		m := managerOf(goos)
+		if m.Tool() != w.tool || m.KeepsDisabled() != w.keeps {
+			t.Errorf("%s: Tool is %q and KeepsDisabled %t, want %q and %t", m, m.Tool(), m.KeepsDisabled(), w.tool, w.keeps)
+		}
+
+		dir := t.TempDir()
+		h, p, sys := hostOf(goos, dir), plans(dir)[goos], &system{goos: goos}
+		for _, f := range p.Files {
+			sys.files = append(sys.files, f.Path)
+		}
+		_, qerr := query(t.Context(), h, p, sys.run)
+		err := errors.Join(qerr, install(t.Context(), h, p, sys.run), start(t.Context(), h, p, sys.run), restart(t.Context(), h, p, sys.run))
+		_, derr := detail(t.Context(), h, p, sys.run)
+		if err := errors.Join(err, derr, remove(t.Context(), h, p, sys.run)); err != nil {
+			t.Errorf("%s: a unit installed, run and removed: %v", m, err)
+		}
+		ran := sys.ran
+
+		h, p, sys = loginFake(goos, t.TempDir(), User)
+		if err := errors.Join(enable(t.Context(), h, p, sys.run), start(t.Context(), h, p, sys.run), disable(t.Context(), h, p, sys.run), stop(t.Context(), h, p, sys.run)); err != nil {
+			t.Errorf("%s: a unit enabled, run, disabled and stopped: %v", m, err)
+		}
+		if st, err := query(t.Context(), h, p, sys.run); err != nil || st.Installed != m.KeepsDisabled() || st.Enabled {
+			t.Errorf("%s: a unit disabled and stopped reads %+v, %v; want installed %t, as KeepsDisabled says, and not enabled", m, st, err, m.KeepsDisabled())
+		}
+		ran = append(ran, sys.ran...)
+
+		h.booted, h.scheduler = yes, yes
+		if err := managerRuns(t.Context(), h, User, func(_ context.Context, argv []string) ([]byte, int, error) {
+			ran = append(ran, argv)
+			return []byte("Version=259\n"), 0, nil
+		}); err != nil {
+			t.Errorf("%s: Check: %v", m, err)
+		}
+		if len(ran) < 10 {
+			t.Fatalf("%s: the calls ran %q, want 10 or more", m, ran)
+		}
+		for _, argv := range ran {
+			if argv[0] != m.Tool() {
+				t.Errorf("%s: a call ran %q, want its Tool, %q, first", m, argv, m.Tool())
+			}
+		}
+	}
+	for _, m := range []Manager{ManagerNone, -1, 4} {
+		if m.Tool() != "" || m.KeepsDisabled() {
+			t.Errorf("%s: Tool is %q and KeepsDisabled %t, want none and false", m, m.Tool(), m.KeepsDisabled())
+		}
+	}
+}
+
+// TestTheBootCommandIsSystemdsAloneAndTheCallersOwnSlice: BootCommand is loginctl enable-linger for
+// systemd, and nil for launchd, Task Scheduler, ManagerNone and a value that is no manager; a caller
+// that writes in the slice it was given changes no later answer. The task that is rendered for User on
+// Windows has a logon trigger and no other, so nothing there starts it at boot.
+//
+// What it costs when this fails: a person is told to run a command their system does not have, or is
+// not told of the one that starts their timer while they are logged out.
+func TestTheBootCommandIsSystemdsAloneAndTheCallersOwnSlice(t *testing.T) {
+	t.Parallel()
+	want := []string{"loginctl", "enable-linger"}
+	got := ManagerSystemd.BootCommand()
+	if !slices.Equal(got, want) {
+		t.Errorf("systemd's BootCommand is %q, want %q", got, want)
+	}
+	clear(got)
+	if again := ManagerSystemd.BootCommand(); !slices.Equal(again, want) {
+		t.Errorf("systemd's BootCommand, once a caller wrote in the last one, is %q, want %q", again, want)
+	}
+	for _, m := range []Manager{ManagerNone, ManagerLaunchd, ManagerTaskScheduler, -1, 4} {
+		if got := m.BootCommand(); got != nil {
+			t.Errorf("%s: BootCommand is %q, want nil", m, got)
+		}
+	}
+	p, err := render(hostOf("windows", t.TempDir()), Description{Name: "app", Argv: []string{`C:\app\app.exe`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := p.Files[0].Body; !strings.Contains(body, "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>") {
+		t.Errorf("a User task is %q, want a logon trigger alone", body)
 	}
 }
 

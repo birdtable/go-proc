@@ -46,6 +46,9 @@ hands in a fake.
 - `HostManager()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
   `ManagerLaunchd` on macOS, `ManagerTaskScheduler` on Windows, and `ManagerNone` elsewhere, so
   you branch on it, not on the system's name.
+- `Manager.KeepsDisabled()`, `BootCommand()`, `Tool()`: whether a unit that `Disable` turned off stays
+  installed, the command that starts a person's units at boot with nobody logged in, and the name of
+  the program your `Runner` is given. They start and read nothing, so you can ask any manager's.
 - `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
   `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
   error is an answer that could not be read. It needs no root or elevation and changes nothing.
@@ -68,6 +71,12 @@ hands in a fake.
   is refused, and on Windows any socket is. `Install` makes the log owner-only (0600).
 - `Program(Plan)`: the program and its arguments read back from the unit or plist on disk, as
   systemd or launchd reads them. On Windows it matches `errors.ErrUnsupported`.
+- `Stored(name, scope)`: the plan of a unit from what is on disk, when you hold no `Description` of
+  it. `Query`, `Start`, `Stop` and `Remove` take it even when no file is there. `Install` and `Enable`
+  then refuse it, and on Windows, where the package keeps no file, they always do. Before a call that
+  changes the unit, look at `Files[0].Body`: when it is empty, the plan may name a unit that is not yours.
+- `Units(ctx, prefix, scope, run)`: the names of the units that start with `prefix`, for `Stored`. An
+  empty prefix is refused, as other programs' units are in the same place.
 - `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.
 - `Folders()`, `SystemFolders()`: the folders a `User` or a `System` plan's files may be in.
   Nothing is written anywhere else.
@@ -83,15 +92,19 @@ hands in a fake.
 - On Windows, Task Scheduler expands `%name%` and gives no way to keep a `%`, so `Install` refuses
   a task whose command, arguments or working folder hold one. Write the command's full path.
 - Task Scheduler has no per-user namespace. A caller running as an administrator can replace or
-  delete another account's task of the same name.
+  delete another account's task of the same name. `Units` lists the user's tasks and the computer's
+  together, whichever scope you ask for.
+- A plan from `Stored` has no `Log` and no `Socket`, so an `Install` of it doesn't make the log
+  owner-only or check what is at the socket's path. Install the `Description`'s plan for that.
 - On macOS `Disable` removes the plist, as launchd starts each one it finds at login. Once the program
   stops, nothing is installed, and `Start` asks for an `Install`. For a unit that runs and doesn't
   start at login, call `Install` and then `Disable`.
 - `State.Active` is known on Linux only. On macOS and Windows `ActiveKnown` is false.
 - On macOS `Detail` reads `launchctl print`, which launchd writes for a person, and sets `Printed`.
   On Windows its `Phase` is `PhaseUnknown`. Decide on `Phase` and `PID`; only show `Reason`.
-- A timer that must run while the person is logged out needs `loginctl enable-linger`. That is
-  yours to tell them. The package does not do it.
+- A `User` unit runs only once the person has logged in. To start theirs at boot on Linux, they run
+  what `HostManager().BootCommand()` gives, with their account's name added. That is yours to tell
+  them. The package never runs it, and doesn't say whether it was run already.
 
 [docs/service.md](../docs/service.md) has the full list, with what each call runs and each refusal.
 

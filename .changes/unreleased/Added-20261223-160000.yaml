@@ -1,7 +1,0 @@
-kind: Added
-body: |-
-    `proc.ProgramName(goos, name)` says which program a file name or a path means on a system, the other way of `proc.FileName`, for code that reads a name another process or a person wrote, as `argv[0]`. `proc.LocalProgramName(name)` asks for the system your process runs on.
-      - On `windows`, `tool`, `TOOL.EXE`, `tool.exe. ` and `C:\bin\Tool.exe` are all `tool`: the folder and its drive go, then the dots and spaces at the end, then one `.exe` in any case, and the rest is given in lower case. `.cmd`, `.bat` and `.com` stay on the name. A name with a stream after it, such as `tool.exe::$DATA`, is read as the stream's name, so code that refuses a program by its name has to refuse such a colon by itself.
-      - On every other system it is what follows the last `/`, as written, since a backslash, a capital and `.exe` are part of a name there. A Mac's usual disk finds a program in any case, so fold the case yourself where that matters.
-      - Where nothing is left, as of an empty name or one that ends in a separator, it is the empty string. Nothing is read from the disk.
-time: 2026-12-23T16:00:00.000000+00:00
