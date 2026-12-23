@@ -460,8 +460,8 @@ type Cmd struct {
 	// The caller's binary is its file as it is at the run, so a caller that runs on while its file is
 	// replaced, as a daemon does through an upgrade, starts its program through the new one. A caller
 	// built with v0.36.0 to v0.50.0 keeps what those gave, Code 127 too, until it restarts. One built
-	// with this version whose file goes back to an older one gets an error that wraps ErrRefused, with
-	// nothing started, until it restarts.
+	// before v0.36.0 is not served: restart it with the upgrade. One of this version whose file goes back
+	// to one of v0.24.0 to v0.50.0 gets an error that wraps ErrRefused, nothing started, until it restarts.
 	//
 	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
 	// macOS update can take away: where it is missing, and on every other system, a run with

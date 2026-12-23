@@ -205,8 +205,9 @@ not be started, with the system's own error inside; on Windows a start that fail
 have run doesn't. On macOS that holds for a `Disclaim` or `PriorityLow` program too. Such a program
 is started through the caller's own binary, as its file is at the run, so a caller that runs on while its
 file is replaced starts it through the new one. A caller built with v0.36.0 to v0.50.0 keeps what those
-gave, a `Disclaim` run's code 127 too, until it restarts; one built with this version whose file goes back
-to an older one gets `ErrRefused`, with nothing started, until it restarts. A priority that
+gave, a `Disclaim` run's code 127 too, until it restarts. One built before v0.36.0 is not served: restart it
+with the upgrade. One built with this version whose file goes back to one built with v0.24.0 to v0.50.0 gets
+`ErrRefused`, with nothing started, until it restarts. A priority that
 couldn't be lowered matches `ErrNotHeld` as well, and a program that couldn't be started doesn't, so
 `ErrNotHeld` tells the two apart. A call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
