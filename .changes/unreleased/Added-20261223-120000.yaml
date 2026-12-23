@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+    `service.Check(ctx, scope, run)` says whether this system's service manager runs here and answers for `User` or `System`, before a plan is made. It changes nothing and needs neither root nor elevation.
+      - nil is yes. The new `ErrNotRunning` is a plain no: systemd is not this system's init, the user's systemd manager has no socket and did not answer, launchd has no login session of the account, or Windows's Task Scheduler service does not run.
+      - `ErrAbsent` is a system with no manager, as for every call, and a scope that is neither `User` nor `System` is `ErrUsage`.
+      - Any other error is an answer that could not be read, and never matches `ErrNotRunning`. On Linux, a caller with no `XDG_RUNTIME_DIR` while its manager runs gets that, and on macOS root asking for `User`.
+time: 2026-12-23T12:00:00.000000+00:00

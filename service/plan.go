@@ -6,7 +6,8 @@
 // and Detail the list launchctl print-disabled prints. The app gives each unit, plist and task body as
 // text, and the Runner. It uses the standard library,
 // github.com/coreos/go-systemd/v22/unit on every system for the systemd unit a Description writes,
-// and golang.org/x/sys on Windows. What each call runs, refuses and does not hold is in
+// and golang.org/x/sys on Windows. Check says whether the system's manager runs here, before a plan is
+// made. What each call runs, refuses and does not hold is in
 // https://github.com/birdtable/go-proc/blob/main/docs/service.md.
 package service
 

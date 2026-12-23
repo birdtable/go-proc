@@ -444,7 +444,12 @@ import (
 // of Start and Foreground (detach.go 2, foreground.go 1). 26847 is that 26843 and 4 of the docs of
 // Check and CheckSignals, which say that on macOS the profile is first tried in the run's own dry run
 // (sandbox.go).
-const Ceiling = 26847
+// 27043 is that 26847 and 196 of service.Check, which says whether the system's manager runs here and,
+// if not, why: the call, its doc and ErrNotRunning (check.go 130), the Task Scheduler service's state
+// (scheduler_windows.go 36, scheduler_other.go 6), what it asks and where the user's systemd manager
+// has its socket (host.go 23), and the package doc (plan.go 1). awake is as long as it was: its look
+// for systemd is internal/systemd's now, which this does not count.
+const Ceiling = 27043
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

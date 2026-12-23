@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/birdtable/go-proc/internal/systemd"
 	"github.com/birdtable/go-proc/proc"
 )
 
@@ -20,18 +21,23 @@ import (
 // runs it only under testing.Testing(). task is what such a test plants for a Windows task's folder
 // as it is read back and removed (taskSeams). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
-// is elevated at all (proc.Elevated).
+// is elevated at all (proc.Elevated). The last three are what Check asks: booted whether systemd is
+// the init, private the paths the socket of the user's systemd manager may be at, and scheduler
+// whether Windows's Task Scheduler service runs.
 type host struct {
-	goos     string
-	uid      int
-	folders  []string
-	err      error
-	system   []string
-	admin    bool
-	elevated bool
-	readlink func(string) (string, error)
-	staged   func(dir string)
-	task     taskSeams
+	goos      string
+	uid       int
+	folders   []string
+	err       error
+	system    []string
+	admin     bool
+	elevated  bool
+	readlink  func(string) (string, error)
+	staged    func(dir string)
+	task      taskSeams
+	booted    func() (bool, error)
+	private   []string
+	scheduler func() (bool, error)
 }
 
 // linkReader reads a symbolic link: os.Readlink, or under testing.Testing() the reader a test of
@@ -55,7 +61,24 @@ func (h host) staging(dir string) {
 func here() host {
 	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: elevated()}
 	h.folders, h.err = foldersOf(h.goos, h.uid)
+	h.booted, h.scheduler = systemd.IsInit, schedulerRuns
+	h.private = privateSockets(os.Getenv("XDG_RUNTIME_DIR"), h.uid) //nolint:forbidigo // cli.config.3: systemctl --user reads this one name to find the user's manager, and Check looks where it looked
 	return h
+}
+
+// privateSockets are the paths the socket of uid's systemd manager may be at, which systemctl --user
+// connects to: beneath xdg, the XDG_RUNTIME_DIR it reads, when that is set, and beneath the folder
+// logind gives the account.
+func privateSockets(xdg string, uid int) []string {
+	own := filepath.Join("/run/user", strconv.Itoa(uid))
+	folders := []string{own}
+	if xdg != "" && filepath.Clean(xdg) != own {
+		folders = []string{xdg, own}
+	}
+	for i, f := range folders {
+		folders[i] = filepath.Join(f, "systemd", "private")
+	}
+	return folders
 }
 
 // elevated says whether the caller's token is elevated, or on Unix whether it runs as root.

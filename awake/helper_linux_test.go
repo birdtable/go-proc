@@ -18,7 +18,8 @@ func TestSystemdInhibitIsFoundByItsPathAloneAndHoldsSleepAndIdleWhileTailWaits(t
 		}
 		return p
 	}
-	inh, tl, booted := file("systemd-inhibit"), file("tail"), t.TempDir()
+	says := func(on bool, err error) func() (bool, error) { return func() (bool, error) { return on, err } }
+	inh, tl, booted := file("systemd-inhibit"), file("tail"), says(true, nil)
 	argv, err := inhibitArgv(42, "app", inh, tl, booted)
 	if err != nil {
 		t.Fatal(err)
@@ -28,15 +29,18 @@ func TestSystemdInhibitIsFoundByItsPathAloneAndHoldsSleepAndIdleWhileTailWaits(t
 		t.Errorf("argv = %q, want %q", argv, want)
 	}
 	missing := filepath.Join(dir, "none")
-	for _, c := range [][3]string{
-		{missing, tl, booted},  // no systemd-inhibit
-		{inh, missing, booted}, // no tail
-		{dir, tl, booted},      // a folder in the program's place
-		{inh, tl, missing},     // systemd is not the init
-		{inh, tl, inh},         // the init's folder is a file
+	for _, c := range []struct {
+		what, path, tail string
+		booted           func() (bool, error)
+	}{
+		{"no systemd-inhibit", missing, tl, booted},
+		{"no tail", inh, missing, booted},
+		{"a folder in the program's place", dir, tl, booted},
+		{"systemd is not the init", inh, tl, says(false, nil)},
+		{"whether systemd is the init could not be read", inh, tl, says(false, os.ErrPermission)},
 	} {
-		if argv, err := inhibitArgv(42, "app", c[0], c[1], c[2]); !errors.Is(err, errors.ErrUnsupported) || argv != nil {
-			t.Errorf("inhibitArgv(%q) = %q, %v; want nil and errors.ErrUnsupported", c, argv, err)
+		if argv, err := inhibitArgv(42, "app", c.path, c.tail, c.booted); !errors.Is(err, errors.ErrUnsupported) || argv != nil {
+			t.Errorf("%s: inhibitArgv = %q, %v; want nil and errors.ErrUnsupported", c.what, argv, err)
 		}
 	}
 }
