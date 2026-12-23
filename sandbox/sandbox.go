@@ -268,7 +268,7 @@ func blockOn(goos string) Block {
 // beneath ReadWrite it reads, runs, writes, makes and removes, and beneath ReadOnly it reads and
 // runs. Every other file is denied, reads and runs included, but one on Linux: the null device,
 // /dev/null, is open to read and write whatever the folders are, a read-only /dev among them, since it
-// keeps nothing, and an ioctl on it is refused. The program itself is a file like any other, so its folder is among them: the folder of its real file, the one its path ends on once
+// keeps nothing, and an ioctl on it needs a read-write /dev. The program itself is a file like any other, so its folder is among them: the folder of its real file, the one its path ends on once
 // every symbolic link on it is followed, and on macOS the folder of each of those links and of the
 // program that runs it, if any: a #! script's interpreter, or /bin/sh for a file that is neither a
 // #! script nor a Mach-O program, as execvp runs it. RunHolding and Check walk the path and refuse

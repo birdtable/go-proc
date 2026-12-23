@@ -252,8 +252,8 @@ it keeps nothing that is written to it. There is no switch for it.
 
   - It has two Landlock rights, to read a file and to write one. A shell's `> /dev/null` needs no
     more: an open that cuts a device to nothing does not ask for the right to truncate. An ioctl on it
-    is refused, so a program that asks whether it is a terminal gets EACCES, where it gets ENOTTY with
-    no block.
+    is refused unless /dev is held read-write, so a program that asks whether it is a terminal gets
+    EACCES, where it gets ENOTTY with no block.
   - No other device comes with it, /dev/zero among them, nor the list of /dev, nor a file named null in
     another folder.
   - This widens the block by that one device: a caller that holds /dev or / read-only has one file
