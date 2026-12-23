@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: the umask, which package os does not give
 )
 
 // umaskCallers is how many goroutines call NarrowUmask over and over in the umask-callers and
@@ -64,20 +64,28 @@ func umaskModes(mode string, args []string) (int, bool) {
 	if err != nil {
 		return wrote(0, err), true
 	}
-	syscall.Umask(int(from))
+	syscall.Umask(int(from)) //nolint:forbidigo // supply.intake.6: the ban is on a umask set around a socket's bind; this helper sets its own, for the NarrowUmask rows
 	return wrote(0, run()), true
 }
 
 // ownUmask is this process's mask, read as narrowUmask reads it, for a helper with nothing else
 // running.
 func ownUmask() int {
-	mask := syscall.Umask(0o777)
-	syscall.Umask(mask)
+	mask := syscall.Umask(0o777) //nolint:forbidigo // supply.intake.6: the ban is on a umask set around a socket's bind; this helper sets its own, for the NarrowUmask rows
+	syscall.Umask(mask)          //nolint:forbidigo // supply.intake.6: as above
 	return mask
 }
 
 // umaskLine writes this process's mask, as umask-read does.
 func umaskLine() int { return wrote(fmt.Fprintf(os.Stdout, "mask %04o\n", ownUmask())) }
+
+// told is why a write to stdout failed, and nil if it did not.
+func told(_ int, err error) error {
+	if err != nil {
+		return fmt.Errorf("writing to stdout: %w", err)
+	}
+	return nil
+}
 
 // umaskNarrow is the umask-narrow helper, once its mask is set.
 func umaskNarrow(dir string) error {
@@ -91,8 +99,7 @@ func umaskNarrow(dir string) error {
 	if err := errors.Join(errF, errD); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(os.Stdout, "file %04o\nfolder %04o\nmask %04o\n", f.Mode().Perm(), d.Mode().Perm(), ownUmask())
-	return err
+	return told(fmt.Fprintf(os.Stdout, "file %04o\nfolder %04o\nmask %04o\n", f.Mode().Perm(), d.Mode().Perm(), ownUmask()))
 }
 
 // umaskChild is the umask-child helper, once its mask is set.
@@ -100,7 +107,7 @@ func umaskChild(how string) error {
 	NarrowUmask()
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("umask-child: %w", err)
 	}
 	args := []string{helperMode + "umask-read"}
 	switch how {
@@ -109,8 +116,7 @@ func umaskChild(how string) error {
 		if err != nil {
 			return err
 		}
-		_, err = os.Stdout.Write(res.Stdout)
-		return err
+		return told(os.Stdout.Write(res.Stdout))
 	case "start":
 		tree, err := Start(Detached{Path: exe, Args: args, Env: Bare("GORACE"), Output: os.Stdout})
 		if err != nil {
@@ -150,7 +156,7 @@ func umaskCalled() error {
 				return err
 			}
 			if err := child.Wait(); err != nil {
-				return err
+				return fmt.Errorf("umask-callers: a child: %w", err)
 			}
 		}
 		return nil
@@ -158,8 +164,7 @@ func umaskCalled() error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(os.Stdout, "mask %04o\n", ownUmask())
-	return err
+	return told(fmt.Fprintf(os.Stdout, "mask %04o\n", ownUmask()))
 }
 
 // umaskMade is the umask-files helper, once its mask is set.
@@ -169,7 +174,7 @@ func umaskMade(dir string) error {
 		for i := range umaskFiles {
 			f, err := os.OpenFile(filepath.Join(dir, strconv.Itoa(i)), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
 			if err != nil {
-				return err
+				return fmt.Errorf("umask-files: %w", err)
 			}
 			info, err := f.Stat()
 			if err := errors.Join(err, f.Close()); err != nil {
@@ -182,6 +187,5 @@ func umaskMade(dir string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(os.Stdout, "rights %04o\n", given)
-	return err
+	return told(fmt.Fprintf(os.Stdout, "rights %04o\n", given))
 }

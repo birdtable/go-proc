@@ -2,7 +2,7 @@
 
 package proc
 
-import "syscall"
+import "syscall" //nolint:depguard // arch.ports.23: the umask, and the lock a fork holds, which package os does not give
 
 // narrowUmask reads the mask by setting 0777, which gives no right in the moment it stands, where 022
 // would widen a stricter mask. ForkLock, which Go holds for each fork, is held over the two calls: a
