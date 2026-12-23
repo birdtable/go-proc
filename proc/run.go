@@ -125,11 +125,14 @@ var (
 	// file, a file with no execute bit or one that is no program: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
 	// Limits.Contained says. On macOS a Disclaim or PriorityLow run, which goes through a shim, is
-	// refused so too, and only a priority the shim could not lower matches ErrNotHeld and
-	// errors.ErrUnsupported. A ctx that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
-	// program may have run an instruction, which is then ended, does not match it. One other refusal
-	// comes after the start: a Contained run whose shim never said it was ready. Where the start skipped
-	// the shim, its program ran, unheld, to its end, and its output is not given.
+	// refused so too. Three refusals of such a run match ErrNotHeld and errors.ErrUnsupported: a
+	// priority the shim could not lower, a PriorityLow from a binary that is set-user-id or
+	// set-group-id, and a Disclaim where macOS lacks the private function it calls. A ctx or a Timeout
+	// that ended before the start, or before a shim said it was ready, is an Ended, no refusal. On
+	// Windows a start that fails once the program may have run an instruction, which is then ended,
+	// does not match it. One other refusal comes after the start: a Contained run whose shim never said
+	// it was ready. Where the start skipped the shim, its program ran, unheld, to its end, and its
+	// output is not given.
 	ErrRefused = errors.New("proc: the run is refused and its program was not started")
 
 	// ErrNotHeld is matched by each refusal of what this system cannot hold here, as the caller
@@ -1111,8 +1114,8 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
-	// A shim's report (startAt) goes out as the tree's does: the group is stopped before its leader is reaped.
-	started := []error{in.started(), out.started(), tree.started(), report(), g.heldParent()}
+	// The third is a shim's refusal, Linux's (tree) or macOS's (startAt): the group is stopped before its leader is reaped.
+	started := []error{in.started(), out.started(), errors.Join(tree.started(), report()), g.heldParent()}
 	if errors.Join(started...) != nil {
 		// The writers are given nothing, so a read waiting on one under Stream is let go.
 		out.drop()
@@ -1166,7 +1169,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.reaperLost(), g.nestedFault(), waited, read, treeErr, out.given()})...)
 }
 
-// endedOr is the shim's refusal and the tree's wait, or, where endings names why the run ended, that
+// endedOr is a shim's refusal and the tree's wait, or, where endings names why the run ended, that
 // and no wait: the kernel kills a shim past TreeMemory, and the run's cut at its deadline or by ctx
 // kills one, before it writes its report.
 func endedOr(ctx context.Context, out *streams, g *group, refused, waited error) (error, error) {

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestDisclaimHandsTheProgramItsArgvEnvironmentAndStreams: a helper started with Disclaim, through
@@ -85,6 +86,48 @@ func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing
 		through(&c)
 		if res, err := Run(t.Context(), c); err != nil || res.Code != 127 {
 			t.Errorf("%s of a program that exits 127: %v, Code %d, stderr %q; want its code and no error", name, err, res.Code, res.Stderr)
+		}
+	}
+}
+
+// sleepsBeforeShim is the helper mode whose shim sleepsBeforeTheShim holds for shimSleep.
+const sleepsBeforeShim = "sleeps-before-shim"
+
+// shimSleep is how long the shim of a run of sleepsBeforeShim sleeps before the shim's init, well
+// past the Timeout its row gives the run.
+const shimSleep = 30 * time.Second
+
+// The test binary started as the shim of a run of sleepsBeforeShim sleeps for shimSleep before the
+// shim's init: a package variable's initializer runs before every init function of its package, as a
+// slow init of a package the caller's binary imports does before go-proc's.
+var _ = sleepsBeforeTheShim()
+
+// sleepsBeforeTheShim sleeps for shimSleep where this process is the shim of a run of
+// sleepsBeforeShim, and returns true.
+func sleepsBeforeTheShim() bool {
+	if len(os.Args) > 0 && os.Args[0] == disclaimMark && slices.Contains(os.Args, helperMode+sleepsBeforeShim) {
+		time.Sleep(shimSleep) //nolint:forbidigo // the init this stands for takes this long, and the row's Timeout, far shorter, ends it
+	}
+	return true
+}
+
+// TestAShimHeldPastItsRunsTimeoutEndsDeadline: a run with Disclaim, with PriorityLow and with both,
+// of a helper whose shim sleeps for shimSleep before go-proc's init, as sleepsBeforeTheShim makes it,
+// under a Timeout of a second, ends with WhyDeadline and Code -1, not ErrRefused with errShimEnded,
+// and gives no output.
+//
+// What it costs when this fails: a caller that asks ErrRefused first takes a run cut while its shim
+// starts for one refused, and is told its binary may be set-user-id or set-group-id; one that cancels
+// many runs at once meets this on every run then starting.
+func TestAShimHeldPastItsRunsTimeoutEndsDeadline(t *testing.T) {
+	t.Parallel()
+	for name, through := range shimmed {
+		c := helperCmd(t, sleepsBeforeShim)
+		c.Timeout = time.Second
+		through(&c)
+		res, err := Run(t.Context(), c)
+		if !endedWith(err, WhyDeadline) || errors.Is(err, ErrRefused) || res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
+			t.Errorf("%s of a helper whose shim sleeps past the Timeout: %v, Code %d, stdout %q, stderr %q; want WhyDeadline, not ErrRefused, Code -1 and no output", name, err, res.Code, res.Stdout, res.Stderr)
 		}
 	}
 }
