@@ -117,6 +117,10 @@ The reference for [`proc`](../proc). The package doc on
   that starts with `#!`, which only a shell runs. Empty and relative entries are skipped, where a Unix
   shell would look in its current folder, and `PATHEXT` is not read, so no `.bat` or `.cmd` file is
   found.
+- **A program's file name, both ways.** `proc.FileName(goos, id)` is the file name a program has on a
+  system, and `proc.ProgramName(goos, name)` the program a file name or a path means there, so
+  `TOOL.EXE` is `tool` on Windows and itself elsewhere. `LocalFileName` and `LocalProgramName` ask for
+  the system your process runs on.
 - **Which thread wakes.** On Linux, `proc.ThreadsOf(pid)` gives each living thread of a process with
   its id, its name, its start and its own context switches, where `proc.SwitchesOf` gives the
   process's sum. Read it twice over a window and match the rows by `ID` and `Born` together, as an id
