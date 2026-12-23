@@ -212,8 +212,8 @@ type endPlan struct {
 // endMissed is what an end of a tree could not read, for the next end of it: tree, each process still
 // alive that it could not read when it was last to be sent something or looked at, which the next end
 // asks too, with each process its first read has under it, as once the root has exited no read finds them
-// from there; err, those failed reads, or why the end was refused, and reads, its reads of all processes
-// that failed or were not whole, both of which the next one takes back; and rest, its other errors, which none does.
+// from there; err, those failed reads, or why the end was refused, which the next one takes back; and reads,
+// its reads of all processes that failed or were not whole, and rest, its other errors, which none does.
 type endMissed struct {
 	tree             map[int]uint64
 	err, reads, rest error

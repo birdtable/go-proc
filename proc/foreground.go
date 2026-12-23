@@ -57,8 +57,10 @@ type Fore struct {
 // whether the tree held a process other than the program once it had exited, which was then ended,
 // or held the program itself past the context's end; and Held, the program where the context's end
 // could not end it within Grace and the larger of Left and five seconds, as this process may not
-// signal it, or on Unix could not read it. On Unix Left is true too where a process of the tree, or the
-// program once it had exited, could not be read, with the read's error: what was left may run on.
+// signal it, or on Unix could not read it. On Unix Left is true too where a process known to be of the
+// tree, or the program once it had exited, could not be read, with the read's error: what was left may
+// run on. Where the error holds a failed read of all processes, one of the tree that read missed may run
+// on with Left false, so ask the error too.
 type ForeResult struct {
 	Code   int
 	End    EndKind

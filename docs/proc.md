@@ -30,9 +30,10 @@ The reference for [`proc`](../proc). The package doc on
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
   On Windows both wait until each process has ended, not only until its exit code is set, and one that
-  outlasts the wait is in `TreeEnd.Alive`. On Linux and macOS a process whose state can't be read, as
-  when your process has no file descriptor left, isn't taken for one that has ended: it's sent
-  nothing until it can be read, and one that never can be is in `TreeEnd.Alive`, with the read's error.
+  outlasts the wait is in `TreeEnd.Alive`. On Linux and macOS a process known to be of the tree whose
+  state can't be read, as when your process has no file descriptor left, isn't taken for one that has
+  ended: it's sent nothing until it can be read, and one that never can be is in `TreeEnd.Alive`, with
+  the read's error.
   On Linux, where the first read of the system's processes misses one that way, both refuse with that
   error and nothing was signalled.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies

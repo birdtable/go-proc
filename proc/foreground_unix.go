@@ -113,9 +113,10 @@ type foreRef struct {
 // An end that could not read a process, the leader or one of its tree, or list them all, is made again
 // until it can or the leader has exited, within that same bound, with the SIGTERM only while grace
 // lasts. The failed read of such a process is err's only at the bound: after an exit the Left end asks
-// it once more (foreRef.missed). A failed read of all processes is err's where it is the last end's, as
-// is why that one was refused. An end's other errors are err's, each once, but for a process killed and
-// not yet gone.
+// it once more (foreRef.missed). Why an end was refused is err's where it was the last. The last failed read
+// of all processes by one that was not refused stays err's, though a later end reads whole: a process it
+// missed may have lost its parent since, and no read finds it then. An end's other errors are err's, each
+// once, but for a process killed and not yet gone.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
 	go func() { done <- exited(t.pid) }()
@@ -128,7 +129,10 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 		// that has not yet exited is no error; the Left end after it kills and settles again.
 		left := max(time.Until(due), 0)
 		_, e := t.end(left > 0, left, 0, nil)
-		again, unread, reads = nil, nil, t.missed.reads
+		again, unread = nil, nil
+		if t.missed.reads != nil {
+			reads = t.missed.reads
+		}
 		rest := t.missed.rest
 		switch {
 		case errors.Is(e, errUnread):
