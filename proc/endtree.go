@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"time"
@@ -19,7 +20,9 @@ type TreeProcess struct {
 
 // TreeEnd is what EndTree or EndTreeID did: Signalled is each process it sent a signal to, or ended,
 // and Alive each process of the tree still running after the last kill and its wait. Each list is
-// in pid order. A zombie, a process that has exited and waits for its parent's reap, is not alive.
+// in pid order. A zombie, a process that has exited and waits for its parent's reap, is not alive. On
+// Unix one whose state could not be read, for another reason than that it has gone, is in Alive: it
+// may run on.
 type TreeEnd struct {
 	Signalled []TreeProcess
 	Alive     []TreeProcess
@@ -62,6 +65,16 @@ var errEndRoot = errors.New("proc: the pid is below 2 or is this process, or the
 // A process still alive after the kill and a wait of up to five seconds is in TreeEnd.Alive, with an
 // error that counts them. On Windows a process is alive until it has ended: one still in its exit,
 // its exit code set already, is waited for, and is in Alive where it outlasts the wait.
+//
+// On Unix a process whose state cannot be read, as when this process has no file descriptor left, is
+// not taken for one that has ended: it is sent nothing, as its pid could be another's, and is asked
+// again while the ending waits. One that reads by then is ended, with no error; one that never does is
+// in TreeEnd.Alive, and the error holds the read's. A process hidepid hides reads as one that has gone,
+// and cannot be told from it. On Linux, where the first read of the system's processes could not read
+// one of them, for another reason than that it has gone or may not be read, EndTree refuses with that
+// read's error, and nothing was signalled: the caller could be in the tree through that process. Where
+// the second read, before the kill, is the one that missed a process, its error is given though every
+// process it did read has ended and Alive is empty: a new child may have been missed.
 func EndTree(pid int, grace time.Duration) (TreeEnd, error) {
 	return endTree(pid, grace)
 }
@@ -82,6 +95,10 @@ type tabEntry struct {
 	born       uint64
 	dead       bool
 }
+
+// entryRead reads one process by its pid, below a proc mount where the system has one: processEntry,
+// or the stand-in a test of the package gives.
+type entryRead func(procRoot, int) (tabEntry, error)
 
 // treeOf is the tree in tab under root, which tab must hold with the start time born, or nothing:
 // root, each process whose parent is one of the tree with the start time that parent was read with,
@@ -149,15 +166,24 @@ func byPid(tree map[int]uint64) []TreeProcess {
 	return out
 }
 
-// endedSteps is how the ending's steps are done on a system: table reads every process, alive is
-// whether a process still runs with a start time, end ends one (asks it to stop, where term is set)
-// while it has that start time, and says whether it was sent anything, group signals a root's group
+// errUnread is a process whose state could not be read, for another reason than that it has gone:
+// whether it still runs is not known, so it counts as alive, and is sent nothing.
+var errUnread = errors.New("a process's state could not be read, so it may run on")
+
+// asUnread is err, the failed read of process pid, as an errUnread.
+func asUnread(pid int, err error) error { return fmt.Errorf("%w: process %d: %w", errUnread, pid, err) }
+
+// endedSteps is how the ending's steps are done on a system: table reads every process, and gives
+// those it read beside an errUnread for one it could not, alive is whether a process still runs with
+// a start time, true with an errUnread where that could not be read, end ends one (asks it to stop,
+// where term is set) while it has that start time, and says whether it was sent anything, nothing
+// with an errUnread, group signals a root's group
 // while its guard holds, or ends a job, whole ends with the kill each container that holds a tree's
 // processes alone, where the system has one, pause waits a little and now reads the clock; later is
 // treeOf's. A test of the package gives stand-ins.
 type endedSteps struct {
 	table func() (map[int]tabEntry, error)
-	alive func(pid int, born uint64) bool
+	alive func(pid int, born uint64) (bool, error)
 	end   func(pid int, born uint64, term bool) (bool, error)
 	group func(term bool) error
 	whole func(tree map[int]uint64) error
@@ -170,42 +196,56 @@ type endedSteps struct {
 var errTreeLives = errors.New("a process of the tree was still alive after the kill, so it may run on")
 
 // endPlan is what an ending is asked: what names the tree in an error, term whether to ask before the
-// kill, self the caller, whose tree is refused, grace how long the ask has, and settle how long the
-// kill has.
+// kill, self the caller, whose tree is refused, grace how long the ask has, settle how long the
+// kill has, and part whether a first read that could not read each process is gone on with, where it
+// holds the root. It is for a caller that is the root's own parent: another may be in the tree
+// through the very process that was not read. missed, where not nil, is what the ends of one tree tell
+// each other.
 type endPlan struct {
 	what          string
-	term          bool
+	term, part    bool
 	self          int
 	grace, settle time.Duration
+	missed        *endMissed
+}
+
+// endMissed is what an end of a tree could not read, for the next end of it: tree, each process still
+// alive that it could not read when it was last to be sent something or looked at, which the next end
+// asks too, with each process its first read has under it, as once the root has exited no read finds them
+// from there; err, those failed reads, or why the end was refused, which the next one takes back; and reads,
+// its reads of all processes that failed or were not whole, and rest, its other errors, which none does.
+type endMissed struct {
+	tree             map[int]uint64
+	err, reads, rest error
 }
 
 // endAll is the ending of the tree start finds in a read of s.table, refused when it holds self or is
 // empty: each process sent the asking end where term is set, then, once grace has passed or none is
 // alive, the tree read again with each new descendant added, each sent the killing end, and a wait of
-// up to settle for each to exit. what names the tree in an error.
+// up to settle for each to exit. A process whose state could not be read is sent nothing, and is asked
+// again after each pause of either wait, so one that reads by then is ended: its failed read is an
+// error only where it is in Alive at the end. what names the tree in an error.
 func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan) (TreeEnd, error) {
-	what, term, self, grace, settle := p.what, p.term, p.self, p.grace, p.settle
-	tab, err := s.table()
-	if err != nil {
-		return TreeEnd{}, fmt.Errorf("proc: reading the processes of %s: %w", what, err)
+	tree, first := s.firstTree(start, &p)
+	if tree == nil {
+		if p.missed != nil {
+			*p.missed = endMissed{tree: p.missed.tree, err: first}
+		}
+		return TreeEnd{}, first
 	}
-	tree := start(tab)
-	if len(tree) == 0 {
-		return TreeEnd{}, errStale
-	}
-	if _, in := tree[self]; in {
-		return TreeEnd{}, errTreeHoldsCaller
-	}
-	signalled := map[int]uint64{}
+	signalled, unread := map[int]uint64{}, map[int]error{}
 	var errs []error
-	send := func(term bool) {
-		for _, pid := range slices.Sorted(maps.Keys(tree)) {
-			sent, err := s.end(pid, tree[pid], term)
+	ask := func(pids iter.Seq[int], term bool) {
+		for _, pid := range slices.Sorted(pids) {
+			sent, err := s.ask(unread, pid, tree[pid], term)
 			if sent {
 				signalled[pid] = tree[pid]
 			}
 			errs = append(errs, err)
 		}
+	}
+	send := func(term bool) {
+		ask(maps.Keys(tree), term)
 		if s.group != nil {
 			errs = append(errs, s.group(term))
 		}
@@ -213,36 +253,109 @@ func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan
 			errs = append(errs, s.whole(tree))
 		}
 	}
-	if term {
+	if p.term {
 		send(true)
-		s.waitFor(tree, s.now().Add(grace))
+		s.waitFor(tree, s.now().Add(p.grace), func() { ask(maps.Keys(unread), true) })
 	}
-	tab, err = s.table()
-	if err == nil {
+	tab, second := s.read(p.part)
+	if second == nil || errors.Is(second, errUnread) {
 		tree = grown(tab, tree, s.later)
 	}
-	errs = append(errs, err)
 	send(false)
-	s.waitFor(tree, s.now().Add(settle))
-	alive := map[int]uint64{}
-	for pid, b := range tree {
-		if s.alive(pid, b) {
-			alive[pid] = b
-		}
+	s.waitFor(tree, s.now().Add(p.settle), func() { ask(maps.Keys(unread), false) })
+	alive, err := s.look(tree, unread)
+	if p.missed != nil {
+		missed := maps.Clone(alive)
+		maps.DeleteFunc(missed, func(pid int, _ uint64) bool { return unread[pid] == nil })
+		*p.missed = endMissed{tree: missed, err: err, reads: errors.Join(first, second), rest: errors.Join(errs...)}
 	}
+	errs = append(errs, first, second, err)
 	end := TreeEnd{Signalled: byPid(signalled), Alive: byPid(alive)}
 	if len(alive) > 0 {
 		errs = append(errs, fmt.Errorf("%w: %d processes", errTreeLives, len(alive)))
 	}
 	if err := errors.Join(errs...); err != nil {
-		return end, fmt.Errorf("proc: ending %s: %w", what, err)
+		return end, fmt.Errorf("proc: ending %s: %w", p.what, err)
 	}
 	return end, nil
 }
 
-// waitFor pauses until no process of tree is alive or deadline has passed.
-func (s endedSteps) waitFor(tree map[int]uint64, deadline time.Time) {
-	for s.now().Before(deadline) && slices.ContainsFunc(slices.Collect(maps.Keys(tree)), func(pid int) bool { return s.alive(pid, tree[pid]) }) {
+// firstTree is the tree start finds in a read of s.table, with each process p.missed names and each that
+// read has under one, or nil with why it is refused; a tree may come with the errUnread of a read that was
+// not whole. Where p.part is set, a read that was not whole and does not hold the root is made again, after
+// each pause, for no longer than p.settle, which is then what is left of it.
+func (s endedSteps) firstTree(start func(map[int]tabEntry) map[int]uint64, p *endPlan) (map[int]uint64, error) {
+	tab, err := s.read(p.part)
+	tree := start(tab)
+	for due := s.now().Add(p.settle); p.part && len(tree) == 0 && errors.Is(err, errUnread) && s.now().Before(due); p.settle = due.Sub(s.now()) {
 		s.pause()
+		tab, err = s.read(p.part)
+		tree = start(tab)
 	}
+	if p.missed != nil {
+		maps.Copy(tree, p.missed.tree)
+		tree = grown(tab, tree, s.later)
+	}
+	if err != nil && (!p.part || !errors.Is(err, errUnread) || len(tree) == 0) {
+		return nil, fmt.Errorf("proc: reading the processes of %s: %w", p.what, err)
+	}
+	if len(tree) == 0 {
+		return nil, errStale
+	}
+	if _, in := tree[p.self]; in {
+		return nil, errTreeHoldsCaller
+	}
+	return tree, err
+}
+
+// read is table, where part is set with a read that failed whole, as with no descriptor left to list the
+// processes by, an errUnread too: it missed the root, as one that was not whole may.
+func (s endedSteps) read(part bool) (map[int]tabEntry, error) {
+	tab, err := s.table()
+	if part && err != nil && !errors.Is(err, errUnread) {
+		err = fmt.Errorf("%w: %w", errUnread, err)
+	}
+	return tab, err
+}
+
+// ask is end, with the failed read of a process it could not read kept in unread by its pid, in place
+// of an error, until an ask that reads it.
+func (s endedSteps) ask(unread map[int]error, pid int, born uint64, term bool) (bool, error) {
+	sent, err := s.end(pid, born, term)
+	delete(unread, pid)
+	if errors.Is(err, errUnread) {
+		unread[pid], err = err, nil
+	}
+	return sent, err
+}
+
+// waitFor pauses until no process of tree is alive or deadline has passed, and runs again, which asks
+// once more the processes that could not be read, after each pause.
+func (s endedSteps) waitFor(tree map[int]uint64, deadline time.Time, again func()) {
+	alive := func(pid int) bool {
+		is, _ := s.alive(pid, tree[pid]) //nolint:errcheck // one that could not be read is alive, and look gives its error
+		return is
+	}
+	for s.now().Before(deadline) && slices.ContainsFunc(slices.Collect(maps.Keys(tree)), alive) {
+		s.pause()
+		again()
+	}
+}
+
+// look is each process of tree that is alive, with the failed read of each such one whose state could
+// not be read now, which it adds to unread, or, by unread, could not be when it was last to be ended.
+func (s endedSteps) look(tree map[int]uint64, unread map[int]error) (map[int]uint64, error) {
+	alive := map[int]uint64{}
+	var errs []error
+	for _, pid := range slices.Sorted(maps.Keys(tree)) {
+		is, err := s.alive(pid, tree[pid])
+		if err != nil {
+			unread[pid] = err
+		}
+		if is {
+			alive[pid] = tree[pid]
+			errs = append(errs, unread[pid])
+		}
+	}
+	return alive, errors.Join(errs...)
 }

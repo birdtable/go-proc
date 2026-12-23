@@ -443,13 +443,24 @@ import (
 // start (cgroup_unix.go 4, proc_other.go 3, cgroup_linux.go 1, less cgroup_other.go's 3), and the docs
 // of Start and Foreground (detach.go 2, foreground.go 1). 26847 is that 26843 and 4 of the docs of
 // Check and CheckSignals, which say that on macOS the profile is first tried in the run's own dry run
-// (sandbox.go).
-// 27043 is that 26847 and 196 of service.Check, which says whether the system's manager runs here and,
+// (sandbox.go). 27096 is that 26847 and 249 of a process whose state cannot be read, which counts as
+// alive: the ending's ask, asked again in its waits and by the next end, its first read, made again,
+// and its look (endtree.go 113, endtree_unix.go 11), Linux's read, which says which it could not read
+// (endtree_linux.go 25), Foreground's ends and relay, and its docs (foreground_unix.go 57, foreground.go
+// 3), Run's nested kill and Left (nested_unix.go 33, proc_unix.go 3, run.go 1), and the stand-in read
+// of the tests (limits.go 3). 27178 is that 27096 and 82 of a program macOS's shim could not start,
+// which is a refusal with the system's error: the report's form and its reading (priority_darwin.go
+// 58), the shim's writing of it (libc_darwin.go 16), and the docs of PriorityLow, the shim's modes,
+// ErrRefused and Disclaim (priority.go 3, disclaim.go 1, run.go 4). 27216 is that 27178 and 38 of a
+// shim whose caller is of another version, as where the caller's file is replaced while it runs: the
+// older mode words, served as their version did (libc_darwin.go 23, priority_darwin.go 4), and the docs
+// of the shim's modes, Disclaim and PriorityLow (disclaim.go 3, run.go 7, priority.go 1).
+// 27412 is that 27216 and 196 of service.Check, which says whether the system's manager runs here and,
 // if not, why: the call, its doc and ErrNotRunning (check.go 130), the Task Scheduler service's state
 // (scheduler_windows.go 36, scheduler_other.go 6), what it asks and where the user's systemd manager
 // has its socket (host.go 23), and the package doc (plan.go 1). awake is as long as it was: its look
 // for systemd is internal/systemd's now, which this does not count.
-const Ceiling = 27043
+const Ceiling = 27412
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

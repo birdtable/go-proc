@@ -30,7 +30,12 @@ The reference for [`proc`](../proc). The package doc on
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
   On Windows both wait until each process has ended, not only until its exit code is set, and one that
-  outlasts the wait is in `TreeEnd.Alive`.
+  outlasts the wait is in `TreeEnd.Alive`. On Linux and macOS a process known to be of the tree whose
+  state can't be read, as when your process has no file descriptor left, isn't taken for one that has
+  ended: it's sent nothing until it can be read, and one that never can be is in `TreeEnd.Alive`, with
+  the read's error.
+  On Linux, where the first read of the system's processes misses one that way, both refuse with that
+  error and nothing was signalled.
 - **Ending with your process.** `Cmd.EndWithParent` ends a run's whole tree when your process dies
   while the run is going, by SIGKILL too, which no deferred call or handler of yours sees. On Linux
   and macOS a `/bin/sh` reaper, in a process group of its own, kills the run's group once the pipe
@@ -143,7 +148,8 @@ only there, the program's pid may be another process's once it has exited, so on
 asks before each signal by that number, but for a last kill of a program still running once `Grace` and
 `Drain` are over, and sends none once the program is no longer its child: what the program had started
 then runs on, unless the kill had read it or the run's cgroup on Linux holds it, and `Result.Left` is
-true. A process that left the tree before that read, by a double fork
+true. It's true too where the kill reached a process outside the run's group whose state then can't be
+read, but for one that has gone, and `Run`'s error holds the read's. A process that left the tree before that read, by a double fork
 whose middle process had already exited, is reparented to init or a subreaper and not reached; on
 Linux the run's cgroup, where there is one, still reaches it. On Windows a process that a system service starts on a child's behalf (WMI, Task
 Scheduler) is not in the tree, and a process of the tree runs as your user, so it can duplicate the
@@ -196,9 +202,15 @@ never quietly gives you less. What each system refuses, by name:
 
 A refused `Run` wraps `ErrRefused`, and so does a `Run`, `Start` or `Foreground` whose program could
 not be started, with the system's own error inside; on Windows a start that fails once the program may
-have run doesn't. On macOS a `PriorityLow` program that can't be started matches `ErrNotHeld` as
-well, with the system's error as text alone, and a `Disclaim` one without `PriorityLow` is no refusal:
-the run ends with code 127 and why on its stderr. A call this system has no way to make wraps
+have run doesn't. On macOS that holds for a `Disclaim` or `PriorityLow` program too. Such a program
+is started through the caller's own binary, as its file is at the run, so a caller that runs on while its
+file is replaced starts it through the new one. A caller built with v0.36.0 to v0.50.0 keeps what those
+gave, a `Disclaim` run's code 127 too, until it restarts. One built before v0.36.0 is not served: restart it
+with the upgrade. One built with this version whose file goes back to one built with v0.24.0 to v0.50.0 gets
+`ErrRefused`, with nothing started, until it restarts; a `Foreground` run at `PriorityLow` then also prints
+the old shim's line on the caller's stderr. A priority that
+couldn't be lowered matches `ErrNotHeld` as well, and a program that couldn't be started doesn't, so
+`ErrNotHeld` tells the two apart. A call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
 `load.Read`'s `ErrNoAverage`; `load.Busy`'s and `awake`'s match `errors.ErrUnsupported` alone. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each

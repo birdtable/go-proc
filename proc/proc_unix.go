@@ -140,14 +140,17 @@ type group struct {
 	// nested is every process descended from the leader, by pid and start time, read at the run's kill
 	// before its first signal (snapNested) and again before each SIGKILL (growNested), ownGroup which
 	// of them are of the run's own group, born the leader's start time, killing whether a kill has
-	// fired, nestedErr how reading and signalling them went, and procs a test's stand-in read of the
-	// proc mount (useProcs). nil nested is a run not killed, or a read that failed.
+	// fired, nestedErr how reading and signalling them went, unread the failed read of each the last
+	// send could not read, so sent nothing, and procs and entry a test's stand-in reads of the proc
+	// mount and of one process (useProcs). nil nested is a run not killed, or a read that failed.
 	nested    map[int]uint64
 	ownGroup  map[int]bool
 	born      uint64
 	killing   bool
 	nestedErr error
+	unread    map[int]error
 	procs     func(func(procRoot) error) error
+	entry     entryRead
 	// wantParent is a run with EndWithParent, reaper the reaper's program, parent its lifeline once
 	// the leader has started (start), parentErr how handing the reaper the group went, and
 	// parentLost how letting it go went (wait). beforeGive, in a test of the package, is handed the

@@ -136,7 +136,7 @@ func TestARunKeepsNoTreeReadUnderANumberNoLongerItsPrograms(t *testing.T) {
 				reading = true
 				defer func() { reading = false }()
 				return withProcs(act)
-			})
+			}, nil)
 			if err := g.kill(); gone(err) != nil {
 				t.Errorf("the kill: %v, want no error", err)
 			}
@@ -249,7 +249,7 @@ func TestForegroundPassesNoSignalToAGroupNoLongerItsPrograms(t *testing.T) {
 			leader := holding(t)
 			pid := leader.Process.Pid
 			signal, all := recorded()
-			ref := foreRef{pid: pid, kill: signal, ask: func(int) (bool, error) { return c.is, c.err }}
+			ref := foreRef{pid: pid, kill: signal, ask: func(int) (bool, error) { return c.is, c.err }, missed: &endMissed{}}
 			sigs := make(chan os.Signal)
 			var cut, err error
 			var ended bool

@@ -6,9 +6,11 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -376,6 +378,263 @@ func TestForegroundsLeftWaitEndsAtOnceOnAnEndedContext(t *testing.T) {
 		if took := time.Since(began); took > 4*time.Second || err != nil || len(end.Alive) != 0 {
 			t.Errorf("%s: the end took %v, %v, %+v, want it under 4 s with nothing alive", c.name, took, err, end)
 		}
+	}
+}
+
+// unreadFor is a read of one process that fails with EMFILE the first fails times it is asked for pid,
+// or each time where fails is below 0.
+func unreadFor(pid, fails int) entryRead {
+	return func(r procRoot, p int) (tabEntry, error) {
+		if p == pid && fails != 0 {
+			fails--
+			return tabEntry{}, syscall.EMFILE
+		}
+		return processEntry(r, p)
+	}
+}
+
+// TestForegroundsRelaySendsNothingToAProcessItCannotRead: a signal passed on to a tree whose leader
+// cannot be read is sent to nobody, and the read's failure is its error. The control, with the read
+// passing, sends it to the leader. The sender records and sends nothing.
+//
+// What it costs when this fails: a signal the caller passed on reaches nobody and no error says so.
+func TestForegroundsRelaySendsNothingToAProcessItCannotRead(t *testing.T) {
+	t.Parallel()
+	r, pid, born := foreTarget(t)
+	signal, all := recorded()
+	ref := foreRef{r: r, pid: pid, born: born, kill: signal, read: unreadFor(pid, -1)}
+	if err := ref.send(syscall.SIGINT); !errors.Is(err, syscall.EMFILE) || len(*all) != 0 {
+		t.Errorf("the relay to a leader it cannot read = %v, with %v sent; want EMFILE and nothing", err, *all)
+	}
+	ref.read = nil
+	if err := ref.send(syscall.SIGINT); err != nil || !slices.Equal(*all, []sent{{pid, syscall.SIGINT}}) {
+		t.Errorf("the relay to a leader it can read = %v, with %v sent; want one SIGINT to %d", err, *all, pid)
+	}
+}
+
+// TestForegroundsWaitAsksAgainAfterAProcessItCannotRead: the context's end, with no grace, of a leader
+// whose first two reads fail kills it once it reads: the wait ends with the leader's exit, with no
+// failed read in its error. One that never reads is not killed: the wait ends at its bound, with the
+// leader not ended and the read's error. The sender drops each signal to the group, so the leader's
+// own is the one that ends it.
+//
+// What it costs when this fails: a program Foreground was to end runs on for want of one read, or is
+// left with no word of why.
+func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"read at a later try": 2, "never read": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, pid, born := foreTarget(t)
+			alone := func(p int, sig syscall.Signal) error {
+				if p < 0 {
+					return nil
+				}
+				return signalPid(syscall.Kill, p, sig)
+			}
+			ref := foreRef{r: r, pid: pid, born: born, kill: alone, ask: stillChild, read: unreadFor(pid, fails), missed: &endMissed{}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var cut, err error
+			var ended bool
+			within(t, "Foreground's wait", func() { cut, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if read := fails > 0; !errors.Is(cut, context.Canceled) || ended != read || errors.Is(err, syscall.EMFILE) == read || read && err != nil {
+				t.Errorf("the wait: cut %v, error %v, ended %t; want the context's cause, ended %t, and the failed read only where it is not", cut, err, ended, read)
+			}
+		})
+	}
+}
+
+// TestForegroundsEndsReadAgainAfterAReadOfAllProcessesFailed: where the read of all processes fails
+// whole, as with no descriptor left to list them by, the wait's end is made again, and the program is
+// killed by the next read that passes, with no error, as is what is left after its exit. Where each such
+// read fails, the program is sent nothing: the wait ends at its bound with the read's error, once, and
+// the Left end has the program in Alive, which is Left, with that error.
+//
+// What it costs when this fails: with no descriptor left as the context ends, the program runs on
+// though the next read would have passed, and Foreground says that nothing was left.
+func TestForegroundsEndsReadAgainAfterAReadOfAllProcessesFailed(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"the first read fails": 1, "each read fails": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, pid, born := foreTarget(t)
+			table := func() func() (map[int]tabEntry, error) {
+				left := fails
+				return func() (map[int]tabEntry, error) {
+					if left != 0 {
+						left--
+						return nil, errStandInEntry
+					}
+					return processTable(r)
+				}
+			}
+			ref := foreRef{r: r, pid: pid, born: born, kill: syscall.Kill, ask: stillChild, table: table(), missed: &endMissed{}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var err error
+			var ended bool
+			within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if read := fails > 0; ended != read || errors.Is(err, errStandInEntry) == read || read && err != nil {
+				t.Errorf("the wait: error %v, ended %t; want ended %t, and the failed read only where it is not", err, ended, read)
+			}
+			if err != nil && strings.Count(err.Error(), errStandInEntry.Error()) != 1 {
+				t.Errorf("the wait's error = %v, want the failed read once", err)
+			}
+			ref.table = table()
+			end, err := ref.end(false, 0, time.Second, nil)
+			if fails > 0 {
+				if err != nil || len(end.Alive) != 0 {
+					t.Errorf("the end after the wait = %+v, %v; want none alive and no error", end, err)
+				}
+				return
+			}
+			if !errors.Is(err, errStandInEntry) || !slices.Equal(end.Alive, []TreeProcess{{pid, born}}) || len(end.Signalled) != 0 {
+				t.Errorf("the end after the wait = %+v, %v; want the program %d in Alive, the failed read, and nothing sent", end, err, pid)
+			}
+		})
+	}
+}
+
+// TestForegroundsWaitKeepsTheLastFailedReadOfAllProcessesAlone: a wait whose program cannot be read, and
+// whose every read of all processes misses one, with a count that is another each time, has the last
+// end's two such reads in its error and none of an end before.
+//
+// What it costs when this fails: Foreground's error gains two lines each tenth of a second.
+func TestForegroundsWaitKeepsTheLastFailedReadOfAllProcessesAlone(t *testing.T) {
+	t.Parallel()
+	r, pid, born := foreTarget(t)
+	reads := 0
+	table := func() (map[int]tabEntry, error) {
+		tab, err := processTable(r)
+		reads++
+		return tab, errors.Join(err, fmt.Errorf("1 of %d processes: %w", reads, asUnread(1, errStandInEntry)))
+	}
+	kill := func(int, syscall.Signal) error { return nil }
+	ref := foreRef{r: r, pid: pid, born: born, kill: kill, ask: stillChild, read: unreadFor(pid, -1), table: table, missed: &endMissed{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var err error
+	var ended bool
+	within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+	if ended || reads < 4 || err == nil {
+		t.Fatalf("the wait: error %v, ended %t, after %d reads; want the program not ended, two ends or more, and an error", err, ended, reads)
+	}
+	if n := strings.Count(err.Error(), errStandInEntry.Error()); n != 2 {
+		t.Errorf("the wait's error has %d failed reads of all processes, want the last end's 2: %v", n, err)
+	}
+}
+
+// TestForegroundsWaitKeepsAFailedReadALaterEndDoesNotMake: a wait whose first end reads all processes
+// but the program's child, outside its group, and whose second end reads them whole, once the program
+// has exited and the child is init's, has the first end's failed read in its error. The end after it
+// finds nothing left, which is Left false, and the child runs on until this test ends it by EndTree. The
+// stand-in read ends the program itself, as the second end begins, so no timing decides what an end sees.
+//
+// What it costs when this fails: a program's child in a session of its own runs on after one failed
+// read, and Foreground says neither that it was left nor that a read failed.
+func TestForegroundsWaitKeepsAFailedReadALaterEndDoesNotMake(t *testing.T) {
+	t.Parallel()
+	parent, child, _ := parentOf(t, "hold-while")
+	r, err := procOwn(procFS{dir: procMount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.close() })
+	pid := parent.Process.Pid
+	root, err := processEntry(r, pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	table := func() (map[int]tabEntry, error) {
+		reads++
+		if reads == 3 { // the first end's two are behind it
+			if err := errors.Join(endTestProcess(parent), exited(pid)); err != nil {
+				t.Errorf("ending the program %d: %v", pid, err)
+			}
+		}
+		tab, err := processTable(r)
+		if reads < 3 {
+			delete(tab, child)
+			return tab, errors.Join(err, asUnread(child, errStandInEntry))
+		}
+		if e, ok := tab[child]; ok {
+			e.ppid = 1 // as the kernel has it, however soon after the exit this read is
+			tab[child] = e
+		}
+		return tab, err
+	}
+	kill := func(int, syscall.Signal) error { return nil }
+	ref := foreRef{r: r, pid: pid, born: root.born, kill: kill, ask: stillChild, table: table, missed: &endMissed{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var ended bool
+	within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+	if !ended || reads < 4 || !errors.Is(err, errStandInEntry) {
+		t.Errorf("the wait: error %v, ended %t, after %d reads; want the first end's failed read, the program ended, and two ends", err, ended, reads)
+	}
+	end, err := ref.end(false, 0, time.Second, nil)
+	if err != nil || len(end.Signalled) != 0 || len(end.Alive) != 0 {
+		t.Errorf("the end after the wait = %+v, %v; want nothing found and no error", end, err)
+	}
+	last, err := EndTree(child, 0)
+	if _, sent := signalledHas(last, child); !sent || err != nil {
+		t.Errorf("EndTree of the child %d = %+v, %v; want it to have run on until now", child, last, err)
+	}
+}
+
+// TestForegroundsLeftEndAsksForAChildTheContextsEndCouldNotRead: the context's end, with no grace, of
+// a leader that reads and whose child, outside the leader's group, does not at first: the leader is
+// killed and the wait ends, and the end after it, from whose leader no read finds the child now, ends
+// the child too, with no error. A child that never reads is in that end's Alive, which is Left, with
+// the read's error, and was sent nothing: it runs on, until this test ends it by EndTree.
+//
+// What it costs when this fails: a program's child in a session of its own runs on after one failed
+// read, and Foreground says that nothing was left.
+func TestForegroundsLeftEndAsksForAChildTheContextsEndCouldNotRead(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"the first read fails": 1, "never read": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent, child, _ := parentOf(t, "hold-while")
+			r, err := procOwn(procFS{dir: procMount})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = r.close() })
+			pid := parent.Process.Pid
+			root, err := processEntry(r, pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs, err := processEntry(r, child)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := foreRef{r: r, pid: pid, born: root.born, kill: syscall.Kill, ask: stillChild, read: unreadFor(child, fails), missed: &endMissed{}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var ended bool
+			within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if !ended || err != nil {
+				t.Fatalf("the wait: error %v, ended %t; want the program %d ended and no error", err, ended, pid)
+			}
+			end, err := ref.end(false, 0, time.Second, nil)
+			if fails > 0 {
+				if err != nil || len(end.Alive) != 0 || stillRuns(t, child, theirs.born) {
+					t.Errorf("the end after the wait = %+v, %v; want the child %d ended and no error", end, err, child)
+				}
+				return
+			}
+			if !errors.Is(err, syscall.EMFILE) || !slices.Equal(end.Alive, []TreeProcess{{child, theirs.born}}) {
+				t.Errorf("the end after the wait = %+v, %v; want the child %d in Alive and EMFILE", end, err, child)
+			}
+			last, err := EndTree(child, 0)
+			if _, sent := signalledHas(last, child); !sent || err != nil {
+				t.Errorf("EndTree of the child %d = %+v, %v; want it to have run on until now", child, last, err)
+			}
+		})
 	}
 }
 

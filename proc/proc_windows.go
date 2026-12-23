@@ -686,7 +686,7 @@ func brokenPipe(err error) bool {
 func (*group) nestedFault() error { return nil }
 
 // useProcs does nothing: this system reads no proc mount at a kill.
-func (*group) useProcs(func(func(procRoot) error) error) {}
+func (*group) useProcs(func(func(procRoot) error) error, entryRead) {}
 
 // useCountLag makes lag what the group adds to each count of its job's active processes jobLeft
 // reads. Only a test of the package gives one other than 0, by Cmd's seams.
