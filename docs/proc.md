@@ -72,7 +72,8 @@ The reference for [`proc`](../proc). The package doc on
   started after it. It only takes rights: a stricter mask, as 077, stays. Call it once, first thing in
   `main`: to read the mask it sets 0777 for a moment, and a file another goroutine makes in that
   moment has no rights at all, for your user neither. A child started in that moment waits. It covers no
-  file that was there before, and none whose mode a chmod sets, and it makes nothing private: group and
+  file that was there before, none whose mode a chmod sets, and none made in a folder whose ACL hands a
+  write right down, which gets past the umask on Linux and on macOS. It makes nothing private: group and
   others can still read what the old mask let them read. On Windows it does nothing.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.

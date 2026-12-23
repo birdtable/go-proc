@@ -433,10 +433,10 @@ import (
 // (install.go 78), ErrOnDisabledList (plan.go 16), Detail's Enabled (run.go 12), a log refused before
 // the list is asked (log_unix.go 12, log_other.go 2), and the argv and Enable's docs (argv.go 2,
 // enable.go 2).
-// 26785 is that 26745 and 40 of NarrowUmask, which takes the write right of group and others from what
-// a process makes: the call and its doc (umask.go 18), the mask read and set (umask_unix.go 16), and
+// 26787 is that 26745 and 42 of NarrowUmask, which takes the write right of group and others from what
+// a process makes: the call and its doc (umask.go 20), the mask read and set (umask_unix.go 16), and
 // nothing done where there is no umask (umask_other.go 6).
-const Ceiling = 26785
+const Ceiling = 26787
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
