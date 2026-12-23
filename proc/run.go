@@ -124,11 +124,14 @@ var (
 	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
 	// file, a file with no execute bit or one that is no program: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
-	// Limits.Contained says. A ctx that had ended before the start is an Ended, no refusal. On Windows
-	// a start that fails once the program may have run an instruction, which is then ended, does not
-	// match it. One other refusal comes after the start: a Contained run whose shim never said it was
-	// ready. Where the start skipped the shim, its program ran, unheld, to its end, and its output is
-	// not given.
+	// Limits.Contained says. On macOS two starts go through a shim and differ. A PriorityLow run whose
+	// program the shim cannot start matches ErrNotHeld and errors.ErrUnsupported too, with the system's
+	// error as text alone, so fs.ErrNotExist and the errno do not match. A Disclaim run without
+	// PriorityLow is no refusal: it ends with code 127 and why on its stderr, as Disclaim says. A ctx
+	// that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
+	// program may have run an instruction, which is then ended, does not match it. One other refusal
+	// comes after the start: a Contained run whose shim never said it was ready. Where the start skipped
+	// the shim, its program ran, unheld, to its end, and its output is not given.
 	ErrRefused = errors.New("proc: the run is refused and its program was not started")
 
 	// ErrNotHeld is matched by each refusal of what this system cannot hold here, as the caller
@@ -1030,7 +1033,7 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 
 // Run runs c and returns what its program printed and how it exited. A refused c starts nothing, and
 // a c whose program could not be started is refused too: the error wraps ErrRefused, with the
-// system's own inside.
+// system's own inside, but on macOS as ErrRefused says of PriorityLow and Disclaim.
 //
 // The program runs in a tree of its own, killed whole when the run ends: at its Timeout, when it
 // writes more than MaxOutput bytes to one stream, when ctx ends, and when the program exits on its
