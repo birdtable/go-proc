@@ -25,7 +25,7 @@ func isFolder(path string) (bool, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return false, nil
 	case err != nil:
-		return false, err
+		return false, err //nolint:wrapcheck // it names the call and the folder, and each caller wraps it or drops it
 	}
 	return fi.IsDir(), nil
 }
