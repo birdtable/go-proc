@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall" //nolint:depguard // arch.ports.23: a program is written under ForkLock, which package os does not give
 	"testing"
 	"time"
 
@@ -48,23 +49,30 @@ const (
 )
 
 // install copies the module's hooks folder into a fresh folder, as hatch hook arm does, with the fake
-// hatch beside it when withHatch, and returns the folder.
+// hatch beside it when withHatch, and returns the folder. Each file is written under syscall.ForkLock,
+// held for reading from its open to its close, which no fork of this process starts within: a child
+// another test forked meanwhile would hold it open for writing until its own exec, and a hook that
+// starts it in that time fails `text file busy` on Linux.
 func install(t *testing.T, withHatch bool) string {
 	t.Helper()
 	dir := t.TempDir()
+	write := func(name string, body []byte) {
+		syscall.ForkLock.RLock()
+		err := os.WriteFile(filepath.Join(dir, name), body, 0o755)
+		syscall.ForkLock.RUnlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, name := range kept() {
 		body, err := os.ReadFile(filepath.Join(root, "hooks", name))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), body, 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write(name, body)
 	}
 	if withHatch {
-		if err := os.WriteFile(filepath.Join(dir, "hatch"), []byte(fake), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write("hatch", []byte(fake))
 	}
 	return dir
 }

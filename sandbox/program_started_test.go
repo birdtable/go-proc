@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall" //nolint:depguard // arch.ports.23: a program is written under ForkLock, which package os does not give
 	"testing"
 )
 
@@ -18,7 +19,10 @@ func copyProgram(t *testing.T, dir string) string {
 }
 
 // copyOf copies the program at from, by its real file, to the folder dir under its own name, and
-// returns the copy's path.
+// returns the copy's path. It holds syscall.ForkLock for reading from the copy's open to its close,
+// which no fork of this process starts within. A child another test forked while the copy was open
+// would hold it open for writing until its own exec, and a start of the copy in that time fails
+// `text file busy` on Linux.
 func copyOf(t *testing.T, from, dir string) string {
 	t.Helper()
 	src, err := filepath.EvalSymlinks(from)
@@ -30,7 +34,10 @@ func copyOf(t *testing.T, from, dir string) string {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(dir, filepath.Base(from))
-	if err := os.WriteFile(dst, b, 0o700); err != nil {
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(dst, b, 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	return dst
