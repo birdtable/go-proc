@@ -17,7 +17,7 @@ import (
 )
 
 // opener is the first argument that makes the test binary a program that opens what is at a path: a
-// call, as opened lists them, and the path. Its exit is 0 when the call is made, openerRefused when it
+// call, as openerCall lists them, and the path. Its exit is 0 when the call is made, openerRefused when it
 // is refused with the errno the files block refuses with, and openerFailed for any other error, each
 // written to stdout.
 const opener = "sandbox-opener"
@@ -28,12 +28,12 @@ const (
 	openerFailed  = 4
 )
 
-// opened makes the call args[0] names on args[1], and writes to out why when it is not made: read,
+// openerCall makes the call args[0] names on args[1], and writes to out why when it is not made: read,
 // write, both (one descriptor to read and write), redirect (the open of a shell's >, which makes the
 // file or cuts it to nothing), list (a folder's names), child (the program at the path, started with
 // no input and no output named), terminal (whether the device is a terminal, which the null device
 // answers with ENOTTY, taken as made) or nothing, which is what that child does.
-func opened(out io.Writer, args []string) int {
+func openerCall(out io.Writer, args []string) int {
 	if len(args) != 2 {
 		_, _ = fmt.Fprintln(out, "the opener takes a call and a path")
 		return openerFailed

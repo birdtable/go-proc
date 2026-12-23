@@ -401,7 +401,7 @@ const filesRefusal = syscall.EACCES
 // opener and those of the block of signals.
 func systemChild(args []string) (int, bool) {
 	if len(args) > 0 && args[0] == opener {
-		return opened(os.NewFile(1, "stdout"), args[1:]), true
+		return openerCall(os.NewFile(1, "stdout"), args[1:]), true
 	}
 	return signalsChild(args)
 }

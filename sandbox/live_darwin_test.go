@@ -51,7 +51,7 @@ func systemChild(args []string) (int, bool) {
 	case len(args) > 0 && args[0] == granter:
 		return granted(args[1:]), true
 	case len(args) > 0 && args[0] == opener:
-		return opened(os.NewFile(1, "stdout"), args[1:]), true
+		return openerCall(os.NewFile(1, "stdout"), args[1:]), true
 	}
 	return signalsChild(args)
 }
