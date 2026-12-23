@@ -67,6 +67,14 @@ The reference for [`proc`](../proc). The package doc on
   rights: as root (an effective user id of 0) on Unix, and with a token Windows reads as elevated on
   Windows. On Windows that is not whether the account is in Administrators: a member whose token UAC
   split is not elevated, and a Backup Operator's or a service account's token is.
+- **Files only your user can write.** `proc.NarrowUmask()` adds 022 to your process's umask on Unix, so
+  that group and others can't write the files and folders it makes from then on, nor those of any child
+  started after it. It only takes rights: a stricter mask, as 077, stays. Call it once, first thing in
+  `main`: to read the mask it sets 0777 for a moment, and a file another goroutine makes in that
+  moment has no rights at all, for your user neither. A child started in that moment waits. It covers no
+  file that was there before, none whose mode a chmod sets, and none made in a folder whose ACL hands a
+  write right down, which gets past the umask on Linux and on macOS. It makes nothing private: group and
+  others can still read what the old mask let them read. On Windows it does nothing.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,

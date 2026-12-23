@@ -21,7 +21,7 @@ import (
 //   - escape: starts a holding helper in a session of its own, out of this helper's group, with
 //     this helper's stdout and stderr; writes its pid and a newline to stdout, and exits 0.
 //
-// and ttyModes's, reapModes's, releasedModes's, childrenModes's, answerModes's, and nsModes's on the systems that have them.
+// and ttyModes's, reapModes's, releasedModes's, childrenModes's, answerModes's, umaskModes's, and nsModes's on the systems that have them.
 func systemHelper(mode string, args []string) (int, bool) {
 	if code, ok := reapModes(mode, args); ok {
 		return code, true
@@ -36,6 +36,9 @@ func systemHelper(mode string, args []string) (int, bool) {
 		return code, true
 	}
 	if code, ok := childrenModes(mode, args); ok {
+		return code, true
+	}
+	if code, ok := umaskModes(mode, args); ok {
 		return code, true
 	}
 	if mode != "escape" || len(args) != 0 {

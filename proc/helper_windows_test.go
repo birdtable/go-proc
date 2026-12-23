@@ -54,7 +54,7 @@ import (
 //   - lift-hog <mib>: tries to lift the memory limit of each job it is in, by the job handles its
 //     parent holds, then allocates mib MiB (liftHog).
 //
-// and bornModes's, heldModes's, consoleModes's, graceModes's and ownModes's.
+// and umaskMode's, bornModes's, heldModes's, consoleModes's, graceModes's and ownModes's.
 func systemHelper(mode string, args []string) (int, bool) {
 	switch {
 	case mode == "stop-brk" && len(args) == 0:
@@ -99,6 +99,9 @@ func systemHelper(mode string, args []string) (int, bool) {
 			return 2, true
 		}
 		return liftHog(mib), true
+	}
+	if code, ok := umaskMode(mode, args); ok {
+		return code, true
 	}
 	return bornModes(mode, args)
 }
