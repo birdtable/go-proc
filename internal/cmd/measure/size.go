@@ -419,8 +419,13 @@ import (
 // folder on macOS named through a link or a ".." beneath a read-write one, which is refused: the refusal
 // and its docs (sandbox.go 61), the walk of a folder told apart from a program's (program.go 15), each
 // system's real path (system_darwin.go 7, system_linux.go 10, system_other.go 8) and the flag's doc
-// (kernel_darwin.go 1).
-const Ceiling = 26470
+// (kernel_darwin.go 1). 26547 is that 26470 and 77 of the null device, which a program held to folders
+// on Linux may read and write: its open, told by its descriptor (kernel_linux.go 45, landlock_linux.go
+// 1), and its rule, the ask for it by RunHolding and Check, its words and the docs (sandbox.go 30, the
+// netblock command's doc 1). 26591 is that 26547 and 44 of the same device on macOS: the profile's clause,
+// the ask before a run and in Check, and the docs (sandbox.go 24), and the device told by its number
+// (kernel_darwin.go 20).
+const Ceiling = 26591
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -394,6 +394,14 @@ func TestThisSystemsLoaderNamesTheReleaseItsLibcNames(t *testing.T) {
 	}
 }
 
-// systemChild is the exit of the test binary as a program only some systems' rows run: on Linux
-// those of the block of signals.
-func systemChild(args []string) (int, bool) { return signalsChild(args) }
+// filesRefusal is the errno the Linux files block refuses an open with, Landlock's.
+const filesRefusal = syscall.EACCES
+
+// systemChild is the exit of the test binary as a program only some systems' rows run: on Linux the
+// opener and those of the block of signals.
+func systemChild(args []string) (int, bool) {
+	if len(args) > 0 && args[0] == opener {
+		return openerCall(os.NewFile(1, "stdout"), args[1:]), true
+	}
+	return signalsChild(args)
+}

@@ -53,13 +53,14 @@
 //
 // RunHolding sets the same block and holds the program's files as well: every file is denied, reads
 // included, but those beneath the folders it names, read-write or read-only. On Linux the same
-// Landlock ruleset handles every file right of ABI 6 and grants them only beneath the folders, and
-// the probe adds a file made outside them, read and written before the ruleset, the control, and
-// refused with EACCES behind it, or the program is not run. On macOS the same profile denies every
+// Landlock ruleset handles every file right of ABI 6 and grants them only beneath the folders, with
+// one device beside them, the null device, to read and write, and the probe adds a file made outside
+// them, read and written before the ruleset, the control, and refused with EACCES behind it, or the
+// program is not run. On macOS the same profile denies every
 // file read and write but beneath the folders, which reach the sandbox as parameters, never in the
 // profile's text, and gives back the metadata alone of each folder above them, by its literal name,
-// so a program can resolve a path beneath its folders. Run names no folders, and the program's files
-// stay open.
+// so a program can resolve a path beneath its folders, and the null device, by its literal name, to
+// read and write. Run names no folders, and the program's files stay open.
 //
 // The folders a program reads to start, its loader's and its libraries', RunHolding grants itself,
 // read-only, every time: it reads the program in the same call, just before it sets the block, and
@@ -265,10 +266,12 @@ func blockOn(goos string) Block {
 
 // Folders are the folders a program behind RunHolding's block may reach, each by its absolute path:
 // beneath ReadWrite it reads, runs, writes, makes and removes, and beneath ReadOnly it reads and
-// runs. Every other file is denied, reads and runs included. The program itself is a file like any
-// other, so its folder is among them: the folder of its real file, the one its path ends on once
-// every symbolic link on it is followed, and on macOS the folder of each of those links and of the
-// program that runs it, if any: a #! script's interpreter, or /bin/sh for a file that is neither a
+// runs. Every other file is denied, reads and runs included, but one: the null device, /dev/null, is
+// open to read and write whatever the folders are, a read-only /dev among them, since it keeps nothing.
+// On Linux an ioctl on it needs a read-write /dev. The program itself is a file like any other, so its
+// folder is among them: the folder of its real file, the one its path ends on once every symbolic link
+// on it is followed, and on macOS the folder of each of those links and of the program that runs it, if
+// any: a #! script's interpreter, or /bin/sh for a file that is neither a
 // #! script nor a Mach-O program, as execvp runs it. RunHolding and Check walk the path and refuse
 // with ErrUsage a program these folders do not hold, naming the folder; they never add it. The
 // system sandbox holds every exec as well, Landlock on Linux and the profile on macOS, so a program
@@ -350,8 +353,10 @@ func (n named) with(dirs []string) named {
 // RunHolding checks them, the program's load folders are told and held with the rest, and what
 // RunHolding would refuse is ErrUsage, naming it; with none, the check is Run's, and path is not
 // read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this architecture and Landlock
-// at ABI 6 or later with erratum 2, and with folders /proc/self/fd, without which RunHolding runs
-// nothing, and a temporary folder outside them for the probe; on macOS the system sandbox's program,
+// at ABI 6 or later with erratum 2, and with folders /proc/self/fd and the null device, a character
+// device 1:3 at /dev/null and no link, without either of which RunHolding runs nothing, and a
+// temporary folder outside them for the probe; on macOS the system sandbox's program, with folders the
+// null device too, there a character device 3:2 at /dev/null and no link,
 // and with a read-write folder, beside any other or where a name goes through a link (/tmp and /var are
 // two) or a "..", the disk's name of each folder, read-only ones too, and of the one each such link is in
 // or ".." leads to, which a folder that cannot be opened for reading does not give;
@@ -533,20 +538,27 @@ const (
 // x/sys's: landlockAccessFSABI6 is every right ABI 6 has, EXECUTE (bit 0) to IOCTL_DEV (bit 15),
 // among them writing, making, removing, truncating, linking or moving a file across folders (REFER),
 // and an ioctl on a device; landlockAccessFSRead is running (bit 0), reading a file (bit 2) and
-// listing a folder (bit 3). RESOLVE_UNIX, from ABI 9, is not among them, and is granted nowhere.
+// listing a folder (bit 3); landlockAccessFSNull, on the null device alone, is writing a file (bit 1)
+// and reading one, and neither truncating, which an open of a device never asks for, nor an ioctl.
+// RESOLVE_UNIX, from ABI 9, is not among them, and is granted nowhere.
 const (
 	landlockAccessFSABI6 = 1<<16 - 1
 	landlockAccessFSRead = 1<<0 | 1<<2 | 1<<3
+	landlockAccessFSNull = 1<<1 | 1<<2
 )
 
-// pathRule grants allowed beneath dir, a folder by its real path.
+// nullPath is the null device, os.DevNull on Linux and macOS, the one device a program held to folders may open.
+const nullPath = "/dev/null"
+
+// pathRule grants allowed beneath dir, a folder by its real path, or on nullPath itself.
 type pathRule struct {
 	dir     string
 	allowed uint64
 }
 
 // rules are n's folders as the ruleset grants them: every right of ABI 6 beneath a read-write
-// folder, and reading and running beneath a read-only one.
+// folder, and reading and running beneath a read-only one. With folders the null device comes last,
+// to read and write.
 func (n named) rules() []pathRule {
 	var out []pathRule
 	for _, d := range n.readWrite {
@@ -554,6 +566,9 @@ func (n named) rules() []pathRule {
 	}
 	for _, d := range n.readOnly {
 		out = append(out, pathRule{d, landlockAccessFSRead})
+	}
+	if n.holds() {
+		out = append(out, pathRule{nullPath, landlockAccessFSNull})
 	}
 	return out
 }
@@ -621,6 +636,9 @@ type linuxAsker interface {
 	// procFDs says whether /proc/self/fd is there, without which RunHolding
 	// runs nothing.
 	procFDs() error
+	// nullDevice says whether nullPath is the null device, without which
+	// RunHolding runs nothing.
+	nullDevice() error
 	// tempFolder is the real path of the temporary folder, under which
 	// holdOutside makes the probe's folder.
 	tempFolder() (string, error)
@@ -642,8 +660,10 @@ type kernel interface {
 	streamKernel
 	landlockAsker
 	noNewPrivs() error
-	// procFDs says whether /proc/self/fd is there, asked for with folders alone.
+	// procFDs says whether /proc/self/fd is there, and nullDevice whether nullPath is the null device,
+	// asked for with folders alone.
 	procFDs() error
+	nullDevice() error
 	// holdOutside makes the probe's two Unix sockets on a path, a stream
 	// that listens and a datagram socket, and its file, in a folder of their
 	// own, by its real path, before the block is set: under the folder under,
@@ -676,6 +696,8 @@ type macKernel interface {
 	// folderName is the disk's own name of the folder at path, an absolute path, which the caller may
 	// spell in other letters where the volume takes either.
 	folderName(path string) (string, error)
+	// nullDevice says whether nullPath is the null device, without which RunHolding runs nothing.
+	nullDevice() error
 }
 
 // errUnsignalled is a dry run that ran and whose exit no SIGCHLD the runtime took said within
@@ -750,6 +772,9 @@ func applyLinux(k kernel, arch string, n named) error {
 		if err := k.procFDs(); err != nil {
 			return fmt.Errorf("the landlock ruleset could not be set: %w", noProcFDs(err))
 		}
+		if err := k.nullDevice(); err != nil {
+			return fmt.Errorf("the landlock ruleset could not be set: %w", noNullDevice(err))
+		}
 	}
 	// From ABI 9 Landlock refuses a Unix socket on a path made outside the
 	// block and lets the program's own answer; before it, the filter refuses
@@ -812,9 +837,9 @@ func landlockReady(k landlockAsker, what string) (int, error) {
 }
 
 // checkLinux is Check's ask of the Linux system through k, for the machine arch: the filter, then
-// Landlock, when n holds folders /proc/self/fd, without which RunHolding runs nothing, and the folder
-// the probe's folder is made under, n's probe or the temporary folder: short enough for its
-// sockets' paths, and with folders not beneath them, with nothing set.
+// Landlock, when n holds folders /proc/self/fd and the null device, without which RunHolding runs
+// nothing, and the folder the probe's folder is made under, n's probe or the temporary folder: short
+// enough for its sockets' paths, and with folders not beneath them, with nothing set.
 func checkLinux(k linuxAsker, arch string, n named) error {
 	if _, err := filterFor(arch); err != nil {
 		return noBlock{err}
@@ -825,6 +850,9 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	if n.holds() {
 		if err := k.procFDs(); err != nil {
 			return noBlock{noProcFDs(err)}
+		}
+		if err := k.nullDevice(); err != nil {
+			return noBlock{noNullDevice(err)}
 		}
 	}
 	temp := n.probe
@@ -849,6 +877,12 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 // not there: err is what met the ask for it.
 func noProcFDs(err error) error {
 	return fmt.Errorf("/proc/self/fd is not there, and RunHolding runs no program without /proc mounted: %w", err)
+}
+
+// noNullDevice is why RunHolding runs nothing, and Check with folders says no, where nullPath is not
+// the null device: err is what met the ask for it.
+func noNullDevice(err error) error {
+	return fmt.Errorf("%s cannot be granted, and RunHolding runs no program without the null device: %w", nullPath, err)
 }
 
 // checkLinuxSignals is CheckSignals' ask of the Linux system through k: Landlock with the signal
@@ -1013,12 +1047,17 @@ const (
 // outside the folders, a link to one, and a #! script whose interpreter is outside exit 71 from the
 // system sandbox. macosPlace opens the clause that holds each read-write folder itself in place, which
 // macosHolding ends with their names. macosMounts denies every mount and unmount, after the grants.
+//
+// macosNull is the one device a held program may open, the null device by its literal name: to read, to
+// write and to be told what it is. On macOS 27.2.1, without the last, an open to write alone is refused,
+// and a shell's child given it. It grants no change of its mode or its owner, and no removal.
 const (
 	macosFiles  = `(deny file-read* file-write*)`
 	macosMounts = `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)`
 	macosRoot   = `(allow file-read-data (literal "/"))`
 	macosExec   = `(deny process-exec*)`
 	macosPlace  = `(deny file-write-unlink file-write-create`
+	macosNull   = `(allow file-read-data file-read-metadata file-write-data (literal "` + nullPath + `"))`
 )
 
 // macosHolding is the profile that holds the files to n, and the sandbox's -D parameters that carry
@@ -1037,7 +1076,8 @@ const (
 // profile denies removing, moving and making each read-write folder, by its literal name and the
 // parameter its grant reads, and each of inPlace, HE and its place, the further ones n.inPlace
 // gives. What else a program does to a folder it may write, its mode and times among them, stays
-// granted. With no read-write folder there is no such clause.
+// granted. With no read-write folder there is no such clause. The null device is granted after the
+// folders, whatever they are.
 func macosHolding(n named, inPlace []string) (string, []string) {
 	if !n.holds() {
 		return macosProfile, nil
@@ -1081,7 +1121,7 @@ func macosHolding(n named, inPlace []string) (string, []string) {
 		meta = "(allow file-read-metadata" + up + ")"
 	}
 	exec := macosExec + `(allow process-exec* (literal "` + macNoop + `")` + all.String() + ")"
-	return macosNetwork + macosFiles + macosRoot + ro + rw + macosMounts + place + meta + exec + macosRest, params
+	return macosNetwork + macosFiles + macosRoot + ro + rw + macosNull + macosMounts + place + meta + exec + macosRest, params
 }
 
 // ancestors is each folder above a folder of n's, by the slash, from the root down and once each,
@@ -1188,11 +1228,25 @@ func (n named) crossesNone(readWrite []string, folderName func(string) (string, 
 	return nil
 }
 
-// runMac is Run's macOS block through k, with the files held to n: the names of n's folders asked,
+// macFiles is what the macOS block asks before it holds the files to n, for a run and for Check: the
+// names inPlace gives, and with folders the null device, which the profile grants by its name. Only root
+// can put something else at that name after the ask.
+func macFiles(k macKernel, n named) ([]string, error) {
+	inPlace, err := n.inPlace(k.folderName)
+	if err != nil || !n.holds() {
+		return nil, err
+	}
+	if err := k.nullDevice(); err != nil {
+		return nil, noBlock{noNullDevice(err)}
+	}
+	return inPlace, nil
+}
+
+// runMac is Run's macOS block through k, with the files held to n: what macFiles asks told,
 // the streams checked and the descriptors above stderr marked, then prog run by the system sandbox,
 // after a dry run of the same profile.
 func runMac(k macKernel, n named, prog string, argv, environ []string) error {
-	inPlace, err := n.inPlace(k.folderName)
+	inPlace, err := macFiles(k, n)
 	if err != nil {
 		return err
 	}

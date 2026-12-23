@@ -15,10 +15,10 @@ import (
 
 // TestCheckOnLinuxAsksTheKernelAndSetsNothing: Check's ask of Linux takes the
 // architecture's filter and Landlock's ABI and errata, with folders
-// /proc/self/fd, and the temporary folder unless the folders name the probe's,
+// /proc/self/fd and the null device, and the temporary folder unless the folders name the probe's,
 // and nothing else. A kernel below ABI 6, one at ABI 6 or later without
 // erratum 2, one with no Landlock, an architecture with no filter, with
-// folders no /proc/self/fd or a temporary folder beneath one of them, and a
+// folders no /proc/self/fd, no null device or a temporary folder beneath one of them, and a
 // probe folder or temporary folder too long for the probe's sockets' paths,
 // with folders or without, are each a no that matches ErrNoBlock and
 // errors.ErrUnsupported, naming what is missing; a kernel that gives the
@@ -34,7 +34,7 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 	withProbe := func(p string) named { n := folders; n.probe = p; return n }
 	refused := []string{"landlockABI"}
 	asked := []string{"landlockABI", "tempFolder"}
-	askedFolders := []string{"landlockABI", "procFDs", "tempFolder"}
+	askedFolders := []string{"landlockABI", "procFDs", "nullDevice", "tempFolder"}
 	rows := []struct {
 		claim string
 		k     *fakeKernel
@@ -53,6 +53,8 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 		{"an architecture with no filter", &fakeKernel{abi: 9}, "riscv64", named{}, "no seccomp filter for the architecture", nil},
 		{"folders, with /proc and a temporary folder outside them", &fakeKernel{abi: 6}, "amd64", folders, "", askedFolders},
 		{"folders, with no /proc", &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}, "amd64", folders, "/proc/self/fd is not there", []string{"landlockABI", "procFDs"}},
+		{"folders, with no null device", &fakeKernel{abi: 6, fail: "nullDevice", failWith: syscall.ENOENT}, "amd64", folders, "/dev/null cannot be granted", []string{"landlockABI", "procFDs", "nullDevice"}},
+		{"no null device, and no folders", &fakeKernel{abi: 6, fail: "nullDevice", failWith: syscall.ENOENT}, "amd64", named{}, "", asked},
 		{"no /proc, and no folders", &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}, "amd64", named{}, "", asked},
 		{"folders, with the temporary folder beneath a read-write one", &fakeKernel{abi: 9, temp: "/work/tmp"}, "arm64", folders, `the temporary folder "/work/tmp" is beneath "/work"`, askedFolders},
 		{"folders, with the temporary folder a read-only one", &fakeKernel{abi: 9, temp: "/usr/share"}, "arm64", folders, `the temporary folder "/usr/share" is beneath "/usr/share"`, askedFolders},
@@ -62,9 +64,9 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 		{"no folders, with the longest temporary folder that fits", &fakeKernel{abi: 9, temp: fits}, "amd64", named{}, "", asked},
 		{"no folders, with a temporary folder one byte too long", &fakeKernel{abi: 9, temp: long}, "amd64", named{}, "Unix socket path would not fit in a socket address (sun_path): under " + strconv.Quote(long) + " it can reach 108 bytes, and 107 fit", asked},
 		{"folders, with a temporary folder one byte too long", &fakeKernel{abi: 6, temp: long}, "arm64", folders, "it can reach 108 bytes", askedFolders},
-		{"folders naming the probe's, which is not beneath them", &fakeKernel{abi: 6, temp: "/work/tmp"}, "amd64", withProbe("/var/probe"), "", []string{"landlockABI", "procFDs"}},
-		{"folders naming the longest probe folder that fits", &fakeKernel{abi: 9, temp: long}, "amd64", withProbe(fits), "", []string{"landlockABI", "procFDs"}},
-		{"folders naming a probe folder one byte too long", &fakeKernel{abi: 9}, "arm64", withProbe(long), "under " + strconv.Quote(long) + " it can reach 108 bytes", []string{"landlockABI", "procFDs"}},
+		{"folders naming the probe's, which is not beneath them", &fakeKernel{abi: 6, temp: "/work/tmp"}, "amd64", withProbe("/var/probe"), "", []string{"landlockABI", "procFDs", "nullDevice"}},
+		{"folders naming the longest probe folder that fits", &fakeKernel{abi: 9, temp: long}, "amd64", withProbe(fits), "", []string{"landlockABI", "procFDs", "nullDevice"}},
+		{"folders naming a probe folder one byte too long", &fakeKernel{abi: 9}, "arm64", withProbe(long), "under " + strconv.Quote(long) + " it can reach 108 bytes", []string{"landlockABI", "procFDs", "nullDevice"}},
 	}
 	for _, r := range rows {
 		err := checkLinux(r.k, r.arch, r.n)
@@ -83,7 +85,7 @@ func TestCheckOnLinuxAsksTheKernelAndSetsNothing(t *testing.T) {
 			t.Errorf("%s: Check made the calls %q, want %q and nothing set", r.claim, r.k.calls, r.calls)
 		}
 	}
-	if len(rows) < 22 {
+	if len(rows) < 24 {
 		t.Fatalf("ran %d rows", len(rows))
 	}
 }

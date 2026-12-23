@@ -107,6 +107,26 @@ func (darwinKernel) folderName(path string) (name string, err error) {
 	return name, nil
 }
 
+// nullDevice asks isNull of the null device's own name.
+func (darwinKernel) nullDevice() error { return isNull(nullPath) }
+
+// errNotNull is a name that is there, but is not the null device.
+var errNotNull = errors.New("it is not the null device, the character device 3:2")
+
+// isNull is nil when name is the null device, by lstat(2), so a link to it is not. It opens nothing: the
+// profile grants the device by its name, never by a descriptor.
+func isNull(name string) error {
+	var st unix.Stat_t
+	err := unix.Lstat(name, &st)
+	if err == nil && (st.Mode&unix.S_IFMT != unix.S_IFCHR || st.Rdev != 3<<24|2) {
+		err = errNotNull
+	}
+	if err != nil {
+		return &os.PathError{Op: "lstat", Path: name, Err: err}
+	}
+	return nil
+}
+
 // Bounds of the dry run: sandbox-exec sets a profile and runs macNoop, and
 // what it writes is its reason for a profile it refused.
 const (

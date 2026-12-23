@@ -15,13 +15,13 @@ func runHere(n named, prog string, argv, environ []string) error {
 	return runMac(darwinKernel{}, n, prog, argv, environ)
 }
 
-// checkHere is Check on macOS: the system sandbox's program is there to run, and the names of n's
-// folders the profile needs can be told.
+// checkHere is Check on macOS: the system sandbox's program is there to run, and what a run held to n's
+// folders asks first, macFiles, is told.
 func checkHere(n named) error {
 	if err := checkMac(os.Stat); err != nil {
 		return err
 	}
-	_, err := n.inPlace(darwinKernel{}.folderName)
+	_, err := macFiles(darwinKernel{}, n)
 	return err
 }
 

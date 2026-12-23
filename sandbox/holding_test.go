@@ -139,9 +139,9 @@ func TestRunHoldingTakesItsFoldersByTheirRealPathsOnly(t *testing.T) {
 
 // TestTheFileRightsAreThoseOfTheKernelsUapi: the rights the ruleset handles
 // and grants are the kernel's numbers: every right of ABI 6 is bits 0 to
-// 15, reading and running are EXECUTE, READ_FILE and READ_DIR, and
-// RESOLVE_UNIX, bit 16, is in neither, so a folder never grants a Unix
-// socket made outside.
+// 15, reading and running are EXECUTE, READ_FILE and READ_DIR, the null
+// device's are WRITE_FILE and READ_FILE, and RESOLVE_UNIX, bit 16, is in none
+// of them, so no rule grants a Unix socket made outside.
 //
 // What it costs when this fails: a right is handled that the kernel does not know, and the ruleset is
 // refused, or a right is left unhandled and open everywhere, or a read-only folder can be written.
@@ -153,11 +153,14 @@ func TestTheFileRightsAreThoseOfTheKernelsUapi(t *testing.T) {
 	if landlockAccessFSRead != 0x1|0x4|0x8 {
 		t.Errorf("reading and running is %#x, want EXECUTE, READ_FILE and READ_DIR, 0xd", landlockAccessFSRead)
 	}
+	if landlockAccessFSNull != 0x2|0x4 {
+		t.Errorf("the null device's rights are %#x, want WRITE_FILE and READ_FILE, 0x6", landlockAccessFSNull)
+	}
 	if landlockAccessFSResolveUnix&(landlockAccessFSABI6|landlockAccessFSRead) != 0 {
 		t.Errorf("RESOLVE_UNIX %#x is among the rights a folder grants", landlockAccessFSResolveUnix)
 	}
 	n := named{readWrite: []string{"/w1", "/w2"}, readOnly: []string{"/r"}}
-	want := []pathRule{{"/w1", 0xffff}, {"/w2", 0xffff}, {"/r", 0xd}}
+	want := []pathRule{{"/w1", 0xffff}, {"/w2", 0xffff}, {"/r", 0xd}, {"/dev/null", 0x6}}
 	if got := n.rules(); !slices.Equal(got, want) {
 		t.Errorf("the rules are %+v, want %+v", got, want)
 	}
@@ -168,18 +171,20 @@ func TestTheFileRightsAreThoseOfTheKernelsUapi(t *testing.T) {
 
 // TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone: with
 // folders, the ruleset handles every file right of ABI 6, with RESOLVE_UNIX
-// from ABI 9, and grants them beneath the folders alone: every right
-// beneath a read-write folder and reading and running beneath a read-only
-// one. The probe's file is read and written before the ruleset and refused
-// behind it, the steps are those of the block that leaves the files open,
-// with /proc/self/fd asked for after Landlock, and the program is run.
+// from ABI 9, and grants them beneath the folders and on the null device
+// alone: every right beneath a read-write folder, reading and running
+// beneath a read-only one, and reading and writing the null device. The
+// probe's file is read and written before the ruleset and refused behind it,
+// the steps are those of the block that leaves the files open,
+// with /proc/self/fd and the null device asked for after Landlock, and the
+// program is run.
 //
 // What it costs when this fails: the ruleset handles no file right and every file stays open, or a
 // folder is granted more than its list says, and the program reads or writes outside them.
 func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T) {
 	t.Parallel()
 	n := named{readWrite: []string{"/work"}, readOnly: []string{"/usr/bin", "/lib"}}
-	rules := []pathRule{{"/work", landlockAccessFSABI6}, {"/usr/bin", landlockAccessFSRead}, {"/lib", landlockAccessFSRead}}
+	rules := []pathRule{{"/work", landlockAccessFSABI6}, {"/usr/bin", landlockAccessFSRead}, {"/lib", landlockAccessFSRead}, {"/dev/null", landlockAccessFSNull}}
 	rows := []struct {
 		arch      string
 		abi       int
@@ -193,7 +198,7 @@ func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T)
 	for _, r := range rows {
 		k := &fakeKernel{abi: r.abi, failWith: errors.New("unused"), fail: "exec"}
 		err := linuxHolding(k, r.arch, n)
-		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "holdOutside", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
+		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "nullDevice", "holdOutside", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
 			t.Errorf("%s ABI %d: the steps were %q, want %q", r.arch, r.abi, k.calls, want)
 		}
 		if k.handledFS != r.handledFS || !slices.Equal(k.rules, rules) {
@@ -231,6 +236,44 @@ func TestARunWithFoldersAndNoProcIsRefused(t *testing.T) {
 	open := &fakeKernel{abi: 6, fail: "procFDs", failWith: syscall.ENOENT}
 	if err := linuxBlock(open, "amd64"); errors.Is(err, ErrNoBlock) || open.ran == nil || slices.Contains(open.calls, "procFDs") {
 		t.Errorf("without folders /proc/self/fd decided the run: %v, after the steps %q", err, open.calls)
+	}
+}
+
+// TestARunWithFoldersAndNoNullDeviceIsRefused: with folders and no null device, or something else in
+// its place, the run is refused naming /dev/null, matching ErrNoBlock, on Linux with no probe made and no
+// ruleset set, on macOS with no stream marked and no dry run, and with no program run. Without folders it
+// is not asked for, and the program is run.
+//
+// What it costs when this fails: RunHolding runs a program that cannot throw its output away on a
+// system Check refuses, or refuses it with an error that does not say what is missing.
+func TestARunWithFoldersAndNoNullDeviceIsRefused(t *testing.T) {
+	t.Parallel()
+	k := &fakeKernel{abi: 6, fail: "nullDevice", failWith: syscall.ENOENT}
+	err := linuxHolding(k, "amd64", named{readWrite: []string{"/work"}})
+	if want := "the landlock ruleset could not be set: /dev/null cannot be granted, and RunHolding runs no program without the null device: "; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("with folders and no null device: %v; want it refused, saying %q", err, want)
+	}
+	refusedAsNoBlock(t, "with folders and no null device", err, syscall.ENOENT)
+	if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "nullDevice"}; !slices.Equal(k.calls, want) {
+		t.Errorf("the steps were %q, want %q, then none", k.calls, want)
+	}
+	open := &fakeKernel{abi: 6, fail: "nullDevice", failWith: syscall.ENOENT}
+	if err := linuxBlock(open, "amd64"); errors.Is(err, ErrNoBlock) || open.ran == nil || slices.Contains(open.calls, "nullDevice") {
+		t.Errorf("without folders the null device decided the run: %v, after the steps %q", err, open.calls)
+	}
+
+	k = &fakeKernel{fail: "nullDevice", failWith: syscall.ENOENT}
+	err = macHolding(k, named{readWrite: []string{"/work"}})
+	if want := "/dev/null cannot be granted, and RunHolding runs no program without the null device: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("on macOS, with folders and no null device: %v; want it refused, saying %q", err, want)
+	}
+	refusedAsNoBlock(t, "on macOS, with folders and no null device", err, syscall.ENOENT)
+	if !slices.Equal(k.calls, []string{"nullDevice"}) || k.dried != nil || k.ran != nil {
+		t.Errorf("on macOS: the steps were %q, the dry run %q and the exec %q; want the one ask and nothing after it", k.calls, k.dried, k.ran)
+	}
+	open = &fakeKernel{fail: "nullDevice", failWith: syscall.ENOENT}
+	if err := macBlock(open); open.ran == nil || slices.Contains(open.calls, "nullDevice") {
+		t.Errorf("on macOS, without folders, the null device decided the run: %v, after the steps %q", err, open.calls)
 	}
 }
 
@@ -303,7 +346,8 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // profile denies every file read and write, gives back the root folder's own
 // list, and grants reading beneath each read-only folder and reading and
 // writing beneath each read-write one, each by a (param ...) the sandbox's
-// -D sets; it denies every exec and gives back the exec of a file beneath
+// -D sets, and then reading, writing and the metadata of the null device,
+// by its literal name, and no other right on it; it denies every exec and gives back the exec of a file beneath
 // any folder, by the same parameters, and of the dry run's /usr/bin/true;
 // the network, ioctl and mach-lookup clauses are kept whole. It gives back
 // the metadata alone of each folder above a folder, by its literal name and
@@ -321,12 +365,13 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // What it costs when this fails: the profile leaves the files open, grants a folder more than its list,
 // carries a folder's name in its text, where a name could change what it allows, lets a program
 // behind the block start a program outside the folders, grants a read-write folder itself with what is
-// beneath it, or gives the metadata of a folder that is not
-// above one, or of every file.
+// beneath it, gives the metadata of a folder that is not
+// above one, or of every file, or refuses the null device, or grants its mode, its owner or its removal.
 func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	t.Parallel()
 	head := `(version 1)(allow default)(deny network*)(deny file-read* file-write*)(allow file-read-data (literal "/"))`
-	mounts := `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)` // after every grant
+	// mounts comes after every grant, the last of which is the null device.
+	mounts := `(allow file-read-data file-read-metadata file-write-data (literal "/dev/null"))(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)`
 	root := `(allow file-read-metadata (literal (param "AN0")))`
 	exec := `(deny process-exec*)(allow process-exec* (literal "/usr/bin/true")`
 	tail := `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)(deny signal)(allow signal (target same-sandbox))`

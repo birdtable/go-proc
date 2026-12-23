@@ -26,6 +26,7 @@ const (
 	_ = uint(-(landlockScopeSignal ^ unix.LANDLOCK_SCOPE_SIGNAL))
 	_ = uint(-(landlockAccessFSResolveUnix ^ unix.LANDLOCK_ACCESS_FS_RESOLVE_UNIX))
 	_ = uint(-(landlockAccessFSRead ^ (unix.LANDLOCK_ACCESS_FS_EXECUTE | unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_READ_DIR)))
+	_ = uint(-(landlockAccessFSNull ^ (unix.LANDLOCK_ACCESS_FS_READ_FILE | unix.LANDLOCK_ACCESS_FS_WRITE_FILE)))
 	_ = uint(-(landlockAccessFSABI6 ^ (unix.LANDLOCK_ACCESS_FS_IOCTL_DEV<<1 - 1)))
 )
 
