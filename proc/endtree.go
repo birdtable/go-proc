@@ -211,9 +211,9 @@ type endPlan struct {
 
 // endMissed is what an end of a tree could not read, for the next end of it: tree, each process still
 // alive that it could not read when it was last to be sent something or looked at, which the next end
-// asks too, as once the root has exited no read finds it from there; err, those failed reads, or why
-// the end was refused, and reads, its reads of all processes that failed or were not whole, both of
-// which the next one takes back; and rest, the end's other errors, which none does.
+// asks too, with each process its first read has under it, as once the root has exited no read finds them
+// from there; err, those failed reads, or why the end was refused, and reads, its reads of all processes
+// that failed or were not whole, both of which the next one takes back; and rest, its other errors, which none does.
 type endMissed struct {
 	tree             map[int]uint64
 	err, reads, rest error
@@ -280,10 +280,10 @@ func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan
 	return end, nil
 }
 
-// firstTree is the tree start finds in a read of s.table, with each process p.missed names, or nil
-// with why it is refused; a tree may come with the errUnread of a read that was not whole. Where p.part is
-// set, a read that was not whole and does not hold the root is made again, after each pause, for no longer
-// than p.settle, which is then what is left of it.
+// firstTree is the tree start finds in a read of s.table, with each process p.missed names and each that
+// read has under one, or nil with why it is refused; a tree may come with the errUnread of a read that was
+// not whole. Where p.part is set, a read that was not whole and does not hold the root is made again, after
+// each pause, for no longer than p.settle, which is then what is left of it.
 func (s endedSteps) firstTree(start func(map[int]tabEntry) map[int]uint64, p *endPlan) (map[int]uint64, error) {
 	tab, err := s.read(p.part)
 	tree := start(tab)
@@ -294,6 +294,7 @@ func (s endedSteps) firstTree(start func(map[int]tabEntry) map[int]uint64, p *en
 	}
 	if p.missed != nil {
 		maps.Copy(tree, p.missed.tree)
+		tree = grown(tab, tree, s.later)
 	}
 	if err != nil && (!p.part || !errors.Is(err, errUnread) || len(tree) == 0) {
 		return nil, fmt.Errorf("proc: reading the processes of %s: %w", p.what, err)

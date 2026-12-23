@@ -284,33 +284,47 @@ func TestEndAllReadsAgainForARootItCouldNotRead(t *testing.T) {
 
 // TestAnEndAsksWhatTheLastOneCouldNotRead: a child that one end could not read, and that no read finds
 // from the root once the root has exited, is asked by the next end of that tree: it is ended where it
-// reads by then, with no error, and is in Alive with the read's error where it does not.
+// reads by then, with no error, and is in Alive with the read's error where it does not. A child it has
+// forked since is asked too, though the SIGTERM ends its parent, and no later read finds it there.
 //
-// What it costs when this fails: a child in a session of its own runs on after one failed read, and
-// nothing says so.
+// What it costs when this fails: a child in a session of its own runs on after one failed read, or what
+// that child started does, and nothing says so.
 func TestAnEndAsksWhatTheLastOneCouldNotRead(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		fails int
-		ends  []string
-		alive []TreeProcess
+		fails  int
+		forked bool // process 3 has a child by the next end, which sends the SIGTERM first
+		ends   []string
+		alive  []TreeProcess
 	}{
 		"read by the next end": {fails: 2, ends: []string{"kill 2", "kill 3"}},
+		"with a child by then": {fails: 2, forked: true, ends: []string{"kill 2", "term 3", "term 4"}},
 		"never read":           {fails: -1, ends: []string{"kill 2"}, alive: []TreeProcess{{3, 30}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := &standIn{tab: map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}}, fails: map[int]int{3: c.fails}}
-			missed := &endMissed{}
-			end := func(settle time.Duration) (TreeEnd, error) {
-				return endAll(s.steps(), func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, 2, 20, false, false) },
-					endPlan{what: "the tree", part: true, self: 99, settle: settle, missed: missed})
+			steps, missed := s.steps(), &endMissed{}
+			steps.table = func() (map[int]tabEntry, error) {
+				for pid, e := range s.tab {
+					if s.tab[e.ppid].dead { // a process that has exited has no children: they are init's
+						e.ppid = 1
+						s.tab[pid] = e
+					}
+				}
+				return maps.Clone(s.tab), nil
 			}
-			if got, err := end(0); !errors.Is(err, errStandInEntry) || !maps.Equal(missed.tree, map[int]uint64{3: 30}) {
+			end := func(settle time.Duration, term bool) (TreeEnd, error) {
+				return endAll(steps, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, 2, 20, false, false) },
+					endPlan{what: "the tree", term: term, part: true, self: 99, grace: settle, settle: settle, missed: missed})
+			}
+			if got, err := end(0, false); !errors.Is(err, errStandInEntry) || !maps.Equal(missed.tree, map[int]uint64{3: 30}) {
 				t.Errorf("the first end = %+v, %v, with %v missed; want the failed read, and process 3 missed", got, err, missed.tree)
 			}
-			s.tab[3] = tabEntry{ppid: 1, born: 30} // the root has exited: its child is init's
-			got, err := end(time.Second)
+			if c.forked {
+				s.tab[4] = tabEntry{ppid: 3, born: 40}
+			}
+			got, err := end(time.Second, c.forked)
 			if !slices.Equal(s.ends, c.ends) || !slices.Equal(got.Alive, c.alive) {
 				t.Errorf("the ends sent = %v, Alive %v; want %v and %v", s.ends, got.Alive, c.ends, c.alive)
 			}
