@@ -429,7 +429,7 @@ func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
 				if p < 0 {
 					return nil
 				}
-				return syscall.Kill(p, sig)
+				return signalPid(syscall.Kill, p, sig)
 			}
 			ref := foreRef{r: r, pid: pid, born: born, kill: alone, ask: stillChild, read: unreadFor(pid, fails)}
 			ctx, cancel := context.WithCancel(t.Context())
@@ -444,7 +444,7 @@ func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
 	}
 }
 
-// TestForegroundPassesOnASignalDuringTheLeftWait:a SIGINT sent to the process that called
+// TestForegroundPassesOnASignalDuringTheLeftWait: a SIGINT sent to the process that called
 // Foreground during the Left wait of 30 s reaches a leftover that ignores SIGTERM and exits on
 // SIGINT, so the run ends well before the 30 s.
 func TestForegroundPassesOnASignalDuringTheLeftWait(t *testing.T) {
