@@ -10,9 +10,9 @@ import (
 // TestTheRulesetIsTheSameNumbersOnEachABI: what each Linux block gives the kernel, on the ABIs either
 // side of each branch, in the kernel's own numbers and never by the constants the code uses. Run's
 // ruleset handles no file right below ABI 9 and RESOLVE_UNIX, bit 16, from it; with folders it handles
-// bits 0 to 15 as well, every one granted beneath a read-write folder and bits 0, 2 and 3 beneath a
-// read-only one; both scope out abstract sockets and signals, bits 0 and 1. RunSignals scopes out
-// signals alone. No kernel is asked, so a wrong number is red on every system.
+// bits 0 to 15 as well, every one granted beneath a read-write folder, bits 0, 2 and 3 beneath a
+// read-only one, and bits 1 and 2 on the null device; both scope out abstract sockets and signals,
+// bits 0 and 1. RunSignals scopes out signals alone. No kernel is asked, so a wrong number is red on every system.
 //
 // What it costs when this fails: a right or a scope has another number than the kernel's, and what
 // the block says it closes is open, or the kernel refuses the ruleset and no program runs.
@@ -22,7 +22,7 @@ func TestTheRulesetIsTheSameNumbersOnEachABI(t *testing.T) {
 	folders := func(k *fakeKernel) error {
 		return linuxHolding(k, "arm64", named{readWrite: []string{"/work"}, readOnly: []string{"/lib"}})
 	}
-	granted := []pathRule{{"/work", 0xffff}, {"/lib", 0xd}}
+	granted := []pathRule{{"/work", 0xffff}, {"/lib", 0xd}, {"/dev/null", 0x6}}
 	for _, r := range []struct {
 		claim             string
 		block             func(*fakeKernel) error

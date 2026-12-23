@@ -533,20 +533,27 @@ const (
 // x/sys's: landlockAccessFSABI6 is every right ABI 6 has, EXECUTE (bit 0) to IOCTL_DEV (bit 15),
 // among them writing, making, removing, truncating, linking or moving a file across folders (REFER),
 // and an ioctl on a device; landlockAccessFSRead is running (bit 0), reading a file (bit 2) and
-// listing a folder (bit 3). RESOLVE_UNIX, from ABI 9, is not among them, and is granted nowhere.
+// listing a folder (bit 3); landlockAccessFSNull, on the null device alone, is writing a file (bit 1)
+// and reading one, and neither truncating, which an open of a device never asks for, nor an ioctl.
+// RESOLVE_UNIX, from ABI 9, is not among them, and is granted nowhere.
 const (
 	landlockAccessFSABI6 = 1<<16 - 1
 	landlockAccessFSRead = 1<<0 | 1<<2 | 1<<3
+	landlockAccessFSNull = 1<<1 | 1<<2
 )
 
-// pathRule grants allowed beneath dir, a folder by its real path.
+// nullPath is the null device, os.DevNull on Linux, the one device a program held to folders may open.
+const nullPath = "/dev/null"
+
+// pathRule grants allowed beneath dir, a folder by its real path, or on nullPath itself.
 type pathRule struct {
 	dir     string
 	allowed uint64
 }
 
 // rules are n's folders as the ruleset grants them: every right of ABI 6 beneath a read-write
-// folder, and reading and running beneath a read-only one.
+// folder, and reading and running beneath a read-only one. With folders the null device comes last,
+// to read and write.
 func (n named) rules() []pathRule {
 	var out []pathRule
 	for _, d := range n.readWrite {
@@ -554,6 +561,9 @@ func (n named) rules() []pathRule {
 	}
 	for _, d := range n.readOnly {
 		out = append(out, pathRule{d, landlockAccessFSRead})
+	}
+	if n.holds() {
+		out = append(out, pathRule{nullPath, landlockAccessFSNull})
 	}
 	return out
 }
@@ -621,6 +631,9 @@ type linuxAsker interface {
 	// procFDs says whether /proc/self/fd is there, without which RunHolding
 	// runs nothing.
 	procFDs() error
+	// nullDevice says whether nullPath is the null device, without which
+	// RunHolding runs nothing.
+	nullDevice() error
 	// tempFolder is the real path of the temporary folder, under which
 	// holdOutside makes the probe's folder.
 	tempFolder() (string, error)
@@ -642,8 +655,10 @@ type kernel interface {
 	streamKernel
 	landlockAsker
 	noNewPrivs() error
-	// procFDs says whether /proc/self/fd is there, asked for with folders alone.
+	// procFDs says whether /proc/self/fd is there, and nullDevice whether nullPath is the null device,
+	// asked for with folders alone.
 	procFDs() error
+	nullDevice() error
 	// holdOutside makes the probe's two Unix sockets on a path, a stream
 	// that listens and a datagram socket, and its file, in a folder of their
 	// own, by its real path, before the block is set: under the folder under,
@@ -750,6 +765,9 @@ func applyLinux(k kernel, arch string, n named) error {
 		if err := k.procFDs(); err != nil {
 			return fmt.Errorf("the landlock ruleset could not be set: %w", noProcFDs(err))
 		}
+		if err := k.nullDevice(); err != nil {
+			return fmt.Errorf("the landlock ruleset could not be set: %w", noNullDevice(err))
+		}
 	}
 	// From ABI 9 Landlock refuses a Unix socket on a path made outside the
 	// block and lets the program's own answer; before it, the filter refuses
@@ -812,9 +830,9 @@ func landlockReady(k landlockAsker, what string) (int, error) {
 }
 
 // checkLinux is Check's ask of the Linux system through k, for the machine arch: the filter, then
-// Landlock, when n holds folders /proc/self/fd, without which RunHolding runs nothing, and the folder
-// the probe's folder is made under, n's probe or the temporary folder: short enough for its
-// sockets' paths, and with folders not beneath them, with nothing set.
+// Landlock, when n holds folders /proc/self/fd and the null device, without which RunHolding runs
+// nothing, and the folder the probe's folder is made under, n's probe or the temporary folder: short
+// enough for its sockets' paths, and with folders not beneath them, with nothing set.
 func checkLinux(k linuxAsker, arch string, n named) error {
 	if _, err := filterFor(arch); err != nil {
 		return noBlock{err}
@@ -825,6 +843,9 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 	if n.holds() {
 		if err := k.procFDs(); err != nil {
 			return noBlock{noProcFDs(err)}
+		}
+		if err := k.nullDevice(); err != nil {
+			return noBlock{noNullDevice(err)}
 		}
 	}
 	temp := n.probe
@@ -849,6 +870,12 @@ func checkLinux(k linuxAsker, arch string, n named) error {
 // not there: err is what met the ask for it.
 func noProcFDs(err error) error {
 	return fmt.Errorf("/proc/self/fd is not there, and RunHolding runs no program without /proc mounted: %w", err)
+}
+
+// noNullDevice is why RunHolding runs nothing, and Check with folders says no, where nullPath is not
+// the null device: err is what met the ask for it.
+func noNullDevice(err error) error {
+	return fmt.Errorf("%s cannot be granted, and RunHolding runs no program without the null device: %w", nullPath, err)
 }
 
 // checkLinuxSignals is CheckSignals' ask of the Linux system through k: Landlock with the signal

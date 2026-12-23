@@ -81,7 +81,8 @@ func (k *fakeKernel) landlockABI() (int, int, error) {
 	}
 	return k.abi, errata, k.step("landlockABI")
 }
-func (k *fakeKernel) procFDs() error { return k.step("procFDs") }
+func (k *fakeKernel) procFDs() error    { return k.step("procFDs") }
+func (k *fakeKernel) nullDevice() error { return k.step("nullDevice") }
 func (k *fakeKernel) tempFolder() (string, error) {
 	temp := "/tmp"
 	if k.temp != "" {

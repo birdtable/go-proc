@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build linux || darwin
 
 package sandbox
 
@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: the row's program opens a device by open(2) itself, so a refusal is the kernel's errno and no library's
 	"testing"
+
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the row's program asks a device for its window's size by ioctl(2), in x/sys alone
 )
 
 // opener is the first argument that makes the test binary a program that opens what is at a path: a
@@ -26,13 +28,11 @@ const (
 	openerFailed  = 4
 )
 
-// filesRefusal is the errno the files block refuses an open with.
-const filesRefusal = syscall.EPERM
-
 // opened makes the call args[0] names on args[1], and writes to out why when it is not made: read,
 // write, both (one descriptor to read and write), redirect (the open of a shell's >, which makes the
 // file or cuts it to nothing), list (a folder's names), child (the program at the path, started with
-// no input and no output named) or nothing, which is what that child does.
+// no input and no output named), terminal (whether the device is a terminal, which the null device
+// answers with ENOTTY, taken as made) or nothing, which is what that child does.
 func opened(out io.Writer, args []string) int {
 	if len(args) != 2 {
 		_, _ = fmt.Fprintln(out, "the opener takes a call and a path")
@@ -53,6 +53,8 @@ func opened(out io.Writer, args []string) int {
 		_, err = os.ReadDir(p)
 	case "child":
 		err = exec.Command(p, opener, "nothing", p).Run() //nolint:gosec,noctx // the test binary itself, which exits at once
+	case "terminal":
+		err = askedForATerminal(p)
 	case "nothing":
 	default:
 		err = fmt.Errorf("no call %q", args[0])
@@ -65,6 +67,19 @@ func opened(out io.Writer, args []string) int {
 		return openerRefused
 	}
 	return openerFailed
+}
+
+// askedForATerminal opens p and asks it for its window's size, and is nil when it answers that it is no
+// terminal. An open that fails is not the question refused, so its errno is not in the error.
+func askedForATerminal(p string) error {
+	fd, err := syscall.Open(p, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return errors.New("the device did not open, so it was asked nothing: " + err.Error())
+	}
+	if _, err = unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ); errors.Is(err, unix.ENOTTY) {
+		err = nil
+	}
+	return errors.Join(err, syscall.Close(fd))
 }
 
 // openedFor opens p with flags, and reads up to one byte and writes one, as the flags let it.

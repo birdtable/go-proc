@@ -34,6 +34,9 @@ const (
 // one is refused with EPERM, and moverFailed for any other error, each written to stdout.
 const looker = "sandbox-looker"
 
+// filesRefusal is the errno the macOS files block refuses an open with.
+const filesRefusal = unix.EPERM
+
 // systemChild is the exit of the test binary as a program macOS's rows run, the mover, the looker, the
 // shaper, the granter or the opener, when args, the process's arguments after its name, start with its
 // name, or as one the rows of the block of signals run.

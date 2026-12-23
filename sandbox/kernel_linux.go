@@ -44,6 +44,15 @@ func (linuxKernel) procFDs() error {
 	return err
 }
 
+// nullDevice opens the null device as restrict does for its rule, and closes it.
+func (linuxKernel) nullDevice() error {
+	fd, err := openNull(nullPath)
+	if err != nil {
+		return err
+	}
+	return syscall.Close(fd)
+}
+
 // tempFolder is the temporary folder by its real path, as holdOutside makes
 // the probe's folder under it.
 func (linuxKernel) tempFolder() (string, error) {
@@ -75,14 +84,50 @@ type heldRule struct {
 	fd int
 }
 
+// errNotNull is a name that opens, but not as the null device.
+var errNotNull = errors.New("it is not the null device, the character device 1:3")
+
+// openNull opens the null device at name by O_PATH, following no link in any
+// name of its path, and returns its descriptor, which the caller closes. The
+// device is told by that descriptor, so the rule given by it grants the device
+// that was told, whatever takes its place after. A link opens as the link, and
+// is refused as no device.
+func openNull(name string) (int, error) {
+	fd, err := unix.Openat2(unix.AT_FDCWD, name, &unix.OpenHow{
+		Flags:   unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC,
+		Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return -1, &os.PathError{Op: "open", Path: name, Err: err}
+	}
+	var st unix.Statx_t
+	err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_TYPE, &st)
+	if err == nil && (st.Mode&unix.S_IFMT != unix.S_IFCHR || st.Rdev_major != 1 || st.Rdev_minor != 3) {
+		err = errNotNull
+	}
+	if err != nil {
+		return -1, errors.Join(&os.PathError{Op: "stat", Path: name, Err: err}, syscall.Close(fd))
+	}
+	return fd, nil
+}
+
 // openRules opens each rule's folder by O_PATH, following no link in any name
 // of its path, and returns those it opened, which the caller closes, with the
 // first error. Each folder is named by its real path, so a link anywhere in
 // it was put there since it was checked: a link in a folder above is refused
-// with ELOOP, and the folder itself, if it is a link, with ENOTDIR.
+// with ELOOP, and the folder itself, if it is a link, with ENOTDIR. The null
+// device's rule is opened by openNull.
 func openRules(rules []pathRule) ([]heldRule, error) {
 	held := make([]heldRule, 0, len(rules))
 	for _, r := range rules {
+		if r.dir == nullPath {
+			null, err := openNull(r.dir)
+			if err != nil {
+				return held, err
+			}
+			held = append(held, heldRule{r, null})
+			continue
+		}
 		dir, err := unix.Openat2(unix.AT_FDCWD, r.dir, &unix.OpenHow{
 			Flags:   unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC,
 			Resolve: unix.RESOLVE_NO_SYMLINKS,
