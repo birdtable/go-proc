@@ -412,7 +412,7 @@ func TestAContainedRunWhoseProgramDroppedItsCapabilitiesBeforeForgingTheByteIsRe
 	t.Parallel()
 	const what = "a Contained run whose program dropped its capabilities and forges the ready byte"
 	exe := filepath.Join(t.TempDir(), "skip")
-	if err := os.WriteFile(exe, []byte(skipShimScript), 0o700); err != nil {
+	if err := writeExe(exe, []byte(skipShimScript)); err != nil {
 		t.Fatal(err)
 	}
 	c := helperCmd(t, "forge-dropped")
@@ -439,7 +439,7 @@ func TestAContainedRunWhoseLeaderEndedWithTheThreadOnlyExitIsRefused(t *testing.
 	t.Parallel()
 	const what = "a Contained run whose program ended its leader and forges the ready byte"
 	exe := filepath.Join(t.TempDir(), "skip")
-	if err := os.WriteFile(exe, []byte(skipShimScript), 0o700); err != nil {
+	if err := writeExe(exe, []byte(skipShimScript)); err != nil {
 		t.Fatal(err)
 	}
 	c := helperCmd(t, "forge-leader-exit")

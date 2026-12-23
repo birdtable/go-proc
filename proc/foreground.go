@@ -57,7 +57,10 @@ type Fore struct {
 // whether the tree held a process other than the program once it had exited, which was then ended,
 // or held the program itself past the context's end; and Held, the program where the context's end
 // could not end it within Grace and the larger of Left and five seconds, as this process may not
-// signal it.
+// signal it, or on Unix could not read it. On Unix Left is true too where a process known to be of the
+// tree, or the program once it had exited, could not be read, with the read's error: what was left may
+// run on. Where the error holds a failed read of all processes, one of the tree that read missed may run
+// on with Left false, so ask the error too.
 type ForeResult struct {
 	Code   int
 	End    EndKind
@@ -74,8 +77,8 @@ const DefaultLeft = time.Minute
 // errForeUnended is a program the context's end did not end within Grace and the larger of Left and
 // five seconds: this process
 // may not end it, as a signal is refused a setuid program (EPERM on Unix), or its job cannot be ended
-// (Windows).
-var errForeUnended = errors.New("proc: the program still ran past Grace and the larger of Left and five seconds after the context's end, as this process may not end it, and was left running; it is in Held")
+// (Windows), or on Unix its state could not be read, with that read's error beside this one.
+var errForeUnended = errors.New("proc: the program still ran past Grace and the larger of Left and five seconds after the context's end, as this process may not end it or could not read its state, and was left running; it is in Held")
 
 var (
 	errForeNegative = fmt.Errorf("%w: Grace is negative", ErrRefused)
@@ -87,8 +90,8 @@ var (
 // each one's descendants across groups and sessions (EndTreeID's tree), is ended as Left says, while
 // the program is left unreaped, so the id Started gave stays live for a Stop or an EndTreeID from
 // another process until then. The context's end ends the tree as Grace says, the result's End then
-// EndNone and its error the context's cause; a program the end cannot reach (EPERM, as a setuid one)
-// is waited for no longer than Grace and the larger of Left and five seconds, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
+// EndNone and its error the context's cause; a program the end cannot reach (EPERM, as a setuid one, or
+// on Unix one whose state it could not read) is waited for no longer than Grace and the larger of Left and five seconds, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
 // not the terminal's foreground group: a program of it that reads the terminal is stopped by
 // SIGTTIN, and the terminal's signals reach it only by Forward. A tree stopped at the terminal, by
 // SIGTTIN or SIGTTOU, is not continued, so a signal passed on to it stays pending, and only the

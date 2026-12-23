@@ -1,9 +1,0 @@
-kind: Changed
-body: |-
-    `proc.Run`, `Start` and `Foreground` of a program that can't be started, such as a `Path` that names no file, a file with no execute bit or one that is no program, now return an error that matches `proc.ErrRefused`. It didn't match before, though the program never ran.
-      - The system's own error is still inside, so `errors.Is(err, fs.ErrNotExist)` and a match of the errno hold as before. The error's text now begins with `ErrRefused`'s.
-      - It doesn't match `ErrNotHeld`, and a context that had ended before the start is still an `Ended`. A `Limits.Contained` run's failed start is as it was.
-      - On Windows, a start that fails once the program may have run doesn't match it.
-      - On macOS, a `PriorityLow` or `Disclaim` run's failed start is as it was: the first matches `ErrRefused` and `ErrNotHeld`, with the system's error as text alone, and the second, without `PriorityLow`, ends with code 127.
-      - A program that gives `ErrRefused` an exit code or a message of its own, as hatch's hooks do, now gives it to a missing program too.
-time: 2026-12-23T10:00:00.000000+00:00

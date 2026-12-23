@@ -58,7 +58,7 @@ func TestSamplingIsRefusedBelowItsFloorAndWithoutAFigureAndStartsNothing(t *test
 // every system but macOS it is refused so whatever the lookup finds.
 //
 // What it costs when this fails: a macOS update that takes the function away fails every
-// Disclaim run in the shim, after the start, as a code 127 the caller reads as the program's; or a
+// Disclaim run in the shim, after the start, where Holds had said that the run holds; or a
 // Linux caller believes its program was made its own responsible process.
 func TestDisclaimIsRefusedOffMacOSAndWithoutItsPrivateFunction(t *testing.T) {
 	t.Parallel()

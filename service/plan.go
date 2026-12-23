@@ -134,7 +134,8 @@ var ErrPercent = errors.New("a % in the task's command, arguments or working fol
 
 // ErrUsage is matched by every refusal of a plan the tool would misread or that reaches past the
 // package's folders, made before any file is written or any tool run, and by Enable's of a changed
-// plan that only Install can take, for which the tool is first asked what runs. The error's text is
+// plan that only Install can take, for which the tool is first asked what runs. Check, which takes no
+// plan, gives it for a scope that is neither User nor System and for a nil Runner. The error's text is
 // the refusal's own.
 var ErrUsage = errors.New("the plan is refused before anything is written or run")
 
