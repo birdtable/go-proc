@@ -403,24 +403,24 @@ func disclaimExec(exec func(argv0 string, argv, envv []string) error, ready func
 	// result, never by errno; attr and actions are pointers libc fills.
 	var attr, actions uintptr
 	if r, _, _ := syscall6(attrInitAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return stepStart, syscall.Errno(r)
+		return stepStart, fmt.Errorf("the spawn's attributes: %w", syscall.Errno(r))
 	}
 	defer syscall6(attrDestroyAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0)                      //nolint:errcheck,gosec // see above
 	if r, _, _ := syscall6(actionsInitAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return stepStart, syscall.Errno(r)
+		return stepStart, fmt.Errorf("the spawn's file actions: %w", syscall.Errno(r))
 	}
 	defer syscall6(actionsDestroyAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0)                                          //nolint:errcheck,gosec // see above
 	if r, _, _ := syscall6(attrFlagsAddr, uintptr(unsafe.Pointer(&attr)), spawnSetExec|spawnCloexecDefault, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return stepStart, syscall.Errno(r)
+		return stepStart, fmt.Errorf("the spawn's flags: %w", syscall.Errno(r))
 	}
 	if disclaim {
 		if r, _, _ := syscall6(setDisclaim, uintptr(unsafe.Pointer(&attr)), 1, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-			return stepDisclaim, syscall.Errno(r)
+			return stepDisclaim, fmt.Errorf("the spawn's disclaim could not be set: %w", syscall.Errno(r))
 		}
 	}
 	for fd := range uintptr(files) {
 		if r, _, _ := syscall6(actionsInheritAddr, uintptr(unsafe.Pointer(&actions)), fd, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-			return stepStart, syscall.Errno(r)
+			return stepStart, fmt.Errorf("descriptor %d for the program: %w", fd, syscall.Errno(r))
 		}
 	}
 	if err := ready(); err != nil {
@@ -429,5 +429,5 @@ func disclaimExec(exec func(argv0 string, argv, envv []string) error, ready func
 	beforeExec()
 	r, _, _ := rawSyscall6(spawnAddr, 0, uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&actions)), uintptr(unsafe.Pointer(&attr)), uintptr(unsafe.Pointer(&argvp[0])), uintptr(unsafe.Pointer(&envp[0]))) //nolint:errcheck,gosec // see above
 	afterExec()
-	return stepStart, syscall.Errno(r)
+	return stepStart, fmt.Errorf("the program's exec: %w", syscall.Errno(r))
 }
