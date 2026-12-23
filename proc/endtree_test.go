@@ -321,7 +321,7 @@ func TestAnEndAsksWhatTheLastOneCouldNotRead(t *testing.T) {
 	}
 }
 
-// TestEndTreeRefusesAPidItMayNotEnd: a pid below 2,this process's own and a grace below 0 are refused
+// TestEndTreeRefusesAPidItMayNotEnd: a pid below 2, this process's own and a grace below 0 are refused
 // before anything is read.
 func TestEndTreeRefusesAPidItMayNotEnd(t *testing.T) {
 	t.Parallel()

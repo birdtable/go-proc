@@ -212,10 +212,11 @@ type endPlan struct {
 // endMissed is what an end of a tree could not read, for the next end of it: tree, each process still
 // alive that it could not read when it was last to be sent something or looked at, which the next end
 // asks too, as once the root has exited no read finds it from there; err, those failed reads, or why
-// the end was refused, which the next one takes back; and rest, the end's other errors, which none does.
+// the end was refused, and reads, its reads of all processes that failed or were not whole, both of
+// which the next one takes back; and rest, the end's other errors, which none does.
 type endMissed struct {
-	tree      map[int]uint64
-	err, rest error
+	tree             map[int]uint64
+	err, reads, rest error
 }
 
 // endAll is the ending of the tree start finds in a read of s.table, refused when it holds self or is
@@ -225,15 +226,15 @@ type endMissed struct {
 // again after each pause of either wait, so one that reads by then is ended: its failed read is an
 // error only where it is in Alive at the end. what names the tree in an error.
 func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan) (TreeEnd, error) {
-	tree, err := s.firstTree(start, &p)
+	tree, first := s.firstTree(start, &p)
 	if tree == nil {
 		if p.missed != nil {
-			p.missed.err, p.missed.rest = err, nil
+			*p.missed = endMissed{tree: p.missed.tree, err: first}
 		}
-		return TreeEnd{}, err
+		return TreeEnd{}, first
 	}
 	signalled, unread := map[int]uint64{}, map[int]error{}
-	errs := []error{err}
+	var errs []error
 	ask := func(pids iter.Seq[int], term bool) {
 		for _, pid := range slices.Sorted(pids) {
 			sent, err := s.ask(unread, pid, tree[pid], term)
@@ -256,20 +257,19 @@ func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan
 		send(true)
 		s.waitFor(tree, s.now().Add(p.grace), func() { ask(maps.Keys(unread), true) })
 	}
-	tab, err := s.table()
-	if err == nil || errors.Is(err, errUnread) {
+	tab, second := s.read(p.part)
+	if second == nil || errors.Is(second, errUnread) {
 		tree = grown(tab, tree, s.later)
 	}
-	errs = append(errs, err)
 	send(false)
 	s.waitFor(tree, s.now().Add(p.settle), func() { ask(maps.Keys(unread), false) })
 	alive, err := s.look(tree, unread)
 	if p.missed != nil {
 		missed := maps.Clone(alive)
 		maps.DeleteFunc(missed, func(pid int, _ uint64) bool { return unread[pid] == nil })
-		*p.missed = endMissed{tree: missed, err: err, rest: errors.Join(errs...)}
+		*p.missed = endMissed{tree: missed, err: err, reads: errors.Join(first, second), rest: errors.Join(errs...)}
 	}
-	errs = append(errs, err)
+	errs = append(errs, first, second, err)
 	end := TreeEnd{Signalled: byPid(signalled), Alive: byPid(alive)}
 	if len(alive) > 0 {
 		errs = append(errs, fmt.Errorf("%w: %d processes", errTreeLives, len(alive)))
@@ -285,11 +285,11 @@ func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan
 // set, a read that was not whole and does not hold the root is made again, after each pause, for no longer
 // than p.settle, which is then what is left of it.
 func (s endedSteps) firstTree(start func(map[int]tabEntry) map[int]uint64, p *endPlan) (map[int]uint64, error) {
-	tab, err := s.table()
+	tab, err := s.read(p.part)
 	tree := start(tab)
 	for due := s.now().Add(p.settle); p.part && len(tree) == 0 && errors.Is(err, errUnread) && s.now().Before(due); p.settle = due.Sub(s.now()) {
 		s.pause()
-		tab, err = s.table()
+		tab, err = s.read(p.part)
 		tree = start(tab)
 	}
 	if p.missed != nil {
@@ -305,6 +305,16 @@ func (s endedSteps) firstTree(start func(map[int]tabEntry) map[int]uint64, p *en
 		return nil, errTreeHoldsCaller
 	}
 	return tree, err
+}
+
+// read is table, where part is set with a read that failed whole, as with no descriptor left to list the
+// processes by, an errUnread too: it missed the root, as one that was not whole may.
+func (s endedSteps) read(part bool) (map[int]tabEntry, error) {
+	tab, err := s.table()
+	if part && err != nil && !errors.Is(err, errUnread) {
+		err = fmt.Errorf("%w: %w", errUnread, err)
+	}
+	return tab, err
 }
 
 // ask is end, with the failed read of a process it could not read kept in unread by its pid, in place

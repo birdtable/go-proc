@@ -92,8 +92,9 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 
 // foreRef names a Foreground tree: the proc mount its processes are read below, its leader's pid and
 // start time, what sends each signal, what says whether the leader is still this process's child,
-// read, unixStepsBy's stand-in in a test of the package, and missed, what the last end could not read,
-// which the next one asks too: foreWait's ends, and then the Left end.
+// read, unixStepsBy's stand-in in a test of the package, table, such a test's stand-in for an end's read
+// of all processes, nil elsewhere, and missed, what the last end could not read, which the next one asks
+// too: foreWait's ends, and then the Left end.
 type foreRef struct {
 	r      procRoot
 	pid    int
@@ -101,6 +102,7 @@ type foreRef struct {
 	kill   func(int, syscall.Signal) error
 	ask    func(int) (bool, error)
 	read   entryRead
+	table  func() (map[int]tabEntry, error)
 	missed *endMissed
 }
 
@@ -108,24 +110,25 @@ type foreRef struct {
 // sigs carries is passed on to its group (foreRef.pass). Once ctx ends the tree is ended as
 // grace says (foreRef.end), cut is ctx's cause, and the leader is waited for no longer than grace and
 // the larger of wait and endSettle more: ended is false for one still running then, which this process may not end.
-// An end that could not read a process, the leader or one of its tree, is made again until it can or
-// the leader has exited, within that same bound, with the SIGTERM only while grace lasts. The failed
-// read of such a process is err's only at the bound: after an exit the Left end asks it once more
-// (foreRef.missed). An end's other errors, as of a read of all processes that was not whole, are
-// err's, each once, but for a process killed and not yet gone, and so is why the last end was refused, where the leader exited before another.
+// An end that could not read a process, the leader or one of its tree, or list them all, is made again
+// until it can or the leader has exited, within that same bound, with the SIGTERM only while grace
+// lasts. The failed read of such a process is err's only at the bound: after an exit the Left end asks
+// it once more (foreRef.missed). A failed read of all processes is err's where it is the last end's, as
+// is why that one was refused. An end's other errors are err's, each once, but for a process killed and
+// not yet gone.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
 	go func() { done <- exited(t.pid) }()
 	ending := ctx.Done()
 	var bound, again <-chan time.Time
 	var due time.Time
-	var unread error
+	var unread, reads error
 	end := func() {
 		// No settle here: the select waits for the leader's exit, bounded, and a process just killed
 		// that has not yet exited is no error; the Left end after it kills and settles again.
 		left := max(time.Until(due), 0)
 		_, e := t.end(left > 0, left, 0, nil)
-		again, unread = nil, nil
+		again, unread, reads = nil, nil, t.missed.reads
 		rest := t.missed.rest
 		switch {
 		case errors.Is(e, errUnread):
@@ -146,7 +149,7 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 			if len(t.missed.tree) > 0 {
 				unread = nil
 			}
-			return cut, errors.Join(err, unread, e), true
+			return cut, errors.Join(err, reads, unread, e), true
 		case <-ending:
 			ending, cut = nil, context.Cause(ctx)
 			// A floor of endSettle: with Grace 0 and a negative Left the program just killed still has
@@ -158,7 +161,7 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 		case <-again:
 			end()
 		case <-bound:
-			return cut, errors.Join(err, unread), false
+			return cut, errors.Join(err, reads, unread), false
 		}
 	}
 }
@@ -227,6 +230,9 @@ func (t foreRef) send(sig syscall.Signal) error {
 // its tree still holds is not known.
 func (t foreRef) end(term bool, grace, settle time.Duration, cut func() bool) (TreeEnd, error) {
 	s := unixStepsBy(t.r, t.pid, t.born, true, t.kill, t.read)
+	if t.table != nil {
+		s.table = t.table
+	}
 	if cut != nil {
 		killing, end, alive := false, s.end, s.alive
 		s.end = func(p int, b uint64, term bool) (bool, error) {

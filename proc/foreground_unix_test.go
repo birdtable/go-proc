@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -441,6 +442,86 @@ func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
 				t.Errorf("the wait: cut %v, error %v, ended %t; want the context's cause, ended %t, and the failed read only where it is not", cut, err, ended, read)
 			}
 		})
+	}
+}
+
+// TestForegroundsEndsReadAgainAfterAReadOfAllProcessesFailed: where the read of all processes fails
+// whole, as with no descriptor left to list them by, the wait's end is made again, and the program is
+// killed by the next read that passes, with no error, as is what is left after its exit. Where each such
+// read fails, the program is sent nothing: the wait ends at its bound with the read's error, once, and
+// the Left end has the program in Alive, which is Left, with that error.
+//
+// What it costs when this fails: with no descriptor left as the context ends, the program runs on
+// though the next read would have passed, and Foreground says that nothing was left.
+func TestForegroundsEndsReadAgainAfterAReadOfAllProcessesFailed(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"the first read fails": 1, "each read fails": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, pid, born := foreTarget(t)
+			table := func() func() (map[int]tabEntry, error) {
+				left := fails
+				return func() (map[int]tabEntry, error) {
+					if left != 0 {
+						left--
+						return nil, errStandInEntry
+					}
+					return processTable(r)
+				}
+			}
+			ref := foreRef{r: r, pid: pid, born: born, kill: syscall.Kill, ask: stillChild, table: table(), missed: &endMissed{}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var err error
+			var ended bool
+			within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if read := fails > 0; ended != read || errors.Is(err, errStandInEntry) == read || read && err != nil {
+				t.Errorf("the wait: error %v, ended %t; want ended %t, and the failed read only where it is not", err, ended, read)
+			}
+			if err != nil && strings.Count(err.Error(), errStandInEntry.Error()) != 1 {
+				t.Errorf("the wait's error = %v, want the failed read once", err)
+			}
+			ref.table = table()
+			end, err := ref.end(false, 0, time.Second, nil)
+			if fails > 0 {
+				if err != nil || len(end.Alive) != 0 {
+					t.Errorf("the end after the wait = %+v, %v; want none alive and no error", end, err)
+				}
+				return
+			}
+			if !errors.Is(err, errStandInEntry) || !slices.Equal(end.Alive, []TreeProcess{{pid, born}}) || len(end.Signalled) != 0 {
+				t.Errorf("the end after the wait = %+v, %v; want the program %d in Alive, the failed read, and nothing sent", end, err, pid)
+			}
+		})
+	}
+}
+
+// TestForegroundsWaitKeepsTheLastFailedReadOfAllProcessesAlone: a wait whose program cannot be read, and
+// whose every read of all processes misses one, with a count that is another each time, has the last
+// end's two such reads in its error and none of an end before.
+//
+// What it costs when this fails: Foreground's error gains two lines each tenth of a second.
+func TestForegroundsWaitKeepsTheLastFailedReadOfAllProcessesAlone(t *testing.T) {
+	t.Parallel()
+	r, pid, born := foreTarget(t)
+	reads := 0
+	table := func() (map[int]tabEntry, error) {
+		tab, err := processTable(r)
+		reads++
+		return tab, errors.Join(err, fmt.Errorf("1 of %d processes: %w", reads, asUnread(1, errStandInEntry)))
+	}
+	kill := func(int, syscall.Signal) error { return nil }
+	ref := foreRef{r: r, pid: pid, born: born, kill: kill, ask: stillChild, read: unreadFor(pid, -1), table: table, missed: &endMissed{}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var err error
+	var ended bool
+	within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+	if ended || reads < 4 || err == nil {
+		t.Fatalf("the wait: error %v, ended %t, after %d reads; want the program not ended, two ends or more, and an error", err, ended, reads)
+	}
+	if n := strings.Count(err.Error(), errStandInEntry.Error()); n != 2 {
+		t.Errorf("the wait's error has %d failed reads of all processes, want the last end's 2: %v", n, err)
 	}
 }
 
