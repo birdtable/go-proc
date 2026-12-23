@@ -9,3 +9,5 @@ func makeLog(path string) error {
 	}
 	return refuse("the log %s is made on Linux and macOS alone", path)
 }
+
+func logFree(path string) error { return makeLog(path) }

@@ -80,7 +80,8 @@ func Restart(ctx context.Context, p Plan, run Runner) error {
 // an exit code other than 0 or a last exit reason is PhaseFailed, and any other state PhaseStopped;
 // the Reason is the last exit reason as printed. On Windows it is Query's State and PhaseUnknown.
 // A unit the system does not hold is its State, PhaseUnknown and no error; on macOS a label Stop
-// booted out, or Enable wrote the plist of, is Query's State and PhaseStopped.
+// booted out, or Enable wrote the plist of, is Query's State and PhaseStopped. Enabled is as Query
+// reads it, launchd's list of disabled labels included.
 func Detail(ctx context.Context, p Plan, run Runner) (Details, error) {
 	return detail(ctx, here(), p, run)
 }
@@ -198,14 +199,25 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 			if err != nil || !ok {
 				return Details{}, err
 			}
-			return Details{Installed: true, Enabled: true, Phase: PhaseStopped}, nil
+			listed, err := onDisabledList(ctx, t, p, run)
+			if err != nil {
+				return Details{}, err
+			}
+			return Details{Installed: true, Enabled: !listed, Phase: PhaseStopped}, nil
 		}
 		d, err := readLaunchd(out)
 		if err != nil {
 			return Details{}, err
 		}
-		d.Enabled, err = plistThere(p)
-		return d, err
+		if d.Enabled, err = plistThere(p); err != nil || !d.Enabled {
+			return d, err
+		}
+		listed, err := onDisabledList(ctx, t, p, run)
+		if err != nil {
+			return Details{}, err
+		}
+		d.Enabled = !listed
+		return d, nil
 	}
 	st, err := ask(ctx, h.goos, t, run)
 	return Details{State: st}, err

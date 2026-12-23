@@ -20,7 +20,8 @@ import (
 // enable of a unit with one makes the symlink and fails to start it, a stop of an inactive unit
 // systemd could not load is refused, and a disable needs a unit systemd knows. Its launchd holds
 // labels: a bootstrap takes the Label of the plist it is given, a bootout by a plist's path drops
-// that plist's Label, and either by path or by name exits non-zero for a label it does not hold.
+// that plist's Label, and either by path or by name exits non-zero for a label it does not hold; and
+// it takes no plist of a label that is disabled on its list, which print-disabled prints.
 // Each runs one program for the unit: systemd's start spawns it where the unit is inactive and its
 // restart always, launchd's kickstart where none runs and with -k always, and Task Scheduler's /run
 // always, while /end exits 0 with or without a program running, as on windows-latest; a unit or
@@ -33,6 +34,7 @@ type system struct {
 	held    bool     // Task Scheduler holds the task
 	task    []byte   // the XML Task Scheduler read at its last create
 	labels  []string // the labels launchd holds
+	off     []string // the labels disabled on launchd's own list
 	session string   // the launchd domain the labels are held in; empty is gui/501
 	enabled bool
 	pid     int            // the pid of the unit's program, 0 when none runs; each spawn takes the next
@@ -150,7 +152,7 @@ func (s *system) run(_ context.Context, argv []string) ([]byte, int, error) {
 			s.spawn()
 		}
 		s.active = true
-	case "kickstart", "bootstrap", "bootout", "print":
+	case "kickstart", "bootstrap", "bootout", "print", "print-disabled":
 		return s.launchd(verb, argv)
 	case "/create", "/delete", "/query", "/run", "/end":
 		return s.schtasks(verb, argv)
@@ -176,7 +178,7 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		}
 	case "bootstrap":
 		l := label(argv[3])
-		if l == "" || argv[2] != s.domain() || slices.Contains(s.labels, l) {
+		if l == "" || argv[2] != s.domain() || slices.Contains(s.labels, l) || slices.Contains(s.off, l) {
 			return []byte("Bootstrap failed: 5: Input/output error"), 5, nil
 		}
 		s.labels = append(s.labels, l)
@@ -190,6 +192,11 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 			return []byte("Boot-out failed: No such process"), code, nil
 		}
 		s.labels, s.pid = slices.Delete(s.labels, i, i+1), 0
+	case "print-disabled":
+		if argv[2] != s.domain() {
+			return []byte("Could not find domain"), 113, nil
+		}
+		return disabledList(s.off...), 0, nil
 	case "print":
 		if !slices.Contains(s.labels, strings.TrimPrefix(argv[2], in)) {
 			return []byte("Could not find service"), 113, nil
@@ -200,6 +207,16 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		return []byte("com.example.app = {\n\tstate = running\n\tpid = " + strconv.Itoa(s.pid) + "\n}"), 0, nil
 	}
 	return nil, 0, nil
+}
+
+// disabledList is launchd's list of disabled labels as launchctl print-disabled printed it on macOS
+// 27.2.1, with the labels off as disabled and one other label as enabled.
+func disabledList(off ...string) []byte {
+	b := []byte("\n\tdisabled services = {\n\t\t\"com.example.other\" => enabled\n")
+	for _, l := range off {
+		b = append(b, "\t\t"+strconv.Quote(l)+" => disabled\n"...)
+	}
+	return append(b, "\t}\n"...)
 }
 
 // schtasks is the fake Task Scheduler's answer to verb: /create reads the task's XML at argv[5], and
@@ -302,7 +319,7 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 	t.Parallel()
 	show := []string{"systemctl", "--user", "show", "-p", "LoadState,UnitFileState,ActiveState", "app.timer"}
 	reload := []string{"systemctl", "--user", "daemon-reload"}
-	lprint := []string{"launchctl", "print", "gui/501/com.example.app"}
+	lprint, ldis := []string{"launchctl", "print", "gui/501/com.example.app"}, []string{"launchctl", "print-disabled", "gui/501"}
 	task := []string{"schtasks", "/query", "/tn", "app-sweep", "/xml"}
 	run := []string{"schtasks", "/run", "/tn", "app-sweep"}
 	want := map[string]map[string][][]string{
@@ -317,12 +334,12 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 			"remove again":  {show, reload, show},
 		},
 		"darwin": {
-			"install":       {lprint, {"launchctl", "bootstrap", "gui/501", "<dir>/com.example.app.plist"}, lprint},
-			"install again": {lprint, lprint},
-			"query":         {lprint},
+			"install":       {ldis, lprint, {"launchctl", "bootstrap", "gui/501", "<dir>/com.example.app.plist"}, lprint},
+			"install again": {ldis, lprint, lprint},
+			"query":         {lprint, ldis},
 			"start":         {{"launchctl", "kickstart", "gui/501/com.example.app"}},
 			"restart":       {{"launchctl", "kickstart", "-k", "gui/501/com.example.app"}, lprint},
-			"detail":        {lprint},
+			"detail":        {lprint, ldis},
 			"remove":        {lprint, {"launchctl", "bootout", "gui/501", "<dir>/com.example.app.plist"}, lprint},
 			"remove again":  {lprint, lprint},
 		},
@@ -433,7 +450,7 @@ func TestAMacOSLabelWhosePlistChangedIsBootedOutThenBootstrappedAgain(t *testing
 	for _, argv := range sys.ran {
 		verbs = append(verbs, argv[1])
 	}
-	if want := []string{"print", "bootout", "bootstrap", "print"}; !slices.Equal(verbs, want) {
+	if want := []string{"print-disabled", "print", "bootout", "bootstrap", "print"}; !slices.Equal(verbs, want) {
 		t.Errorf("the second install with a changed plist ran %q, want %q", verbs, want)
 	}
 	if b, err := os.ReadFile(p.Files[0].Path); err != nil || string(b) != p.Files[0].Body {
@@ -456,9 +473,9 @@ func TestAMacOSInstallWhoseBootoutOrBootstrapFailsPutsTheOldPlistBack(t *testing
 		installed    bool     // the old plist was installed before
 		again        []string // the verbs of the install again
 	}{
-		{"a bootout that fails", "bootout", true, []string{"print", "bootout", "bootstrap", "print"}},
-		{"a bootstrap after the bootout that fails", "bootstrap", true, []string{"print", "bootstrap", "print"}},
-		{"a first bootstrap that fails", "bootstrap", false, []string{"print", "bootstrap", "print"}},
+		{"a bootout that fails", "bootout", true, []string{"print-disabled", "print", "bootout", "bootstrap", "print"}},
+		{"a bootstrap after the bootout that fails", "bootstrap", true, []string{"print-disabled", "print", "bootstrap", "print"}},
+		{"a first bootstrap that fails", "bootstrap", false, []string{"print-disabled", "print", "bootstrap", "print"}},
 	} {
 		dir := t.TempDir()
 		p := plans(dir)["darwin"]
@@ -614,7 +631,12 @@ func TestQueryReadsOnlyTheToolsMachineAnswers(t *testing.T) {
 	if err := os.WriteFile(p["darwin"].Files[0].Path, p["darwin"].Files[0].Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	held := func(context.Context, []string) ([]byte, int, error) { return nil, 0, nil }
+	held := func(_ context.Context, argv []string) ([]byte, int, error) {
+		if argv[1] == "print-disabled" {
+			return disabledList(), 0, nil
+		}
+		return nil, 0, nil
+	}
 	if got, err := query(t.Context(), hostOf("darwin", dir), p["darwin"], held); err != nil || got != on {
 		t.Errorf("launchd: held, with its plist on disk: %+v, %v; want %+v", got, err, on)
 	}

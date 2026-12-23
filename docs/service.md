@@ -12,13 +12,15 @@ or none. A caller branches on it, not on the system's name.
 
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
-bootout first when it is held and the plist changed. On Windows it is schtasks /create /tn <name>
+bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
+label disabled there is refused (ErrOnDisabledList, below). On Windows it is schtasks /create /tn <name>
 /xml <file> /f. Remove undoes each, and each of Install and Remove ends by asking the tool again.
 Query reads systemctl show -p LoadState,UnitFileState,ActiveState on Linux, launchctl print
 gui/<uid>/<label> on macOS (exit 0 is held, 113 is not held) and schtasks /query /tn <name> /xml on
-Windows (exit 1 is not installed). Only machine answers decide: exit codes, systemctl show's
-properties and the task's XML. No word a tool prints for a person is read, so a Windows in another
-display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
+Windows (exit 1 is not installed); on macOS, when a plist is there, launchctl print-disabled
+gui/<uid> too. Only machine answers decide: exit codes, systemctl show's properties and the task's
+XML. No word a tool prints for a person is read, but on macOS that list and what Detail and Restart
+read (below), so a Windows in another display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
 ## The computer's units (System)
 
@@ -129,7 +131,7 @@ connection starts it again, and Start starts them with it in one systemctl start
 ### The log (Plan.Log)
 
 A Description's Log is its plan's Log too. Plan writes no file of it. Install makes it before the
-unit is written or the tool run: it opens the path read-only with O_CREAT, mode 0600, O_NOFOLLOW,
+unit is written, and refuses one it does not take before any tool is run: it opens the path read-only with O_CREAT, mode 0600, O_NOFOLLOW,
 O_NONBLOCK and O_NOCTTY, then reads the opened file's own mode. So a log that was absent is made
 owner-only and empty; a regular one already there with no group or other permission bit is kept
 as it is; and a symbolic link (the open fails with ELOOP and follows nothing), a folder, a FIFO
@@ -193,8 +195,8 @@ signal, last exit reason), and sets Printed: a pid or a state of running is Phas
 exit by a signal, an exit code other than 0 or a last exit reason is PhaseFailed, any other state
 PhaseStopped, and a print with no state PhaseUnknown; the Reason is the last exit reason as
 printed. On Windows Detail is Query's State and PhaseUnknown. A unit the system does not hold is
-its State, PhaseUnknown and no error. Restart on macOS reads the same keys, and no other call reads
-words a tool prints for a person.
+its State, PhaseUnknown and no error. Restart on macOS reads the same keys. The one other text for a
+person that any call reads is launchd's list of disabled labels (below).
 
 The caller decides on Phase and PID alone, and only shows Reason to a person: it is the tool's own
 text, which another release or display language may word otherwise. Where Printed is set, Phase
@@ -209,9 +211,9 @@ what does not run stays so. Query's Enabled says which is set, also for a unit t
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Enable | the files written, then daemon-reload and enable of the service and its socket units, with no --now | the plist written, and no launchctl command that changes anything; a label on launchd's disabled list is not told apart (below) | schtasks /create /f of the plan's XML with each trigger's Enabled true |
+| Enable | the files written, then daemon-reload and enable of the service and its socket units, with no --now | the plist written, and no launchctl command that changes anything; a label disabled on launchd's own list is refused (below) | schtasks /create /f of the plan's XML with each trigger's Enabled true |
 | Disable | disable of the service and its socket units, with no --now; the files stay | the plist removed | schtasks /create /f of the plan's XML with each trigger's Enabled false |
-| Enabled is read from | UnitFileState | a plist at the plan's path, and not launchd's disabled list (below) | the Settings' Enabled and the triggers': one that is on, or a task with none |
+| Enabled is read from | UnitFileState | a plist at the plan's path, and launchd's own list, which must not have the label as disabled (below) | the Settings' Enabled and the triggers': one that is on, or a task with none |
 
 Enable of a plan that was never installed installs it, and Start then runs it. Disable of one that is
 not installed is no error and writes nothing. Each ends by asking the tool, and an answer other than
@@ -240,12 +242,6 @@ no plist there. What follows from that, on macOS alone:
     running, and a later Install finds the plist unchanged and leaves it too. Stop and then Start takes
     the new one.
 
-launchd also keeps a list of disabled labels, which outlives a login: launchctl disable
-gui/<uid>/<label> puts a label on it. This package does not read that list. For a label on it Enable
-writes the plist and returns nil, and Query's Enabled is true, but by launchd's manual the unit does
-not start at login until launchctl enable gui/<uid>/<label> is run (system/<label> for a System plan,
-at boot). That is from reading the code and the manual: it has not been tried.
-
 A plan that names nothing to start it is refused with an error that matches ErrNoLogin, and ErrUsage
 too, before anything is written or run: by Enable on Linux when the [Install] section of the unit or of
 a socket unit of the plan names no target and no alias, and by both calls on Windows when the task has
@@ -259,6 +255,28 @@ launchd holds whose plist on disk is not the plan's.
 The tests ask each system's own tool what is set, and that a program that runs keeps its pid. None
 logs out and in or restarts a computer: that systemd starts an enabled unit, launchd a plist in its
 folder and Task Scheduler a task whose trigger is on is those systems' own documentation.
+
+### A label disabled on launchd's own list (ErrOnDisabledList)
+
+launchd keeps a list of disabled labels for each domain, which outlives a login and a boot: launchctl
+disable gui/<uid>/<label> puts a label on it (system/<label> for a System plan). By launchd's manual
+such a label cannot be loaded until it is enabled there again, and on macOS 26.7.3 launchctl bootstrap
+of one in the login session exits 5. On macOS Install, Enable, Query and Detail read that list, as
+launchctl print-disabled prints it:
+
+  - Enable and Install of a label disabled there return an error that matches ErrOnDisabledList, and
+    not ErrUsage, before anything is written or booted out. So a label that runs goes on running, and
+    an Install at each start of a program returns the error for an unchanged plist too. The error
+    holds the command that enables the label, launchctl enable gui/<uid>/<label> or system/<label>.
+    The package never runs it: someone chose to disable that label, and the caller asks them.
+  - Query and Detail read a label disabled there Installed as before and not Enabled.
+  - Remove, Disable, Stop, Start and Restart do not read it.
+
+The list is text for a person, one line a label: "<label>" => disabled, or => enabled for one that
+was enabled again. That form was seen on macOS 26.7.3 and 27.2.1; by others' reports macOS 13 and later print
+those words and macOS 12, which this package's Go does not run on, printed true and false. A label
+with no line is not disabled. Any other word for the plan's label, output with no whole list, or an
+exit other than 0 is an error of the call, never a guess.
 
 ## What a plan is refused for
 

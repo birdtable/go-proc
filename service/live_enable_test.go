@@ -264,11 +264,13 @@ func disabledEntry(t *testing.T, run Runner, session, label string) string {
 }
 
 // TestALabelOnLaunchdsDisabledListIsNotReadAsEnabled: built with -tags live, on macOS, in the login
-// session, a made-up label that launchctl disable put on launchd's list of disabled labels is not read
-// as enabled by Query or Detail after Enable, and Start of it is an error, as launchd does not load it.
-// What Enable answers there is logged. The control is the same label after launchctl enable: Enable
-// is no error, Query and Detail read it enabled, and Start runs it, so the list alone made the
-// difference. On another system it checks nothing, since only launchd keeps such a list.
+// session, a made-up label that launchctl disable put on launchd's list of disabled labels, with its
+// plist on disk, is refused by Enable as ErrOnDisabledList and read by Query and Detail as installed
+// and not enabled, and Start of it is an error, as launchd does not load it. The control is the same
+// label after launchctl enable: Enable is no error, Query and Detail read it enabled, and Start runs
+// it, so the list alone made the difference. Disabled again while it runs, it is refused by Install
+// too, with its plist unchanged and with a changed one, and runs on with the same pid by the plist it
+// had. On another system it checks nothing, since only launchd keeps such a list.
 //
 // The label is off the list again after the test, whatever the test found. launchctl has no command
 // that drops a line, so a label that had none keeps one that says enabled, and the test runs only on a
@@ -297,15 +299,21 @@ func TestALabelOnLaunchdsDisabledListIsNotReadAsEnabled(t *testing.T) {
 	if got := disabledEntry(t, u.run, session, u.p.Name); got != "" {
 		t.Fatalf("before the test the list has %q for the made-up label %s, want no line", got, u.p.Name)
 	}
+	if err := Enable(t.Context(), u.p, u.run); err != nil {
+		t.Fatalf("Enable of a label the list has no line for: %v", err)
+	}
+	u.reads(t, "Enable of a label the list has no line for", true, true)
 	t.Cleanup(func() { set("enable", "enabled") })
 
 	set("disable", "disabled")
-	t.Logf("on the list, Enable gives: %v", Enable(t.Context(), u.p, u.run))
+	if err := Enable(t.Context(), u.p, u.run); !errors.Is(err, ErrOnDisabledList) {
+		t.Errorf("Enable of a label on launchd's disabled list gives %v, want ErrOnDisabledList", err)
+	}
 	st, qerr := Query(t.Context(), u.p, u.run)
 	d, derr := Detail(t.Context(), u.p, u.run)
 	t.Logf("on the list, Query reads %+v (%v) and Detail %+v (%v)", st, qerr, d, derr)
-	if qerr != nil || derr != nil || st.Enabled || d.Enabled {
-		t.Errorf("Query reads enabled %t (%v) and Detail enabled %t (%v) for a label on launchd's disabled list, want false of both and no error", st.Enabled, qerr, d.Enabled, derr)
+	if want := (State{Installed: true}); qerr != nil || derr != nil || st != want || d.State != want {
+		t.Errorf("Query reads %+v (%v) and Detail %+v (%v) for a label on launchd's disabled list, want %+v of both and no error", st, qerr, d.State, derr, want)
 	}
 	err := Start(t.Context(), u.p, u.run)
 	t.Logf("on the list, Start gives: %v", err)
@@ -324,5 +332,19 @@ func TestALabelOnLaunchdsDisabledListIsNotReadAsEnabled(t *testing.T) {
 	if err := Start(t.Context(), u.p, u.run); err != nil {
 		t.Fatalf("Start of a label off the list: %v", err)
 	}
-	u.runs(t, "Start of a label off the list", 0)
+	pid := u.runs(t, "Start of a label off the list", 0)
+
+	set("disable", "disabled")
+	changed := launchdPlan(u.p.Name, filepath.Dir(u.p.Files[0].Path), "/bin/sleep", "601", true)
+	for what, p := range map[string]Plan{"its own plist": u.p, "a changed plist": changed} {
+		if err := Install(t.Context(), p, u.run); !errors.Is(err, ErrOnDisabledList) {
+			t.Errorf("Install of %s, of a label on the list that runs, gives %v, want ErrOnDisabledList", what, err)
+		}
+		if got := u.now(t); got != pid {
+			t.Errorf("after the refused Install of %s the label runs pid %d, want %d still", what, got, pid)
+		}
+		if b, err := os.ReadFile(u.p.Files[0].Path); err != nil || !bytes.Equal(b, u.p.Files[0].Bytes()) {
+			t.Errorf("after the refused Install of %s the plist on disk holds %q (%v), want the one that runs", what, b, err)
+		}
+	}
 }

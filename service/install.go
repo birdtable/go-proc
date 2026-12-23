@@ -23,7 +23,9 @@ import (
 // plist that was on disk before is put back, or the new one removed when there was none, so an
 // Install again sees the change and runs them again. A label launchd holds whose plist is gone, as
 // Disable leaves it, counts as changed, so its program is restarted; Enable puts the plist back and
-// restarts nothing. On Windows the task's XML is written to a new
+// restarts nothing. On macOS a label disabled on launchd's own list is refused as ErrOnDisabledList,
+// before anything is written or booted out and whether or not its plist changed, so an Install at each
+// start of a program returns it while the program goes on. On Windows the task's XML is written to a new
 // folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
 // schtasks took the task; a caller whose token is elevated without Administrators is refused every
 // install, of either scope, before anything is written or run. On Linux a plan whose unit is
@@ -53,12 +55,14 @@ func Remove(ctx context.Context, p Plan, run Runner) error {
 
 // Query is what the system's tool answers about the unit, read from its machine answers alone:
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
-// code. On Linux a plan with a socket unit is Installed and Enabled only when the socket unit is
-// too, and Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
+// code; but launchd's list of disabled labels is read as launchctl print-disabled prints it. On
+// Linux a plan with a socket unit is Installed and Enabled only when the socket unit is too, and
+// Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
 // the plan writes it, as Stop and Enable leave it, is Installed and Enabled: launchd takes that plist
 // again at the next login, or at boot for a System plan. One it holds with no plist at the plan's
-// path, as Disable leaves it, is Installed and not Enabled. On Windows a task whose triggers are all
-// off is not Enabled, and one that has none is as its Settings say.
+// path, as Disable leaves it, is Installed and not Enabled, and so is one disabled on launchd's list,
+// which is read when a plist is there; a list that cannot be read is an error. On Windows a task
+// whose triggers are all off is not Enabled, and one that has none is as its Settings say.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -70,6 +74,11 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	}
 	if err := socketFree(p.Socket); err != nil {
 		return err
+	}
+	if h.goos == "darwin" {
+		if _, err := takable(ctx, t, p, run); err != nil {
+			return err
+		}
 	}
 	if err := makeLog(p.Log); err != nil {
 		return err
@@ -273,7 +282,8 @@ func query(ctx context.Context, h host, p Plan, run Runner) (State, error) {
 
 // statesOf is askEach with the plist on disk read on macOS, where the tool answers for this login
 // alone and the plist for the next: a label launchd holds is enabled when there is a plist, and one
-// it does not hold is installed and enabled when the plist is the plan's (parked).
+// it does not hold is installed and enabled when the plist is the plan's (parked), unless launchd's
+// list has the label as disabled, which is asked only of a unit that is enabled without it.
 func statesOf(ctx context.Context, goos string, t tool, p Plan, run Runner) ([]State, error) {
 	now, err := askEach(ctx, goos, t, run)
 	if err != nil || goos != "darwin" {
@@ -281,11 +291,79 @@ func statesOf(ctx context.Context, goos string, t tool, p Plan, run Runner) ([]S
 	}
 	if now[0].Installed {
 		now[0].Enabled, err = plistThere(p)
+	} else {
+		var ok bool
+		ok, err = parked(p)
+		now[0] = State{Installed: ok, Enabled: ok}
+	}
+	if err != nil || !now[0].Enabled {
 		return now, err
 	}
-	ok, err := parked(p)
-	now[0] = State{Installed: ok, Enabled: ok}
+	listed, err := onDisabledList(ctx, t, p, run)
+	now[0].Enabled = !listed
 	return now, err
+}
+
+// takable is what Install and Enable refuse on macOS before anything is written: a log that is not
+// taken (logFree), another Label's plist (samePlist, whose plist it gives) and a label on launchd's
+// list (offList), which is asked last, so the first two run nothing.
+func takable(ctx context.Context, t tool, p Plan, run Runner) ([]byte, error) {
+	if err := logFree(p.Log); err != nil {
+		return nil, err
+	}
+	old, err := samePlist(p)
+	if err != nil {
+		return nil, err
+	}
+	return old, offList(ctx, t, p, run)
+}
+
+// offList refuses a plan whose label is disabled on launchd's list, naming the command that enables
+// it there.
+func offList(ctx context.Context, t tool, p Plan, run Runner) error {
+	listed, err := onDisabledList(ctx, t, p, run)
+	if err != nil || !listed {
+		return err
+	}
+	return onList{fmt.Sprintf("launchd has %s as disabled on its own list of disabled labels, which outlives a login and a boot, and takes no plist of it while it is; nothing was written or booted out. To enable it there, run: launchctl enable %s/%s", p.Name, t.session, p.Name)}
+}
+
+// onDisabledList is whether launchd's list of disabled labels, in the plan's domain, has the plan's
+// label as disabled.
+func onDisabledList(ctx context.Context, t tool, p Plan, run Runner) (bool, error) {
+	out, _, err := ran(ctx, run, t.disabled, 0)
+	if err != nil {
+		return false, err
+	}
+	listed, err := readDisabled(out, p.Name)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", strings.Join(t.disabled, " "), err)
+	}
+	return listed, nil
+}
+
+// readDisabled is whether the list launchctl print-disabled prints has label as disabled. It is one
+// line a label, "<label>" => disabled or => enabled, between disabled services = { and }, and a label
+// with no line was never disabled. Output with no whole list, or another word for the label, is an
+// error, which quotes no other label's line.
+func readDisabled(out []byte, label string) (bool, error) {
+	open, listed := false, false
+	for line := range strings.Lines(string(out)) {
+		words := strings.Fields(line)
+		switch {
+		case slices.Equal(words, []string{"disabled", "services", "=", "{"}):
+			open = true
+		case !open || len(words) == 0:
+		case words[0] == "}":
+			return listed, nil
+		case words[0] == strconv.Quote(label):
+			listed = slices.Equal(words[1:], []string{"=>", "disabled"})
+			if !listed && !slices.Equal(words[1:], []string{"=>", "enabled"}) {
+				return false, fmt.Errorf("the list of disabled labels says neither disabled nor enabled of %s: %q", label, strings.TrimSpace(line))
+			}
+		}
+	}
+	return false, errors.New("it printed no whole list of disabled labels")
 }
 
 // dropUnits drops each of the plan's socket units, then its unit, as dropSystemd does, so no socket

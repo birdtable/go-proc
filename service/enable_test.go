@@ -56,7 +56,7 @@ func TestEnableAndDisableRunTheseArgumentsAndStartAndStopNothing(t *testing.T) {
 	service, socket := []string{"systemctl", "--user", "show", "-p", props, "app.service"}, []string{"systemctl", "--user", "show", "-p", props, "app.socket"}
 	reload, on := []string{"systemctl", "--user", "daemon-reload"}, []string{"systemctl", "--user", "enable", "app.service", "app.socket"}
 	off := []string{"systemctl", "--user", "disable", "app.service", "app.socket"}
-	lprint := []string{"launchctl", "print", "gui/501/com.example.app"}
+	lprint, ldis := []string{"launchctl", "print", "gui/501/com.example.app"}, []string{"launchctl", "print-disabled", "gui/501"}
 	create, task := []string{"schtasks", "/create", "/tn", "app-sweep", "/xml", "<tmp>/task.xml", "/f"}, []string{"schtasks", "/query", "/tn", "app-sweep", "/xml"}
 	want := map[string]map[string][][]string{
 		"linux": {
@@ -64,7 +64,7 @@ func TestEnableAndDisableRunTheseArgumentsAndStartAndStopNothing(t *testing.T) {
 			"again":   {reload, on, service, socket},
 			"disable": {service, socket, off, service, socket},
 		},
-		"darwin":  {"enable": {lprint}, "again": {lprint}, "disable": {lprint}},
+		"darwin":  {"enable": {ldis, lprint, ldis}, "again": {ldis, lprint, ldis}, "disable": {lprint}},
 		"windows": {"enable": {create, task}, "again": {create, task}, "disable": {task, create, task}},
 	}
 	steps := []struct {
@@ -142,7 +142,7 @@ func ofScope(argvs [][]string, s Scope) [][]string {
 	for _, argv := range argvs {
 		argv = slices.DeleteFunc(slices.Clone(argv), func(a string) bool { return a == "--user" })
 		for i := range argv {
-			argv[i] = strings.Replace(argv[i], "gui/501/", "system/", 1)
+			argv[i] = strings.Replace(argv[i], "gui/501", "system", 1)
 		}
 		out = append(out, argv)
 	}
@@ -271,7 +271,7 @@ func TestEnableRefusesAChangeThatWouldNeedAStopAndTakesItOnceNothingRuns(t *test
 			}
 		}
 		for _, argv := range ran {
-			if !slices.Contains(argv, "show") && !slices.Contains(argv, "print") {
+			if !slices.Contains(argv, "show") && !slices.Contains([]string{"print", "print-disabled"}, argv[1]) {
 				t.Errorf("%s, while it runs: the refusal ran %q", r.claim, argv)
 			}
 		}

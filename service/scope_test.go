@@ -44,7 +44,7 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 	t.Parallel()
 	show := []string{"systemctl", "show", "-p", "LoadState,UnitFileState,ActiveState", "app.timer"}
 	reload := []string{"systemctl", "daemon-reload"}
-	lprint := []string{"launchctl", "print", "system/com.example.app"}
+	lprint, ldis := []string{"launchctl", "print", "system/com.example.app"}, []string{"launchctl", "print-disabled", "system"}
 	task := []string{"schtasks", "/query", "/tn", "app-sweep", "/xml"}
 	want := map[string][][]string{
 		"linux": {
@@ -58,13 +58,13 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			show, {"systemctl", "stop", "app.timer"}, {"systemctl", "disable", "app.timer"}, reload, show,
 		},
 		"darwin": {
-			lprint, {"launchctl", "bootstrap", "system", "<dir>/com.example.app.plist"}, lprint,
-			lprint,
+			ldis, lprint, {"launchctl", "bootstrap", "system", "<dir>/com.example.app.plist"}, lprint,
+			lprint, ldis,
 			{"launchctl", "kickstart", "system/com.example.app"},
 			{"launchctl", "kickstart", "-k", "system/com.example.app"}, lprint,
 			lprint, {"launchctl", "bootout", "system/com.example.app"},
 			{"launchctl", "kickstart", "system/com.example.app"}, {"launchctl", "bootstrap", "system", "<dir>/com.example.app.plist"}, {"launchctl", "kickstart", "system/com.example.app"},
-			lprint,
+			lprint, ldis,
 			lprint, {"launchctl", "bootout", "system", "<dir>/com.example.app.plist"}, lprint,
 		},
 		"windows": {

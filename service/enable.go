@@ -26,7 +26,8 @@ import (
 // Install can take, as something that runs is to be stopped for it, is refused as ErrUsage once the
 // tool has answered that it runs, and before anything is written: on macOS a label launchd holds
 // whose plist on disk is not the plan's, and on Linux a socket unit that is new, changed or no
-// longer named by the plan while it or its service runs.
+// longer named by the plan while it or its service runs. On macOS a label disabled on launchd's own
+// list is refused as ErrOnDisabledList, before anything is written, and the list is left as it is.
 func Enable(ctx context.Context, p Plan, run Runner) error {
 	return enable(ctx, here(), p, run)
 }
@@ -227,10 +228,11 @@ func disableUnits(ctx context.Context, t tool, run Runner) error {
 }
 
 // enablePlist writes the plan's plist where launchd takes it at the next login, or at boot for a
-// System plan. A plist on disk that is not the plan's, of a label launchd holds, is left: an Install
-// after such a write would find it unchanged and leave the old job running.
+// System plan, unless launchd's list has its label as disabled. A plist on disk that is not the
+// plan's, of a label launchd holds, is left: an Install after such a write would find it unchanged
+// and leave the old job running.
 func enablePlist(ctx context.Context, t tool, p Plan, run Runner) error {
-	old, err := samePlist(p)
+	old, err := takable(ctx, t, p, run)
 	if err != nil {
 		return err
 	}

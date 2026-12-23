@@ -16,16 +16,18 @@ func storeNil(t *testing.T, v *error) error {
 }
 
 // TestANilStoredInTheExportedRefusalsRefusesStill: with nil stored in ErrAbsent, ErrNoLogin,
-// ErrPercent and ErrUsage, a system with no tool, a plan with nothing to start it at login, a task
-// whose command holds a %, and a unit name a tool would misread are still refused, each with the value its exported name was built with, ErrAbsent's with
-// errors.ErrUnsupported too. Once each holds its value again, errors.Is matches each refusal by it.
+// ErrOnDisabledList, ErrPercent and ErrUsage, a system with no tool, a plan with nothing to start it at
+// login, a label on launchd's disabled list, a task whose command holds a %, and a unit name a tool
+// would misread are still refused, each with the value its exported name was built with, ErrAbsent's
+// with errors.ErrUnsupported too. Once each holds its value again, errors.Is matches each refusal by it.
 //
 // What it costs when this fails: `service.ErrAbsent = nil` anywhere in the binary gives a system
 // with no tool an empty tool and no error, and a nil ErrPercent lets a task through whose % Task
 // Scheduler reads as a variable.
 func TestANilStoredInTheExportedRefusalsRefusesStill(t *testing.T) {
-	// serial: stores nil in ErrAbsent, ErrNoLogin, ErrPercent and ErrUsage, which the package's other tests read
+	// serial: stores nil in ErrAbsent, ErrNoLogin, ErrOnDisabledList, ErrPercent and ErrUsage, which the package's other tests read
 	absent, noLogin, percent, use := storeNil(t, &ErrAbsent), storeNil(t, &ErrNoLogin), storeNil(t, &ErrPercent), storeNil(t, &ErrUsage)
+	listed := storeNil(t, &ErrOnDisabledList)
 	_, folders := foldersOf("plan9", 0)
 	_, tool := toolOf(host{goos: "plan9"}, Plan{}, nil, true)
 	rows := []struct {
@@ -40,6 +42,7 @@ func TestANilStoredInTheExportedRefusalsRefusesStill(t *testing.T) {
 		{"a unit name that starts with -", checkName("-x"), &ErrUsage, use},
 		{"a plan with nothing to start it at login", refuseLogin("no trigger"), &ErrNoLogin, noLogin},
 		{"a plan with nothing to start it at login, as a misuse", refuseLogin("no trigger"), &ErrUsage, use},
+		{"a label on launchd's disabled list", onList{"listed"}, &ErrOnDisabledList, listed},
 	}
 	for _, r := range rows {
 		if !errors.Is(r.err, r.was) {
@@ -51,7 +54,7 @@ func TestANilStoredInTheExportedRefusalsRefusesStill(t *testing.T) {
 			t.Errorf("%v, with nil in ErrAbsent, does not match errors.ErrUnsupported", err)
 		}
 	}
-	ErrAbsent, ErrNoLogin, ErrPercent, ErrUsage = absent, noLogin, percent, use
+	ErrAbsent, ErrNoLogin, ErrOnDisabledList, ErrPercent, ErrUsage = absent, noLogin, listed, percent, use
 	for _, r := range rows {
 		if !errors.Is(r.err, *r.want) {
 			t.Errorf("%s: %v does not match its exported name once it holds its value again", r.what, r.err)
