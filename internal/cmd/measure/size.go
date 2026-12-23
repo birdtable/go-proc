@@ -428,7 +428,12 @@ import (
 // beneath a read-write one, which is refused: the refusal, asked of the probe's folder too (sandbox.go
 // 21), less what the walk of a folder no longer needs (system_linux.go 4). 26621 is that 26608 and 13 of
 // the docs of RunHolding, which say how to name folders beneath one another and across calls (sandbox.go).
-const Ceiling = 26621
+// 26745 is that 26621 and 124 of launchd's list of disabled labels, which Install, Enable, Query and
+// Detail read on macOS: the read of the list, the refusal before anything is written and the docs
+// (install.go 78), ErrOnDisabledList (plan.go 16), Detail's Enabled (run.go 12), a log refused before
+// the list is asked (log_unix.go 12, log_other.go 2), and the argv and Enable's docs (argv.go 2,
+// enable.go 2).
+const Ceiling = 26745
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

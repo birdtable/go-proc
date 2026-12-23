@@ -523,6 +523,8 @@ func (f *fakeTool) run(_ context.Context, argv []string) ([]byte, int, error) {
 			return []byte("Boot-out failed: 3: No such process"), 3, nil
 		}
 		f.held = false
+	case "print-disabled":
+		return []byte("\n\tdisabled services = {\n\t}\n"), 0, nil
 	case "print":
 		if !f.held {
 			return []byte("Could not find service"), 113, nil

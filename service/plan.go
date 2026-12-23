@@ -1,9 +1,10 @@
 // Package service installs, removes, queries, starts and restarts one service or timer, the user's
 // or the computer's (Scope), built on the system's own tool: systemctl on Linux, launchctl on macOS,
 // schtasks on Windows. It adds a refusal, before anything is written, of what a tool would misread,
-// and reads only machine answers, but for Detail and Restart on macOS, which read the keys launchctl
-// print prints because launchd gives no machine answer for a pid. The app gives each unit, plist
-// and task body as text, and the Runner. It uses the standard library,
+// and reads only machine answers, but on macOS, where launchd gives none for a pid or for its list of
+// disabled labels: Detail and Restart read the keys launchctl print prints, and Install, Enable, Query
+// and Detail the list launchctl print-disabled prints. The app gives each unit, plist and task body as
+// text, and the Runner. It uses the standard library,
 // github.com/coreos/go-systemd/v22/unit on every system for the systemd unit a Description writes,
 // and golang.org/x/sys on Windows. What each call runs, refuses and does not hold is in
 // https://github.com/birdtable/go-proc/blob/main/docs/service.md.
@@ -108,7 +109,8 @@ type State struct {
 	// Enabled: it will run when its time comes, as Enable and Disable set it (systemd's
 	// UnitFileState is enabled; the task's Settings say Enabled and, when it has triggers, one of
 	// them is on; on macOS a plist is on disk at the plan's path, as launchd takes it again at the
-	// next login or boot, so a label it holds whose plist is gone is not enabled).
+	// next login or boot, so a label it holds whose plist is gone is not enabled, and the label is not
+	// disabled on launchd's own list, by which launchd takes no plist of it).
 	Enabled bool
 	// Active: systemd's ActiveState is active. It means something only with ActiveKnown.
 	Active bool
@@ -142,11 +144,19 @@ var ErrUsage = errors.New("the plan is refused before anything is written or run
 // names that alias. The refusal is before anything is written or run, and matches ErrUsage too.
 var ErrNoLogin = errors.New("the plan names nothing that starts it at login or boot")
 
-// errAbsent, errPercent, errUsage and errNoLogin are what each call returns and matches for
-// ErrAbsent, ErrPercent, ErrUsage and ErrNoLogin: the values those were given here, so a value a
-// caller or a dependency stores in one later, nil included, changes what a match finds and never what
-// is refused.
-var errAbsent, errPercent, errUsage, errNoLogin = ErrAbsent, ErrPercent, ErrUsage, ErrNoLogin
+// ErrOnDisabledList is Install or Enable on macOS of a plan whose label is disabled on launchd's own
+// list, as launchctl disable leaves it: by launchd's manual the label cannot be loaded, at a login or
+// boot either, until it is enabled there again. The error names the command that enables it, and the
+// package never runs it, as someone chose to disable the label. It is given before anything is
+// written or booted out, for a plist that is unchanged too, so a program that runs goes on. The plan
+// is not at fault, so it does not match ErrUsage.
+var ErrOnDisabledList = errors.New("launchd's list of disabled labels has the plan's label as disabled")
+
+// errAbsent, errPercent, errUsage, errNoLogin and errOnDisabledList are what each call returns and
+// matches for ErrAbsent, ErrPercent, ErrUsage, ErrNoLogin and ErrOnDisabledList: the values those were
+// given here, so a value a caller or a dependency stores in one later, nil included, changes what a
+// match finds and never what is refused.
+var errAbsent, errPercent, errUsage, errNoLogin, errOnDisabledList = ErrAbsent, ErrPercent, ErrUsage, ErrNoLogin, ErrOnDisabledList
 
 // usage is a refusal of a plan, which matches ErrUsage.
 type usage struct{ msg string }
@@ -165,6 +175,12 @@ func (n noLogin) Is(target error) bool { return target == errNoLogin || n.usage.
 func refuseLogin(format string, args ...any) error {
 	return noLogin{usage{fmt.Sprintf(format, args...)}}
 }
+
+// onList is a refusal of a label disabled on launchd's list, which matches ErrOnDisabledList alone.
+type onList struct{ msg string }
+
+func (o onList) Error() string        { return o.msg }
+func (o onList) Is(target error) bool { return target == errOnDisabledList }
 
 // nameMax is the longest name taken, a fact of the tools: the longest Task Scheduler creates, as
 // measured on Windows 10, inside its documented 238 and the file systems' 255.

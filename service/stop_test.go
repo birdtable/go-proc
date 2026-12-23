@@ -26,7 +26,7 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 	t.Parallel()
 	ctl := func(args ...string) []string { return append([]string{"systemctl", "--user"}, args...) }
 	label := "gui/501/com.example.app"
-	lprint := []string{"launchctl", "print", label}
+	lprint, ldis := []string{"launchctl", "print", label}, []string{"launchctl", "print-disabled", "gui/501"}
 	kick := []string{"launchctl", "kickstart", label}
 	hard := []string{"launchctl", "kickstart", "-k", label}
 	boot := []string{"launchctl", "bootstrap", "gui/501", "<dir>/com.example.app.plist"}
@@ -46,8 +46,8 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 		"darwin": {
 			"stop":                 {lprint, {"launchctl", "bootout", label}},
 			"stop again":           {lprint},
-			"query":                {lprint},
-			"detail":               {lprint},
+			"query":                {lprint, ldis},
+			"detail":               {lprint, ldis},
 			"start":                {kick, boot, kick},
 			"stop for the restart": {lprint, {"launchctl", "bootout", label}},
 			"restart":              {hard, boot, hard, lprint},

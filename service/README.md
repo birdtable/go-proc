@@ -9,8 +9,9 @@ through the system's own tool.
 user's scope (`User`, the default) or the computer's (`System`). You write the unit, the plist or
 the task XML, or say the program once in a `Description` and let it write this system's.
 `service` writes the files, runs the tool, asks again, and refuses what a tool would misread,
-adding the checks those tools leave out, and reads only their machine answers, but for `Detail`
-and `Restart` on macOS, which read the keys `launchctl print` prints. It uses the standard
+adding the checks those tools leave out, and reads only their machine answers, but on macOS, where
+`Detail` and `Restart` read the keys `launchctl print` prints, and `Install`, `Enable`, `Query` and
+`Detail` read launchd's list of disabled labels. It uses the standard
 library, `github.com/coreos/go-systemd/v22/unit` on every system for the systemd unit a
 `Description` writes, and `golang.org/x/sys` on Windows.
 
@@ -71,6 +72,8 @@ hands in a fake.
 - `ErrUsage`, `ErrPercent`, `ErrNoLogin`, `ErrAbsent`: a plan refused before anything is written, a
   `%` in a Windows task, a plan that names nothing to start it at login, and a system with no tool.
   `ErrNoLogin` matches `ErrUsage`, and `ErrAbsent` matches `errors.ErrUnsupported`.
+- `ErrOnDisabledList`: `Install` or `Enable` on macOS of a label someone disabled with `launchctl
+  disable`. Nothing is written, what runs goes on, and the error holds the command that enables it.
 
 ## Know the limits
 

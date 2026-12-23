@@ -157,7 +157,12 @@ func TestDetailReadsEachRecordedLaunchctlPrint(t *testing.T) {
 			continue
 		}
 		delete(rows, filepath.Base(f))
-		run := func(context.Context, []string) ([]byte, int, error) { return out, 0, nil }
+		run := func(_ context.Context, argv []string) ([]byte, int, error) {
+			if argv[1] == "print-disabled" {
+				return disabledList(), 0, nil
+			}
+			return out, 0, nil
+		}
 		if got, err := detail(t.Context(), hostOf("darwin", dir), p, run); err != nil || got != want {
 			t.Errorf("%s: %+v, %v; want %+v", f, got, err, want)
 		}

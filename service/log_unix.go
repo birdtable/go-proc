@@ -5,6 +5,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"syscall" //nolint:depguard // arch.ports.23: the open's O_NOFOLLOW, O_NONBLOCK and O_NOCTTY, and the ELOOP and EISDIR it refuses with, which package os does not name
 )
@@ -15,11 +16,22 @@ import (
 // with O_NOFOLLOW, so a symbolic link there is refused and never followed; read-only, so a file
 // there is not changed; and with O_NONBLOCK and O_NOCTTY, so a FIFO or a terminal there neither
 // holds the open nor becomes the caller's.
-func makeLog(path string) error {
+func makeLog(path string) error { return openLog(path, os.O_CREATE) }
+
+// logFree is makeLog's refusal of what is at path, and makes no file: one that is absent is no error.
+func logFree(path string) error {
+	if err := openLog(path, 0); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// openLog is makeLog, with create os.O_CREATE to make the file when it is absent and 0 not to.
+func openLog(path string, create int) error {
 	if path == "" {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|os.O_CREATE|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0o600) //nolint:gosec // G304: the path is the plan's Log, which the caller names and Plan.check has held absolute and clean; the open is the check
+	f, err := os.OpenFile(path, os.O_RDONLY|create|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0o600) //nolint:gosec // G304: the path is the plan's Log, which the caller names and Plan.check has held absolute and clean; the open is the check
 	switch {
 	case errors.Is(err, syscall.ELOOP):
 		return refuse("the log %s is a symbolic link, and the package makes the log or takes a regular file there", path)

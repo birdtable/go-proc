@@ -1,0 +1,7 @@
+kind: Changed
+body: |-
+    On macOS `service` reads launchd's own list of disabled labels, which `launchctl disable` puts a label on and which outlives a login and a boot. launchd doesn't load a label that is disabled there.
+      - `service.Install` and `Enable` of such a label return the new `service.ErrOnDisabledList`, which doesn't match `ErrUsage`, before anything is written or booted out. The error holds the command that enables the label: `launchctl enable gui/<uid>/<label>`, or `system/<label>` for a `System` plan. The package never runs it. `Enable` returned no error before.
+      - A program that calls `Install` at every start now gets that error for as long as its label is disabled there, for an unchanged plist too, and what runs goes on with the same pid.
+      - `Query` and `Detail` read such a label as `Installed` and not `Enabled`. They read it `Enabled` before. A list that can't be read is an error of all four calls.
+time: 2026-12-23T23:45:00.000000+00:00
