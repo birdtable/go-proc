@@ -260,9 +260,10 @@ func TestStoredAndUnitsRefuseBeforeAnythingIsRead(t *testing.T) {
 
 // TestUnitsIsTheFoldersNamesOfThePrefix: on Linux and macOS Units is the names of the .service or
 // .plist files of the scope's first folder that start with the prefix, sorted as names, each one that
-// Stored takes, and it runs no program. A name with a capital or an @, a folder, another suffix,
-// another prefix and the scope's second folder are left out. A folder that is not there gives none,
-// and one that can't be read is an error.
+// Stored takes, and it runs no program. A name with a capital or an @, one that is too long with
+// .service on it, a folder, another suffix, another prefix and the scope's second folder are left
+// out. A folder that is not there gives none, and one that can't be read is an error, which a run of
+// the test on Windows does not check.
 //
 // What it costs when this fails: a program that removes what Units lists leaves its own units behind
 // or removes another's, or takes a folder it may not read for one with nothing installed.
@@ -279,6 +280,9 @@ func TestUnitsIsTheFoldersNamesOfThePrefix(t *testing.T) {
 			}
 		}
 		write(user, "app"+suffix, "app-b"+suffix, "app.a"+suffix, "app-X"+suffix, "app@1"+suffix, "app.socket", "app.txt", "other"+suffix)
+		if goos == "linux" { // the bare name is one the package takes, and the unit's is a byte too long
+			write(user, "app"+strings.Repeat("x", nameMax+1-len("app"+suffix))+suffix)
+		}
 		write(sys, "app-sys"+suffix)
 		write(second, "app-second"+suffix)
 		if err := os.Mkdir(filepath.Join(user, "app-dir"+suffix), 0o700); err != nil {
@@ -297,6 +301,9 @@ func TestUnitsIsTheFoldersNamesOfThePrefix(t *testing.T) {
 		}
 		if got, err := units(t.Context(), hostOf(goos, filepath.Join(user, "none")), "app", User, noRun(t)); err != nil || len(got) != 0 {
 			t.Errorf("%s, with no folder: Units is %q, %v; want none", goos, got, err)
+		}
+		if here().goos == "windows" { // there a file in the folder's place reads as no folder at all
+			continue
 		}
 		if got, err := units(t.Context(), hostOf(goos, filepath.Join(user, "app.txt")), "app", User, noRun(t)); err == nil || errors.Is(err, ErrUsage) || len(got) != 0 {
 			t.Errorf("%s, with a folder that can't be read: Units is %q, %v; want an error of the folder", goos, got, err)

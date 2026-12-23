@@ -24,6 +24,11 @@ import (
 // XML: nothing is written or run. On Linux, with the service's file gone, Remove does not know the
 // enable links its [Install] section named, and leaves any that are there.
 //
+// With no file there the plan names whatever unit the system holds by that name, a distribution's
+// too, so a caller that means its own alone looks at Files[0].Body before Stop or Remove; on Windows
+// it is always empty. On Linux a timer has a unit of its own, name.timer, which is not in the plan:
+// Stop leaves it to start the service again and Remove leaves it enabled, so take it away first.
+//
 // A file that can't be read is an error, never no file, and so is a plist whose Label is another name.
 // Log and Socket are left empty, as a stored file does not say which of its paths they were: Install
 // of a stored plan makes no log owner-only and checks nothing at a socket's path, so Install a
@@ -38,7 +43,7 @@ func Stored(name string, s Scope) (Plan, error) {
 // Units is the names of the units of scope s that start with prefix, sorted, in the form Stored and
 // Description.Name take. An empty prefix is refused with ErrUsage, as the folder holds other
 // programs' units and a name may go straight into Remove. So are a nil run and what Stored refuses of
-// a scope. A name the package takes in no plan (one with a capital or an @) is left out.
+// a scope. A name Stored refuses (one with a capital or an @, or too long) is left out.
 //
 // On Linux and macOS it is the .service or .plist files of the one folder a Description's plan is
 // written to, and no program runs. A folder that is not there gives none, and one that can't be read
@@ -57,16 +62,11 @@ func stored(h host, name string, s Scope) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p := Plan{Name: name, Scope: s}
-	if h.goos == "linux" {
-		p.Name = name + ".service"
+	unit, err := h.unitOf(name)
+	if err != nil {
+		return Plan{}, err
 	}
-	// The bare name too: "app." is refused, and app..service would pass.
-	for _, n := range []string{name, p.Name} {
-		if err := checkName(n); err != nil {
-			return Plan{}, err
-		}
-	}
+	p := Plan{Name: unit, Scope: s}
 	switch h.goos {
 	case "windows":
 		p.Files = []File{{UTF16: true}}
@@ -120,12 +120,26 @@ func units(ctx context.Context, h host, prefix string, s Scope, run Runner) ([]s
 	}
 	var names []string
 	for _, n := range all {
-		if strings.HasPrefix(n, prefix) && checkName(n) == nil {
+		if _, err := h.unitOf(n); err == nil && strings.HasPrefix(n, prefix) {
 			names = append(names, n)
 		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil // a task has a row for each of its triggers
+}
+
+// unitOf is what the system calls the unit name. It refuses a name the package does not take, and one
+// that is too long once .service is on it.
+func (h host) unitOf(name string) (string, error) {
+	unit := name
+	if h.goos == "linux" {
+		unit += ".service"
+	}
+	// The bare name too: "app." is refused, and app..service would pass.
+	if err := checkName(name); err != nil {
+		return "", err
+	}
+	return unit, checkName(unit)
 }
 
 // stores is the folders of scope s for a call that changes nothing, and errAbsent on a system with

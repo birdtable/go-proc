@@ -48,7 +48,8 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // folders that a plan for <stem>.service does not name is dropped too, as Install drops it. On macOS
 // a plist on disk is booted out by its path, so the Label it holds is dropped whatever it is, and a
 // plist whose bootout failed is kept, so a removal again can boot out what it loaded. Removing what
-// is not installed succeeds.
+// is not installed succeeds. A plan of Stored's whose Files[0].Body is empty names whatever unit the
+// system holds by that name, which may not be the caller's.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }

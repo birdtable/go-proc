@@ -73,7 +73,8 @@ hands in a fake.
   systemd or launchd reads them. On Windows it matches `errors.ErrUnsupported`.
 - `Stored(name, scope)`: the plan of a unit from what is on disk, when you hold no `Description` of
   it. `Query`, `Stop` and `Remove` take it even when no file is there. `Install` and `Enable` then
-  refuse it, and on Windows, where the package keeps no file, they always do.
+  refuse it, and on Windows, where the package keeps no file, they always do. Before `Stop` or `Remove`,
+  look at `Files[0].Body`: when it is empty, the plan may name a unit that is not yours.
 - `Units(ctx, prefix, scope, run)`: the names of the units that start with `prefix`, for `Stored`. An
   empty prefix is refused, as other programs' units are in the same place.
 - `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.

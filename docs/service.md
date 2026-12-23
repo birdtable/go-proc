@@ -223,6 +223,11 @@ calls the unit. It runs no program.
   label whose plist Disable removed. Install and Enable refuse it with ErrUsage before anything is
   written or run, and so does Disable on Windows, which makes the task again from its XML. So on
   Windows these three need a Description's plan.
+- **Before Stop or Remove**, a caller that means its own unit alone looks at Files[0].Body. With no file
+  there the plan names whatever unit the system holds by that name, a distribution's too. On Windows it
+  is always empty.
+- **A timer on Linux** has a unit of its own, name.timer, which is not in the plan. Stop leaves it to
+  start the service again and Remove leaves it enabled, so take the timer's unit away first.
 - **A file that can't be read** is an error, never no file.
 - **Log and Socket are empty**, as a stored file doesn't say which of its paths they were. An Install or
   Enable of a stored plan so makes no log owner-only and doesn't check what is at a socket's path.
@@ -232,8 +237,8 @@ calls the unit. It runs no program.
 
 Units(ctx, prefix, scope, run) is the names of the units that start with prefix, sorted, in the form
 Stored takes. An empty prefix is refused with ErrUsage: the folder holds other programs' units, and a
-name may go straight into Remove. A name the package takes in no plan, as one with a capital or an @,
-is left out.
+name may go straight into Remove. A name Stored refuses, as one with a capital or an @, or too long, is
+left out.
 
 - **Linux and macOS:** the .service or .plist files of the folder a Description's plan is written to.
   No program runs. A folder that is not there gives none, and one that can't be read is an error. A
