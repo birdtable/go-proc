@@ -217,15 +217,21 @@ calls the unit. It runs no program.
 | macOS | `name` | `name.plist` in that folder |
 | Windows | `name` | one file with no path and no body, as the package keeps no file of a task |
 
-- **With the file there** its bytes are the Body, so every call takes the unit as it is. A plist whose
-  Label is another name is an error that says which.
-- **With no file there** the Body is empty. Query, Stop and Remove take the plan, as launchd can hold a
-  label whose plist Disable removed. Install and Enable refuse it with ErrUsage before anything is
-  written or run, and so does Disable on Windows, which makes the task again from its XML. So on
-  Windows these three need a Description's plan.
-- **Before Stop or Remove**, a caller that means its own unit alone looks at Files[0].Body. With no file
-  there the plan names whatever unit the system holds by that name, a distribution's too. On Windows it
-  is always empty.
+- **With the file there** its bytes are the Body, so every call takes the unit as it is, with one limit
+  on Linux: a file that holds a NUL, or a carriage return with no newline after it, is given by Stored,
+  and Query, Stop and Remove refuse that plan with ErrUsage. A plist whose Label is another name is an
+  error that says which.
+- **With no file there** the Body is empty. Query, Detail, Start, Stop, Restart and Remove take the plan,
+  as launchd can hold a label whose plist Disable removed, and so does Disable on Linux and macOS.
+  Install and Enable refuse it with ErrUsage before anything is written or run, and so does Disable on
+  Windows, which makes the task again from its XML. So on Windows these three need a Description's plan.
+- **Before a call that changes the unit**, a caller that means its own alone looks at Files[0].Body. With
+  no file there the plan names whatever unit the system holds by that name, a distribution's too: Start,
+  Stop, Restart and Remove act on that one, and so does Disable on Linux. On Windows the Body is always
+  empty.
+- **A link in the folder on Linux** is listed by Units and read through by Stored. A masked unit, a link
+  to /dev/null, gives an empty Body, and Remove deletes the link, which unmasks the unit. An alias or a
+  linked unit gives the text of the file it points at, and Stop and Remove act by the link's name.
 - **A timer on Linux** has a unit of its own, name.timer, which is not in the plan. Stop leaves it to
   start the service again and Remove leaves it enabled, so take the timer's unit away first.
 - **A file that can't be read** is an error, never no file.
@@ -242,12 +248,16 @@ left out.
 
 - **Linux and macOS:** the .service or .plist files of the folder a Description's plan is written to.
   No program runs. A folder that is not there gives none, and one that can't be read is an error. A
-  plist is listed by its file's name, and Stored refuses one whose Label is another.
+  plist is listed by its file's name, and Stored refuses one whose Label is another. On Linux a socket
+  unit left with no service file is not listed, though Stored of its name gives it, so a caller that
+  removes what Units lists leaves it listening.
 - **Windows:** the tasks of the root folder in what `schtasks /query /fo csv /nh` prints, read by their
   place in the row and by no word, as the words are in the display language. A listing with no row, or
   with a row that doesn't start with a task's path, is an error. Task Scheduler has no folder of a
   user's own, so either scope lists the user's tasks and the computer's, as far as the caller may
-  read them.
+  read them. A line that starts with no quote is passed over, as text for a person. Not seen: whether
+  schtasks can print an error about one task as such a line, among the rows and with exit code 0. That
+  task would be missing from the names, with no error.
 
 ## Start, Stop, Restart and Detail
 

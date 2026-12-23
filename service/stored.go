@@ -18,16 +18,16 @@ import (
 // that folder is the second, when it is there, so Stop ends the socket too.
 //
 // With no file there it is a plan all the same, its first Body empty, as a label launchd holds after
-// Disable has no plist: Query, Stop and Remove take it. On Windows the package keeps no file of a
-// task, so the plan is always such a one, with an empty Path. Install and Enable refuse a plan with
-// an empty Body with ErrUsage, and so does Disable on Windows, as it makes the task again from its
-// XML: nothing is written or run. On Linux, with the service's file gone, Remove does not know the
-// enable links its [Install] section named, and leaves any that are there.
+// Disable has no plist, and each call takes it but Install and Enable, and Disable on Windows, which
+// makes the task again from its XML: these refuse it with ErrUsage, and nothing is written or run. On
+// Windows the package keeps no file of a task, so the plan is always such a one, with an empty Path.
+// On Linux, with the service's file gone, Remove does not know the enable links its [Install] section
+// named, and leaves any that are there.
 //
 // With no file there the plan names whatever unit the system holds by that name, a distribution's
-// too, so a caller that means its own alone looks at Files[0].Body before Stop or Remove; on Windows
-// it is always empty. On Linux a timer has a unit of its own, name.timer, which is not in the plan:
-// Stop leaves it to start the service again and Remove leaves it enabled, so take it away first.
+// too, so a caller that means its own alone looks at Files[0].Body before a call that changes it. On
+// Linux a timer has a unit of its own, name.timer, which is not in the plan: Stop leaves it to start
+// the service again and Remove leaves it enabled, so take it away first.
 //
 // A file that can't be read is an error, never no file, and so is a plist whose Label is another name.
 // Log and Socket are left empty, as a stored file does not say which of its paths they were: Install
@@ -48,6 +48,7 @@ func Stored(name string, s Scope) (Plan, error) {
 // On Linux and macOS it is the .service or .plist files of the one folder a Description's plan is
 // written to, and no program runs. A folder that is not there gives none, and one that can't be read
 // is an error. A plist is listed by its file's name, and Stored refuses one whose Label is another.
+// A socket unit left with no service file is not listed, though Stored of its name gives it.
 //
 // On Windows it is the tasks in Task Scheduler's root folder that schtasks lists to the caller, read by
 // their place in its CSV and not by a word. Task Scheduler has no folder of a user's own, so either
