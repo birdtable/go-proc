@@ -673,10 +673,11 @@ type Result struct {
 	//
 	// On Unix a process outside the group that a kill read in the tree (a nested run's, or one that
 	// called setsid) and that is still alive once the kill and a wait of up to five seconds have passed
-	// counts too. A process that left the tree is not listed otherwise: by setsid or setpgid on Unix,
-	// or by breaking away from the job on Windows; one that holds the run's output reads Left true by WhyEscaped, one
-	// that does not is not seen. On Linux a process of another user that /proc hides (hidepid) is not
-	// seen either. Left false is not proof that the program started nothing.
+	// counts too, and so does one whose state could not be read by then, for another reason than that it
+	// has gone: it is sent nothing until it can be read, and Run's error holds the read's. A process that
+	// left the tree is not listed otherwise: by setsid or setpgid on Unix, or by breaking away from the
+	// job on Windows; one that holds the run's output reads Left true by WhyEscaped, one that does not is
+	// not seen. On Linux a process of another user that /proc hides (hidepid) is not seen either. Left false is not proof that the program started nothing.
 	Left bool
 	// Held is what the tree still held when Left was decided, one entry for each process that
 	// counted, in the order the system listed them; nil when Left is false. Each read is its own
@@ -1088,7 +1089,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := g.allowBreakaway(c.AllowBreakaway); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
-	g.useProcs(c.seams().procs)
+	g.useProcs(c.seams().procs, c.seams().entry)
 	g.useCountLag(c.seams().countLag)
 	g.holdParent(c.EndWithParent, c.seams().reaper, c.seams().beforeGive)
 	if err := g.inCgroup(tree); err != nil {
