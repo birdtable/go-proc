@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-proc/internal/homevars"
@@ -43,15 +44,12 @@ func TestLocalFileNameIsTheNameOnThisSystem(t *testing.T) {
 	}
 }
 
-// ProgramName reads a name by the rule of the system it is of, on any host: on windows either slash
-// and a drive's colon end the folder, the dots and spaces at the end go, then one .exe in any case,
-// and the rest is in lower case; elsewhere the slash alone ends the folder and the rest is as written.
-//
-// What it costs when this fails: a caller that asks which program a name means, as a gate does, takes
-// one spelling of a program for another program, or two programs of a Unix for one.
-func TestProgramNameIsTheNameRuleOfEachSystem(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ goos, name, want string }{
+// nameCase is a name, the system it is of, and what is asked of it there.
+type nameCase struct{ goos, name, want string }
+
+// programNames is each name ProgramName is held to, with the program it means.
+func programNames() []nameCase {
+	return []nameCase{
 		{"windows", "tool", "tool"},
 		{"windows", "tool.exe", "tool"},
 		{"windows", "TOOL.EXE", "tool"},
@@ -92,10 +90,87 @@ func TestProgramNameIsTheNameRuleOfEachSystem(t *testing.T) {
 		{"darwin", "bin/", ""},
 		{"freebsd", "/usr/bin/tool.exe", "tool.exe"},
 		{"Windows", `bin\Tool.exe`, `bin\Tool.exe`},
-	} {
+	}
+}
+
+// ProgramName reads a name by the rule of the system it is of, on any host: on windows either slash
+// and a drive's colon end the folder, the dots and spaces at the end go, then one .exe in any case,
+// and the rest is in lower case; elsewhere the slash alone ends the folder and the rest is as written.
+//
+// What it costs when this fails: a caller that asks which program a name means, as a gate does, takes
+// one spelling of a program for another program, or two programs of a Unix for one.
+func TestProgramNameIsTheNameRuleOfEachSystem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range programNames() {
 		if got := ProgramName(tc.goos, tc.name); got != tc.want {
 			t.Errorf("ProgramName(%q, %q) is %q, want %q", tc.goos, tc.name, got, tc.want)
 		}
+	}
+}
+
+// CommandName reads a name as ProgramName does, but on windows one of .exe, .cmd, .bat and .com goes,
+// in any case, and one alone; every other ending stays, and on every other system all four do.
+//
+// What it costs when this fails: a gate that refuses npm by its name lets npm.cmd through, or refuses
+// a program of another name.
+func TestCommandNameIsTheCommandRuleOfEachSystem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []nameCase{
+		{"windows", "npm", "npm"},
+		{"windows", "npm.exe", "npm"},
+		{"windows", "npm.cmd", "npm"},
+		{"windows", "npm.bat", "npm"},
+		{"windows", "npm.com", "npm"},
+		{"windows", "NPM.EXE", "npm"},
+		{"windows", "NPM.CMD", "npm"},
+		{"windows", "NPM.BAT", "npm"},
+		{"windows", "NPM.COM", "npm"},
+		{"windows", `C:\bin\npm.cmd`, "npm"},
+		{"windows", "C:/bin/Npm.Bat", "npm"},
+		{"windows", `\\host\share\npm.com`, "npm"},
+		{"windows", "C:npm.cmd", "npm"},
+		{"windows", "npm.cmd. ", "npm"},
+		{"windows", "npm.bat .", "npm"},
+		{"windows", "tool.cmd.exe", "tool.cmd"},
+		{"windows", "tool.exe.cmd", "tool.exe"},
+		{"windows", "tool.cmd.cmd", "tool.cmd"},
+		{"windows", "tool.com.bat", "tool.com"},
+		{"windows", ".cmd", ""},
+		{"windows", "tool.ps1", "tool.ps1"},
+		{"windows", "Tool.VBS", "tool.vbs"},
+		{"windows", "tool.js", "tool.js"},
+		{"windows", "toolcmd", "toolcmd"},
+		{"windows", "tool.cmd::$DATA", "$data"},
+		{"linux", "npm.cmd", "npm.cmd"},
+		{"linux", "/opt/bin/NPM.CMD", "NPM.CMD"},
+		{"darwin", "npm.cmd", "npm.cmd"},
+		{"darwin", "/opt/bin/npm.bat", "npm.bat"},
+	} {
+		if got := CommandName(tc.goos, tc.name); got != tc.want {
+			t.Errorf("CommandName(%q, %q) is %q, want %q", tc.goos, tc.name, got, tc.want)
+		}
+	}
+}
+
+// CommandName gives what ProgramName gives for each name of ProgramName's table that ends in none of
+// .cmd, .bat and .com, so the two read a folder, a drive, the end of a name and its case alike.
+//
+// What it costs when this fails: a gate that refuses by the one and allows by the other reads one name
+// as two programs.
+func TestCommandNameIsProgramNameWhereNoOtherEndingIsLeft(t *testing.T) {
+	t.Parallel()
+	same := 0
+	for _, tc := range programNames() {
+		if strings.HasSuffix(tc.want, ".cmd") || strings.HasSuffix(tc.want, ".bat") || strings.HasSuffix(tc.want, ".com") {
+			continue
+		}
+		same++
+		if got, want := CommandName(tc.goos, tc.name), ProgramName(tc.goos, tc.name); got != want {
+			t.Errorf("CommandName(%q, %q) is %q, and ProgramName gives %q", tc.goos, tc.name, got, want)
+		}
+	}
+	if same == 0 {
+		t.Fatal("no name was compared")
 	}
 }
 

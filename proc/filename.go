@@ -43,17 +43,45 @@ func LocalFileName(id string) string {
 // itself. strings.ToLower also folds the Kelvin sign to k and U+0130 to i, so code that allows a
 // program by its name has to compare the name as written too.
 //
-// Any other extension, as .cmd, .bat or .com, stays on the name, and so do quotes. Where nothing is
-// left, as of an empty name or one that ends in a separator, it is the empty string. Nothing is read
-// from the disk, and programs in two folders may have one name, so it is no proof of which file runs.
+// Any other extension, as .cmd, .bat or .com, stays on the name, and so do quotes; CommandName takes
+// those three off too. Where nothing is left, as of an empty name or one that ends in a separator, it
+// is the empty string. Nothing is read from the disk, and programs in two folders may have one name,
+// so it is no proof of which file runs.
 // ProgramName(goos, FileName(goos, id)) is id for an id in lower case that holds no separator and no
 // .exe of its own.
 func ProgramName(goos, name string) string {
+	return bareName(goos, name, ".exe")
+}
+
+// CommandName is the command that name, a file name or a path, means on the system goos, whichever of
+// Windows' forms its file has. It is for code that refuses a command by its name, as a gate does.
+//
+// On windows it is what ProgramName gives, but the one ending taken off is any of .exe, .cmd, .bat
+// and .com, in any case: npm, NPM.CMD and C:\bin\npm.cmd are all npm. One ending alone goes, so
+// tool.cmd.exe is tool.cmd. The four are fixed and PATHEXT is not read: .ps1, .vbs and .js stay on the
+// name. On every other system it is what ProgramName gives.
+//
+// npm.exe and npm.cmd are two files with one answer, so code that allows a program by its name calls
+// ProgramName, and compares the name as written. What ProgramName says of a stream after the name and
+// of the letters strings.ToLower folds holds here too.
+func CommandName(goos, name string) string {
+	return bareName(goos, name, ".exe", ".cmd", ".bat", ".com")
+}
+
+// bareName is what follows the folder in name on the system goos, and on windows that without the dots
+// and spaces it ends in, in lower case, and then without the first of endings it ends in, once.
+func bareName(goos, name string, endings ...string) string {
 	if goos != "windows" {
 		return name[strings.LastIndex(name, "/")+1:]
 	}
 	name = name[strings.LastIndexAny(name, `/\:`)+1:]
-	return strings.TrimSuffix(strings.ToLower(strings.TrimRight(name, ". ")), ".exe")
+	name = strings.ToLower(strings.TrimRight(name, ". "))
+	for _, e := range endings {
+		if bare, ok := strings.CutSuffix(name, e); ok {
+			return bare
+		}
+	}
+	return name
 }
 
 // LocalProgramName is the program that name, a file name or a path, means on the system this process
