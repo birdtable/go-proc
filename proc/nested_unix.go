@@ -129,16 +129,23 @@ func (g *group) growNested() {
 // process that took a pid since is sent nothing, and one of the group has had the group's own, or,
 // where that was withheld, is sent its own here. A process gone, or out of reach (EPERM), is no error.
 // One whose state could not be read is sent nothing and kept in unread, for the next send, or
-// nestedLeft, to ask again. With g.mu held.
+// nestedLeft, to ask again, and so is each one where the mount itself could not be read. With g.mu held.
 func (g *group) sendNested(term bool) {
 	if len(g.nested) == 0 {
 		return
 	}
+	asked := false
+	g.unread = map[int]error{}
 	err := g.onProcs(func(r procRoot) error {
-		g.unread = map[int]error{}
+		asked = true
 		return g.askNested(g.steps(r), maps.Keys(g.nested), term)
 	})
 	g.nestedErr = errors.Join(g.nestedErr, err)
+	for pid := range g.nested {
+		if !asked && (g.withheld || !g.ownGroup[pid]) {
+			g.unread[pid] = asUnread(pid, err)
+		}
+	}
 }
 
 // steps is how a nested process is asked after and signalled, below r, by the group's own signal.

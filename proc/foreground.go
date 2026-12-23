@@ -57,7 +57,8 @@ type Fore struct {
 // whether the tree held a process other than the program once it had exited, which was then ended,
 // or held the program itself past the context's end; and Held, the program where the context's end
 // could not end it within Grace and the larger of Left and five seconds, as this process may not
-// signal it.
+// signal it, or on Unix could not read it. On Unix Left is true too where a process of the tree, or the
+// program once it had exited, could not be read, with the read's error: what was left may run on.
 type ForeResult struct {
 	Code   int
 	End    EndKind
@@ -74,8 +75,8 @@ const DefaultLeft = time.Minute
 // errForeUnended is a program the context's end did not end within Grace and the larger of Left and
 // five seconds: this process
 // may not end it, as a signal is refused a setuid program (EPERM on Unix), or its job cannot be ended
-// (Windows).
-var errForeUnended = errors.New("proc: the program still ran past Grace and the larger of Left and five seconds after the context's end, as this process may not end it, and was left running; it is in Held")
+// (Windows), or on Unix its state could not be read, with that read's error beside this one.
+var errForeUnended = errors.New("proc: the program still ran past Grace and the larger of Left and five seconds after the context's end, as this process may not end it or could not read its state, and was left running; it is in Held")
 
 var (
 	errForeNegative = fmt.Errorf("%w: Grace is negative", ErrRefused)
