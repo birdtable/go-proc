@@ -53,9 +53,10 @@
 //
 // RunHolding sets the same block and holds the program's files as well: every file is denied, reads
 // included, but those beneath the folders it names, read-write or read-only. On Linux the same
-// Landlock ruleset handles every file right of ABI 6 and grants them only beneath the folders, and
-// the probe adds a file made outside them, read and written before the ruleset, the control, and
-// refused with EACCES behind it, or the program is not run. On macOS the same profile denies every
+// Landlock ruleset handles every file right of ABI 6 and grants them only beneath the folders, with
+// one device beside them, the null device, to read and write, and the probe adds a file made outside
+// them, read and written before the ruleset, the control, and refused with EACCES behind it, or the
+// program is not run. On macOS the same profile denies every
 // file read and write but beneath the folders, which reach the sandbox as parameters, never in the
 // profile's text, and gives back the metadata alone of each folder above them, by its literal name,
 // so a program can resolve a path beneath its folders. Run names no folders, and the program's files
@@ -265,8 +266,9 @@ func blockOn(goos string) Block {
 
 // Folders are the folders a program behind RunHolding's block may reach, each by its absolute path:
 // beneath ReadWrite it reads, runs, writes, makes and removes, and beneath ReadOnly it reads and
-// runs. Every other file is denied, reads and runs included. The program itself is a file like any
-// other, so its folder is among them: the folder of its real file, the one its path ends on once
+// runs. Every other file is denied, reads and runs included, but one on Linux: the null device,
+// /dev/null, is open to read and write whatever the folders are, a read-only /dev among them, since it
+// keeps nothing, and an ioctl on it is refused. The program itself is a file like any other, so its folder is among them: the folder of its real file, the one its path ends on once
 // every symbolic link on it is followed, and on macOS the folder of each of those links and of the
 // program that runs it, if any: a #! script's interpreter, or /bin/sh for a file that is neither a
 // #! script nor a Mach-O program, as execvp runs it. RunHolding and Check walk the path and refuse
@@ -350,8 +352,9 @@ func (n named) with(dirs []string) named {
 // RunHolding checks them, the program's load folders are told and held with the rest, and what
 // RunHolding would refuse is ErrUsage, naming it; with none, the check is Run's, and path is not
 // read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this architecture and Landlock
-// at ABI 6 or later with erratum 2, and with folders /proc/self/fd, without which RunHolding runs
-// nothing, and a temporary folder outside them for the probe; on macOS the system sandbox's program,
+// at ABI 6 or later with erratum 2, and with folders /proc/self/fd and the null device, a character
+// device 1:3 at /dev/null and no link, without either of which RunHolding runs nothing, and a
+// temporary folder outside them for the probe; on macOS the system sandbox's program,
 // and with a read-write folder, beside any other or where a name goes through a link (/tmp and /var are
 // two) or a "..", the disk's name of each folder, read-only ones too, and of the one each such link is in
 // or ".." leads to, which a folder that cannot be opened for reading does not give;

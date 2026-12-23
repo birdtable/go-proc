@@ -72,7 +72,8 @@ for _, p := range sandbox.Programs() {
 
 - `Run(path, args, environ)`: set the block on this process and exec the program. Files stay open.
 - `RunHolding(folders, path, args, environ)`: the same, and every file outside the folders is
-  denied, reads included. The program's loader and libraries are added read-only for you.
+  denied, reads included. The program's loader and libraries are added read-only for you. On Linux
+  `/dev/null` is open too, to read and write.
 - `RunSignals(path, args, environ)`: a block of signals alone. The program and what it starts signal
   each other and no process outside. The network, the files, the streams and every descriptor are as
   without it.
@@ -91,7 +92,8 @@ for _, p := range sandbox.Programs() {
 
 - **Linux 6.12 or later (amd64, arm64):** no privilege and no namespace. Landlock ABI 6 or later
   with erratum 2, a seccomp filter, and a probe before every run that proves the block holds. If
-  any step is missing, the program is not run. `RunSignals` needs Landlock alone, on any
+  any step is missing, the program is not run. `RunHolding` also needs `/proc` and a real
+  `/dev/null`. `RunSignals` needs Landlock alone, on any
   architecture, and has no probe.
 - **macOS:** the system sandbox, `sandbox-exec`, with a profile that denies the network and signals
   to processes outside, or for `RunSignals` those signals alone.

@@ -6,8 +6,8 @@ The reference for [`sandbox`](../sandbox). The package doc on
 ## What a caller may claim
 
 On Linux 6.12 or later, the program runs with the network closed, and with RunHolding its files
-held to the named folders and the folders its loader and libraries load from, proved by the probe
-before each run. On macOS
+held to the named folders, the folders its loader and libraries load from and the null device,
+proved by the probe before each run. On macOS
 the program runs under the system sandbox with the network and signals to processes outside denied,
 and is not contained. Elsewhere the program is not run. What RunSignals gives, which is less, is
 [below](#signals-alone). A caller may not say a program is contained on macOS, nor that a file a
@@ -241,4 +241,24 @@ error names the folder and the length it could reach, never the kernel's bare EI
 shorter folder in `Folders.Probe`, or in TMPDIR for Run.
 
 RunHolding also needs /proc mounted on Linux: without /proc/self/fd the run is refused with
-ErrNoBlock, and Check with folders says so first.
+ErrNoBlock, and Check with folders says so first. It needs the null device as well, as the next
+section says.
+
+## The null device on Linux
+
+Behind RunHolding a program on Linux may read and write one file beneath no folder: the null device,
+/dev/null. A program that throws its output away, or starts a child with no input named, needs it, and
+it keeps nothing that is written to it. There is no switch for it.
+
+  - It has two Landlock rights, to read a file and to write one. A shell's `> /dev/null` needs no
+    more: an open that cuts a device to nothing does not ask for the right to truncate. An ioctl on it
+    is refused, so a program that asks whether it is a terminal gets EACCES, where it gets ENOTTY with
+    no block.
+  - No other device comes with it, /dev/zero among them, nor the list of /dev, nor a file named null in
+    another folder.
+  - This widens the block by that one device: a caller that holds /dev or / read-only has one file
+    beneath it that the program can write.
+  - The block opens /dev/null following no link, and grants what it opened only if that is the null
+    device, the character device 1:3. Where it is missing, or a file, a link or another device is in its
+    place, as in a container with a /dev of its own, the run is refused with ErrNoBlock naming it, and
+    Check with folders says so first. Run, RunSignals and Check with no folder do not ask.
