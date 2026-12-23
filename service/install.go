@@ -72,6 +72,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := p.hasBody(); err != nil {
+		return err
+	}
 	if err := socketFree(p.Socket); err != nil {
 		return err
 	}
@@ -756,7 +759,7 @@ func parked(p Plan) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the plist %s could not be read: %w", p.Files[0].Path, err)
 	}
-	return bytes.Equal(body, p.Files[0].Bytes()), nil
+	return len(body) > 0 && bytes.Equal(body, p.Files[0].Bytes()), nil
 }
 
 // plistThere is whether a plist, of any bytes, is at the plan's path, where launchd takes it at the

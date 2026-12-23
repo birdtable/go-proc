@@ -55,6 +55,9 @@ func enable(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
+	if err := p.hasBody(); err != nil {
+		return err
+	}
 	if err := socketFree(p.Socket); err != nil {
 		return err
 	}
@@ -90,6 +93,9 @@ func disable(ctx context.Context, h host, p Plan, run Runner) error {
 	}
 	switch h.goos {
 	case "windows":
+		if err := p.hasBody(); err != nil {
+			return err
+		}
 		off, err := triggered(p, false)
 		if err != nil {
 			return err
