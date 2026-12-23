@@ -116,13 +116,22 @@ type ownCut struct{ Ended }
 var errNoTree = fmt.Errorf("proc: this system gives the runner no way to kill a child's whole tree, so it runs nothing here: %w", errors.ErrUnsupported)
 
 // The refusals Run makes: the caller's program never starts, and each comes before anything starts,
-// but the one Limits.Contained names for a shim that never said it was ready.
+// but a start that failed, and the one Limits.Contained names for a shim that never said it was ready.
 var (
 	// ErrRefused is wrapped by each refusal, so a caller tells a refused run from one that ran: the
 	// caller's program never runs, and nothing else is started for it. On Linux a run held to
-	// Limits.TreeMemory may have made its cgroup before the refusal, and removed it again. One
-	// refusal comes after the start: a Contained run whose shim never said it was ready. Where the
-	// start skipped the shim, its program ran, unheld, to its end, and its output is not given.
+	// Limits.TreeMemory may have made its cgroup before the refusal, and removed it again. A start
+	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
+	// file, a file with no execute bit or one that is no program: the system's error is inside, so
+	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
+	// Limits.Contained says. On macOS two starts go through a shim and differ. A PriorityLow run whose
+	// program the shim cannot start matches ErrNotHeld and errors.ErrUnsupported too, with the system's
+	// error as text alone, so fs.ErrNotExist and the errno do not match. A Disclaim run without
+	// PriorityLow is no refusal: it ends with code 127 and why on its stderr, as Disclaim says. A ctx
+	// that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
+	// program may have run an instruction, which is then ended, does not match it. One other refusal
+	// comes after the start: a Contained run whose shim never said it was ready. Where the start skipped
+	// the shim, its program ran, unheld, to its end, and its output is not given.
 	ErrRefused = errors.New("proc: the run is refused and its program was not started")
 
 	// ErrNotHeld is matched by each refusal of what this system cannot hold here, as the caller
@@ -646,8 +655,9 @@ type Result struct {
 	// either listing counts: one whose exec is finishing as its parent exits is in no listing for a
 	// moment after the stop. A process of the group whose parent has ended is reaped by its pid
 	// namespace's init: under an init that never reaps, as a container's may be, it stays a zombie of
-	// the group, and Left reads true. A listing, or the stop before it,
-	// that fails is true, and so is Left on the BSDs, which list no group here. On Windows it is the
+	// the group, and Left reads true. A listing, or the stop before it, that fails is true, and so is
+	// Left on the BSDs, which list no group here. So is a look, after the kill, at the processes it
+	// had read outside the group that could not be made: its error is Run's. On Windows it is the
 	// job's count of live processes, read after the program's wait returns, and after the wait for
 	// the killed where the run was ended, and before the job is closed. A console host Windows
 	// started for the tree, which ends only after the last process on its console, is waited for, up to five seconds, when such hosts alone are left; one still there
@@ -1021,7 +1031,9 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 	return cmd
 }
 
-// Run runs c and returns what its program printed and how it exited. A refused c starts nothing.
+// Run runs c and returns what its program printed and how it exited. A refused c starts nothing, and
+// a c whose program could not be started is refused too: the error wraps ErrRefused, with the
+// system's own inside, but on macOS as ErrRefused says of PriorityLow and Disclaim.
 //
 // The program runs in a tree of its own, killed whole when the run ends: at its Timeout, when it
 // writes more than MaxOutput bytes to one stream, when ctx ends, and when the program exits on its
@@ -1171,6 +1183,16 @@ func startErr(ctx context.Context, tree *runCgroup, err error) error {
 		return errors.Join(cutBy(context.Cause(ctx))...)
 	}
 	return tree.startFailed(err)
+}
+
+// notStarted is err, why a program was not started, as a refusal: inside errRefused, with all err
+// matches kept. Nil, and an err that is a refusal already, are given as they are. Only an err after
+// which the program has run no instruction may be given to it.
+func notStarted(err error) error {
+	if err == nil || errors.Is(err, errRefused) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errRefused, err)
 }
 
 // kindOf is a peak with the kind this system's reading counts (peakKind), or PeakNone if not read.

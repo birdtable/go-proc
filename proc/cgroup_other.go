@@ -24,8 +24,5 @@ func (*runCgroup) bound(context.Context) {}
 // started has nothing to close here.
 func (*runCgroup) started() error { return nil }
 
-// startFailed is err as it is here.
-func (*runCgroup) startFailed(err error) error { return err }
-
 // end has nothing to end here.
 func (*runCgroup) end(bool) error { return nil }

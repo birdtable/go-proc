@@ -197,8 +197,8 @@ maintainer asks for the full run, and daily on main on those three and on Linux 
 arm64 and macOS on amd64. Built on Solaris, illumos and AIX.
 
 Where a system can't hold what you ask, you get an error before anything starts. A run this
-system can't make wraps `proc.ErrRefused`, and a call it has no way to make wraps
-`errors.ErrUnsupported`. In short:
+system can't make wraps `proc.ErrRefused`, as does one whose program can't be started, and a call it
+has no way to make wraps `errors.ErrUnsupported`. In short:
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
   `sandbox` needs Linux 6.12 or later, on amd64 or arm64 for all but `sandbox.RunSignals`, which
@@ -207,7 +207,8 @@ system can't make wraps `proc.ErrRefused`, and a call it has no way to make wrap
   `proc.WatchExits` reports them as gone, with `proc.ErrNoProcess`.
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
-  with `Terminal` and a console. `load.Busy` works on Windows only.
+  with `Terminal` and a console. `load.Busy` works on Windows only. `proc.NarrowUmask` does nothing
+  there, as Windows has no umask.
 - `proc.SwitchesOf`, a process's context switches: Linux gives voluntary, involuntary and their
   total, for the calling process its own totals, threads that ended included, and for another
   summed over its living threads. macOS gives the total alone, threads that ended included, and

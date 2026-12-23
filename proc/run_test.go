@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -377,7 +378,8 @@ func TestAnExtraFilesEntryThatIsNoFileIsRefused(t *testing.T) {
 // TestTheProgramFileRefusalsAreExportedAndToldApart: ErrBatch and ErrNotProgram each wrap
 // ErrRefused and neither matches the other, on every system. On Windows Run refuses a .bat by
 // ErrBatch alone and a .ps1 by ErrNotProgram alone, each with Code -1, though neither file is
-// there; on any other system neither run is refused, and neither error comes back.
+// there; on any other system each run is a failed start, of a file that is not there, and neither
+// error comes back.
 //
 // What it costs when this fails: a caller that words each refusal its own way, by errors.Is,
 // gives a batch file the words of a script, or of a run that ran, or has to repeat Run's Windows
@@ -410,8 +412,8 @@ func TestTheProgramFileRefusalsAreExportedAndToldApart(t *testing.T) {
 		switch {
 		case programsOnly && (!errors.Is(err, r.want) || errors.Is(err, r.not) || res.Code != -1):
 			t.Errorf("Run(%s) gave code %d and %v, want code -1 and %v alone", r.name, res.Code, err, r.want)
-		case !programsOnly && (errors.Is(err, ErrRefused) || errors.Is(err, ErrBatch) || errors.Is(err, ErrNotProgram)):
-			t.Errorf("Run(%s) gave %v, want no refusal off Windows", r.name, err)
+		case !programsOnly && (!errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrBatch) || errors.Is(err, ErrNotProgram)):
+			t.Errorf("Run(%s) gave %v, want the failed start of a file that is not there, and neither error, off Windows", r.name, err)
 		}
 	}
 }
@@ -1056,8 +1058,8 @@ func TestARunOfFileStartsTheOpenFileNotWhatItsNameNamesLater(t *testing.T) {
 	}
 	control := helperCmd(t, "argv")
 	control.Path = opened
-	if res, err := Run(t.Context(), control); err == nil || errors.Is(err, ErrRefused) {
-		t.Errorf("Run with Path at the swapped name: %v, Code %d, want it to start the swapped file and fail", err, res.Code)
+	if res, err := Run(t.Context(), control); !errors.Is(err, syscall.ENOEXEC) {
+		t.Errorf("Run with Path at the swapped name: %v, Code %d, want it to start the swapped file and fail with ENOEXEC", err, res.Code)
 	}
 	r, w, err := os.Pipe()
 	if err != nil {

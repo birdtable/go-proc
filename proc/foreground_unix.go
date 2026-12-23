@@ -51,7 +51,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	check, err := startAt(cmd, f.Priority, env, cmd.Start)
 	if err != nil {
-		return res, err
+		return res, notStarted(err)
 	}
 	pid := cmd.Process.Pid
 	if by.began != nil {

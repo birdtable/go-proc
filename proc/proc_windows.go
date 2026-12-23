@@ -204,22 +204,23 @@ func queryJob(job windows.Handle, class int32, info uintptr, size uint32, betwee
 // ends it running, WhyLimit, watches ctx as exec's Start would (watchCtx), and resumes the child. A
 // ctx already ended starts nothing and is its error, as exec's Start gives it. A child that cannot be
 // held or resumed is ended with the job and reaped, and one whose ctx ended while it was suspended is
-// ended with the job, before it runs.
+// ended with the job, before it runs. Each error but the ctx's own is a refusal (notStarted), as the
+// child was not made or is still suspended, unless resume says that it may have run.
 func (g *group) start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return errors.Join(err, g.stop())
 	}
 	l, err := born(g.cmd, g.job)
 	if err != nil {
-		return errors.Join(err, g.stop())
+		return errors.Join(notStarted(err), g.stop())
 	}
 	g.leader = l
 	if g.pinned, err = holdLeader(l); err != nil {
-		return errors.Join(err, g.stop(), g.reap())
+		return errors.Join(notStarted(err), g.stop(), g.reap())
 	}
 	if g.lim.TreeMemory > 0 {
 		if err := holdJob(g.job, g.lim, g.breakaway); err != nil {
-			return errors.Join(fmt.Errorf("proc: holding the child's job to its memory limit: %w", err), g.stop(), g.reap())
+			return errors.Join(notStarted(fmt.Errorf("proc: holding the child's job to its memory limit: %w", err)), g.stop(), g.reap())
 		}
 	}
 	if ctx.Done() != nil {
@@ -304,7 +305,7 @@ func (g *group) run() error {
 	defer g.mu.Unlock()
 	if g.cut {
 		if err := windows.TerminateJobObject(g.job, 1); err != nil {
-			return fmt.Errorf("proc: ending the child's job, whose context ended before the child ran: %w", err)
+			return notStarted(fmt.Errorf("proc: ending the child's job, whose context ended before the child ran: %w", err))
 		}
 		return nil
 	}
@@ -532,26 +533,40 @@ func (g *group) limited() bool { return g.watch.limited() }
 // inCgroup places nothing: the job holds the tree here, and no run has a cgroup.
 func (*group) inCgroup(*runCgroup) error { return nil }
 
+// startFailed is err as it is: start has said which of its errors are refusals (notStarted), as a
+// step after the program's resume can fail too, and the program may have run by then.
+func (*runCgroup) startFailed(err error) error { return err }
+
 // resume resumes the threads of process pid, started suspended with the one thread. born closes
-// the thread's handle CreateProcess gave it, so the thread is found by a snapshot of its owner.
+// the thread's handle CreateProcess gave it, so the thread is found by a snapshot of its owner. An
+// error with no thread resumed is a refusal (resumedErr), as the process has run nothing; one that
+// comes after is not, as the process may have run by then.
 func resume(pid uint32) error {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
-		return fmt.Errorf("proc: listing the threads to resume the child: %w", err)
+		return notStarted(fmt.Errorf("proc: listing the threads to resume the child: %w", err))
 	}
-	found, err := resumed(snap, pid)
-	err = errors.Join(err, windows.CloseHandle(snap))
-	if err == nil && found == 0 {
-		err = fmt.Errorf("proc: no thread of the child %d to resume", pid)
-	}
-	return err
+	ran, err := resumed(snap, pid)
+	return resumedErr(pid, ran, errors.Join(err, windows.CloseHandle(snap)))
 }
 
-// resumed resumes each thread of process pid in the snapshot snap, and says how many.
-func resumed(snap windows.Handle, pid uint32) (int, error) {
+// resumedErr is resume's error for process pid, of which a thread was resumed, ran, or none was, and
+// err what went wrong: a refusal where none was, nil err too, and else err as it is.
+func resumedErr(pid uint32, ran bool, err error) error {
+	switch {
+	case ran:
+		return err
+	case err == nil:
+		err = fmt.Errorf("proc: no thread of the child %d to resume", pid)
+	}
+	return notStarted(err)
+}
+
+// resumed resumes each thread of process pid in the snapshot snap, and says whether it resumed one,
+// with an error too: the process may have run from then on.
+func resumed(snap windows.Handle, pid uint32) (ran bool, _ error) {
 	var te windows.ThreadEntry32
 	te.Size = uint32(unsafe.Sizeof(te))
-	found := 0
 	var err error
 	for err = windows.Thread32First(snap, &te); err == nil; err = windows.Thread32Next(snap, &te) {
 		if te.OwnerProcessID != pid {
@@ -559,18 +574,18 @@ func resumed(snap windows.Handle, pid uint32) (int, error) {
 		}
 		th, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, te.ThreadID)
 		if err != nil {
-			return found, fmt.Errorf("proc: opening the child's thread %d: %w", te.ThreadID, err)
+			return ran, fmt.Errorf("proc: opening the child's thread %d: %w", te.ThreadID, err)
 		}
 		_, err = windows.ResumeThread(th)
+		ran = ran || err == nil
 		if err = errors.Join(err, windows.CloseHandle(th)); err != nil {
-			return found, fmt.Errorf("proc: resuming the child's thread %d: %w", te.ThreadID, err)
+			return ran, fmt.Errorf("proc: resuming the child's thread %d: %w", te.ThreadID, err)
 		}
-		found++
 	}
 	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
-		return found, fmt.Errorf("proc: listing the child's threads: %w", err)
+		return ran, fmt.Errorf("proc: listing the child's threads: %w", err)
 	}
-	return found, nil
+	return ran, nil
 }
 
 // bareNames are the names Bare gives a child here: PATH, LANG, the home names, and systemNames.

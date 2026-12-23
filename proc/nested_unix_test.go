@@ -140,6 +140,50 @@ func TestARunsFailedReadOfItsTreeIsItsError(t *testing.T) {
 	}
 }
 
+// lookedAt runs, by Run with a Timeout of three seconds, the helper run-nested, as nestedRun does,
+// with last standing in for read n of its tree, or for none where n is 0, and gives what Run gave
+// and how many reads it made. The last read is the look at whether a nested process is still alive
+// (nestedLeft), after every read that finds or signals one.
+func lookedAt(t *testing.T, n int, last func(act func(procRoot) error) error) (res Result, reads int, err error) {
+	t.Helper()
+	c := helperCmd(t, "run-nested", filepath.Join(t.TempDir(), "pid"), "-", strconv.Itoa(os.Getpid()))
+	c.Timeout = 3 * time.Second
+	c.seam = &seams{procs: func(act func(procRoot) error) error {
+		if reads++; reads == n {
+			return last(act)
+		}
+		return withProcs(act)
+	}}
+	res, err = Run(t.Context(), c)
+	if !endedWith(err, WhyDeadline) {
+		t.Fatalf("Run = %+v, %v, want it ended by its Timeout", res, err)
+	}
+	return res, reads, err
+}
+
+// TestARunThatCannotLookAtWhatItsKillReachedIsLeft: a run ended by its Timeout, whose kill read a
+// nested run's processes and whose later look at whether one is alive fails, has Left true and the
+// failed read in its error. The same run with every read passing, the control, has Left false, and
+// so has one whose look was made and whose mount then failed to close.
+//
+// What it costs when this fails: a caller that reads Left false takes a tree nobody looked at for one
+// that has ended, and starts on what a process of it still holds.
+func TestARunThatCannotLookAtWhatItsKillReachedIsLeft(t *testing.T) {
+	t.Parallel()
+	res, n, err := lookedAt(t, 0, nil)
+	if res.Left || errors.Is(err, errStandInRead) || n < 2 {
+		t.Fatalf("Run with every read passing: Left %v, %d reads, %v, want Left false and at least the kill's read and the look", res.Left, n, err)
+	}
+	res, reads, err := lookedAt(t, n, func(func(procRoot) error) error { return errStandInRead })
+	if !res.Left || !errors.Is(err, errStandInRead) || reads != n {
+		t.Errorf("Run whose look failed: Left %v, %d reads, %v, want Left true, %d reads and the failed read", res.Left, reads, err, n)
+	}
+	res, reads, err = lookedAt(t, n, func(act func(procRoot) error) error { return errors.Join(withProcs(act), errStandInRead) })
+	if res.Left || reads != n {
+		t.Errorf("Run whose look was made and whose mount failed to close: Left %v, %d reads, %v, want Left false and %d reads", res.Left, reads, err, n)
+	}
+}
+
 // TestARunsReadOfItsTreeThatFailsOnceIsReadAgain: a run with a Grace, whose program ignores SIGTERM,
 // whose read of its tree fails at the kill's first signal reads it again before its SIGKILL, and so has ended its nested run's
 // grandchild once it returns; the failure is in its error.

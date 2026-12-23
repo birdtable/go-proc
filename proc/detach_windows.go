@@ -196,13 +196,14 @@ func jobName() string {
 // (outerJobRefuses), and with PriorityReset, to be in the ordinary class (classRefuses). A leader not
 // made is no tree, and nothing runs. A leader that did not leave, is in another class, is not given
 // its handle, not resumed, or whose guard is not lifted, is ended with guard, and with what it
-// started that did not leave, and reaped: what it costs is the tree, which Start does not give. at is
-// detachWith's.
+// started that did not leave, and reaped: what it costs is the tree, which Start does not give. An
+// error before the resume is a refusal (notStarted), as the leader has run nothing, and so is a
+// resume's that resumed nothing; one after it is not. at is detachWith's.
 func admit(guard, job windows.Handle, cmd *process, d Detached, at func(startStage, int)) (*Leader, error) {
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	l, err := born(cmd, guard, job)
 	if err != nil {
-		return nil, err
+		return nil, notStarted(err)
 	}
 	reached := func(s startStage) {
 		if at != nil {
@@ -219,6 +220,7 @@ func admit(guard, job windows.Handle, cmd *process, d Detached, at func(startSta
 	if err == nil {
 		err = give(job, l)
 	}
+	err = notStarted(err)
 	if err == nil {
 		reached(stageGiven)
 		err = resume(uint32(l.Pid())) //nolint:gosec // G115: a Windows pid is a DWORD, which os keeps as an int

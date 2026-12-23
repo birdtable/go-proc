@@ -100,7 +100,8 @@ var (
 // after the kill where the program had exited by itself, and after the context's end for ten seconds
 // and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
 // a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
-// context that has already ended, as Run starts nothing then. A program that has started and whose
+// context that has already ended, as Run starts nothing then. A program that could not be started is
+// refused as Run refuses it, wrapping ErrRefused. A program that has started and whose
 // tree cannot be named is ended as Start ends one, and as there, where this process ignores SIGCHLD
 // and the program has exited by then, nothing is signalled and what it had started runs on.
 func Foreground(ctx context.Context, f Fore) (ForeResult, error) {

@@ -151,17 +151,26 @@ func (g *group) nestedFault() error {
 }
 
 // nestedLeft is whether a process of tree, a snapshot whose kill has been sent, is still alive once
-// endSettle has passed or none is: one the kill did not end, which Left counts.
+// endSettle has passed or none is: one the kill did not end, which Left counts. Where they could not
+// be looked at, whether one is alive is not known: it is true, and the error is the run's
+// (nestedFault). A mount that only failed to close after the look leaves what the look gave.
 func (g *group) nestedLeft(tree map[int]uint64) bool {
 	if len(tree) == 0 {
 		return false
 	}
-	left := false
-	_ = g.onProcs(func(r procRoot) error { //nolint:errcheck // a mount that cannot be read leaves left false: the kill's own error says so
+	left, looked := false, false
+	err := g.onProcs(func(r procRoot) error {
 		s := unixSteps(r, 0, 0, false)
 		s.waitFor(tree, s.now().Add(endSettle))
 		left = slices.ContainsFunc(slices.Collect(maps.Keys(tree)), func(p int) bool { return s.alive(p, tree[p]) })
+		looked = true
 		return nil
 	})
-	return left
+	if looked {
+		return left
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.nestedErr = errors.Join(g.nestedErr, err)
+	return true
 }

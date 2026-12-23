@@ -194,7 +194,11 @@ never quietly gives you less. What each system refuses, by name:
 | Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `ThreadsOf`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession`; `Cmd.AllowBreakaway` with any `Limits`; `Detached.Breakaway` from a job that doesn't let the tree go, with `ErrNoBreakaway`; `Detached.Priority` of `PriorityReset` from a job that holds its processes to another class | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average; `Busy` on a machine of more than one processor group | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
 | FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Cmd.EndWithParent`, `Detached.EndWithParent`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines`, `CmdlinesContext`, `Footprint`, `SwitchesOf` and `WatchExits`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
-A refused `Run` wraps `ErrRefused`, and a call this system has no way to make wraps
+A refused `Run` wraps `ErrRefused`, and so does a `Run`, `Start` or `Foreground` whose program could
+not be started, with the system's own error inside; on Windows a start that fails once the program may
+have run doesn't. On macOS a `PriorityLow` program that can't be started matches `ErrNotHeld` as
+well, with the system's error as text alone, and a `Disclaim` one without `PriorityLow` is no refusal:
+the run ends with code 127 and why on its stderr. A call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
 `load.Read`'s `ErrNoAverage`; `load.Busy`'s and `awake`'s match `errors.ErrUnsupported` alone. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each
