@@ -1,0 +1,4 @@
+kind: Fixed
+body: |-
+    `proc.Result.Left` is true, and `Run`'s error says why, where a run's kill reached processes outside its group and whether one is still alive then couldn't be read, on Linux and macOS. It read false, with no error, as if they had all ended.
+time: 2026-12-23T10:01:00.000000+00:00

@@ -24,8 +24,14 @@ func (*runCgroup) bound(context.Context) {}
 // started has nothing to close here.
 func (*runCgroup) started() error { return nil }
 
-// startFailed is err as it is here.
-func (*runCgroup) startFailed(err error) error { return err }
+// startFailed is err, a failed start, inside ErrRefused (notStarted), but where a start may fail once
+// its program has run (startMayRun): there the start itself has said which of its errors are refusals.
+func (*runCgroup) startFailed(err error) error {
+	if startMayRun {
+		return err
+	}
+	return notStarted(err)
+}
 
 // end has nothing to end here.
 func (*runCgroup) end(bool) error { return nil }

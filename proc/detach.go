@@ -200,7 +200,9 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // session does, and on Windows one that asks to, where AllowBreakaway is set. A d refused as Run
 // refuses a Cmd's Path starts nothing, and so does a system with no tree to name, and on Linux a
 // /proc that is not the root of a proc file system or not this pid namespace's own: the error then
-// wraps errors.ErrUnsupported. On Linux a failed close of the descriptor that check opened is an
+// wraps errors.ErrUnsupported. A program that could not be started, as a Path that names no file, is
+// refused as Run refuses it: the error wraps ErrRefused, with the system's own inside, and there is no
+// tree. On Linux a failed close of the descriptor that check opened is an
 // error returned with the tree, which runs: a caller that has an error and a Tree with an ID stops
 // the tree by it, which no later call can name again. On Unix a program that has started and whose
 // tree cannot be named is killed, with its group, and the error returned; but where this process

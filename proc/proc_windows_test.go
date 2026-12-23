@@ -682,3 +682,30 @@ func TestAConsoleHostThatHasEndedWhileHeldIsGone(t *testing.T) {
 		t.Errorf("consoleHost of a helper that has ended, a handle to it held: %v, image %q, want errGone and none", err, image)
 	}
 }
+
+// TestAResumeThatFailedIsARefusalOnlyWhereNoThreadWasResumed: resumedErr gives a resume that failed
+// with no thread resumed, and one that found no thread, as ErrRefused with the cause inside, and one
+// that failed after a thread was resumed as it is, not ErrRefused; a resume with no error is none. A
+// resume of a pid no process has, the pid 1, which no Windows process is given, is ErrRefused.
+//
+// What it costs when this fails: a program that ran, and was ended, reads as one that never ran, and
+// its caller runs it again.
+func TestAResumeThatFailedIsARefusalOnlyWhereNoThreadWasResumed(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("a step of the resume failed")
+	if err := resumedErr(1, false, cause); !errors.Is(err, ErrRefused) || !errors.Is(err, cause) {
+		t.Errorf("a resume that resumed no thread and failed: %v, want ErrRefused with the cause inside", err)
+	}
+	if err := resumedErr(1, false, nil); !errors.Is(err, ErrRefused) {
+		t.Errorf("a resume that found no thread: %v, want ErrRefused", err)
+	}
+	if err := resumedErr(1, true, cause); !errors.Is(err, cause) || errors.Is(err, ErrRefused) {
+		t.Errorf("a resume that failed after it resumed a thread: %v, want the cause and not ErrRefused", err)
+	}
+	if err := resumedErr(1, true, nil); err != nil {
+		t.Errorf("a resume that resumed a thread with no error: %v, want none", err)
+	}
+	if err := resume(1); !errors.Is(err, ErrRefused) {
+		t.Errorf("a resume of a pid no process has: %v, want ErrRefused", err)
+	}
+}

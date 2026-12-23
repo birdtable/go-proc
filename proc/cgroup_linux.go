@@ -1256,7 +1256,8 @@ func shimFailed(b []byte) error {
 	return fmt.Errorf("%w: %w, its report %q", errRefused, errShimEnded, b)
 }
 
-// startFailed is err, a failed start of t's tree, for a contained t inside errNoContained where its
+// startFailed is err, a failed start of t's tree, inside ErrRefused (notStarted), as every error of a
+// start here comes before the program runs; for a contained t inside errNoContained where its
 // errno is one the clone and its namespaces give a host that refuses them (hostStartErrnos), and
 // else inside ErrRefused alone: an errno not known to be the host's is read as the run's own, so a
 // caller keeps its limits.
@@ -1264,7 +1265,7 @@ func (t *runCgroup) startFailed(err error) error {
 	var errno syscall.Errno
 	switch {
 	case t == nil || !t.contained:
-		return err
+		return notStarted(err)
 	case errors.As(err, &errno) && slices.Contains(hostStartErrnos(), errno):
 		return fmt.Errorf("%w: the start failed, as it does where the kernel or a security module refuses an unprivileged user namespace: %w", errNoContained, err)
 	}

@@ -17,3 +17,7 @@ func oldWindows() error { return nil }
 
 // programsOnly is whether Run starts only a program file, by its name: only on Windows.
 const programsOnly = false
+
+// startMayRun is whether a start that failed may have run its program: not here, where the start is
+// one fork and exec, which gives its error before the program's first instruction.
+const startMayRun = false

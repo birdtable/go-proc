@@ -70,7 +70,7 @@ func detachWith(cmd *process, d Detached, r procRoot, here string, by detachSeam
 	detachFromTerminal(cmd)
 	held := clonePidfd(cmd, (*os.Process).WithHandle)
 	if err := cmd.Start(); err != nil {
-		return Tree{}, line.startFailed(err)
+		return Tree{}, line.startFailed(notStarted(err))
 	}
 	fd := held()
 	pid := cmd.Process.Pid

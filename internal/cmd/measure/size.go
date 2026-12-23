@@ -436,7 +436,13 @@ import (
 // 26787 is that 26745 and 42 of NarrowUmask, which takes the write right of group and others from what
 // a process makes: the call and its doc (umask.go 20), the mask read and set (umask_unix.go 16), and
 // nothing done where there is no umask (umask_other.go 6).
-const Ceiling = 26787
+// 26846 is that 26787 and 59 of a failed start that is a refusal, and of a look at what a kill reached
+// that could not be made, which reads Left: the wrap and the docs of ErrRefused, Run and Left (run.go
+// 19), Windows's resume, which says whether the program may have run (proc_windows.go 15,
+// detach_windows.go 2), the look (nested_unix.go 9), each system's failed start (cgroup_other.go 6,
+// start_other.go 4, cgroup_linux.go 1), and the docs of Start and Foreground (detach.go 2,
+// foreground.go 1).
+const Ceiling = 26846
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

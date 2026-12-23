@@ -1464,8 +1464,9 @@ func othersLocked() string {
 // TestAContainedStartIsErrNotHeldOnlyForTheHostsErrnos: startFailed gives a contained tree's failed
 // start errNoContained, so ErrNotHeld, for each errno of hostStartErrnos, and ErrRefused alone,
 // neither ErrNotHeld nor errors.ErrUnsupported, for any other: arguments the exec refuses, and an
-// error with no errno. EACCES is the host's, as a Contained start enters no Dir. The
-// error is inside each; a tree not contained, or none, gives the error as it is.
+// error with no errno. EACCES is the host's, as a Contained start enters no Dir. The error is inside
+// each; a tree not contained, or none, gives each ErrRefused alone too, since a fork
+// and exec that failed ran nothing, whatever its errno, and says nothing of what this host can hold.
 //
 // What it costs when this fails: a start the caller's own Cmd failed reads as a host that cannot
 // contain the run, and the caller runs it again without Contained; or a host that refuses the
@@ -1482,8 +1483,8 @@ func TestAContainedStartIsErrNotHeldOnlyForTheHostsErrnos(t *testing.T) {
 			t.Errorf("a contained start that failed with %v: %v, want it inside ErrRefused, and errNoContained and ErrNotHeld %v", errno, err, host)
 		}
 		for _, tree := range []*runCgroup{nil, {}} {
-			if got := tree.startFailed(start(errno)); got.Error() != start(errno).Error() || errors.Is(got, ErrRefused) {
-				t.Errorf("a start not contained that failed with %v: %v, want it as it is", errno, got)
+			if got := tree.startFailed(start(errno)); !errors.Is(got, errno) || !errors.Is(got, ErrRefused) || errors.Is(got, ErrNotHeld) {
+				t.Errorf("a start not contained that failed with %v: %v, want it inside ErrRefused, and not ErrNotHeld", errno, got)
 			}
 		}
 	}
