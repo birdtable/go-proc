@@ -1,7 +1,6 @@
 package proc
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"iter"
@@ -211,9 +210,9 @@ type endPlan struct {
 }
 
 // endMissed is what an end of a tree could not read, for the next end of it: tree, each process still
-// alive that it could not read when it was last to be sent something, which the next end asks too, as
-// once the root has exited no read finds it from there; err, those failed reads; and rest, the
-// end's other errors, which no later ask of those takes back.
+// alive that it could not read when it was last to be sent something or looked at, which the next end
+// asks too, as once the root has exited no read finds it from there; err, those failed reads, or why
+// the end was refused, which the next one takes back; and rest, the end's other errors, which none does.
 type endMissed struct {
 	tree      map[int]uint64
 	err, rest error
@@ -229,7 +228,7 @@ func endAll(s endedSteps, start func(map[int]tabEntry) map[int]uint64, p endPlan
 	tree, err := s.firstTree(start, &p)
 	if tree == nil {
 		if p.missed != nil {
-			p.missed.err, p.missed.rest = nil, err
+			p.missed.err, p.missed.rest = err, nil
 		}
 		return TreeEnd{}, err
 	}
@@ -333,15 +332,18 @@ func (s endedSteps) waitFor(tree map[int]uint64, deadline time.Time, again func(
 }
 
 // look is each process of tree that is alive, with the failed read of each such one whose state could
-// not be read now, or, by unread, could not be when it was last to be ended.
+// not be read now, which it adds to unread, or, by unread, could not be when it was last to be ended.
 func (s endedSteps) look(tree map[int]uint64, unread map[int]error) (map[int]uint64, error) {
 	alive := map[int]uint64{}
 	var errs []error
 	for _, pid := range slices.Sorted(maps.Keys(tree)) {
 		is, err := s.alive(pid, tree[pid])
+		if err != nil {
+			unread[pid] = err
+		}
 		if is {
 			alive[pid] = tree[pid]
-			errs = append(errs, cmp.Or(err, unread[pid]))
+			errs = append(errs, unread[pid])
 		}
 	}
 	return alive, errors.Join(errs...)

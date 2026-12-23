@@ -185,6 +185,35 @@ func TestARunThatCannotLookAtWhatItsKillReachedIsLeft(t *testing.T) {
 	}
 }
 
+// TestARunThatCannotReadTheMountAtItsKillKillsInItsWait: a run ended by its Timeout, whose read of the
+// proc mount passes as its tree is first read and fails at each signal to it, kills its nested run's
+// grandchild in the wait after them, once the mount reads: Left is false, the grandchild has ended,
+// and the failed read is in the error.
+//
+// What it costs when this fails: a nested run's process that no kill was sent to runs on, though the
+// mount could be read again in time.
+func TestARunThatCannotReadTheMountAtItsKillKillsInItsWait(t *testing.T) {
+	t.Parallel()
+	_, n, err := lookedAt(t, 0, nil)
+	if n < 3 {
+		t.Fatalf("Run with every read passing: %d reads, %v, want the first, one for the kill and the look", n, err)
+	}
+	file := filepath.Join(t.TempDir(), "pid")
+	c := helperCmd(t, "run-nested", file, "-", strconv.Itoa(os.Getpid()))
+	c.Timeout = 3 * time.Second
+	reads := 0
+	c.seam = &seams{procs: func(act func(procRoot) error) error {
+		if reads++; reads > 1 && reads < n {
+			return errStandInRead
+		}
+		return withProcs(act)
+	}}
+	res, err := Run(t.Context(), c)
+	if pid := readPid(t, file); res.Left || !endedWith(err, WhyDeadline) || !errors.Is(err, errStandInRead) || !nestedEnded(t, pid) {
+		t.Errorf("Run: Left %v, %v; want Left false, its Timeout's end, the failed read, and the grandchild %d ended", res.Left, err, pid)
+	}
+}
+
 // unreadRun runs, by Run with a Timeout of three seconds, the helper run-nested, as nestedRun does,
 // with the first fails reads of whether the nested grandchild is alive, or each where fails is below
 // 0, failing with errStandInEntry. It gives what Run gave, and the grandchild's pid.

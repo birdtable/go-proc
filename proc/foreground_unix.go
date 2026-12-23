@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec" //nolint:depguard // proc is the runner: a Foreground leader's exit is an exec.ExitError, no failure
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -110,8 +111,8 @@ type foreRef struct {
 // An end that could not read a process, the leader or one of its tree, is made again until it can or
 // the leader has exited, within that same bound, with the SIGTERM only while grace lasts. The failed
 // read of such a process is err's only at the bound: after an exit the Left end asks it once more
-// (foreRef.missed). Such an end's other errors, as of a read of all processes that was not whole, are
-// err's, each once.
+// (foreRef.missed). An end's other errors, as of a read of all processes that was not whole, are
+// err's, each once, but for a process killed and not yet gone, and so is why the last end was refused, where the leader exited before another.
 func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-chan os.Signal) (cut, err error, ended bool) {
 	done := make(chan error, 1)
 	go func() { done <- exited(t.pid) }()
@@ -125,14 +126,15 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 		left := max(time.Until(due), 0)
 		_, e := t.end(left > 0, left, 0, nil)
 		again, unread = nil, nil
+		rest := t.missed.rest
 		switch {
 		case errors.Is(e, errUnread):
 			again, unread = time.After(100*killPause), t.missed.err
-			if rest := t.missed.rest; rest != nil && (err == nil || !strings.Contains(err.Error(), rest.Error())) {
-				err = errors.Join(err, rest)
-			}
 		case !errors.Is(e, errTreeLives):
-			err = errors.Join(err, e)
+			rest = e
+		}
+		if rest != nil && (err == nil || !strings.Contains(err.Error(), rest.Error())) {
+			err = errors.Join(err, rest)
 		}
 	}
 	for {
@@ -141,7 +143,10 @@ func foreWait(ctx context.Context, grace, wait time.Duration, t foreRef, sigs <-
 			sig, _ := s.(syscall.Signal) //nolint:errcheck // foreHeld let through syscall.Signal alone
 			err = errors.Join(err, t.pass(sig))
 		case e := <-done:
-			return cut, errors.Join(err, e), true
+			if len(t.missed.tree) > 0 {
+				unread = nil
+			}
+			return cut, errors.Join(err, unread, e), true
 		case <-ending:
 			ending, cut = nil, context.Cause(ctx)
 			// A floor of endSettle: with Grace 0 and a negative Left the program just killed still has
@@ -241,8 +246,8 @@ func (t foreRef) end(term bool, grace, settle time.Duration, cut func() bool) (T
 		held = len(tree) > 0
 		return tree
 	}, endPlan{what: fmt.Sprintf("the tree under %d", t.pid), term: term, part: true, self: os.Getpid(), grace: grace, settle: settle, missed: t.missed})
-	if !held && errors.Is(err, errUnread) {
-		end.Alive = append(end.Alive, TreeProcess{Pid: t.pid, Born: t.born})
+	if root := (TreeProcess{Pid: t.pid, Born: t.born}); !held && errors.Is(err, errUnread) && !slices.Contains(end.Alive, root) {
+		end.Alive = append(end.Alive, root)
 	}
 	return end, err
 }

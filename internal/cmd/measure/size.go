@@ -443,12 +443,13 @@ import (
 // start (cgroup_unix.go 4, proc_other.go 3, cgroup_linux.go 1, less cgroup_other.go's 3), and the docs
 // of Start and Foreground (detach.go 2, foreground.go 1). 26847 is that 26843 and 4 of the docs of
 // Check and CheckSignals, which say that on macOS the profile is first tried in the run's own dry run
-// (sandbox.go). 27001 is that 26847 and 154 of a process whose state cannot be read, which counts as
-// alive: the ending's ask, asked again in its waits, and its look (endtree.go 60, endtree_unix.go 11),
-// Linux's read, which says which it could not read (endtree_linux.go 25), Foreground's end and relay
-// (foreground_unix.go 25), Run's nested kill and Left (nested_unix.go 26, proc_unix.go 3, run.go 1),
-// and the stand-in read of the tests (limits.go 3).
-const Ceiling = 27001
+// (sandbox.go). 27073 is that 26847 and 226 of a process whose state cannot be read, which counts as
+// alive: the ending's ask, asked again in its waits and by the next end, its first read, made again,
+// and its look (endtree.go 102, endtree_unix.go 11), Linux's read, which says which it could not read
+// (endtree_linux.go 25), Foreground's ends and relay, and its docs (foreground_unix.go 47, foreground.go
+// 1), Run's nested kill and Left (nested_unix.go 33, proc_unix.go 3, run.go 1), and the stand-in read
+// of the tests (limits.go 3).
+const Ceiling = 27073
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

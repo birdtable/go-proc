@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -131,5 +132,29 @@ func TestProcessTableReadsBelowItsRootTheGroupAndWhetherEachHasExited(t *testing
 	}
 	if got, err := processTable(r); !errors.Is(err, errUnread) || !maps.Equal(got, want) {
 		t.Errorf("processTable with a zombie whose task folder cannot be read = %v, %v; want %v and errUnread", got, err, want)
+	}
+}
+
+// TestForegroundsEndHasAProgramNoReadHeldInAlive: Foreground's end of a tree whose leader no read of
+// the processes could read, its folder a link out of the stand-in root, sends nothing and has the leader in
+// Alive, which is Left, with the read's error.
+//
+// What it costs when this fails: Foreground says that nothing was left of a tree it never saw.
+func TestForegroundsEndHasAProgramNoReadHeldInAlive(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.Symlink(t.TempDir(), filepath.Join(root, "12")); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Open(root, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := procRoot{fd: fd}
+	defer r.close()
+	signal, all := recorded()
+	end, err := foreRef{r: r, pid: 12, born: 700, kill: signal, missed: &endMissed{}}.end(false, 0, 10*killPause, nil)
+	if !errors.Is(err, errUnread) || !slices.Equal(end.Alive, []TreeProcess{{12, 700}}) || len(*all) != 0 {
+		t.Errorf("the end = %+v, %v, with %v sent; want process 12 in Alive, errUnread and nothing sent", end, err, *all)
 	}
 }

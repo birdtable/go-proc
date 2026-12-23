@@ -242,7 +242,86 @@ func TestEndAllRefusesAFirstReadThatIsNotWhole(t *testing.T) {
 	}
 }
 
-// TestEndTreeRefusesAPidItMayNotEnd: a pid below 2, this process's own and a grace below 0 are refused
+// TestEndAllReadsAgainForARootItCouldNotRead: a caller that is the root's parent, whose first read of
+// the processes fails to read the root, reads them again within its settle and then ends the tree,
+// with no error. One that may be in the tree, the control, reads them once and ends nothing.
+//
+// What it costs when this fails: one failed read of a program that has exited leaves all it started
+// running.
+func TestEndAllReadsAgainForARootItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		part  bool
+		reads int
+		ends  []string
+	}{
+		"by the root's parent":        {part: true, reads: 3, ends: []string{"kill 2", "kill 3"}},
+		"by one that may be in there": {reads: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &standIn{tab: map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}}}
+			steps, reads := s.steps(), 0
+			steps.table = func() (map[int]tabEntry, error) {
+				tab := maps.Clone(s.tab)
+				if reads++; reads == 1 {
+					delete(tab, 2)
+					return tab, asUnread(2, errStandInEntry)
+				}
+				return tab, nil
+			}
+			end, err := endAll(steps, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, 2, 20, false, false) },
+				endPlan{what: "the tree", part: c.part, self: 99, settle: time.Second})
+			if errors.Is(err, errStandInEntry) == c.part || c.part && err != nil {
+				t.Errorf("endAll = %v, want the failed read only where it may not read again", err)
+			}
+			if reads != c.reads || !slices.Equal(s.ends, c.ends) || len(end.Alive) != 0 {
+				t.Errorf("%d reads, the ends sent = %v, and %+v; want %d reads and %v", reads, s.ends, end, c.reads, c.ends)
+			}
+		})
+	}
+}
+
+// TestAnEndAsksWhatTheLastOneCouldNotRead: a child that one end could not read, and that no read finds
+// from the root once the root has exited, is asked by the next end of that tree: it is ended where it
+// reads by then, with no error, and is in Alive with the read's error where it does not.
+//
+// What it costs when this fails: a child in a session of its own runs on after one failed read, and
+// nothing says so.
+func TestAnEndAsksWhatTheLastOneCouldNotRead(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		fails int
+		ends  []string
+		alive []TreeProcess
+	}{
+		"read by the next end": {fails: 2, ends: []string{"kill 2", "kill 3"}},
+		"never read":           {fails: -1, ends: []string{"kill 2"}, alive: []TreeProcess{{3, 30}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := &standIn{tab: map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}}, fails: map[int]int{3: c.fails}}
+			missed := &endMissed{}
+			end := func(settle time.Duration) (TreeEnd, error) {
+				return endAll(s.steps(), func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, 2, 20, false, false) },
+					endPlan{what: "the tree", part: true, self: 99, settle: settle, missed: missed})
+			}
+			if got, err := end(0); !errors.Is(err, errStandInEntry) || !maps.Equal(missed.tree, map[int]uint64{3: 30}) {
+				t.Errorf("the first end = %+v, %v, with %v missed; want the failed read, and process 3 missed", got, err, missed.tree)
+			}
+			s.tab[3] = tabEntry{ppid: 1, born: 30} // the root has exited: its child is init's
+			got, err := end(time.Second)
+			if !slices.Equal(s.ends, c.ends) || !slices.Equal(got.Alive, c.alive) {
+				t.Errorf("the ends sent = %v, Alive %v; want %v and %v", s.ends, got.Alive, c.ends, c.alive)
+			}
+			if unread := c.alive != nil; errors.Is(err, errStandInEntry) != unread || !unread && err != nil {
+				t.Errorf("the next end = %v, want the failed read: %v", err, unread)
+			}
+		})
+	}
+}
+
+// TestEndTreeRefusesAPidItMayNotEnd: a pid below 2,this process's own and a grace below 0 are refused
 // before anything is read.
 func TestEndTreeRefusesAPidItMayNotEnd(t *testing.T) {
 	t.Parallel()

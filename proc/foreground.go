@@ -88,8 +88,8 @@ var (
 // each one's descendants across groups and sessions (EndTreeID's tree), is ended as Left says, while
 // the program is left unreaped, so the id Started gave stays live for a Stop or an EndTreeID from
 // another process until then. The context's end ends the tree as Grace says, the result's End then
-// EndNone and its error the context's cause; a program the end cannot reach (EPERM, as a setuid one)
-// is waited for no longer than Grace and the larger of Left and five seconds, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
+// EndNone and its error the context's cause; a program the end cannot reach (EPERM, as a setuid one, or
+// on Unix one whose state it could not read) is waited for no longer than Grace and the larger of Left and five seconds, then left to run, in Held, and reaped when it exits. On Unix the tree is a process group of this session,
 // not the terminal's foreground group: a program of it that reads the terminal is stopped by
 // SIGTTIN, and the terminal's signals reach it only by Forward. A tree stopped at the terminal, by
 // SIGTTIN or SIGTTOU, is not continued, so a signal passed on to it stays pending, and only the

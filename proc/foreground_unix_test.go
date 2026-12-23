@@ -431,7 +431,7 @@ func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
 				}
 				return signalPid(syscall.Kill, p, sig)
 			}
-			ref := foreRef{r: r, pid: pid, born: born, kill: alone, ask: stillChild, read: unreadFor(pid, fails)}
+			ref := foreRef{r: r, pid: pid, born: born, kill: alone, ask: stillChild, read: unreadFor(pid, fails), missed: &endMissed{}}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 			var cut, err error
@@ -439,6 +439,60 @@ func TestForegroundsWaitAsksAgainAfterAProcessItCannotRead(t *testing.T) {
 			within(t, "Foreground's wait", func() { cut, err, ended = foreWait(ctx, 0, 0, ref, nil) })
 			if read := fails > 0; !errors.Is(cut, context.Canceled) || ended != read || errors.Is(err, syscall.EMFILE) == read || read && err != nil {
 				t.Errorf("the wait: cut %v, error %v, ended %t; want the context's cause, ended %t, and the failed read only where it is not", cut, err, ended, read)
+			}
+		})
+	}
+}
+
+// TestForegroundsLeftEndAsksForAChildTheContextsEndCouldNotRead: the context's end, with no grace, of
+// a leader that reads and whose child, outside the leader's group, does not at first: the leader is
+// killed and the wait ends, and the end after it, from whose leader no read finds the child now, ends
+// the child too, with no error. A child that never reads is in that end's Alive, which is Left, with
+// the read's error, and was sent nothing: it runs on, until this test ends it by EndTree.
+//
+// What it costs when this fails: a program's child in a session of its own runs on after one failed
+// read, and Foreground says that nothing was left.
+func TestForegroundsLeftEndAsksForAChildTheContextsEndCouldNotRead(t *testing.T) {
+	t.Parallel()
+	for name, fails := range map[string]int{"the first read fails": 1, "never read": -1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			parent, child, _ := parentOf(t, "hold-while")
+			r, err := procOwn(procFS{dir: procMount})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = r.close() })
+			pid := parent.Process.Pid
+			root, err := processEntry(r, pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			theirs, err := processEntry(r, child)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := foreRef{r: r, pid: pid, born: root.born, kill: syscall.Kill, ask: stillChild, read: unreadFor(child, fails), missed: &endMissed{}}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			var ended bool
+			within(t, "Foreground's wait", func() { _, err, ended = foreWait(ctx, 0, 0, ref, nil) })
+			if !ended || err != nil {
+				t.Fatalf("the wait: error %v, ended %t; want the program %d ended and no error", err, ended, pid)
+			}
+			end, err := ref.end(false, 0, time.Second, nil)
+			if fails > 0 {
+				if err != nil || len(end.Alive) != 0 || stillRuns(t, child, theirs.born) {
+					t.Errorf("the end after the wait = %+v, %v; want the child %d ended and no error", end, err, child)
+				}
+				return
+			}
+			if !errors.Is(err, syscall.EMFILE) || !slices.Equal(end.Alive, []TreeProcess{{child, theirs.born}}) {
+				t.Errorf("the end after the wait = %+v, %v; want the child %d in Alive and EMFILE", end, err, child)
+			}
+			last, err := EndTree(child, 0)
+			if _, sent := signalledHas(last, child); !sent || err != nil {
+				t.Errorf("EndTree of the child %d = %+v, %v; want it to have run on until now", child, last, err)
 			}
 		})
 	}
