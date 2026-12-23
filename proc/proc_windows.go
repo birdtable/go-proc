@@ -533,6 +533,10 @@ func (g *group) limited() bool { return g.watch.limited() }
 // inCgroup places nothing: the job holds the tree here, and no run has a cgroup.
 func (*group) inCgroup(*runCgroup) error { return nil }
 
+// startFailed is err as it is: start has said which of its errors are refusals (notStarted), as a
+// step after the program's resume can fail too, and the program may have run by then.
+func (*runCgroup) startFailed(err error) error { return err }
+
 // resume resumes the threads of process pid, started suspended with the one thread. born closes
 // the thread's handle CreateProcess gave it, so the thread is found by a snapshot of its owner. An
 // error with no thread resumed is a refusal (resumedErr), as the process has run nothing; one that
@@ -603,10 +607,6 @@ func envKey(name string) string { return strings.ToUpper(name) }
 // line by rules of its own, not the ones exec quotes Args for, so an Arg such as &calc runs a
 // second command.
 const programsOnly = true
-
-// startMayRun is whether a start that failed may have run its program: here, where the program is
-// made suspended and then resumed, and a step after its resume can fail (resume, admit).
-const startMayRun = true
 
 // graceHeld is whether a run's tree is sent a signal it can catch before the kill, so a Grace
 // above zero is held, not refused (errNoGrace): on Windows, a run with terminal alone, while this

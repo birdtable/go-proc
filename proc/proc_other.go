@@ -25,6 +25,9 @@ func (*group) inCgroup(*runCgroup) error    { return nil }
 func (*group) leftOver() bool               { return true }
 func (*group) heldOver() []HeldProcess      { return nil }
 
+// startFailed is err as it is: Run refuses every run here, with errNoTree.
+func (*runCgroup) startFailed(err error) error { return err }
+
 // graceHeld is whether a run's tree is sent a signal it can catch before the kill: none is here.
 func graceHeld(bool) bool { return false }
 
