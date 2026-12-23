@@ -185,7 +185,7 @@ func TestAStoredPlanWithNoFileIsQueriedStoppedAndRemovedAndNeverInstalled(t *tes
 // TestAStoredFileThatCannotBeReadIsAnErrorAndNeverNoFile: on Linux a service's file or its socket
 // unit's that is there and can't be read, and on macOS such a plist, are each an error that matches
 // neither ErrUsage nor fs.ErrNotExist. So is a plist with no Label, and one whose Label is another
-// name, by an error that says that Label and the file.
+// name the package takes, by an error that says that Label and the file.
 //
 // What it costs when this fails: a unit that is installed reads as one that is not, so its caller
 // installs over it, or stops a service and leaves its socket listening.

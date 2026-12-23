@@ -451,11 +451,11 @@ import (
 // for systemd is internal/systemd's now, which this does not count.
 // 27084 is that 27043 and 41 of service.Manager's Tool, KeepsDisabled and BootCommand, their docs and
 // the tools' names, which each argv takes from there (manager.go).
-// 27309 is that 27084 and 225 of service's Stored and Units, a unit's plan from its name and the names
+// 27310 is that 27084 and 226 of service's Stored and Units, a unit's plan from its name and the names
 // that start with a prefix: the calls, their docs, the folder's and schtasks' listings and the refusal
-// of a plan with an empty file (stored.go 213), and Install, Enable, Disable, Stop and the plan's check
+// of a plan with an empty file (stored.go 214), and Install, Enable, Disable, Stop and the plan's check
 // taking such a plan or refusing it (enable.go 6, install.go 3, plan.go 3).
-const Ceiling = 27309
+const Ceiling = 27310
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

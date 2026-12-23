@@ -21,7 +21,8 @@ import (
 // Disable has no plist: Query, Stop and Remove take it. On Windows the package keeps no file of a
 // task, so the plan is always such a one, with an empty Path. Install and Enable refuse a plan with
 // an empty Body with ErrUsage, and so does Disable on Windows, as it makes the task again from its
-// XML: nothing is written or run.
+// XML: nothing is written or run. On Linux, with the service's file gone, Remove does not know the
+// enable links its [Install] section named, and leaves any that are there.
 //
 // A file that can't be read is an error, never no file, and so is a plist whose Label is another name.
 // Log and Socket are left empty, as a stored file does not say which of its paths they were: Install
