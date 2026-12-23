@@ -272,8 +272,8 @@ it keeps nothing that is written to it. There is no switch for it.
     is refused unless /dev is held read-write, so a program that asks whether it is a terminal gets
     EACCES, where it gets ENOTTY with no block.
   - On macOS the profile gives three rights on it: to read its data, to write its data and to read its
-    metadata, without which an open to write alone is refused. Its mode and its owner cannot be changed,
-    nor can it be removed, unless /dev is held read-write and the account may.
+    metadata, without which macOS 27.2 refuses an open to write alone. Its mode and its owner cannot be
+    changed, nor can it be removed, unless /dev is held read-write and the account may.
   - No other device comes with it, /dev/zero among them, nor the list of /dev, nor a file named null in
     another folder.
   - This widens the block by that one device: a caller that holds /dev or / read-only has one file
