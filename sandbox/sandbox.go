@@ -405,11 +405,13 @@ func programsOn(goos string) []string {
 // named is the folders a block holds the files to, each by its real path,
 // with no symbolic link in it: the empty one leaves the files open. probe is
 // the real path of Folders.Probe, "" for the temporary folder. crossed is
-// each of them whose name leaves a place on the way, on macOS alone.
+// each folder of the two lists whose name leaves a place on the way, on Linux
+// and macOS, and probeCrossed is Folders.Probe when its name does, which Linux
+// alone asks.
 type named struct {
-	readWrite, readOnly []string
-	probe               string
-	crossed             []crossing
+	readWrite, readOnly   []string
+	probe                 string
+	crossed, probeCrossed []crossing
 }
 
 // crossing is a folder's name as walked, with the list it is in and as the caller wrote it.
@@ -471,6 +473,9 @@ func holding(folders Folders) (named, error) {
 		}
 	}
 	n.probe = probe
+	if len(w.left) > 0 {
+		n.probeCrossed = []crossing{{"probe", folders.Probe, w}}
+	}
 	return n, nil
 }
 
@@ -708,8 +713,12 @@ var errUnsignalled = errors.New("no SIGCHLD for its exit was taken within the dr
 var errStdioSocket = errors.New("a standard stream of the blocked program is a socket of a family that is not AF_UNIX")
 
 // runLinux is Run's Linux block through k, for the machine arch, with the
-// files held to n: prog by its absolute path, argv with prog first.
+// files held to n: prog by its absolute path, argv with prog first. A name
+// byRealPaths refuses is its ErrUsage, before anything is set.
 func runLinux(k kernel, arch string, n named, prog string, argv, environ []string) error {
+	if err := n.byRealPaths(); err != nil {
+		return err
+	}
 	// Landlock restricts the thread that asks, and the exec runs on it.
 	runtime.LockOSThread()
 	if err := applyLinux(k, arch, n); err != nil {
@@ -839,8 +848,12 @@ func landlockReady(k landlockAsker, what string) (int, error) {
 // checkLinux is Check's ask of the Linux system through k, for the machine arch: the filter, then
 // Landlock, when n holds folders /proc/self/fd and the null device, without which RunHolding runs
 // nothing, and the folder the probe's folder is made under, n's probe or the temporary folder: short
-// enough for its sockets' paths, and with folders not beneath them, with nothing set.
+// enough for its sockets' paths, and with folders not beneath them, with nothing set. A name
+// byRealPaths refuses is its ErrUsage, before the system is asked.
 func checkLinux(k linuxAsker, arch string, n named) error {
+	if err := n.byRealPaths(); err != nil {
+		return err
+	}
 	if _, err := filterFor(arch); err != nil {
 		return noBlock{err}
 	}
@@ -1226,6 +1239,14 @@ func (n named) crossesNone(readWrite []string, folderName func(string) (string, 
 		}
 	}
 	return nil
+}
+
+// byRealPaths is crossesNone as the Linux block asks it: of n's folders and of its probe's, against the
+// read-write folders by the text of their real paths. Not covered are other letters on a file system
+// that folds case and a second path through a bind mount: each counts as another folder.
+func (n named) byRealPaths() error {
+	n.crossed = slices.Concat(n.crossed, n.probeCrossed)
+	return n.crossesNone(n.readWrite, func(d string) (string, error) { return d, nil })
 }
 
 // macFiles is what the macOS block asks before it holds the files to n, for a run and for Check: the

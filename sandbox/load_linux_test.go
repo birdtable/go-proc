@@ -398,10 +398,13 @@ func TestThisSystemsLoaderNamesTheReleaseItsLibcNames(t *testing.T) {
 const filesRefusal = syscall.EACCES
 
 // systemChild is the exit of the test binary as a program only some systems' rows run: on Linux the
-// opener and those of the block of signals.
+// opener, the namer and those of the block of signals.
 func systemChild(args []string) (int, bool) {
 	if len(args) > 0 && args[0] == opener {
 		return openerCall(os.NewFile(1, "stdout"), args[1:]), true
+	}
+	if len(args) > 0 && args[0] == namer {
+		return nameds(args[1:]), true
 	}
 	return signalsChild(args)
 }
