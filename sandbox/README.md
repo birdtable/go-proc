@@ -112,6 +112,18 @@ Know these before you rely on it.
   cannot remove, move, swap or make again a folder you named. If it makes its output folder again,
   name a folder above it. A read-only folder beneath a read-write one is refused there, however its
   letters are written.
+- **On Linux and macOS, name a folder by its real path.** One named through a link or a `..` that is
+  beneath a read-write folder is refused, on Linux the folder in `Folders.Probe` too.
+- **`RunHolding` sees one call alone.** Before you name a folder whose path, or a link on it, goes
+  through a folder that an earlier call held read-write, see that the earlier program and all it
+  started have ended, then resolve the folder's real path again, see that it is the one you expect,
+  and name the folder by that real path. `RunHolding` holds its own program and what that starts, and
+  nothing else, and `Run` leaves the files open: the same goes for a folder that any other program
+  you don't trust can write.
+- **On Linux, don't name a read-write folder beneath another read-write one:** name the outer one
+  alone, which grants what is beneath it. On Linux folders are compared by the text of their real
+  paths. Name each folder by one spelling and one path: other letters on a file system that folds
+  case, or a second path through a bind mount, count as another folder.
 - **`RunSignals` stops a wrong number, not an attacker.** launchd, systemd, a daemon and a shared
   terminal stay open, and each can be asked to signal for the program.
 - **On macOS one block starts inside another only with the same profile.** `Run` inside `RunSignals`,

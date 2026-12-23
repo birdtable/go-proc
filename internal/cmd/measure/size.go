@@ -424,8 +424,11 @@ import (
 // 1), and its rule, the ask for it by RunHolding and Check, its words and the docs (sandbox.go 30, the
 // netblock command's doc 1). 26591 is that 26547 and 44 of the same device on macOS: the profile's clause,
 // the ask before a run and in Check, and the docs (sandbox.go 24), and the device told by its number
-// (kernel_darwin.go 20).
-const Ceiling = 26591
+// (kernel_darwin.go 20). 26608 is that 26591 and 17 of a folder on Linux named through a link or a ".."
+// beneath a read-write one, which is refused: the refusal, asked of the probe's folder too (sandbox.go
+// 21), less what the walk of a folder no longer needs (system_linux.go 4). 26621 is that 26608 and 13 of
+// the docs of RunHolding, which say how to name folders beneath one another and across calls (sandbox.go).
+const Ceiling = 26621
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

@@ -31,8 +31,23 @@ On macOS a read-write folder grants what is beneath it, not the folder itself: a
 block cannot remove, move, swap or make again a folder named in ReadWrite. There, only what is
 granted by name is held in place, by its real path. A caller whose program makes its own output
 folder again grants a folder above it. On macOS a read-only folder beneath a read-write one is
-refused, however its letters are written. On macOS a folder named through a link or a `..` that is
-beneath a read-write folder is refused: name it by its real path.
+refused, however its letters are written.
+
+On Linux and macOS a folder named through a link or a `..` that is beneath a read-write folder is
+refused, on Linux the folder in `Folders.Probe` too: name it by its real path. On Linux a folder's
+name that goes through more than 40 links is refused.
+
+RunHolding sees one call alone. Before you name a folder whose path, or a link on it, goes through a
+folder that an earlier call held read-write, see that the earlier program and all it started have
+ended, then resolve the folder's real path again, see that it is the one you expect, and name the
+folder by that real path. RunHolding holds its own program and what that starts, and nothing else,
+and Run leaves the files open: the same goes for a folder that any other program you don't trust can
+write.
+
+On Linux, don't name a read-write folder beneath another read-write one: name the outer one alone,
+which grants what is beneath it. On Linux folders are compared by the text of their real paths. Name
+each folder by one spelling and one path: other letters on a file system that folds case, or a second
+path through a bind mount, count as another folder.
 
 On Linux, the block is what enforces the folders: a program behind RunHolding reads and runs only
 beneath the caller's folders, its loader's folder, and the real folders of the libraries the load
@@ -257,8 +272,8 @@ it keeps nothing that is written to it. There is no switch for it.
     is refused unless /dev is held read-write, so a program that asks whether it is a terminal gets
     EACCES, where it gets ENOTTY with no block.
   - On macOS the profile gives three rights on it: to read its data, to write its data and to read its
-    metadata, without which an open to write alone is refused. Its mode and its owner cannot be changed,
-    nor can it be removed, unless /dev is held read-write and the account may.
+    metadata, without which macOS 27.2 refuses an open to write alone. Its mode and its owner cannot be
+    changed, nor can it be removed, unless /dev is held read-write and the account may.
   - No other device comes with it, /dev/zero among them, nor the list of /dev, nor a file named null in
     another folder.
   - This widens the block by that one device: a caller that holds /dev or / read-only has one file
