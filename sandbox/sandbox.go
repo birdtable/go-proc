@@ -270,7 +270,8 @@ func blockOn(goos string) Block {
 // open to read and write whatever the folders are, a read-only /dev among them, since it keeps nothing.
 // On Linux an ioctl on it needs a read-write /dev. The program itself is a file like any other, so its
 // folder is among them: the folder of its real file, the one its path ends on once every symbolic link
-// on it is followed, and on macOS the folder of each of those links and of the program that runs it, if any: a #! script's interpreter, or /bin/sh for a file that is neither a
+// on it is followed, and on macOS the folder of each of those links and of the program that runs it, if
+// any: a #! script's interpreter, or /bin/sh for a file that is neither a
 // #! script nor a Mach-O program, as execvp runs it. RunHolding and Check walk the path and refuse
 // with ErrUsage a program these folders do not hold, naming the folder; they never add it. The
 // system sandbox holds every exec as well, Landlock on Linux and the profile on macOS, so a program
@@ -1049,7 +1050,7 @@ const (
 //
 // macosNull is the one device a held program may open, the null device by its literal name: to read, to
 // write and to be told what it is. On macOS 27.2.1, without the last, an open to write alone is refused,
-// and a shell's child given it. No clause changes its mode or its owner, or removes it.
+// and a shell's child given it. It grants no change of its mode or its owner, and no removal.
 const (
 	macosFiles  = `(deny file-read* file-write*)`
 	macosMounts = `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)`
