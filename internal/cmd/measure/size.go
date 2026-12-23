@@ -441,8 +441,9 @@ import (
 // 19), Windows's resume, which says whether the program may have run (proc_windows.go 15,
 // detach_windows.go 2), the look (nested_unix.go 9), each system's failed start (cgroup_other.go 6,
 // start_other.go 4, cgroup_linux.go 1), and the docs of Start and Foreground (detach.go 2,
-// foreground.go 1).
-const Ceiling = 26846
+// foreground.go 1). 26850 is that 26846 and 4 of the docs of Check and CheckSignals, which say that on
+// macOS the profile is first tried in the run's own dry run (sandbox.go).
+const Ceiling = 26850
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

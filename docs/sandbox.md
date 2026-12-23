@@ -195,8 +195,9 @@ say the program is contained:
 
 CheckSignals asks for what RunSignals uses and sets nothing. On Linux that is Landlock at ABI 6 or
 later with erratum 2, on any architecture; Run's filter, temporary folder and probe are not needed.
-On macOS it is the system sandbox's program, so inside another sandbox CheckSignals can say yes where
-RunSignals then refuses.
+On macOS it is the system sandbox's program. The profile is first tried in RunSignals' own dry run, so
+a yes doesn't say that this macOS takes it: inside another sandbox, for one, CheckSignals can say yes
+where RunSignals then refuses with ErrNoBlock, and the program is not run.
 
 ## A block inside another
 

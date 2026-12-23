@@ -209,8 +209,10 @@ func RunSignals(path string, args, environ []string) error {
 // nothing. It asks for what RunSignals uses and no more: on Linux Landlock at ABI 6 or later with
 // erratum 2, not Run's filter or its temporary folder, and on macOS the system sandbox's program.
 // Each no matches ErrNoBlock, and on any other system ErrNoSystem too. A yes is a Block with
-// Signals alone true. A step the system refuses can still refuse the run itself: on macOS
-// CheckSignals says yes inside another sandbox, where RunSignals then refuses.
+// Signals alone true. A step the system refuses can still refuse the run itself: on macOS the
+// profile is first tried in the run's own dry run, so a yes does not say that this macOS takes it.
+// Inside another sandbox, for one, CheckSignals says yes where RunSignals then refuses. A run
+// refused there matches ErrNoBlock, with the program not run.
 func CheckSignals() (Block, error) {
 	if err := checkSignalsHere(); err != nil {
 		return Block{}, err
@@ -365,18 +367,20 @@ func (n named) with(dirs []string) named {
 // and sets nothing and starts nothing. When f names folders, path and each folder are checked as
 // RunHolding checks them, the program's load folders are told and held with the rest, and what
 // RunHolding would refuse is ErrUsage, naming it; with none, the check is Run's, and path is not
-// read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this architecture and Landlock
-// at ABI 6 or later with erratum 2, and with folders /proc/self/fd and the null device, a character
-// device 1:3 at /dev/null and no link, without either of which RunHolding runs nothing, and a
-// temporary folder outside them for the probe; on macOS the system sandbox's program, with folders the
-// null device too, there a character device 3:2 at /dev/null and no link,
-// and with a read-write folder, beside any other or where a name goes through a link (/tmp and /var are
-// two) or a "..", the disk's name of each folder, read-only ones too, and of the one each such link is in
-// or ".." leads to, which a folder that cannot be opened for reading does not give;
-// and elsewhere nothing, so the answer there is no, matching ErrNoSystem. Each such no matches ErrNoBlock. A nil error is
-// a block the run would set, though a step the kernel refuses, or a probe that does not hold, can
-// still refuse the run itself, and with it the Block that block is: on Linux every field true, and
-// on macOS every field but ServiceManager.
+// read. Then the system is asked whether it gives the block: on Linux the seccomp filter for this
+// architecture and Landlock at ABI 6 or later with erratum 2, and with folders /proc/self/fd and the
+// null device, a character device 1:3 at /dev/null and no link, without either of which RunHolding
+// runs nothing, and a temporary folder outside them for the probe; on macOS the system sandbox's
+// program, with folders the null device too, there a character device 3:2 at /dev/null and no link,
+// and with a read-write folder, beside any other or where a name goes through a link (/tmp and /var
+// are two) or a "..", the disk's name of each folder, read-only ones too, and of the one each such
+// link is in or ".." leads to, which a folder that cannot be opened for reading does not give; and
+// elsewhere nothing, so the answer there is no, matching ErrNoSystem. Each such no matches
+// ErrNoBlock. A nil error is a block the run would set, though a step the kernel refuses, or a probe
+// that does not hold, can still refuse the run itself. On macOS the profile is first tried in the
+// run's own dry run, so a nil does not say that this macOS takes it: a run whose profile is refused
+// there matches ErrNoBlock, with the program not run. With a nil error comes the Block that block
+// is: on Linux every field true, and on macOS every field but ServiceManager.
 func Check(f Folders, path string) (Block, error) {
 	var n named
 	if len(f.ReadWrite)+len(f.ReadOnly) > 0 || f.Probe != "" {
