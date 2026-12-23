@@ -36,6 +36,9 @@ func TestAMadeUpUnitIsListedAndRemovedByItsNameAlone(t *testing.T) { //nolint:pa
 	listed("before the install", false)
 	installed(t, p, run)
 	listed("after the install", true)
+	if h.goos == "windows" {
+		logListings(t, run, name)
+	}
 	s, err := stored(h, name, User)
 	if err != nil || s.Name != p.Name {
 		t.Fatalf("Stored(%q) is %+v, %v; want the plan of %s", name, s, err, p.Name)
@@ -50,4 +53,25 @@ func TestAMadeUpUnitIsListedAndRemovedByItsNameAlone(t *testing.T) { //nolint:pa
 		t.Fatalf("Remove of the stored plan: %v", err)
 	}
 	listed("after the removal", false)
+}
+
+// logListings logs the form of schtasks' two listings of every task: the CSV that Units reads, and the
+// XML, with how many of its tasks name themselves in a URI, and 300 bytes of each from name on.
+func logListings(t *testing.T, run Runner, name string) {
+	t.Helper()
+	for _, argv := range [][]string{{"schtasks", "/query", "/fo", "csv", "/nh"}, {"schtasks", "/query", "/xml"}} {
+		out, code, err := run(t.Context(), argv)
+		text := strings.ReplaceAll(string(out), "\x00", "") // so that ASCII in UTF-16 reads as ASCII
+		quoted := 0
+		for line := range strings.Lines(text) {
+			if strings.HasPrefix(line, `"`) {
+				quoted++
+			}
+		}
+		t.Logf("%q: exit %d, %v, %d bytes that start with %x: %d lines start with a quote, %d <Task> and %d <URI>",
+			argv, code, err, len(out), out[:min(len(out), 4)], quoted, strings.Count(text, "<Task "), strings.Count(text, "<URI>"))
+		if i := strings.Index(text, name); i >= 0 {
+			t.Logf("from the made-up task's name: %q", text[i:min(len(text), i+300)])
+		}
+	}
 }
