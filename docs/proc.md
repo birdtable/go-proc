@@ -202,9 +202,15 @@ never quietly gives you less. What each system refuses, by name:
 
 A refused `Run` wraps `ErrRefused`, and so does a `Run`, `Start` or `Foreground` whose program could
 not be started, with the system's own error inside; on Windows a start that fails once the program may
-have run doesn't. On macOS a `PriorityLow` program that can't be started matches `ErrNotHeld` as
-well, with the system's error as text alone, and a `Disclaim` one without `PriorityLow` is no refusal:
-the run ends with code 127 and why on its stderr. A call this system has no way to make wraps
+have run doesn't. On macOS that holds for a `Disclaim` or `PriorityLow` program too. Such a program
+is started through the caller's own binary, as its file is at the run, so a caller that runs on while its
+file is replaced starts it through the new one. A caller built with v0.36.0 to v0.50.0 keeps what those
+gave, a `Disclaim` run's code 127 too, until it restarts. One built before v0.36.0 is not served: restart it
+with the upgrade. One built with this version whose file goes back to one built with v0.24.0 to v0.50.0 gets
+`ErrRefused`, with nothing started, until it restarts; a `Foreground` run at `PriorityLow` then also prints
+the old shim's line on the caller's stderr. A priority that
+couldn't be lowered matches `ErrNotHeld` as well, and a program that couldn't be started doesn't, so
+`ErrNotHeld` tells the two apart. A call this system has no way to make wraps
 `errors.ErrUnsupported`; `sandbox`'s refusals match `ErrNoBlock`, `service`'s `ErrAbsent` (a
 Windows task that holds a `%` matches `ErrPercent` instead, and neither of the others) and
 `load.Read`'s `ErrNoAverage`; `load.Busy`'s and `awake`'s match `errors.ErrUnsupported` alone. On macOS, `Cmd.Memory` counts an app's XPC helpers by their responsible process, which `responsibility_get_pid_responsible_for_pid` gives, private Apple API too: where a macOS update withdraws it, `Memory.Responsible` is -1 and the set is the program and its descendants alone. The package docs say exactly what each

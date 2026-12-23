@@ -18,11 +18,15 @@ import (
 const disclaimMark = "go-proc-disclaim-shim"
 
 // The shim's modes, each a letter of its mode word: modeDisclaim sets the spawn's disclaim, and
-// modeLow lowers the shim's nice (lowNice) before it, and reports a start it could not make on the
-// descriptor after its environment's, which the program does not inherit.
+// modeLow lowers the shim's nice (lowNice) before it. In each, the shim reports on the descriptor
+// after its environment's, which the program does not inherit, that it is about to exec the program,
+// or which step it could not take. The shim is the caller's file as it is at the run, so where that
+// file was replaced since the caller started, the two are of different versions, and the mode word is
+// all that tells the shim which form of report its caller reads. So a report whose form changes gets
+// new words, never one an older version wrote: a shim starts nothing for a word it does not know.
 const (
-	modeDisclaim = "d"
-	modeLow      = "l"
+	modeDisclaim = "D"
+	modeLow      = "L"
 )
 
 // shimMode is the shim's mode word for a run with disclaim and low, or "" for a run the shim does

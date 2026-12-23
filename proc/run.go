@@ -124,14 +124,15 @@ var (
 	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
 	// file, a file with no execute bit or one that is no program: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
-	// Limits.Contained says. On macOS two starts go through a shim and differ. A PriorityLow run whose
-	// program the shim cannot start matches ErrNotHeld and errors.ErrUnsupported too, with the system's
-	// error as text alone, so fs.ErrNotExist and the errno do not match. A Disclaim run without
-	// PriorityLow is no refusal: it ends with code 127 and why on its stderr, as Disclaim says. A ctx
-	// that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
-	// program may have run an instruction, which is then ended, does not match it. One other refusal
-	// comes after the start: a Contained run whose shim never said it was ready. Where the start skipped
-	// the shim, its program ran, unheld, to its end, and its output is not given.
+	// Limits.Contained says. On macOS a Disclaim or PriorityLow run, which goes through a shim, is
+	// refused so too. Three refusals of such a run match ErrNotHeld and errors.ErrUnsupported: a
+	// priority the shim could not lower, a PriorityLow from a binary that is set-user-id or
+	// set-group-id, and a Disclaim where macOS lacks the private function it calls. A ctx or a Timeout
+	// that ended before the start, or before a shim said it was ready, is an Ended, no refusal. On
+	// Windows a start that fails once the program may have run an instruction, which is then ended,
+	// does not match it. One other refusal comes after the start: a Contained run whose shim never said
+	// it was ready. Where the start skipped the shim, its program ran, unheld, to its end, and its
+	// output is not given.
 	ErrRefused = errors.New("proc: the run is refused and its program was not started")
 
 	// ErrNotHeld is matched by each refusal of what this system cannot hold here, as the caller
@@ -449,9 +450,19 @@ type Cmd struct {
 	// group; only the standard streams and ExtraFiles reach the program. The shim reads the
 	// program's environment from a pipe Run hands it, never from its argv, which another local user
 	// can read by ps. A program the shim
-	// cannot start ends the run with code 127 and why on its stderr, as a shell's does. In a
-	// set-user-id or set-group-id binary the shim starts nothing, and the run ends so too: whoever
-	// execs a binary chooses its argv[0], so the mark proves nothing about who started it.
+	// cannot start is Run's error, as without Disclaim: it wraps ErrRefused and the system's error, so
+	// fs.ErrNotExist matches, with Code -1 and nothing of it on the run's stderr. In a process whose
+	// effective ids are not its real ones, as a set-user-id or set-group-id binary's, the shim starts
+	// nothing and writes nothing, and Run gives an error that wraps ErrRefused: whoever execs a binary
+	// chooses its argv[0], so the mark proves nothing about who started it. A program that itself
+	// exits 127 is Code 127 and a nil error.
+	//
+	// The caller's binary is its file as it is at the run, so a caller that runs on while its file is
+	// replaced, as a daemon does through an upgrade, starts its program through the new one. A caller
+	// built with v0.36.0 to v0.50.0 keeps what those gave, Code 127 too, until it restarts. One built
+	// before v0.36.0 is not served: restart it with the upgrade. One of this version whose file goes back
+	// to one of v0.24.0 to v0.50.0 gets an error that wraps ErrRefused, nothing started, until it restarts.
+	//
 	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
 	// macOS update can take away: where it is missing, and on every other system, a run with
 	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.
@@ -1110,8 +1121,8 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err != nil {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
-	// A shim's report (startAt) goes out as the tree's does: the group is stopped before its leader is reaped.
-	started := []error{in.started(), out.started(), tree.started(), report(), g.heldParent()}
+	// The third is a shim's refusal, Linux's (tree) or macOS's (startAt): the group is stopped before its leader is reaped.
+	started := []error{in.started(), out.started(), errors.Join(tree.started(), report()), g.heldParent()}
 	if errors.Join(started...) != nil {
 		// The writers are given nothing, so a read waiting on one under Stream is let go.
 		out.drop()
@@ -1165,7 +1176,7 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	return res, errors.Join(slices.Concat(why, []error{gone(killed), g.reaperLost(), g.nestedFault(), waited, read, treeErr, out.given()})...)
 }
 
-// endedOr is the shim's refusal and the tree's wait, or, where endings names why the run ended, that
+// endedOr is a shim's refusal and the tree's wait, or, where endings names why the run ended, that
 // and no wait: the kernel kills a shim past TreeMemory, and the run's cut at its deadline or by ctx
 // kills one, before it writes its report.
 func endedOr(ctx context.Context, out *streams, g *group, refused, waited error) (error, error) {

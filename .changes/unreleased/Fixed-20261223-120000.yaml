@@ -1,4 +1,0 @@
-kind: Fixed
-body: |-
-    `proc.EndTree`, `proc.EndTreeID`, `proc.Foreground` and `proc.Run` no longer take a process whose state couldn't be read, as when your process has no file descriptor left, for one that has ended, on Linux and macOS. It's sent nothing until it can be read, and is asked again within the waits there already are. One that never can be is in `TreeEnd.Alive`, or makes `Result.Left` or `ForeResult.Left` true, with the read's error. `Foreground` also lists the system's processes again where that fails, and `ForeResult.Left` is true where it never can. Where such a read misses a process, that one may run on with `ForeResult.Left` false, and the read's error says so. On Linux `EndTree` and `EndTreeID` refuse, with nothing signalled, where their first read of the system's processes misses one that way.
-time: 2026-12-23T12:00:00.000000+00:00

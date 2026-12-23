@@ -448,8 +448,14 @@ import (
 // and its look (endtree.go 113, endtree_unix.go 11), Linux's read, which says which it could not read
 // (endtree_linux.go 25), Foreground's ends and relay, and its docs (foreground_unix.go 57, foreground.go
 // 3), Run's nested kill and Left (nested_unix.go 33, proc_unix.go 3, run.go 1), and the stand-in read
-// of the tests (limits.go 3).
-const Ceiling = 27096
+// of the tests (limits.go 3). 27178 is that 27096 and 82 of a program macOS's shim could not start,
+// which is a refusal with the system's error: the report's form and its reading (priority_darwin.go
+// 58), the shim's writing of it (libc_darwin.go 16), and the docs of PriorityLow, the shim's modes,
+// ErrRefused and Disclaim (priority.go 3, disclaim.go 1, run.go 4). 27216 is that 27178 and 38 of a
+// shim whose caller is of another version, as where the caller's file is replaced while it runs: the
+// older mode words, served as their version did (libc_darwin.go 23, priority_darwin.go 4), and the docs
+// of the shim's modes, Disclaim and PriorityLow (disclaim.go 3, run.go 7, priority.go 1).
+const Ceiling = 27216
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
