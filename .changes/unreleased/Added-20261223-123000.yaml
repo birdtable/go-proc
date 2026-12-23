@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+    `service.Manager` answers three more things about a system's service manager. Each starts nothing and reads nothing, so a test can ask any manager's answer on any system.
+      - `Tool()` is the program every call drives it by, `systemctl`, `launchctl` or `schtasks`, and the first word of each command a `Runner` is given.
+      - `KeepsDisabled()` says whether a unit that `Disable` turned off stays installed, so the system keeps the "off". It is true for systemd and Task Scheduler, and false for launchd.
+      - `BootCommand()` is the command a person runs so that their `User` units start at boot with nobody logged in: `loginctl enable-linger` on Linux, to which you add the account's name, and nil elsewhere. The package never runs it.
+time: 2026-12-23T12:30:00.000000+00:00

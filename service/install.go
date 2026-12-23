@@ -724,7 +724,7 @@ func dropLaunchd(ctx context.Context, t tool, p Plan, run Runner) error {
 
 // bootout runs argv when launchd holds label.
 func bootout(ctx context.Context, t tool, label string, argv []string, run Runner) error {
-	was, err := ask(ctx, "darwin", tool{query: []string{"launchctl", "print", t.session + "/" + label}}, run)
+	was, err := ask(ctx, "darwin", tool{query: []string{launchctl, "print", t.session + "/" + label}}, run)
 	if err != nil || !was.Installed {
 		return err
 	}

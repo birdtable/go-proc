@@ -75,7 +75,7 @@ func timerService(p Plan) []string {
 func toolFor(goos string, uid int, p Plan, folders []string) tool {
 	switch goos {
 	case "linux":
-		ctl := []string{"systemctl", "--user"}
+		ctl := []string{systemctl, "--user"}
 		if p.Scope == System {
 			ctl = ctl[:1]
 		}
@@ -115,24 +115,24 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			session = "system"
 		}
 		return tool{
-			install:    []string{"launchctl", "bootstrap", session, p.Files[0].Path},
-			remove:     []string{"launchctl", "bootout", session + "/" + p.Name},
-			removeFile: []string{"launchctl", "bootout", session, p.Files[0].Path},
-			query:      []string{"launchctl", "print", session + "/" + p.Name},
-			start:      []string{"launchctl", "kickstart", session + "/" + p.Name},
-			restart:    []string{"launchctl", "kickstart", "-k", session + "/" + p.Name},
-			halt:       []string{"launchctl", "bootout", session + "/" + p.Name},
-			disabled:   []string{"launchctl", "print-disabled", session},
+			install:    []string{launchctl, "bootstrap", session, p.Files[0].Path},
+			remove:     []string{launchctl, "bootout", session + "/" + p.Name},
+			removeFile: []string{launchctl, "bootout", session, p.Files[0].Path},
+			query:      []string{launchctl, "print", session + "/" + p.Name},
+			start:      []string{launchctl, "kickstart", session + "/" + p.Name},
+			restart:    []string{launchctl, "kickstart", "-k", session + "/" + p.Name},
+			halt:       []string{launchctl, "bootout", session + "/" + p.Name},
+			disabled:   []string{launchctl, "print-disabled", session},
 			session:    session,
 		}
 	case "windows":
 		// install is createArgv, with the path of the XML Install writes for it.
 		return tool{
-			remove:  []string{"schtasks", "/delete", "/tn", p.Name, "/f"},
-			query:   []string{"schtasks", "/query", "/tn", p.Name, "/xml"},
-			start:   []string{"schtasks", "/run", "/tn", p.Name},
-			restart: []string{"schtasks", "/end", "/tn", p.Name},
-			halt:    []string{"schtasks", "/end", "/tn", p.Name},
+			remove:  []string{schtasks, "/delete", "/tn", p.Name, "/f"},
+			query:   []string{schtasks, "/query", "/tn", p.Name, "/xml"},
+			start:   []string{schtasks, "/run", "/tn", p.Name},
+			restart: []string{schtasks, "/end", "/tn", p.Name},
+			halt:    []string{schtasks, "/end", "/tn", p.Name},
 		}
 	}
 	return tool{}
@@ -140,7 +140,7 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 
 // createArgv is schtasks' argv to take the task name from the XML at path, in place of one it holds.
 func createArgv(name, path string) []string {
-	return []string{"schtasks", "/create", "/tn", name, "/xml", path, "/f"}
+	return []string{schtasks, "/create", "/tn", name, "/xml", path, "/f"}
 }
 
 // Quote is s as one argument in a body for goos: in a systemd unit's command line on Linux, in a

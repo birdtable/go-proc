@@ -449,7 +449,9 @@ import (
 // (scheduler_windows.go 36, scheduler_other.go 6), what it asks and where the user's systemd manager
 // has its socket (host.go 23), and the package doc (plan.go 1). awake is as long as it was: its look
 // for systemd is internal/systemd's now, which this does not count.
-const Ceiling = 27043
+// 27084 is that 27043 and 41 of service.Manager's Tool, KeepsDisabled and BootCommand, their docs and
+// the tools' names, which each argv takes from there (manager.go).
+const Ceiling = 27084
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

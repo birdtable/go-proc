@@ -46,6 +46,9 @@ hands in a fake.
 - `HostManager()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
   `ManagerLaunchd` on macOS, `ManagerTaskScheduler` on Windows, and `ManagerNone` elsewhere, so
   you branch on it, not on the system's name.
+- `Manager.KeepsDisabled()`, `BootCommand()`, `Tool()`: whether a unit that `Disable` turned off stays
+  installed, the command that starts a person's units at boot with nobody logged in, and the name of
+  the program your `Runner` is given. They start and read nothing, so you can ask any manager's.
 - `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
   `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
   error is an answer that could not be read. It needs no root or elevation and changes nothing.
@@ -90,8 +93,9 @@ hands in a fake.
 - `State.Active` is known on Linux only. On macOS and Windows `ActiveKnown` is false.
 - On macOS `Detail` reads `launchctl print`, which launchd writes for a person, and sets `Printed`.
   On Windows its `Phase` is `PhaseUnknown`. Decide on `Phase` and `PID`; only show `Reason`.
-- A timer that must run while the person is logged out needs `loginctl enable-linger`. That is
-  yours to tell them. The package does not do it.
+- A `User` unit runs only once the person has logged in. To start theirs at boot on Linux, they run
+  what `HostManager().BootCommand()` gives, with their account's name added. That is yours to tell
+  them. The package never runs it, and doesn't say whether it was run already.
 
 [docs/service.md](../docs/service.md) has the full list, with what each call runs and each refusal.
 

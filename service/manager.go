@@ -37,6 +37,47 @@ func (m Manager) String() string {
 	return "Manager(" + strconv.Itoa(int(m)) + ")"
 }
 
+// launchctl, systemctl and schtasks are the managers' tools: Tool answers with them, and each argv
+// the package gives a Runner starts with one.
+const launchctl, systemctl, schtasks = "launchctl", "systemctl", "schtasks"
+
+// Tool is the name of the program every call drives the manager by: launchctl, systemctl or
+// schtasks, and "" for ManagerNone. It is the first word of each argv a Runner is given, so a test's
+// fake can stand in for it.
+func (m Manager) Tool() string {
+	switch m {
+	case ManagerNone:
+		return ""
+	case ManagerLaunchd:
+		return launchctl
+	case ManagerSystemd:
+		return systemctl
+	case ManagerTaskScheduler:
+		return schtasks
+	}
+	return ""
+}
+
+// KeepsDisabled says whether a unit that Disable turned off stays installed, so that the system
+// itself keeps the "off" and Query reads it. It is true for systemd and Task Scheduler. It is false
+// for launchd, whose plist Disable removes, so a caller that shows the "off" keeps it itself, and for
+// ManagerNone.
+func (m Manager) KeepsDisabled() bool {
+	return m == ManagerSystemd || m == ManagerTaskScheduler
+}
+
+// BootCommand is the command a person runs so that their User units start at boot with nobody logged
+// in, or nil where there is none. No manager starts a unit that Description.Plan renders for User
+// then by itself. For systemd it is loginctl enable-linger, to which the caller adds the account's
+// name; for the others it is nil, and what starts at boot there is a System plan. The package never
+// runs it, and does not say whether lingering is on already. Each call gives a slice of its own.
+func (m Manager) BootCommand() []string {
+	if m == ManagerSystemd {
+		return []string{"loginctl", "enable-linger"}
+	}
+	return nil
+}
+
 // HostManager names the service manager that Install, Enable, Disable, Start, Stop, Restart and Remove
 // drive on this host. Query and Detail ask the same one. It is ManagerSystemd on Linux,
 // ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone on any other system,

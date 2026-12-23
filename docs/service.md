@@ -10,6 +10,19 @@ ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Window
 on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
 or none. A caller branches on it, not on the system's name.
 
+A Manager answers three more things. Each starts nothing and reads nothing, so a test asks any
+manager's answer on any system.
+
+  - Tool() is the program every call drives it by, and the first word of each argv the Runner is
+    given: systemctl, launchctl or schtasks, and "" for ManagerNone.
+  - KeepsDisabled() says whether a unit that Disable turned off stays installed, so the system keeps
+    the "off". It is true for systemd and Task Scheduler, and false for launchd, whose plist Disable
+    removes, and for ManagerNone.
+  - BootCommand() is the command a person runs so that their User units start at boot with nobody
+    logged in: loginctl enable-linger for systemd, to which the caller adds the account's name, and
+    nil for the others. No manager starts a unit that Description.Plan renders for User then by
+    itself. The package never runs the command, and does not say whether lingering is on already.
+
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
@@ -372,5 +385,6 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
   - Active on macOS and Windows. Neither tool gives a machine answer for whether the program runs
     now, so State.ActiveKnown is false there.
 
-What a person does that the install cannot do for them, such as loginctl enable-linger for a timer
-that runs while they are logged out, is the caller's to list beside its Plan and show.
+What a person does that the install cannot do for them is the caller's to list beside its Plan and
+show. For User units that start at boot with nobody logged in, that is the command
+HostManager().BootCommand() gives.
