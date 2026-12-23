@@ -1,7 +1,6 @@
 package proc
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"io/fs"
@@ -9,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -90,29 +90,42 @@ func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing
 	}
 }
 
-// sleepsBeforeShim is the helper mode whose shim sleepsBeforeTheShim holds for shimSleep.
+// endsBeforeShim is the helper mode whose shim endsBeforeTheShim ends with code 3.
+const endsBeforeShim = "ends-before-shim"
+
+// sleepsBeforeShim is the helper mode whose shim endsBeforeTheShim holds for shimSleep.
 const sleepsBeforeShim = "sleeps-before-shim"
 
 // shimSleep is how long the shim of a run of sleepsBeforeShim sleeps before the shim's init, well
 // past the Timeout its row gives the run.
 const shimSleep = 30 * time.Second
 
-// The test binary started as the shim of a run of sleepsBeforeShim sleeps for shimSleep before the
-// shim's init: a package variable's initializer runs before every init function of its package, as a
-// slow init of a package the caller's binary imports does before go-proc's.
-var _ = sleepsBeforeTheShim()
+// The test binary started as the shim of a run of endsBeforeShim ends with code 3 before the shim's
+// init, and as the shim of a run of sleepsBeforeShim sleeps there for shimSleep: a package variable's
+// initializer runs before every init function of its package, as an init of a package the caller's
+// binary imports does before go-proc's. The first ends as such an init would that exits on a variable
+// the shim's empty environment does not hold, and the second takes as long as a slow one does.
+var _ = endsBeforeTheShim()
 
-// sleepsBeforeTheShim sleeps for shimSleep where this process is the shim of a run of
-// sleepsBeforeShim, and returns true.
-func sleepsBeforeTheShim() bool {
-	if len(os.Args) > 0 && os.Args[0] == disclaimMark && slices.Contains(os.Args, helperMode+sleepsBeforeShim) {
+// endsBeforeTheShim ends this process with code 3 and a line on its stderr where it is the shim of a
+// run of endsBeforeShim, sleeps for shimSleep where it is the shim of a run of sleepsBeforeShim, and
+// returns true.
+func endsBeforeTheShim() bool {
+	if len(os.Args) == 0 || os.Args[0] != disclaimMark {
+		return true
+	}
+	if slices.Contains(os.Args, helperMode+endsBeforeShim) {
+		_, _ = os.Stderr.WriteString("a setting is missing\n")
+		os.Exit(3) //nolint:revive // the init this stands for ends the process
+	}
+	if slices.Contains(os.Args, helperMode+sleepsBeforeShim) {
 		time.Sleep(shimSleep) //nolint:forbidigo // the init this stands for takes this long, and the row's Timeout, far shorter, ends it
 	}
 	return true
 }
 
 // TestAShimHeldPastItsRunsTimeoutEndsDeadline: a run with Disclaim, with PriorityLow and with both,
-// of a helper whose shim sleeps for shimSleep before go-proc's init, as sleepsBeforeTheShim makes it,
+// of a helper whose shim sleeps for shimSleep before go-proc's init, as endsBeforeTheShim makes it,
 // under a Timeout of a second, ends with WhyDeadline and Code -1, not ErrRefused with errShimEnded,
 // and gives no output.
 //
@@ -132,13 +145,96 @@ func TestAShimHeldPastItsRunsTimeoutEndsDeadline(t *testing.T) {
 	}
 }
 
+// TestAShimAnInitEndsIsRefusedAndTheErrorNamesTheInit: a run with Disclaim, with PriorityLow and with
+// both, of a helper whose shim an initializer ends with code 3 and a line on stderr before go-proc's
+// init, as endsBeforeTheShim makes it, gives an error that wraps ErrRefused, and neither ErrNotHeld nor
+// errors.ErrUnsupported, with Code -1 and no output, the initializer's line included. Its text names an
+// init function, a file replaced by another version, and set-user-id and set-group-id, the causes an
+// empty report has.
+//
+// What it costs when this fails: the init's exit reads as the program's; or a caller whose own init ends
+// the shim, or whose file was replaced, is sent to look at its file's bits.
+func TestAShimAnInitEndsIsRefusedAndTheErrorNamesTheInit(t *testing.T) {
+	t.Parallel()
+	for name, through := range shimmed {
+		c := helperCmd(t, endsBeforeShim)
+		through(&c)
+		res, err := Run(t.Context(), c)
+		if !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotHeld) || errors.Is(err, errors.ErrUnsupported) || res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
+			t.Errorf("%s of a helper whose shim an init ends: %v, Code %d, stdout %q, stderr %q; want ErrRefused alone, Code -1 and no output", name, err, res.Code, res.Stdout, res.Stderr)
+			continue
+		}
+		for _, cause := range []string{"init function", "replaced by another version", "set-user-id", "set-group-id"} {
+			if !strings.Contains(err.Error(), cause) {
+				t.Errorf("%s of a helper whose shim an init ends: %v; want a text that names %q", name, err, cause)
+			}
+		}
+	}
+}
+
+// TestAShimServesAnOlderVersionsWordsAsThatVersionDid: the test binary, started as the shim by each mode
+// word of v0.36.0 to v0.50.0, written out here, starts the program, whose output and code are the
+// process's own, and writes nothing to the descriptor after the environment's. For a program that is
+// not there it exits 127 with a line of text that names the system's error, on that descriptor for a
+// word that lowers the nice and on its stderr for the one that does not, and nothing on the other.
+//
+// What it costs when this fails: a caller built with one of those versions, still running once its file
+// was replaced by this one, reads the byte of a shim that is ready as a refusal: it kills a PriorityLow
+// program that had started, and one that runs again at PriorityNormal starts it twice. Its Disclaim
+// runs, which hand the shim no such descriptor, each end with code 127 and no reason.
+func TestAShimServesAnOlderVersionsWordsAsThatVersionDid(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "missing")
+	for word, low := range map[string]bool{"d": false, "l": true, "dl": true} {
+		if got := startShim(t, exe, word, "/bin/echo", "started"); got.ran != nil || got.stdout != "started\n" || got.report+got.stderr != "" {
+			t.Errorf("the word %q: %v, stdout %q, report %q, stderr %q; want the program's exit 0 and output, and no more", word, got.ran, got.stdout, got.report, got.stderr)
+		}
+		got := startShim(t, exe, word, missing)
+		text, other := got.stderr, got.report
+		if low {
+			text, other = got.report, got.stderr
+		}
+		if exit := (*exec.ExitError)(nil); !errors.As(got.ran, &exit) || exit.ExitCode() != 127 || got.stdout+other != "" {
+			t.Errorf("the word %q of a missing program: %v, stdout %q, report %q, stderr %q; want exit 127 and one line of text", word, got.ran, got.stdout, got.report, got.stderr)
+		}
+		if !strings.HasPrefix(text, "go-proc: the shim's start of the program failed: ") || !strings.HasSuffix(text, syscall.ENOENT.Error()+"\n") {
+			t.Errorf("the word %q of a missing program: the reason %q, want that version's line with %q", word, text, syscall.ENOENT.Error())
+		}
+	}
+}
+
+// TestNoModeWordRunWritesIsOneAnOlderVersionKnew: the mode word Run writes for a run with Disclaim, with
+// PriorityLow and with both is none of those v0.36.0 to v0.50.0 wrote, written out here, and the shim
+// reads it back as that run.
+//
+// What it costs when this fails: a caller of this version whose file goes back to one of those, as in a
+// rollback, starts a shim that takes the word for its own: it starts the program and reports nothing,
+// so Run kills a program that had started and says it was refused.
+func TestNoModeWordRunWritesIsOneAnOlderVersionKnew(t *testing.T) {
+	t.Parallel()
+	for _, r := range []struct{ disclaim, low bool }{{true, false}, {false, true}, {true, true}} {
+		word := shimMode(r.disclaim, r.low)
+		if slices.Contains([]string{"d", "l", "dl"}, word) {
+			t.Errorf("Disclaim %t, PriorityLow %t: the mode word %q is one v0.50.0 knew", r.disclaim, r.low, word)
+		}
+		if disclaim, low, ok := modeOf(word); disclaim != r.disclaim || low != r.low || !ok {
+			t.Errorf("Disclaim %t, PriorityLow %t: the word %q reads back as %t, %t, %t", r.disclaim, r.low, word, disclaim, low, ok)
+		}
+	}
+}
+
 // TestAShimWithSetIDsWritesNothing: a process of the shim's mark, handed the descriptors Run hands
 // one, exits 127 in each row and writes nothing on its stderr. A copy of the test binary with its
-// set-group-id bit, in a group of the test's user that is not its own, so that its ids are set, and
-// the test binary itself with a mode word Run never writes, each leave the report empty. The control,
-// the test binary with an argv Run writes for a program that is not there, reports that it was ready,
-// and then the start's step and ENOENT. The copy, asked for a run with Disclaim, has it refused with
-// ErrRefused and neither ErrNotHeld nor errors.ErrUnsupported, Code -1, and nothing on its stderr.
+// set-group-id bit, in a group of the test's user that is not its own, so that its ids are set, by this
+// version's mode word and by each older one's, and the test binary itself with a mode word Run never
+// writes, each leave the report empty. The control, the test binary with an argv Run writes for a
+// program that is not there, reports that it was ready, and then the start's step and ENOENT. The
+// copy, asked for a run with Disclaim, has it refused with ErrRefused and neither ErrNotHeld nor
+// errors.ErrUnsupported, Code -1, and nothing on its stderr.
 //
 // What it costs when this fails: a set-id binary that links go-proc writes, with its file's ids, to a
 // descriptor whoever started it names; or a set-id binary's own Disclaim run, whose shim starts
@@ -155,31 +251,16 @@ func TestAShimWithSetIDsWritesNothing(t *testing.T) {
 		path, mode string
 		want       []byte
 	}{
-		"its own ids":  {exe, modeDisclaim, []byte{shimReady, stepStart, byte(syscall.ENOENT)}},
-		"no such mode": {exe, "x", nil},
-		"set ids":      {set, modeDisclaim, nil},
+		"its own ids":                    {exe, modeDisclaim, []byte{shimReady, stepStart, byte(syscall.ENOENT)}},
+		"no such mode":                   {exe, "x", nil},
+		"set ids":                        {set, modeDisclaim, nil},
+		"set ids and an older word":      {set, "d", nil},
+		"set ids and an older low word":  {set, "l", nil},
+		"set ids and an older pair word": {set, "dl", nil},
 	} {
-		env, report := shimPipes(t)
-		if _, err := env.w.Write(envStream(nil)); err != nil {
-			t.Fatal(err)
-		}
-		if err := env.w.Close(); err != nil { // the shim reads its environment to the pipe's end
-			t.Fatal(err)
-		}
-		var stderr strings.Builder
-		cmd := exec.Command(r.path) //nolint:noctx,gosec // G204: the test binary or its copy, as a shim the test waits for at once
-		cmd.Args = []string{disclaimMark, r.mode, "0", "3", "1", missing}
-		cmd.Env, cmd.Stderr, cmd.ExtraFiles = []string{}, &stderr, []*os.File{env.r, report.w}
-		ran := cmd.Run()
-		if err := report.w.Close(); err != nil {
-			t.Fatal(err)
-		}
-		got, err := io.ReadAll(report.r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if exit := (*exec.ExitError)(nil); !errors.As(ran, &exit) || exit.ExitCode() != 127 || !bytes.Equal(got, r.want) || stderr.Len() != 0 {
-			t.Errorf("a shim with %s: %v, report %q, stderr %q; want exit 127, report %q and no stderr", name, ran, got, stderr.String(), r.want)
+		got := startShim(t, r.path, r.mode, missing)
+		if exit := (*exec.ExitError)(nil); !errors.As(got.ran, &exit) || exit.ExitCode() != 127 || got.report != string(r.want) || got.stderr != "" {
+			t.Errorf("a shim with %s: %v, report %q, stderr %q; want exit 127, report %q and no stderr", name, got.ran, got.report, got.stderr, r.want)
 		}
 	}
 
@@ -189,6 +270,40 @@ func TestAShimWithSetIDsWritesNothing(t *testing.T) {
 	if want := "ids true\nrefused true not held false unsupported false code -1\n"; err != nil || res.Code != 0 || string(res.Stdout) != want || len(res.Stderr) != 0 {
 		t.Errorf("a Disclaim Run from a binary with set ids: %v, Code %d, stdout %q, stderr %q; want %q", err, res.Code, res.Stdout, res.Stderr, want)
 	}
+}
+
+// shimEnd is how a shim startShim started ended, and what it wrote to its stdout, to its report and to
+// its stderr.
+type shimEnd struct {
+	ran                    error
+	stdout, report, stderr string
+}
+
+// startShim starts path as the shim of the mode word for argv, as Run does: with an empty environment
+// to read and a pipe to report on, after the standard streams. It waits for the shim, or the program it
+// became, to end.
+func startShim(t *testing.T, path, mode string, argv ...string) shimEnd {
+	t.Helper()
+	env, report := shimPipes(t)
+	if _, err := env.w.Write(envStream(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.w.Close(); err != nil { // the shim reads its environment to the pipe's end
+		t.Fatal(err)
+	}
+	var stdout, stderr strings.Builder
+	cmd := exec.Command(path) //nolint:noctx,gosec // G204: the test binary or its copy, as a shim the test waits for at once
+	cmd.Args = append([]string{disclaimMark, mode, "0", "3", strconv.Itoa(len(argv))}, argv...)
+	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = []string{}, &stdout, &stderr, []*os.File{env.r, report.w}
+	ran := cmd.Run()
+	if err := report.w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(report.r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return shimEnd{ran, stdout.String(), string(got), stderr.String()}
 }
 
 // ends is a pipe's two ends.

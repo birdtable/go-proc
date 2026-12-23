@@ -41,7 +41,8 @@ const (
 	//
 	// What the macOS helper asks of the caller and costs: as for Disclaim, the caller's own binary
 	// must be one this package's init runs in, which any program that imports proc is, and it must
-	// still be at the path os.Executable gives; a caller whose effective ids are not its real ones,
+	// still be at the path os.Executable gives, where a file replaced while the caller runs is
+	// started as Disclaim says; a caller whose effective ids are not its real ones,
 	// as a set-user-id or set-group-id binary's, or whose binary's file carries either bit, as one
 	// that has dropped to its real ids does, is refused with ErrNotHeld before anything starts.
 	// Each start is one more exec, of the caller's binary, whose Go runtime starts before the helper

@@ -28,7 +28,7 @@ var (
 	// errShimStart is a program the shim could not start: the system's error follows it.
 	errShimStart = fmt.Errorf("%w: the shim could not start it", ErrRefused)
 	// errShimEnded is an empty report: the shim said neither that it was ready nor why not.
-	errShimEnded = fmt.Errorf("%w: the shim that starts it, this process's own binary, ended before it could start the program, as it does where that binary is set-user-id or set-group-id", ErrRefused)
+	errShimEnded = fmt.Errorf("%w: the shim that starts it, this process's own binary, ended before it could start the program, as it does where that binary is set-user-id or set-group-id, where its file was replaced by another version since this process started, or where an init function of its own ended it first", ErrRefused)
 	// errShimReport is a report that says nothing this package knows, or could not be read, so whether
 	// the shim started the program is unknown: the start counts as failed, and the shim is killed.
 	errShimReport = fmt.Errorf("%w: the shim that starts it gave no report that can be read", ErrRefused)
@@ -54,8 +54,12 @@ const (
 	reportMax = 3
 )
 
-// shimReport is what a shim that could not take step for err writes to its report.
-func shimReport(step byte, err error) []byte {
+// shimReport is what a shim of the mode word that could not take step for err writes to its report:
+// for an older version's word (oldMode), a line of text, as that version's shim wrote.
+func shimReport(word string, step byte, err error) []byte {
+	if oldMode(word) {
+		return []byte("go-proc: the shim's start of the program failed: " + err.Error() + "\n")
+	}
 	var errno syscall.Errno
 	errors.As(err, &errno)
 	if errno > math.MaxUint8 { // macOS has none, and one cut to its low byte would name another

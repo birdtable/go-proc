@@ -456,6 +456,13 @@ type Cmd struct {
 	// nothing and writes nothing, and Run gives an error that wraps ErrRefused: whoever execs a binary
 	// chooses its argv[0], so the mark proves nothing about who started it. A program that itself
 	// exits 127 is Code 127 and a nil error.
+	//
+	// The caller's binary is its file as it is at the run, so a caller that runs on while its file is
+	// replaced, as a daemon does through an upgrade, starts its program through the new one. A caller
+	// built with v0.36.0 to v0.50.0 keeps what those gave, Code 127 too, until it restarts. One built
+	// with this version whose file goes back to an older one gets an error that wraps ErrRefused, with
+	// nothing started, until it restarts.
+	//
 	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
 	// macOS update can take away: where it is missing, and on every other system, a run with
 	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.

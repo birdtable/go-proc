@@ -29,8 +29,10 @@ func ownPriority() (int, error) {
 // word or its word of ignored signals is not one Run writes, where its environment cannot be read
 // from the descriptor after the program's, or where its argv holds more than it counts; it reports
 // the step it could not take to the descriptor after the environment's, which Run reads, but for set
-// ids and a mode word it cannot read, where it names no descriptor and so writes nothing. A nice it lowered as asked goes on to the exec, with the nice set to
-// lowNice of its own, the environment read, and the signals its word names ignored, with no call
+// ids and a mode word it cannot read, one of an older version's letter and a new one among them, where
+// it names no descriptor and so writes nothing. A mode word of v0.36.0 to v0.50.0 is held to the same,
+// and names that descriptor where it lowers the nice, and 2 where not. A nice it lowered as asked goes
+// on to the exec, with the nice set to lowNice of its own, the environment read, and the signals its word names ignored, with no call
 // to ignore where it names none.
 //
 // What it costs when this fails: a shim whose setpriority failed starts the program at the
@@ -70,6 +72,11 @@ func TestTheShimNeverStartsALowProgramItCouldNotLower(t *testing.T) {
 		"SIGKILL":                {mode: modeLow, word: strconv.Itoa(1 << syscall.SIGKILL), report: 6, step: stepArgv},
 		"SIGSTOP":                {mode: modeLow, word: strconv.Itoa(1 << syscall.SIGSTOP), report: 6, step: stepArgv},
 		"past 32 bits":           {mode: modeLow, word: "4294967296", report: 6, step: stepArgv},
+		"an older letter, a new": {mode: "d" + modeLow, word: quit, report: noReportFd, step: stepArgv},
+		"older, the set fails":   {mode: "l", word: quit, setErr: failed, report: 6, step: stepNice},
+		"older, no environment":  {mode: "dl", word: quit, envErr: failed, report: 6, step: stepEnv},
+		"older, disclaimed":      {mode: "d", word: quit, envErr: failed, report: 2, step: stepEnv},
+		"older, lowered":         {mode: "l", word: quit, report: 6, step: stepLimit, execs: 1},
 		"lowered":                {mode: modeLow, word: quit, report: 6, step: stepLimit, execs: 1},
 		"lowered, ignoring none": {mode: modeLow, word: "0", report: 6, step: stepLimit, execs: 1},
 	} {
@@ -260,11 +267,11 @@ func TestAShimsReportIsReadInItsOneFormOrRefused(t *testing.T) {
 		noent: fmt.Errorf("the program's path: %w", syscall.ENOENT),
 		0:     errors.New("no errno"),
 	} {
-		if got := shimReport(stepStart, err); !slices.Equal(got, []byte{stepStart, want}) {
+		if got := shimReport(modeDisclaim, stepStart, err); !slices.Equal(got, []byte{stepStart, want}) {
 			t.Errorf("the report of %v: %q, want its errno %d", err, got, want)
 		}
 	}
-	if got := shimReport(stepStart, syscall.Errno(256+uintptr(noent))); !slices.Equal(got, []byte{stepStart, 0}) {
+	if got := shimReport(modeDisclaim, stepStart, syscall.Errno(256+uintptr(noent))); !slices.Equal(got, []byte{stepStart, 0}) {
 		t.Errorf("the report of an errno past a byte: %q, want 0 in its place", got)
 	}
 }
