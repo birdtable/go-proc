@@ -103,7 +103,7 @@ func unixStepsBy(r procRoot, root int, born uint64, group bool, kill func(int, s
 			case errors.Is(err, errNoProcess):
 				return false, nil
 			case err != nil:
-				return true, unreadOf(pid, err)
+				return true, asUnread(pid, err)
 			}
 			return e.born == b && !e.dead, nil
 		},

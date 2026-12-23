@@ -64,7 +64,7 @@ func (s *standIn) steps() endedSteps {
 	alive := func(pid int, born uint64) (bool, error) {
 		if n := s.fails[pid]; n != 0 {
 			s.fails[pid] = n - 1
-			return true, unreadOf(pid, errStandInEntry)
+			return true, asUnread(pid, errStandInEntry)
 		}
 		e, ok := s.tab[pid]
 		return ok && e.born == born && !e.dead, nil
@@ -229,7 +229,7 @@ func TestEndAllRefusesAFirstReadThatIsNotWhole(t *testing.T) {
 			t.Parallel()
 			s := &standIn{tab: map[int]tabEntry{2: {ppid: 1, born: 20}, 3: {ppid: 2, born: 30}}}
 			steps := s.steps()
-			steps.table = func() (map[int]tabEntry, error) { return maps.Clone(s.tab), unreadOf(7, errStandInEntry) }
+			steps.table = func() (map[int]tabEntry, error) { return maps.Clone(s.tab), asUnread(7, errStandInEntry) }
 			end, err := endAll(steps, func(tab map[int]tabEntry) map[int]uint64 { return treeOf(tab, c.root, 20, false, false) },
 				endPlan{what: "the tree", part: c.part, self: 99, settle: time.Second})
 			if !errors.Is(err, errStandInEntry) || errors.Is(err, ErrStale) {

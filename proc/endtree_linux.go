@@ -74,7 +74,7 @@ func processTable(r procRoot) (map[int]tabEntry, error) {
 			tab[pid] = e
 		case errors.Is(err, errNoProcess) || errors.Is(err, os.ErrPermission):
 		default:
-			first = cmp.Or(first, unreadOf(pid, err))
+			first = cmp.Or(first, asUnread(pid, err))
 			unread++
 		}
 	}

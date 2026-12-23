@@ -169,8 +169,8 @@ func byPid(tree map[int]uint64) []TreeProcess {
 // whether it still runs is not known, so it counts as alive, and is sent nothing.
 var errUnread = errors.New("a process's state could not be read, so it may run on")
 
-// unreadOf is err, the failed read of process pid, as an errUnread.
-func unreadOf(pid int, err error) error { return fmt.Errorf("%w: process %d: %w", errUnread, pid, err) }
+// asUnread is err, the failed read of process pid, as an errUnread.
+func asUnread(pid int, err error) error { return fmt.Errorf("%w: process %d: %w", errUnread, pid, err) }
 
 // endedSteps is how the ending's steps are done on a system: table reads every process, and gives
 // those it read beside an errUnread for one it could not, alive is whether a process still runs with
