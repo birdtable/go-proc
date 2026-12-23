@@ -15,7 +15,9 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("GOWORK", "off"); err != nil {
 		panic(err)
 	}
-	code, err := testkit.Main(m, testkit.Keep("GOWORK"))
+	// RUNNER_ENVIRONMENT says whether this is a runner GitHub hosts, which a live test that leaves a
+	// line behind for good asks (hostedOnly).
+	code, err := testkit.Main(m, testkit.Keep("GOWORK", "RUNNER_ENVIRONMENT"))
 	if err != nil {
 		panic(err)
 	}

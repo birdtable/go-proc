@@ -230,3 +230,99 @@ func TestAMadeUpUnitIsSetToStartAtLoginAndNotWithNothingStartedOrStopped(t *test
 		goneWhen(t, u.run, pid, "Remove after Disable")
 	}
 }
+
+// hostedOnly skips the test anywhere but on a runner GitHub hosts, by its RUNNER_ENVIRONMENT, which
+// TestMain keeps: what the test leaves behind no command removes, and a self-hosted runner, which sets
+// GITHUB_ACTIONS too, can be a person's own computer.
+func hostedOnly(t *testing.T) {
+	t.Helper()
+	if got := os.Getenv("RUNNER_ENVIRONMENT"); got != "github-hosted" {
+		t.Skipf("%s leaves a line on launchd's disabled list for good, so it runs only on a runner GitHub hosts, and RUNNER_ENVIRONMENT is %q", t.Name(), got)
+	}
+}
+
+// disabledEntry is the word launchctl print-disabled gives label in the login session's domain,
+// disabled or enabled, and "" when the list has no line for it. A word that is neither fails the test,
+// since the list is text for a person and may be written otherwise on another macOS.
+func disabledEntry(t *testing.T, run Runner, session, label string) string {
+	t.Helper()
+	out, code, err := run(context.WithoutCancel(t.Context()), []string{"launchctl", "print-disabled", session})
+	if err != nil || code != 0 {
+		t.Fatalf("launchctl print-disabled %s: exit %d, %v: %s", session, code, err, out)
+	}
+	for line := range strings.Lines(string(out)) {
+		word, ok := strings.CutPrefix(strings.TrimSpace(line), strconv.Quote(label)+" => ")
+		if !ok {
+			continue
+		}
+		if word != "disabled" && word != "enabled" {
+			t.Fatalf("launchctl print-disabled %s gives %s the word %q, want disabled or enabled", session, label, word)
+		}
+		return word
+	}
+	return ""
+}
+
+// TestALabelOnLaunchdsDisabledListIsNotReadAsEnabled: built with -tags live, on macOS, in the login
+// session, a made-up label that launchctl disable put on launchd's list of disabled labels is not read
+// as enabled by Query or Detail after Enable, and Start of it is an error, as launchd does not load it.
+// What Enable answers there is logged. The control is the same label after launchctl enable: Enable
+// is no error, Query and Detail read it enabled, and Start runs it, so the list alone made the
+// difference. On another system it checks nothing, since only launchd keeps such a list.
+//
+// The label is off the list again after the test, whatever the test found. launchctl has no command
+// that drops a line, so a label that had none keeps one that says enabled, and the test runs only on a
+// runner GitHub hosts, which is thrown away after the job.
+//
+// What it costs when this fails: a person who once disabled the label by hand is told that the
+// program starts at login, and at the next login nothing starts.
+func TestALabelOnLaunchdsDisabledListIsNotReadAsEnabled(t *testing.T) {
+	t.Parallel()
+	if here().goos != "darwin" {
+		return
+	}
+	hostedOnly(t)
+	u := newLoginUnit(t)
+	session := "gui/" + strconv.Itoa(os.Getuid())
+	set := func(verb, want string) {
+		t.Helper()
+		out, code, err := u.run(context.WithoutCancel(t.Context()), []string{"launchctl", verb, session + "/" + u.p.Name})
+		if err != nil || code != 0 {
+			t.Fatalf("launchctl %s of %s: exit %d, %v: %s", verb, u.p.Name, code, err, out)
+		}
+		if got := disabledEntry(t, u.run, session, u.p.Name); got != want {
+			t.Fatalf("after launchctl %s the list's word for %s is %q, want %q", verb, u.p.Name, got, want)
+		}
+	}
+	if got := disabledEntry(t, u.run, session, u.p.Name); got != "" {
+		t.Fatalf("before the test the list has %q for the made-up label %s, want no line", got, u.p.Name)
+	}
+	t.Cleanup(func() { set("enable", "enabled") })
+
+	set("disable", "disabled")
+	t.Logf("on the list, Enable gives: %v", Enable(t.Context(), u.p, u.run))
+	st, qerr := Query(t.Context(), u.p, u.run)
+	d, derr := Detail(t.Context(), u.p, u.run)
+	t.Logf("on the list, Query reads %+v (%v) and Detail %+v (%v)", st, qerr, d, derr)
+	if qerr != nil || derr != nil || st.Enabled || d.Enabled {
+		t.Errorf("Query reads enabled %t (%v) and Detail enabled %t (%v) for a label on launchd's disabled list, want false of both and no error", st.Enabled, qerr, d.Enabled, derr)
+	}
+	err := Start(t.Context(), u.p, u.run)
+	t.Logf("on the list, Start gives: %v", err)
+	if err == nil {
+		t.Errorf("Start of a label on launchd's disabled list is no error, so launchd loads it all the same")
+	}
+	if got := disabledEntry(t, u.run, session, u.p.Name); got != "disabled" {
+		t.Errorf("after Enable and Start the list's word for %s is %q, want disabled: neither is to take it off", u.p.Name, got)
+	}
+
+	set("enable", "enabled")
+	if err := Enable(t.Context(), u.p, u.run); err != nil {
+		t.Fatalf("Enable of a label off the list: %v", err)
+	}
+	u.reads(t, "Enable of a label off the list", true, true)
+	if err := Start(t.Context(), u.p, u.run); err != nil {
+		t.Fatalf("Start of a label off the list: %v", err)
+	}
+	u.runs(t, "Start of a label off the list", 0)
+}
