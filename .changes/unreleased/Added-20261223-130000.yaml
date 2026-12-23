@@ -1,6 +1,0 @@
-kind: Added
-body: |-
-    `service` finds a unit by its name alone, for a program that kept no `Description` of it.
-      - `Stored(name, scope)` is the unit's plan from the file on disk, with its socket unit on Linux. `Query`, `Stop` and `Remove` take it even when no file is there, as after `Disable` on macOS. `Install` and `Enable` refuse a plan with no file's text, before anything is written.
-      - `Units(ctx, prefix, scope, run)` is the names of the units that start with `prefix`, sorted. An empty prefix is refused, as other programs' units are in the same place. On Windows it reads one `schtasks` listing, which holds the user's tasks and the computer's together.
-time: 2026-12-23T13:00:00.000000+00:00
