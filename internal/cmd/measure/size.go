@@ -472,7 +472,9 @@ import (
 // of a plan with an empty file (stored.go 228), and Install, Enable, Disable, Stop and the plan's check
 // taking such a plan or refusing it (enable.go 6, install.go 3, plan.go 3), with
 // what Remove's doc says of one (install.go 1).
-const Ceiling = 27764
+// 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
+// own (plan.go).
+const Ceiling = 27770
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

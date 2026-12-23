@@ -291,19 +291,25 @@ func (p Plan) checkFiles(h host, folders []string) error {
 		}
 	}
 	if h.goos == "darwin" {
-		if p.Files[0].UTF16 {
-			return refuse("the plist of %s is marked UTF16: the package reads a plist on disk as UTF-8, so it could neither install it again nor remove it", p.Name)
-		}
-		if p.Files[0].Body == "" {
-			return nil // Stored's plan of a label with no plist, which Install and Enable refuse (hasBody)
-		}
-		label, err := plistLabel(p.Files[0].Body)
-		if err != nil {
-			return refuse("the plist of %s: %v", p.Name, err)
-		}
-		if label != p.Name {
-			return refuse("the plist's Label is %q and the plan's name %q: launchctl bootstraps the Label, and the package asks for and boots out the name", label, p.Name)
-		}
+		return p.checkPlist()
+	}
+	return nil
+}
+
+// checkPlist refuses a plan whose plist the package could not read back, or is of another label.
+func (p Plan) checkPlist() error {
+	if p.Files[0].UTF16 {
+		return refuse("the plist of %s is marked UTF16: the package reads a plist on disk as UTF-8, so it could neither install it again nor remove it", p.Name)
+	}
+	if p.Files[0].Body == "" {
+		return nil // Stored's plan of a label with no plist, which Install and Enable refuse (hasBody)
+	}
+	label, err := plistLabel(p.Files[0].Body)
+	if err != nil {
+		return refuse("the plist of %s: %v", p.Name, err)
+	}
+	if label != p.Name {
+		return refuse("the plist's Label is %q and the plan's name %q: launchctl bootstraps the Label, and the package asks for and boots out the name", label, p.Name)
 	}
 	return nil
 }
