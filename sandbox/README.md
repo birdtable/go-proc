@@ -72,7 +72,7 @@ for _, p := range sandbox.Programs() {
 
 - `Run(path, args, environ)`: set the block on this process and exec the program. Files stay open.
 - `RunHolding(folders, path, args, environ)`: the same, and every file outside the folders is
-  denied, reads included. The program's loader and libraries are added read-only for you. On Linux
+  denied, reads included. The program's loader and libraries are added read-only for you.
   `/dev/null` is open too, to read and write.
 - `RunSignals(path, args, environ)`: a block of signals alone. The program and what it starts signal
   each other and no process outside. The network, the files, the streams and every descriptor are as
@@ -96,7 +96,8 @@ for _, p := range sandbox.Programs() {
   `/dev/null`. `RunSignals` needs Landlock alone, on any
   architecture, and has no probe.
 - **macOS:** the system sandbox, `sandbox-exec`, with a profile that denies the network and signals
-  to processes outside, or for `RunSignals` those signals alone.
+  to processes outside, or for `RunSignals` those signals alone. `RunHolding` also needs a real
+  `/dev/null`.
 - **Windows, FreeBSD and anything else:** no block, so the program is not run (`ErrNoSystem`).
 
 ## What it does not hold
@@ -115,7 +116,7 @@ Know these before you rely on it.
   terminal stay open, and each can be asked to signal for the program.
 - **On macOS one block starts inside another only with the same profile.** `Run` inside `RunSignals`,
   or the reverse, is `ErrNoBlock`, and so is `Run` of v0.44.0 or later inside `Run` of an earlier
-  version, and `RunHolding` of v0.47.0 inside that of an earlier version.
+  version, and `RunHolding` of v0.47.0 or of v0.48.0 inside that of an earlier version.
   [docs/sandbox.md](../docs/sandbox.md#a-block-inside-another) has the table.
 - **A file something outside the block runs later** (a shell profile, a git hook beneath a
   read-write folder) is not protected.

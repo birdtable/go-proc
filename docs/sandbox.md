@@ -199,13 +199,15 @@ two are one block. Any other is refused by the dry run with ErrNoBlock, and the 
 | Run of an earlier version | Run of v0.44.0 or later | refused by that version's own dry run, which v0.4.0 and later have |
 | RunHolding of v0.47.0 | RunHolding of an earlier version | ErrNoBlock |
 | RunHolding of an earlier version | RunHolding of v0.47.0 | refused by that version's own dry run, which v0.4.0 and later have |
+| RunHolding of v0.48.0 | RunHolding of an earlier version | ErrNoBlock |
+| RunHolding of an earlier version | RunHolding of v0.48.0 | refused by that version's own dry run, which v0.4.0 and later have |
 | Run or RunHolding | RunSignals | ErrNoBlock |
 | RunSignals | Run or RunHolding | ErrNoBlock |
 
 The profile of Run and RunHolding changed in v0.44.0, which closed signals to processes outside
 there. A program behind either that signalled one on macOS is refused from that version on. The
 profile of RunHolding changed again in v0.47.0, where a read-write folder grants what is beneath it
-and not the folder itself.
+and not the folder itself, and in v0.48.0, which grants the null device.
 
 ## What a local daemon can do
 
@@ -244,21 +246,27 @@ RunHolding also needs /proc mounted on Linux: without /proc/self/fd the run is r
 ErrNoBlock, and Check with folders says so first. It needs the null device as well, as the next
 section says.
 
-## The null device on Linux
+## The null device
 
-Behind RunHolding a program on Linux may read and write one file beneath no folder: the null device,
+Behind RunHolding a program may read and write one file beneath no folder: the null device,
 /dev/null. A program that throws its output away, or starts a child with no input named, needs it, and
 it keeps nothing that is written to it. There is no switch for it.
 
-  - It has two Landlock rights, to read a file and to write one. A shell's `> /dev/null` needs no
+  - On Linux it has two Landlock rights, to read a file and to write one. A shell's `> /dev/null` needs no
     more: an open that cuts a device to nothing does not ask for the right to truncate. An ioctl on it
     is refused unless /dev is held read-write, so a program that asks whether it is a terminal gets
     EACCES, where it gets ENOTTY with no block.
+  - On macOS the profile gives three rights on it: to read its data, to write its data and to read its
+    metadata, without which an open to write alone is refused. Its mode and its owner cannot be changed,
+    nor can it be removed, unless /dev is held read-write and the account may.
   - No other device comes with it, /dev/zero among them, nor the list of /dev, nor a file named null in
     another folder.
   - This widens the block by that one device: a caller that holds /dev or / read-only has one file
     beneath it that the program can write.
-  - The block opens /dev/null following no link, and grants what it opened only if that is the null
-    device, the character device 1:3. Where it is missing, or a file, a link or another device is in its
+  - On Linux the block opens /dev/null following no link, and grants what it opened only if that is the
+    null device, the character device 1:3. On macOS a profile names a path, not an opened file, so the
+    block asks by lstat, before the dry run, that /dev/null is the character device 3:2 and no link, and
+    grants that name. After that only root can put something else there.
+  - Where it is missing, or a file, a link or another device is in its
     place, as in a container with a /dev of its own, the run is refused with ErrNoBlock naming it, and
     Check with folders says so first. Run, RunSignals and Check with no folder do not ask.

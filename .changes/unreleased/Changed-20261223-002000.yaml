@@ -1,7 +1,8 @@
 kind: Changed
 body: |-
-    On Linux a program behind `sandbox.RunHolding` may read and write the null device, `/dev/null`, whatever folders you name. It was refused with `EACCES` unless a folder covered it, so a program that threw its output away, or started a child with no input named, failed.
+    On Linux and macOS a program behind `sandbox.RunHolding` may read and write the null device, `/dev/null`, whatever folders you name. It was refused, with `EACCES` on Linux and `EPERM` on macOS, unless a folder covered it, so a program that threw its output away, or started a child with no input named, failed.
       - This widens the block by one device, which keeps nothing written to it. If you hold `/dev` or `/` read-only, the program can now write that one file beneath it. There is no switch.
-      - Nothing else comes with it: every other device, the list of `/dev` and a file named `null` elsewhere are refused as before, and so is an ioctl on the null device, with `EACCES`, unless `/dev` is held read-write.
-      - **Breaking, on Linux:** where `/dev/null` is missing, or is a file, a link or another device, `RunHolding` runs nothing and gives `ErrNoBlock` naming it, and `Check` with folders says the same. A container with a `/dev` of its own can meet this: give it the real null device. `Run`, `RunSignals` and `Check` with no folder don't ask for it.
+      - Nothing else comes with it: every other device, the list of `/dev` and a file named `null` elsewhere are refused as before. On Linux so is an ioctl on the null device, with `EACCES`, unless `/dev` is held read-write.
+      - **Breaking:** where `/dev/null` is missing, or is a file, a link or another device, `RunHolding` runs nothing and gives `ErrNoBlock` naming it, and `Check` with folders says the same. A container with a `/dev` of its own can meet this: give it the real null device. `Run`, `RunSignals` and `Check` with no folder don't ask for it.
+      - **Breaking, on macOS:** the profile of `RunHolding` changed, and one block starts inside another only with the same profile. `RunHolding` of this version inside `RunHolding` of an earlier one, or the reverse, runs nothing.
 time: 2026-12-23T00:20:00.000000+00:00

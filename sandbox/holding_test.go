@@ -240,8 +240,9 @@ func TestARunWithFoldersAndNoProcIsRefused(t *testing.T) {
 }
 
 // TestARunWithFoldersAndNoNullDeviceIsRefused: with folders and no null device, or something else in
-// its place, the run is refused naming /dev/null, matching ErrNoBlock, with no probe made, no ruleset set
-// and no program run. Without folders it is not asked for, and the program is run.
+// its place, the run is refused naming /dev/null, matching ErrNoBlock, on Linux with no probe made and no
+// ruleset set, on macOS with no stream marked and no dry run, and with no program run. Without folders it
+// is not asked for, and the program is run.
 //
 // What it costs when this fails: RunHolding runs a program that cannot throw its output away on a
 // system Check refuses, or refuses it with an error that does not say what is missing.
@@ -259,6 +260,20 @@ func TestARunWithFoldersAndNoNullDeviceIsRefused(t *testing.T) {
 	open := &fakeKernel{abi: 6, fail: "nullDevice", failWith: syscall.ENOENT}
 	if err := linuxBlock(open, "amd64"); errors.Is(err, ErrNoBlock) || open.ran == nil || slices.Contains(open.calls, "nullDevice") {
 		t.Errorf("without folders the null device decided the run: %v, after the steps %q", err, open.calls)
+	}
+
+	k = &fakeKernel{fail: "nullDevice", failWith: syscall.ENOENT}
+	err = macHolding(k, named{readWrite: []string{"/work"}})
+	if want := "/dev/null cannot be granted, and RunHolding runs no program without the null device: "; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("on macOS, with folders and no null device: %v; want it refused, saying %q", err, want)
+	}
+	refusedAsNoBlock(t, "on macOS, with folders and no null device", err, syscall.ENOENT)
+	if !slices.Equal(k.calls, []string{"nullDevice"}) || k.dried != nil || k.ran != nil {
+		t.Errorf("on macOS: the steps were %q, the dry run %q and the exec %q; want the one ask and nothing after it", k.calls, k.dried, k.ran)
+	}
+	open = &fakeKernel{fail: "nullDevice", failWith: syscall.ENOENT}
+	if err := macBlock(open); open.ran == nil || slices.Contains(open.calls, "nullDevice") {
+		t.Errorf("on macOS, without folders, the null device decided the run: %v, after the steps %q", err, open.calls)
 	}
 }
 
@@ -331,7 +346,8 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // profile denies every file read and write, gives back the root folder's own
 // list, and grants reading beneath each read-only folder and reading and
 // writing beneath each read-write one, each by a (param ...) the sandbox's
-// -D sets; it denies every exec and gives back the exec of a file beneath
+// -D sets, and then reading, writing and the metadata of the null device,
+// by its literal name, and no other right on it; it denies every exec and gives back the exec of a file beneath
 // any folder, by the same parameters, and of the dry run's /usr/bin/true;
 // the network, ioctl and mach-lookup clauses are kept whole. It gives back
 // the metadata alone of each folder above a folder, by its literal name and
@@ -349,12 +365,13 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 // What it costs when this fails: the profile leaves the files open, grants a folder more than its list,
 // carries a folder's name in its text, where a name could change what it allows, lets a program
 // behind the block start a program outside the folders, grants a read-write folder itself with what is
-// beneath it, or gives the metadata of a folder that is not
-// above one, or of every file.
+// beneath it, gives the metadata of a folder that is not
+// above one, or of every file, or refuses the null device, or grants its mode, its owner or its removal.
 func TestTheMacBlockHoldingFilesPassesEachFolderAsAParameter(t *testing.T) {
 	t.Parallel()
 	head := `(version 1)(allow default)(deny network*)(deny file-read* file-write*)(allow file-read-data (literal "/"))`
-	mounts := `(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)` // after every grant
+	// mounts comes after every grant, the last of which is the null device.
+	mounts := `(allow file-read-data file-read-metadata file-write-data (literal "/dev/null"))(deny file-mount)(deny file-unmount)(deny file-write-mount)(deny file-write-umount)`
 	root := `(allow file-read-metadata (literal (param "AN0")))`
 	exec := `(deny process-exec*)(allow process-exec* (literal "/usr/bin/true")`
 	tail := `(deny file-ioctl (ioctl-command #x80017472))(deny mach-lookup)(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))(deny mach-priv-task-port)(deny signal)(allow signal (target same-sandbox))`
