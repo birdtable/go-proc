@@ -35,7 +35,8 @@ var errNotRunning = ErrNotRunning
 // exits 1 for every manager it did not reach, whatever the cause, so the no is that exit with no
 // socket of the user's manager (systemd/private) in XDG_RUNTIME_DIR or /run/user/<uid>. With a socket
 // there it could not be read: so is a caller with no XDG_RUNTIME_DIR while its manager runs, and a
-// manager that died and left its socket.
+// manager that died and left its socket. The socket is looked for by this process's XDG_RUNTIME_DIR, so
+// where run gives systemctl another folder, a manager there that refuses or died may get a plain no.
 //
 // On macOS User runs launchctl print-disabled gui/<uid>, and the no is launchd having no login
 // session of the account. Root has no such session, and launchd answers it with another error, so for
