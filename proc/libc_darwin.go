@@ -207,16 +207,22 @@ var responsible = sync.OnceValue(func() uintptr { return symbol(responsibleSymbo
 // its fork and its exec, so the shim is the caller's own binary, started with no environment, and
 // becomes the program before main. Whoever execs a binary chooses its argv[0], so in a set-user-id
 // or set-group-id binary the shim starts nothing (disclaimShim). A shim that starts nothing exits
-// 127 and writes why: to the descriptor it reports on where its mode lowers its nice, which Run
-// reads as a start that failed, and to its stderr where not, as a shell's does. It reads the
-// program's environment from a descriptor of its own (readEnv), never from its argv.
+// 127 and writes which step it could not take, and the errno, to the descriptor it reports on
+// (shimReport). Where it knows no such descriptor, as in a process Run did not start, it writes
+// nothing at all, to its stderr neither, and Run reads the empty report as a start that failed. It
+// reads the program's environment from a descriptor of its own (readEnv), never from its argv.
 func init() { //nolint:gochecknoinits // the shim runs before main, in the caller's own binary
 	if len(os.Args) > 5 && os.Args[0] == disclaimMark {
-		report, err := disclaimShim(syscall.Exec, readEnv, nice{syscall.Getpriority, syscall.Setpriority}, signal.Ignore, idsSet(), os.Args[1:]) //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
-		_, _ = syscall.Write(report, []byte("go-proc: the shim's start of the program failed: "+err.Error()+"\n"))                               //nolint:errcheck // the shim exits 127 whether or not its reason was written
-		os.Exit(127)                                                                                                                             //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
+		fd, step, err := disclaimShim(syscall.Exec, readEnv, nice{syscall.Getpriority, syscall.Setpriority}, signal.Ignore, idsSet(), os.Args[1:]) //nolint:forbidigo // the shim's exec of no path, which puts back the open-file limit (disclaimExec)
+		if fd != noReportFd {
+			_, _ = syscall.Write(fd, shimReport(step, err)) //nolint:errcheck // a report not written is an empty one, which Run refuses too
+		}
+		os.Exit(127) //nolint:forbidigo // the shim is its own main, and a start it could not make ends it before the program
 	}
 }
+
+// noReportFd is the descriptor of a shim that knows none to report on, and so writes nothing.
+const noReportFd = -1
 
 // idsSet is whether this process's effective ids are not its real ones, as a set-user-id or
 // set-group-id binary's: its shim starts nothing (disclaimShim), so priorityRefused refuses first.
@@ -256,44 +262,49 @@ func (n nice) lower() error {
 // env from the descriptor after the program's, lowers the shim's nice by n where its mode says,
 // ignores by ignore the signals its caller ignores (ignoredOf), and execs the program by
 // disclaimExec. Where setID, the process's ids not its real ones, it execs nothing and reads none
-// of its argv: no value in it came from a parent that ran Run, so its reason goes to 2. It returns
-// only when the exec did not happen, with the descriptor its reason goes to: the one after the
-// environment's where the mode lowers the nice, and 2 where not, where the argv names no mode, or
-// where setID.
-func disclaimShim(exec func(argv0 string, argv, envv []string) error, env func(fd int) ([]string, error), n nice, ignore func(...os.Signal), setID bool, args []string) (int, error) {
+// of its argv: no value in it came from a parent that ran Run, and a descriptor it named could be
+// one an earlier init of the binary opened. It returns only when the exec did not happen, with the
+// descriptor its report goes to, the step it could not take and why: that descriptor is the one after
+// the environment's, or noReportFd where the argv names no mode or no count of descriptors, or where
+// setID.
+func disclaimShim(exec func(argv0 string, argv, envv []string) error, env func(fd int) ([]string, error), n nice, ignore func(...os.Signal), setID bool, args []string) (int, byte, error) {
 	if setID {
-		return 2, errors.New("the shim starts nothing in a set-user-id or set-group-id process")
+		return noReportFd, stepArgv, errors.New("the shim starts nothing in a set-user-id or set-group-id process")
 	}
 	disclaim, low, ok := modeOf(args[0])
 	if !ok {
-		return 2, errors.New("the shim's argv is not one Run wrote")
+		return noReportFd, stepArgv, errors.New("the shim's argv is not one Run wrote")
 	}
 	files, err := strconv.Atoi(args[2])
 	if err != nil || files < 3 || files > math.MaxInt32-1 {
-		return 2, errors.New("the shim's argv is not one Run wrote")
+		return noReportFd, stepArgv, errors.New("the shim's argv is not one Run wrote")
 	}
-	report := 2
-	if low {
-		report = files + 1
-	}
+	report := files + 1
 	ignored, ok := ignoredOf(args[1])
 	argc, err := strconv.Atoi(args[3])
 	if !ok || err != nil || argc < 1 || argc != len(args)-4 {
-		return report, errors.New("the shim's argv is not one Run wrote")
+		return report, stepArgv, errors.New("the shim's argv is not one Run wrote")
 	}
 	envv, err := env(files)
 	if err != nil {
-		return report, err
+		return report, stepEnv, err
 	}
 	if low {
 		if err := n.lower(); err != nil {
-			return report, err
+			return report, stepNice, err
 		}
 	}
 	if len(ignored) > 0 { // signal.Ignore of none ignores every signal
 		ignore(ignored...)
 	}
-	return report, disclaimExec(exec, files, disclaim, args[4:], envv)
+	ready := func() error {
+		if _, err := syscall.Write(report, []byte{shimReady}); err != nil {
+			return fmt.Errorf("the shim's report: %w", err)
+		}
+		return nil
+	}
+	step, err := disclaimExec(exec, ready, files, disclaim, args[4:], envv)
+	return report, step, err
 }
 
 // ignoredOf is the signals the shim's argv word names, as ignoredWord wrote it; ok is false for
@@ -362,56 +373,61 @@ func modeOf(word string) (disclaim, low, ok bool) {
 // disclaimExec execs argv[0] with argv and env by posix_spawn and POSIX_SPAWN_SETEXEC, with the
 // disclaim where disclaim is set, as spawnExec does in the sandbox block, but that the first files
 // descriptors, from 0, reach the program, and with the disclaim the program is its own responsible
-// process. Like spawnExec, it first puts back the open-file limit by an exec of no path. It returns
-// only when the exec did not happen.
-func disclaimExec(exec func(argv0 string, argv, envv []string) error, files int, disclaim bool, argv, env []string) error {
+// process. Like spawnExec, it first puts back the open-file limit by an exec of no path. Last before
+// the program's exec it calls ready, which tells Run so; the descriptor that tells it is above the
+// first files, so the exec closes it. It returns only when the exec did not happen, with the step it
+// could not take and why.
+func disclaimExec(exec func(argv0 string, argv, envv []string) error, ready func() error, files int, disclaim bool, argv, env []string) (byte, error) {
 	if err := exec("", nil, nil); !errors.Is(err, syscall.ENOENT) {
-		return errors.New("the open-file limit this process started with could not be put back")
+		return stepLimit, errors.New("the open-file limit this process started with could not be put back")
 	}
 	setDisclaim := uintptr(0)
 	if disclaim {
 		if setDisclaim = symbol(disclaimSymbol); setDisclaim == 0 {
-			return errDisclaimGone
+			return stepDisclaim, errDisclaimGone
 		}
 	}
 	path, err := syscall.BytePtrFromString(argv[0])
 	if err != nil {
-		return err
+		return stepStart, fmt.Errorf("the program's path: %w", err)
 	}
 	argvp, err := syscall.SlicePtrFromStrings(argv)
 	if err != nil {
-		return err
+		return stepStart, fmt.Errorf("the program's argv: %w", err)
 	}
 	envp, err := syscall.SlicePtrFromStrings(env)
 	if err != nil {
-		return err
+		return stepStart, fmt.Errorf("the program's environment: %w", err)
 	}
 	// As in spawnExec: each call takes its argument by address (G103) and gives its error as its
 	// result, never by errno; attr and actions are pointers libc fills.
 	var attr, actions uintptr
 	if r, _, _ := syscall6(attrInitAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return syscall.Errno(r)
+		return stepStart, syscall.Errno(r)
 	}
 	defer syscall6(attrDestroyAddr, uintptr(unsafe.Pointer(&attr)), 0, 0, 0, 0, 0)                      //nolint:errcheck,gosec // see above
 	if r, _, _ := syscall6(actionsInitAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return syscall.Errno(r)
+		return stepStart, syscall.Errno(r)
 	}
 	defer syscall6(actionsDestroyAddr, uintptr(unsafe.Pointer(&actions)), 0, 0, 0, 0, 0)                                          //nolint:errcheck,gosec // see above
 	if r, _, _ := syscall6(attrFlagsAddr, uintptr(unsafe.Pointer(&attr)), spawnSetExec|spawnCloexecDefault, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-		return syscall.Errno(r)
+		return stepStart, syscall.Errno(r)
 	}
 	if disclaim {
 		if r, _, _ := syscall6(setDisclaim, uintptr(unsafe.Pointer(&attr)), 1, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-			return fmt.Errorf("the spawn's disclaim could not be set: %w", syscall.Errno(r))
+			return stepDisclaim, syscall.Errno(r)
 		}
 	}
 	for fd := range uintptr(files) {
 		if r, _, _ := syscall6(actionsInheritAddr, uintptr(unsafe.Pointer(&actions)), fd, 0, 0, 0, 0); r != 0 { //nolint:errcheck,gosec // see above
-			return syscall.Errno(r)
+			return stepStart, syscall.Errno(r)
 		}
+	}
+	if err := ready(); err != nil {
+		return stepStart, err
 	}
 	beforeExec()
 	r, _, _ := rawSyscall6(spawnAddr, 0, uintptr(unsafe.Pointer(path)), uintptr(unsafe.Pointer(&actions)), uintptr(unsafe.Pointer(&attr)), uintptr(unsafe.Pointer(&argvp[0])), uintptr(unsafe.Pointer(&envp[0]))) //nolint:errcheck,gosec // see above
 	afterExec()
-	return syscall.Errno(r)
+	return stepStart, syscall.Errno(r)
 }

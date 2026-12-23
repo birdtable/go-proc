@@ -18,8 +18,9 @@ import (
 const disclaimMark = "go-proc-disclaim-shim"
 
 // The shim's modes, each a letter of its mode word: modeDisclaim sets the spawn's disclaim, and
-// modeLow lowers the shim's nice (lowNice) before it, and reports a start it could not make on the
-// descriptor after its environment's, which the program does not inherit.
+// modeLow lowers the shim's nice (lowNice) before it. In each, the shim reports on the descriptor
+// after its environment's, which the program does not inherit, that it is about to exec the program,
+// or which step it could not take.
 const (
 	modeDisclaim = "d"
 	modeLow      = "l"

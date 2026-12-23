@@ -24,9 +24,12 @@ const (
 	// program is made, suspended. On macOS, where nice is the whole process's, the program starts
 	// through the caller's own binary, as Disclaim's does: that helper lowers its own nice and then
 	// becomes the program by posix_spawn with POSIX_SPAWN_SETEXEC, keeping its pid, so the program
-	// is the path and argv the Cmd gives. A helper that cannot lower its nice or start the program
-	// starts nothing, and Run returns its reason as an error that wraps ErrRefused and ErrNotHeld,
-	// never as the program's exit. Every other system refuses it, with the same wrapping, as its
+	// is the path and argv the Cmd gives. A helper that cannot lower its nice starts nothing, and Run
+	// returns an error that wraps ErrRefused and ErrNotHeld. One that cannot start the program gives
+	// an error that wraps ErrRefused and the system's error, so fs.ErrNotExist matches, and not
+	// ErrNotHeld: ErrNotHeld is the refused priority, and ErrRefused alone is not, so a caller that
+	// runs again at PriorityNormal asks for ErrNotHeld. Neither is given as the program's exit. Every
+	// other system refuses PriorityLow with an error that wraps ErrRefused and ErrNotHeld, as its
 	// nice is the whole process's, and a start lowered there would lower the caller.
 	//
 	// A priority is how the scheduler weighs the tree against other processes, not a limit. On Linux
@@ -43,8 +46,8 @@ const (
 	// that has dropped to its real ids does, is refused with ErrNotHeld before anything starts.
 	// Each start is one more exec, of the caller's binary, whose Go runtime starts before the helper
 	// becomes the program, and two pipes: one the helper reads the program's environment from, so
-	// that no environment is in an argv another local user can read by ps, and one it reports a
-	// failure on.
+	// that no environment is in an argv another local user can read by ps, and one it reports
+	// on that it is about to become the program, or why it could not.
 	PriorityLow
 	// PriorityReset is the system's ordinary priority, whatever the caller's, for Detached.Priority
 	// alone: a Cmd and a Fore refuse it. It is for a caller that runs low and starts the work itself.

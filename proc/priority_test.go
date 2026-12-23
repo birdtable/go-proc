@@ -193,9 +193,8 @@ func TestAResetFromANiceOtherThanZeroIsRefused(t *testing.T) {
 // and the cause; a process with neither is not refused.
 //
 // What it costs when this fails: a set-user-id binary's PriorityLow run reaches the shim, which
-// starts nothing and says why on the run's stderr, so Run returns the program's exit 127 and a nil
-// error, and Holds says the run holds: the caller sees a program that failed, not a start this
-// binary cannot make.
+// starts nothing and reports nothing, so Run's error does not match ErrNotHeld, and Holds says the run
+// holds: the caller sees a program that could not start, not a priority this binary cannot lower.
 func TestALowStartThroughASetIDBinaryIsRefusedBeforeItStarts(t *testing.T) {
 	t.Parallel()
 	gone := errors.New("no path")

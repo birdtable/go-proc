@@ -124,11 +124,9 @@ var (
 	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
 	// file, a file with no execute bit or one that is no program: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
-	// Limits.Contained says. On macOS two starts go through a shim and differ. A PriorityLow run whose
-	// program the shim cannot start matches ErrNotHeld and errors.ErrUnsupported too, with the system's
-	// error as text alone, so fs.ErrNotExist and the errno do not match. A Disclaim run without
-	// PriorityLow is no refusal: it ends with code 127 and why on its stderr, as Disclaim says. A ctx
-	// that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
+	// Limits.Contained says. On macOS a Disclaim or PriorityLow run, which goes through a shim, is
+	// refused so too, and only a priority the shim could not lower matches ErrNotHeld and
+	// errors.ErrUnsupported. A ctx that had ended before the start is an Ended, no refusal. On Windows a start that fails once the
 	// program may have run an instruction, which is then ended, does not match it. One other refusal
 	// comes after the start: a Contained run whose shim never said it was ready. Where the start skipped
 	// the shim, its program ran, unheld, to its end, and its output is not given.
@@ -449,9 +447,12 @@ type Cmd struct {
 	// group; only the standard streams and ExtraFiles reach the program. The shim reads the
 	// program's environment from a pipe Run hands it, never from its argv, which another local user
 	// can read by ps. A program the shim
-	// cannot start ends the run with code 127 and why on its stderr, as a shell's does. In a
-	// set-user-id or set-group-id binary the shim starts nothing, and the run ends so too: whoever
-	// execs a binary chooses its argv[0], so the mark proves nothing about who started it.
+	// cannot start is Run's error, as without Disclaim: it wraps ErrRefused and the system's error, so
+	// fs.ErrNotExist matches, with Code -1 and nothing of it on the run's stderr. In a process whose
+	// effective ids are not its real ones, as a set-user-id or set-group-id binary's, the shim starts
+	// nothing and writes nothing, and Run gives an error that wraps ErrRefused: whoever execs a binary
+	// chooses its argv[0], so the mark proves nothing about who started it. A program that itself
+	// exits 127 is Code 127 and a nil error.
 	// responsibility_spawnattrs_setdisclaim is private API, looked up as the run starts, which a
 	// macOS update can take away: where it is missing, and on every other system, a run with
 	// Disclaim is refused, with an error that wraps ErrRefused and errors.ErrUnsupported.
