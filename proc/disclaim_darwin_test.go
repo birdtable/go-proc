@@ -115,8 +115,8 @@ func endsBeforeTheShim() bool {
 		return true
 	}
 	if slices.Contains(os.Args, helperMode+endsBeforeShim) {
-		_, _ = os.Stderr.WriteString("a setting is missing\n")
-		os.Exit(3) //nolint:revive // the init this stands for ends the process
+		_, _ = os.Stderr.WriteString("a setting is missing\n") //nolint:forbidigo // cli.errors.3: the init this stands for says why on the process's own stderr
+		os.Exit(3)                                             //nolint:revive // the init this stands for ends the process
 	}
 	if slices.Contains(os.Args, helperMode+sleepsBeforeShim) {
 		time.Sleep(shimSleep) //nolint:forbidigo // the init this stands for takes this long, and the row's Timeout, far shorter, ends it
@@ -292,7 +292,7 @@ func startShim(t *testing.T, path, mode string, argv ...string) shimEnd {
 		t.Fatal(err)
 	}
 	var stdout, stderr strings.Builder
-	cmd := exec.Command(path) //nolint:noctx,gosec // G204: the test binary or its copy, as a shim the test waits for at once
+	cmd := exec.Command(path) //nolint:noctx // the test binary or its copy, as a shim the test waits for at once
 	cmd.Args = append([]string{disclaimMark, mode, "0", "3", strconv.Itoa(len(argv))}, argv...)
 	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = []string{}, &stdout, &stderr, []*os.File{env.r, report.w}
 	ran := cmd.Run()
