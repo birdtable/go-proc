@@ -1,8 +1,0 @@
-kind: Changed
-body: |-
-    On macOS, `proc.Run` with `Disclaim` of a program that can't be started now returns an error. It used to end with code 127, a nil error and the reason on the run's stderr. That code 127 is gone, and no setting keeps it, so a caller that never looked at the code now gets an error for such a run.
-     - The error matches `proc.ErrRefused` and the system's own error, so `errors.Is(err, fs.ErrNotExist)` holds for a missing program. `Code` is -1, and nothing is written to the run's stderr.
-     - `PriorityLow`, in `Run` and `Foreground`, gives the same error for such a program. It no longer matches `ErrNotHeld` or `errors.ErrUnsupported`, which a priority that couldn't be lowered still does. So a caller that runs again at `PriorityNormal` should ask for `ErrNotHeld`, not for `ErrRefused`.
-     - A `Disclaim` run from a set-user-id or set-group-id binary, which starts nothing, is refused with `ErrRefused` too.
-     - A program that itself exits 127 is still code 127 and a nil error.
-time: 2026-12-23T13:00:00.000000+00:00
