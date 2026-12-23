@@ -242,14 +242,16 @@ func unreadRun(t *testing.T, fails int64) (res Result, pid int, err error) {
 // TestARunWithANestedProcessItCannotReadIsLeft: a run ended by its Timeout, whose nested run's
 // grandchild cannot be read at the kill nor after it, has Left true and the read's error, and the
 // grandchild was sent nothing: it runs on, until this test ends it by EndTree. The controls: one
-// whose read fails once is asked again and killed, and one whose reads all pass is killed, each with
-// Left false and no such error.
+// whose read fails at the kill alone is killed at the group's stop, one whose read fails at both is
+// asked again in the wait after them and killed there, and one whose reads all pass is killed, each
+// with Left false and no such error.
 //
 // What it costs when this fails: a caller out of file descriptors reads Left false, and starts on
-// what a process nobody signalled still holds.
+// what a process nobody signalled still holds; or a process whose read failed for a moment is left
+// running.
 func TestARunWithANestedProcessItCannotReadIsLeft(t *testing.T) {
 	t.Parallel()
-	for name, fails := range map[string]int64{"each read passes": 0, "the first read fails": 1} {
+	for name, fails := range map[string]int64{"each read passes": 0, "the first read fails": 1, "the kill's and the stop's reads fail": 2} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			res, pid, err := unreadRun(t, fails)
