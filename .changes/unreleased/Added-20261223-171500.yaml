@@ -1,0 +1,7 @@
+kind: Added
+body: |-
+    `proc.CommandName(goos, name)` says which command a file name or a path means on a system, whichever of Windows' forms its file has, for code that refuses a command by its name, as a gate does.
+      - On `windows` it is what `proc.ProgramName` gives, but the one ending that goes is any of `.exe`, `.cmd`, `.bat` and `.com`, in any case: `npm`, `NPM.CMD` and `C:\bin\npm.cmd` are all `npm`. One ending alone goes, so `tool.cmd.exe` is `tool.cmd`. `PATHEXT` is not read, so `.ps1`, `.vbs` and `.js` stay on the name.
+      - On every other system it is what `proc.ProgramName` gives.
+      - `npm.exe` and `npm.cmd` are two files with one answer. Code that allows a program by its name calls `proc.ProgramName`, and compares the name as written.
+time: 2026-12-23T17:15:00.000000+00:00

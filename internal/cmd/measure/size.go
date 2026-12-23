@@ -461,15 +461,18 @@ import (
 // has its socket (host.go 23), and the package doc (plan.go 1). awake is as long as it was: its look
 // for systemd is internal/systemd's now, which this does not count. 27414 is that 27412 and 2 of the
 // docs of Check, on a Runner that gives systemctl another XDG_RUNTIME_DIR (check.go 1), and of
-// ErrUsage, which Check gives too (plan.go 1).
-// 27455 is that 27414 and 41 of service.Manager's Tool, KeepsDisabled and BootCommand, their docs and
+// ErrUsage, which Check gives too (plan.go 1). 27454 is that 27414 and the 40 of ProgramName and
+// LocalProgramName, the other way of FileName, and their docs (filename.go). 27482 is that 27454 and
+// 28 of CommandName, which takes .cmd, .bat and .com off too, its doc, and bareName, the one reading
+// of a name it shares with ProgramName (filename.go).
+// 27523 is that 27482 and 41 of service.Manager's Tool, KeepsDisabled and BootCommand, their docs and
 // the tools' names, which each argv takes from there (manager.go).
-// 27696 is that 27455 and 241 of service's Stored and Units, a unit's plan from its name and the names
+// 27764 is that 27523 and 241 of service's Stored and Units, a unit's plan from its name and the names
 // that start with a prefix: the calls, their docs, the folder's and schtasks' listings and the refusal
 // of a plan with an empty file (stored.go 228), and Install, Enable, Disable, Stop and the plan's check
 // taking such a plan or refusing it (enable.go 6, install.go 3, plan.go 3), with
 // what Remove's doc says of one (install.go 1).
-const Ceiling = 27696
+const Ceiling = 27764
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
