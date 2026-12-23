@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.23: openNull gives a descriptor, which the rows close by close(2), as the code that asks for it does
 	"testing"
 )
 

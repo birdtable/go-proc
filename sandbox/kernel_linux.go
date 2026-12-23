@@ -50,7 +50,7 @@ func (linuxKernel) nullDevice() error {
 	if err != nil {
 		return err
 	}
-	return syscall.Close(fd)
+	return errors.Join(syscall.Close(fd))
 }
 
 // tempFolder is the temporary folder by its real path, as holdOutside makes
