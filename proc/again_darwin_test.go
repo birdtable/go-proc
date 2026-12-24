@@ -67,6 +67,46 @@ func TestAGroupWhoseKillMissedALiveProcessIsKilledAgain(t *testing.T) {
 	}
 }
 
+// TestAGroupKilledByMemberIsNotGoneWhileItHoldsALiveProcess: killMembers, Stop's kill once the leader
+// is reaped, asks the group by a signal 0. Answered EPERM while the group holds a live process that
+// takes a signal, in the first listing after it or only in the second, it is not the end: the process
+// is killed by its pid. The first ask's answer is planted, all else is real, and the group's one
+// program is this test's own unreaped child, so its pid stays its own.
+//
+// What it costs when this fails: on macOS a Stop whose leader is reaped as it kills answers that the
+// tree has ended, and a process forked in that moment runs on.
+func TestAGroupKilledByMemberIsNotGoneWhileItHoldsALiveProcess(t *testing.T) {
+	t.Parallel()
+	for name, late := range map[string]bool{"in the first listing": false, "in the second listing": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pgid := holding(t).Process.Pid
+			asks, lists := 0, 0
+			k := ender()
+			k.signal = func(pid int, sig syscall.Signal) error {
+				if pid == -pgid {
+					if asks++; asks == 1 {
+						return syscall.EPERM
+					}
+				}
+				return signalPid(syscall.Kill, pid, sig)
+			}
+			k.lists = func(pgid int) ([]member, error) {
+				if lists++; late && lists == 1 {
+					return nil, nil
+				}
+				return groupMembers(pgid)
+			}
+			if err := killMembers(procRoot{}, pgid, k); err != nil {
+				t.Errorf("a group whose ask missed its process, killed by member: %v, want it killed", err)
+			}
+			if running(pgid, pgid) {
+				t.Errorf("the group's process runs on after %d asks and %d listings, want it killed:\n%s", asks, lists, groupState(pgid))
+			}
+		})
+	}
+}
+
 // TestTheReaperOfAGroupOfAnExitedProcessGoesOnToItsBound: the reaper, with the system's own shell and
 // kill, is given the group of a live program that nobody reaps. It kills the program, whose zombie
 // keeps the group, and goes on for the 5s its 600 kills take at least. So what macOS says of a group
