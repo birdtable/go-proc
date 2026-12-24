@@ -501,8 +501,8 @@ func TestOnWindowsOnlyAProgramFileIsStarted(t *testing.T) {
 // TestOnWindowsAPathThatIsNotThereIsToldAsMissing: Run, Start and Foreground, each by an absolute Path
 // and by a relative one under Dir, refuse a Path that names nothing as a missing program, whatever its
 // name's ending: none, .exe, .bat, .cmd or .ps1. The error matches ErrNotStarted and fs.ErrNotExist, and
-// neither ErrBatch nor ErrNotProgram. A relative Path under a Dir that is gone is missing too. What is
-// there keeps the refusal of its name: a file with no extension, a .cmd, a folder with no ending and
+// neither ErrBatch nor ErrNotProgram. A relative Path under a Dir that is gone is missing too, an .exe,
+// which the gate lets through and the start itself answers, among them. What is there keeps the refusal of its name: a file with no extension, a .cmd, a folder with no ending and
 // one named as a batch file; and so do an .exe not there that PATHEXT makes a .bat, and a name Windows
 // cannot hold, whose look fails with another error. None of those matches ErrNotStarted. A bare name
 // is refused before any look, by errRelativePath. Nothing starts: Code -1 and no tree.
@@ -578,6 +578,7 @@ func TestOnWindowsAPathThatIsNotThereIsToldAsMissing(t *testing.T) {
 	}
 	gone := filepath.Join(root, "gone")
 	check("no extension, under a Dir that is gone", `sub\absent`, gone, nil)
+	check("an .exe, under a Dir that is gone", `sub\absent.exe`, gone, nil)
 	check("a .bat, under a Dir that is gone", `sub\x.bat`, gone, nil)
 	check("a bare name not there", "absent", sub, errRelativePath)
 	check("a bare .bat not there", "absent.bat", sub, errRelativePath)
