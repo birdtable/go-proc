@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+    The docs of `service` say when a job that is ended and run again by hand waits for its `RestartDelay`. The code is as it was.
+      - On macOS `Restart` waits until the delay has passed since the program's last start, and returns only then. Give it a ctx that lasts as long as the delay, or call `Stop` and then `Start`, which do not wait.
+      - Measured on macOS 26.7.3 with a user's agent and a delay of 20 seconds. After 3 seconds of running, `Restart` left it down for 17 more, and after 25 it ran again within 0.2 seconds. After `Stop` and `Start` it ran again within 0.1 seconds in both cases. A test in CI holds this. A daemon was not looked at.
+      - On Linux neither waits, by what systemd's documentation says of `RestartSec=`. That was not measured.
+      - `RestartDelay` was called the least time between two runs. That is launchd's meaning. systemd counts it from the program's end.
+time: 2026-12-24T01:40:00.000000+00:00

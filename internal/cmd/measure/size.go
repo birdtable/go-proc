@@ -483,7 +483,9 @@ import (
 // its own and no answer for the others, and its doc (manager.go).
 // 27952 is that 27892 and 60 of proc's CommandNames, each command a name can mean on any system, its
 // doc, the look for a drive's letter and the letters a Mac's disk takes for plain ones (filename.go).
-const Ceiling = 27952
+// 27965 is that 27952 and 13 of docs alone, on the RestartDelay of a unit run again by hand: the field's
+// (describe.go 4), Start's and Restart's (run.go 9).
+const Ceiling = 27965
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
