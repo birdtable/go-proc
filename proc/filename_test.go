@@ -179,7 +179,8 @@ func TestCommandNameIsProgramNameWhereNoOtherEndingIsLeft(t *testing.T) {
 // that Windows can read in it, each once: the whole answer is compared, its order too.
 //
 // What it costs when this fails: a gate that refuses npm lets it through under a spelling of the other
-// system, behind a stream or with a letter a Mac's disk takes for plain ones, or refuses by a drive's letter.
+// system, behind a stream or a last part of dots, or with a letter a Mac's disk takes for plain ones, or
+// refuses by a drive's letter.
 func TestCommandNamesIsEachCommandANameCanMeanOnAnySystem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -226,7 +227,12 @@ func TestCommandNamesIsEachCommandANameCanMeanOnAnySystem(t *testing.T) {
 		{"tas\u212A", []string{"tas\u212A", "task"}}, // the Kelvin sign, which it gives as k
 		{"NPM~1.CMD", []string{"NPM~1.CMD", "npm~1"}},
 		{`"npm.cmd"`, []string{`"npm.cmd"`}},
-		{`C:\x\npm.cmd\.`, []string{`C:\x\npm.cmd\.`}},
+		{`C:\x\npm.cmd\.`, []string{`C:\x\npm.cmd\.`, "x", "npm"}}, // Windows takes the last part off
+		{"C:/x/npm.cmd/.", []string{".", "x", "npm"}},
+		{`C:\x\tool.exe\y\..`, []string{`C:\x\tool.exe\y\..`, "x", "tool", "y"}},
+		{"C:/x/tool.exe/y/..", []string{"..", "x", "tool", "y"}},
+		{"C:/x/npm.cmd/...", []string{"...", "x", "npm"}},
+		{"n\u200Cpm", []string{"n\u200Cpm"}},
 		{`C:\x\`, []string{`C:\x\`}},
 		{"C:", []string{"C:"}},
 		{"..", []string{".."}},

@@ -79,15 +79,16 @@ func CommandName(goos, name string) string {
 // /, as written. After it come Windows' readings, as CommandName gives them, in lower case and without
 // one ending: /mnt/c/x/NPM.CMD is NPM.CMD and npm, and a\npm is a\npm and npm. A stream hides no file
 // here: what follows the last / or \ is cut at its colons and each part is read, so tool.exe::$DATA
-// gives tool and $data too. One letter before the first colon, with no folder before it, is a drive and
-// gives no name. A Mac's usual disk takes ten letters for plain ones that strings.ToLower doesn't, as
-// the long s for s, U+00DF for ss and the ligature U+FB01 for fi: a reading that holds one stands as it
-// is, and then with the plain letters.
+// gives tool and $data too. Where only dots and spaces follow the last / or \, Windows takes that part
+// off the path, so each part before it is read as well: C:\x\npm.cmd\. gives x and npm. One letter
+// before the first colon, with no folder before it, is a drive and gives no name. A Mac's usual disk
+// takes ten letters for plain ones that strings.ToLower doesn't, as the long s for s, U+00DF for ss and
+// the ligature U+FB01 for fi: a reading that holds one stands as it is, and then with the plain letters.
 //
 // It is empty for a name of which nothing is left, which means no command, and not that the name is
 // allowed. It can't see a link or a copy under another name, a Windows short name such as NPM~1.CMD,
-// a path that goes on after the file, such as C:\x\npm.cmd\., quotes, or a command inside a shell's own
-// line. Nothing is read from the disk, and the answer is the same on every host.
+// a letter that an HFS+ disk leaves out when it compares names, such as U+200C, quotes, or a command
+// inside a shell's own line. Nothing is read from the disk, and the answer is the same on every host.
 func CommandNames(name string) []string {
 	var names []string
 	add := func(n string) {
@@ -96,15 +97,21 @@ func CommandNames(name string) []string {
 		}
 	}
 	add(CommandName("linux", name))
-	file := strings.LastIndexAny(name, `/\`) + 1
-	parts := strings.Split(name[file:], ":")
-	if file == 0 && len(parts) > 1 && isLetter(parts[0]) {
-		parts = parts[1:]
+	files := strings.Split(strings.ReplaceAll(name, `\`, "/"), "/")
+	first := len(files) - 1
+	if last := files[first]; last != "" && strings.Trim(last, ". ") == "" {
+		first = 0
 	}
-	for _, part := range parts {
-		read := CommandName("windows", part)
-		add(read)
-		add(plainLetters(read))
+	for i := first; i < len(files); i++ {
+		parts := strings.Split(files[i], ":")
+		if i == 0 && len(parts) > 1 && isLetter(parts[0]) {
+			parts = parts[1:]
+		}
+		for _, part := range parts {
+			read := CommandName("windows", part)
+			add(read)
+			add(plainLetters(read))
+		}
 	}
 	return names
 }

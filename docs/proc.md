@@ -125,10 +125,10 @@ The reference for [`proc`](../proc). The package doc on
   `proc.CommandNames(name)` is for a gate that can't tell which system a name is of, as under WSL: it
   gives each command the name can mean on any system, and the gate refuses if any of them is one it
   refuses, each written in lower case and without the four endings. `/mnt/c/x/NPM.CMD` is `NPM.CMD`
-  and `npm`, `tool.exe::$DATA` gives `tool` too, and a letter a Mac's usual disk takes for plain ones,
-  as the long s, is read both ways. No name at all means no command, not that it is allowed, and a
-  link, a copy, a Windows short name, a path that goes on after the file, quotes and a command inside
-  a shell's line are not seen.
+  and `npm`, `tool.exe::$DATA` gives `tool` too, `C:\x\npm.cmd\.` gives `npm`, and a letter a Mac's
+  usual disk takes for plain ones, as the long s, is read both ways. No name at all means no command,
+  not that it is allowed, and a link, a copy, a Windows short name, a letter an HFS+ disk leaves out,
+  as U+200C, quotes and a command inside a shell's line are not seen.
 - **Which thread wakes.** On Linux, `proc.ThreadsOf(pid)` gives each living thread of a process with
   its id, its name, its start and its own context switches, where `proc.SwitchesOf` gives the
   process's sum. Read it twice over a window and match the rows by `ID` and `Born` together, as an id
