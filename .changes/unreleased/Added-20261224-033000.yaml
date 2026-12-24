@@ -1,8 +1,0 @@
-kind: Added
-body: |-
-    `proc.Fore.AllowBreakaway` lets a process of a `Foreground` run leave the run's Job Object on Windows by asking to, as a `Start` with `Detached.Breakaway` does. It is off unless you set it, and a `Fore` without it runs as before.
-      - What left outlives the run, its context's end, the `Left` wait and your program once its parent no longer runs in the run's tree. While its parent runs there, `Foreground` still ends it with the tree, as the tree is read when the run ends: one that leaves between that read and its parent's end runs on. So start what is to stay from a program that then exits.
-      - It costs the run its hold on each process that leaves. Any program of the tree may ask, by `CREATE_BREAKAWAY_FROM_JOB`, not only one that go-proc starts. A process that does not ask ends with the run.
-      - A job that your own process is in still holds what asks, unless that one allows breakaway too. `Start` then starts nothing and the error matches `ErrNoBreakaway`.
-      - On Linux and macOS it changes nothing.
-time: 2026-12-24T03:30:00.000000+00:00
