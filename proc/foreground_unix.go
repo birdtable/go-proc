@@ -64,7 +64,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 	// A shim's report (startAt) ends the run as a tree that could not be named does: its group is
 	// killed before its leader is reaped. The ctx's end cuts the wait for that report: the run is then the
 	// ctx's to end (foreWait), and its reason the result's, whatever the shim reported, as in Run.
-	unstarted := check(ctx.Done())
+	unstarted := check(nil)
 	cutStart := err == nil && unstarted != nil && ctx.Err() != nil
 	if err = errors.Join(err, unstarted); err != nil && !cutStart {
 		return res, errors.Join(err, by.end.end(cmd, nil, func() error { return nil }))
