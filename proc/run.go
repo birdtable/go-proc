@@ -482,29 +482,32 @@ type Cmd struct {
 	// On Linux and macOS a reaper holds it: /bin/sh, in a process group of its own, in / with no
 	// environment, started before the program and read from a pipe whose one write end this process
 	// holds, close on exec. When this process dies the kernel closes that end, and the reaper kills
-	// the program's process group by SIGKILL, and again, up to 100 kills, until no process of it
-	// answers, as Run's own kill does on macOS, which a process forked as a kill lands escapes. An
-	// exec closes that end too, so a process that replaces itself by exec while the run is going ends
-	// that group, though its pid lives on. A reaper that ended before it was handed the group ends the
-	// run at once, and one that dies while the run goes makes the run's error name it. On every end of
-	// the run's own the reaper is let go once the program has exited and before it is reaped, so the
-	// group's id is still the program's, and every kill of the run stays the run's own. On Linux the
-	// program is given its parent death signal, SIGKILL, too, from a thread held from its start to its
-	// reap: a second guard for the program alone, not given a PriorityLow run, whose start's thread
-	// ends at once, nor a Contained one, which os/exec's start would kill at once in its own pid
-	// namespace. On Windows every run's job already holds it: the job is set to kill on close, and this
-	// process holds its only handle, which the kernel closes at its death.
+	// the program's process group by SIGKILL. On macOS a process forked as a kill lands escapes it, so
+	// there the reaper kills again while the system says the group is there, up to 600 kills, which
+	// take 5s at least. An exec closes that end too, so a process that replaces itself by exec while
+	// the run is going ends that group, though its pid lives on. A reaper that ended before it was
+	// handed the group ends the run at once, and one that dies while the run goes makes the run's error
+	// name it. On every end of the run's own the reaper is let go once the program has exited and
+	// before it is reaped, so the group's id is still the program's, and every kill of the run stays
+	// the run's own. On Linux the program is given its parent death signal, SIGKILL, too, from a thread
+	// held from its start to its reap: a second guard for the program alone, not given a PriorityLow
+	// run, whose start's thread ends at once, nor a Contained one, which os/exec's start would kill at
+	// once in its own pid namespace. On Windows every run's job already holds it: the job is set to
+	// kill on close, and this process holds its only handle, which the kernel closes at its death.
 	//
 	// What it does not reach: on Linux and macOS, a process that left the group, by setsid or
-	// setpgid, which Windows' job still holds; on macOS, a death in the moment between the program's
-	// start and the reaper's reading of its group, which Linux's signal covers for the program. On
-	// Linux the reaper of a PriorityLow run is started at the run's lowered priority, so on a loaded
-	// machine its kill may come later. A program that exited before this process died, whose group
-	// then held nothing, is reaped by the system, and its group's id may then be taken by a new group
-	// before the reaper's kill: the reaper reads the pipe's end at once, so the gap is that between
-	// this process's death and the reaper's next read. A /bin/sh that cannot be started refuses the
-	// run, which starts nothing. On every other system a run with EndWithParent is refused, with an
-	// error that wraps ErrRefused and ErrNotHeld, and nothing starts.
+	// setpgid, which Windows' job still holds, and one the reaper may not signal, as a program that
+	// changed its user; on macOS, a process that escaped every one of the reaper's kills, which has
+	// nobody to tell once this process is dead, and which at the user's process limit may end sooner
+	// and so leave a process; on macOS, a death in the moment between the program's start and the
+	// reaper's reading of its group, which Linux's signal covers for the program. On Linux the reaper
+	// of a PriorityLow run is started at the run's lowered priority, so on a loaded machine its kill
+	// may come later. A program that exited before this process died, whose group then held nothing, is
+	// reaped by the system, and its group's id may then be taken by a new group before the reaper's
+	// kill: the reaper reads the pipe's end at once, so the gap is that between this process's death
+	// and the reaper's next read. A /bin/sh that cannot be started refuses the run, which starts
+	// nothing. On every other system a run with EndWithParent is refused, with an error that wraps
+	// ErrRefused and ErrNotHeld, and nothing starts.
 	EndWithParent bool
 	// AllowBreakaway, on Windows, lets a process of the run leave the run's Job Object by asking to, as
 	// Start with Detached.Breakaway does. The zero value, false, lets none leave.
@@ -1067,7 +1070,8 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 // the tree held. A count that cannot be read ends the wait for the count alone. A process started
 // between that look and the kill, and one Run could not open, are waited for by the count alone,
 // which can reach none a moment before such a process has ended. A run whose tree ended by itself has
-// no such wait.
+// no such wait. On macOS a process mid-exec at each of Run's listings is in none and may run on, with
+// no error.
 func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := c.refused(); err != nil {
 		return Result{Code: -1}, err

@@ -11,6 +11,9 @@ import "syscall"
 // group quiet. The BSDs are not tried, so they keep the one kill.
 const killAgain = false
 
+// missed is false, and never asked: a group here is killed once.
+func missed(func(int, syscall.Signal) error, func(int) ([]member, error), int) bool { return false }
+
 // liveIn is false: a process here is reached by a kill of its group throughout its exec.
 func liveIn(func(int, syscall.Signal) error, int, []int) bool { return false }
 

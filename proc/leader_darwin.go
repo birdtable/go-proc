@@ -78,9 +78,15 @@ func liveIn(signal func(pid int, sig syscall.Signal) error, pgid int, seen []int
 		if err := signalPid(signal, pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
 			return false
 		}
-		k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
-		return err != nil || int(k.Eproc.Pgid) == pgid && k.Proc.P_stat != 5 && k.Proc.P_flag&0x2000 == 0
+		return running(pgid, pid)
 	})
+}
+
+// running is whether the kern.proc.pid sysctl gives pid as in group pgid and neither a zombie (5) nor
+// exiting (P_WEXIT), or gives nothing of it.
+func running(pgid, pid int) bool {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	return err != nil || int(k.Eproc.Pgid) == pgid && k.Proc.P_stat != 5 && k.Proc.P_flag&0x2000 == 0
 }
 
 // freeze stops the group pgid before Stop's kill, with k's signal and pause, as a run's
@@ -97,7 +103,7 @@ func liveIn(signal func(pid int, sig syscall.Signal) error, pgid int, seen []int
 // is, never to a nil. still is asked last, so a guard gone by then is errGuardGone, for the caller to
 // go on by member.
 func freeze(k killer, pgid int, still func() bool, seen []int) ([]int, error) {
-	if err := signalGroup(k.signal, k.pause, pgid, syscall.SIGSTOP, false, nil); err != nil {
+	if err := signalGroup(k.signal, k.pause, pgid, syscall.SIGSTOP, nil, nil); err != nil {
 		return seen, err
 	}
 	for range killTries {

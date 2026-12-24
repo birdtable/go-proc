@@ -138,7 +138,7 @@ func (e unnamedEnd) end(cmd *process, fd *os.File, letGo func() error) error {
 		return is && failed == nil
 	}
 	if ours() {
-		if err := signalGroup(e.signal, func() {}, pid, syscall.SIGKILL, killAgain, ours); !errors.Is(err, errGuardGone) {
+		if err := signalGroup(e.signal, func() {}, pid, syscall.SIGKILL, againBy(e.signal, groupMembers), ours); !errors.Is(err, errGuardGone) {
 			errs = append(errs, gone(err))
 		}
 	}
@@ -176,11 +176,21 @@ func named(pid, pgid int, born uint64, b string, err error) (TreeID, error) {
 	return TreeID(id), nil
 }
 
-// killer is how Stop kills a group: signal is syscall.Kill, and pause the wait between two kills;
-// a test of the package gives one that counts.
+// killer is how Stop kills a group: signal is syscall.Kill, pause the wait between two kills, and
+// lists what lists the group after a kill answered EPERM, groupMembers where nil; a test of the
+// package gives one that counts.
 type killer struct {
 	signal func(pid int, sig syscall.Signal) error
 	pause  func()
+	lists  func(pgid int) ([]member, error)
+}
+
+// list is k.lists, or groupMembers.
+func (k killer) list(pgid int) ([]member, error) {
+	if k.lists != nil {
+		return k.lists(pgid)
+	}
+	return groupMembers(pgid)
 }
 
 // ender is the killer Stop uses.
@@ -227,7 +237,7 @@ func stopAt(id TreeID, r procRoot, here string, k killer) error {
 	}
 	seen, err := freeze(k, pid, still, seenIn(groupMembers, nil, pid))
 	if err == nil {
-		err = signalGroup(k.signal, k.pause, pid, syscall.SIGKILL, killAgain, still)
+		err = signalGroup(k.signal, k.pause, pid, syscall.SIGKILL, againBy(k.signal, k.list), still)
 	}
 	if errors.Is(err, errGuardGone) {
 		err = killMembers(r, pid, k)
@@ -245,7 +255,7 @@ func stopAt(id TreeID, r procRoot, here string, k killer) error {
 		if pass == killTries {
 			err = errTreeRunsOn
 		} else if still() {
-			err = signalGroup(k.signal, k.pause, pid, syscall.SIGKILL, killAgain, still)
+			err = signalGroup(k.signal, k.pause, pid, syscall.SIGKILL, againBy(k.signal, k.list), still)
 		}
 		if errors.Is(err, errGuardGone) {
 			err = killMembers(r, pid, k)
@@ -296,7 +306,7 @@ func interruptAt(id TreeID, r procRoot, here string, k killer) error {
 	if err != nil {
 		return err
 	}
-	err = signalGroup(k.signal, k.pause, pid, syscall.SIGINT, false, nil)
+	err = signalGroup(k.signal, k.pause, pid, syscall.SIGINT, nil, nil)
 	switch {
 	case errors.Is(err, errDenied):
 		return fmt.Errorf("proc: interrupting tree %s: %w", id, errStopDenied)
@@ -372,15 +382,18 @@ var errTreeRunsOn = errors.New("a process of the tree still answered after the l
 // killMembers kills the group pgid by member, once the guard no longer holds after the first kill:
 // the leader was reaped, so its pid may no longer be the group's to kill by. A group that still has
 // a member keeps its number, so a member is the tree's. Each pass asks kill(-pgid, 0), which sends
-// nothing: ESRCH, or EPERM, the unreaped exits macOS answers for, is the group gone, nil. Otherwise
-// the pass lists the group's members (groupMembers) and kills each by its pid once it is read again
-// in the group with the start time it was listed with, the guard's own read and kill; a process that
-// joins after the list is the next pass's. After killTries passes a member still answering is
-// errTreeRunsOn, never nil.
+// nothing: ESRCH is the group gone, nil, and so is EPERM, which macOS answers for unreaped exits, once
+// no live process was missed by that ask, as by a kill (againBy). Otherwise the pass lists the group's
+// members (groupMembers) and kills each by its pid once it is read again in the group with the start
+// time it was listed with, the guard's own read and kill; a process that joins after the list is the
+// next pass's. After killTries passes a member still answering is errTreeRunsOn, never nil.
 func killMembers(r procRoot, pgid int, k killer) error {
+	again := againBy(k.signal, k.list)
 	for range killTries {
 		err := signalPid(k.signal, -pgid, 0)
 		switch {
+		case errors.Is(err, syscall.EPERM) && again != nil && again(pgid):
+			// a live process was missed: the members are listed and killed
 		case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
 			return nil
 		case err != nil:
