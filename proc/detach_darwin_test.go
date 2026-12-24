@@ -218,7 +218,8 @@ func TestStopOnMacOSSaysWhatTheKillAfterItsStopAnswered(t *testing.T) {
 			if pid == -pgid {
 				sent = append(sent, sig)
 			}
-			if pid == -pgid && sig == syscall.SIGKILL {
+			// A tree that answers its kill with EPERM is out of reach: no process of it takes a signal 0.
+			if pid == -pgid && sig == syscall.SIGKILL || sig == 0 && e == syscall.EPERM {
 				return e
 			}
 			return signalPid(syscall.Kill, pid, sig)
@@ -294,7 +295,12 @@ func TestStopOnMacOSKillsAProcessMidExecAtTheKillOnceItsExecIsThrough(t *testing
 					return syscall.EPERM
 				}
 				return signalPid(syscall.Kill, pid, sig)
-			}, pause: func() {}}
+			}, pause: func() {}, lists: func(pgid int) ([]member, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				members, err := groupMembers(pgid)
+				return slices.DeleteFunc(members, func(m member) bool { return midExec && m.pid == grandchild }), err
+			}}
 			err = stopTree(tree.ID, k)
 			if hidden {
 				if !errors.Is(err, errTreeRunsOn) {

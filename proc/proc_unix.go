@@ -507,15 +507,16 @@ func (g *group) reached(err error) error {
 	return err
 }
 
-// signalled sends the group sig, with g.mu held. A group with no process left is done, not an
-// error: macOS answers a group of exited members not yet reaped with EPERM. That first EPERM is
-// errDenied, which is done too, since a process that changed its user answers so as well: end tells
-// the two apart by the leader's exit. Where killAgain says so, a SIGKILL is sent again, a pause
-// apart, until no live process answers, which reaches a process forked as an earlier kill landed; a
-// group still answering after killTries kills is an error. A SIGTERM is sent once. Otherwise the
-// first kill's answer is the answer, so a group the first kill found live was killed, not gone.
-// A group not sent sig, or sent no more of it, as its number may be another's, is errReaped or
-// errUnasked (ours).
+// signalled sends the group sig, with g.mu held. A group with no process left is done, not an error:
+// macOS answers a group of exited members not yet reaped with EPERM. That first EPERM is errDenied,
+// which is done too, since a process that changed its user answers so as well: end tells the two apart
+// by the leader's exit. Where killAgain says so, a SIGKILL is sent again, a pause apart, until no live
+// process answers, which reaches a process forked as an earlier kill landed, and an EPERM, the first
+// among them, is an end only where the group is found to hold no live process the kill missed
+// (missed); a group that holds one after killTries kills is an error. A SIGTERM is sent once.
+// Otherwise the first kill's answer is the answer, so a group the first kill found live was killed,
+// not gone. A group not sent sig, or sent no more of it, as its number may be another's, is errReaped
+// or errUnasked (ours).
 func (g *group) signalled(sig syscall.Signal) error {
 	pid, ok := g.leaderPid()
 	if !ok {
@@ -545,7 +546,7 @@ func (g *group) sendOurs(pid int, sig syscall.Signal) error {
 	err := g.ours(pid)
 	if err == nil {
 		var why error
-		err = signalGroup(g.signal, g.pause, pid, sig, killAgain, func() bool { why = g.ours(pid); return why == nil })
+		err = signalGroup(g.signal, g.pause, pid, sig, againBy(g.signal, g.list), func() bool { why = g.ours(pid); return why == nil })
 		if errors.Is(err, errGuardGone) {
 			err = why
 		}
@@ -601,35 +602,53 @@ func seenIn(list func(pgid int) ([]member, error), seen []int, pgid int) []int {
 var errGuardGone = errors.New("the guard no longer holds after the first kill")
 
 // signalGroup sends the process group pgid sig by signal, as signalled says, pause being the wait
-// between two kills and again whether a SIGKILL is sent again, killAgain outside a test. still,
-// when not nil, is asked before each kill after the first: a caller that is not the leader's parent
-// cannot keep the leader from being reaped and its pid taken between two kills, so once still says
-// the guard no longer holds, no further kill is sent by the group, and the answer is errGuardGone,
-// for the caller to go on by member. A pgid below 2 names no group the package started: it is
-// refused before any signal, so nothing is sent, and below 0 it would name a process, not a group.
-func signalGroup(signal func(pid int, sig syscall.Signal) error, pause func(), pgid int, sig syscall.Signal, again bool, still func() bool) error {
+// between two kills. again, where not nil, has a SIGKILL sent again until none is answered yes
+// (againBy), and is asked, once a kill is answered EPERM, whether the group still holds a live process
+// that kill missed: while it does, the group is killed again, that EPERM the first answer or a later
+// one. still, when not nil, is asked before each kill after the first: a caller that is not the
+// leader's parent cannot keep the leader from being reaped and its pid taken between two kills, so
+// once still says the guard no longer holds, no further kill is sent by the group, and the answer is
+// errGuardGone, for the caller to go on by member. A pgid below 2 names no group the package started:
+// it is refused before any signal, so nothing is sent, and below 0 it names a process, not a group.
+func signalGroup(signal func(pid int, sig syscall.Signal) error, pause func(), pgid int, sig syscall.Signal, again func(pgid int) bool, still func() bool) error {
 	if pgid < 2 {
 		return fmt.Errorf("%w: process group %d", errSignalPid, pgid)
 	}
+	killed := false
+	repeats := again != nil && sig == syscall.SIGKILL
 	for try := 1; ; try++ {
 		if try > 1 && still != nil && !still() {
 			return errGuardGone
 		}
 		err := signalPid(signal, -pgid, sig)
 		switch {
-		case errors.Is(err, syscall.EPERM) && try == 1:
+		case errors.Is(err, syscall.EPERM) && repeats && again(pgid):
+			// a live process was missed: the group is killed again
+		case errors.Is(err, syscall.EPERM) && !killed:
 			return errDenied
-		case errors.Is(err, syscall.ESRCH) && try == 1:
+		case errors.Is(err, syscall.ESRCH) && !killed:
 			return os.ErrProcessDone
 		case errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM):
 			return nil
-		case err != nil || !again || sig != syscall.SIGKILL:
+		case err != nil || !repeats:
 			return err
-		case try == killTries:
+		default:
+			killed = true
+		}
+		if try == killTries {
 			return fmt.Errorf("the process group of member process %d still had a live process after %d kills", pgid, killTries)
 		}
 		pause()
 	}
+}
+
+// againBy is signalGroup's again for a group signalled by signal and listed by list: nil where one
+// kill is enough (killAgain), else missed.
+func againBy(signal func(pid int, sig syscall.Signal) error, list func(pgid int) ([]member, error)) func(pgid int) bool {
+	if !killAgain {
+		return nil
+	}
+	return func(pgid int) bool { return missed(signal, list, pgid) }
 }
 
 // graceHeld is whether a run's tree is sent a signal it can catch before the kill, so a Grace
