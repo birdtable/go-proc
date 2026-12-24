@@ -99,7 +99,7 @@ func TestAnUnnamedLeadersGroupIsKilledWhileItsPidIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	signal, all := recorded()
-	err := unnamedEnd{signal: signal, ask: stillChild}.end(c, nil, none)
+	err := unnamedEnd{signal: signal, ask: stillChild, pause: func() {}}.end(c, nil, none)
 	if n := len(*all); err != nil || n < 2 || (*all)[0] != (sent{-pid, syscall.SIGKILL}) || (*all)[n-1] != (sent{pid, syscall.SIGKILL}) {
 		t.Errorf("ending the leader %d, exited and unreaped: %v, sends %v, want no error, its group killed first and it by itself last", pid, err, *all)
 	}
@@ -125,7 +125,7 @@ func TestAnUnnamedLeaderIsSentNothingOnceItsPidIsFree(t *testing.T) {
 			l := unnamedLeader(t, "exit-code", "0")
 			want := slices.Repeat([]sent{{-l.Process.Pid, syscall.SIGKILL}}, c.groups)
 			signal, all := recorded()
-			if err := (unnamedEnd{signal: signal, ask: asked(c.answers...)}).end(l, nil, none); err != nil || !slices.Equal(*all, want) {
+			if err := (unnamedEnd{signal: signal, ask: asked(c.answers...), pause: func() {}}).end(l, nil, none); err != nil || !slices.Equal(*all, want) {
 				t.Errorf("ending the leader: %v, sends %v, want no error and %v", err, *all, want)
 			}
 		})
@@ -157,7 +157,7 @@ func TestAnUnnamedLeaderThatCannotBeAskedAfterIsLeftAndNotWaitedFor(t *testing.T
 	let := 0
 	done := make(chan error, 1)
 	go func() {
-		done <- unnamedEnd{signal: signal, ask: func(int) (bool, error) { return false, syscall.EPERM }}.end(c, nil, func() error { let++; return nil })
+		done <- unnamedEnd{signal: signal, ask: func(int) (bool, error) { return false, syscall.EPERM }, pause: func() {}}.end(c, nil, func() error { let++; return nil })
 	}()
 	select {
 	case err := <-done:

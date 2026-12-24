@@ -100,14 +100,18 @@ func closeHeld(fd *os.File) error {
 }
 
 // unnamedEnd is how a leader this process started and cannot name is ended: signal is syscall.Kill,
-// and ask stillChild. A test of the package gives a signal that records, and an ask of its own.
+// ask stillChild, and pause the wait between two kills of its group, a sleep of killPause. A test of
+// the package gives a signal that records, an ask of its own, and a pause that counts or does nothing.
 type unnamedEnd struct {
 	signal func(pid int, sig syscall.Signal) error
 	ask    func(pid int) (bool, error)
+	pause  func()
 }
 
 // endsUnnamed is the unnamedEnd Start and Foreground use.
-func endsUnnamed() unnamedEnd { return unnamedEnd{signal: syscall.Kill, ask: stillChild} }
+func endsUnnamed() unnamedEnd {
+	return unnamedEnd{signal: syscall.Kill, ask: stillChild, pause: func() { time.Sleep(killPause) }}
+}
 
 // errUnnamedRuns is a started leader that cannot be named and may run on, as whether its pid is still
 // its own could not be asked.
@@ -125,6 +129,10 @@ var errUnnamedRuns = errors.New("proc: whether the started program's pid is stil
 // return to the kill: a leader reaped in it, and its pid taken again in it, which takes the system's
 // whole run of pids. A later child of this process that has taken the freed pid is a yes too, as rarely.
 //
+// On macOS the group is killed again, a pause apart, until no live process of it answers, killTries
+// times at most (signalGroup). So a start that cannot be named may take 5 seconds or more to return
+// there, when the group is slow to die.
+//
 // An ask that fails is a no, and its error is given. The leader may then be running with nothing
 // sent to it, so its reap is left to a goroutine and not waited for, and errUnnamedRuns is given too.
 func (e unnamedEnd) end(cmd *process, fd *os.File, letGo func() error) error {
@@ -138,7 +146,7 @@ func (e unnamedEnd) end(cmd *process, fd *os.File, letGo func() error) error {
 		return is && failed == nil
 	}
 	if ours() {
-		if err := signalGroup(e.signal, func() {}, pid, syscall.SIGKILL, againBy(e.signal, groupMembers), ours); !errors.Is(err, errGuardGone) {
+		if err := signalGroup(e.signal, e.pause, pid, syscall.SIGKILL, againBy(e.signal, groupMembers), ours); !errors.Is(err, errGuardGone) {
 			errs = append(errs, gone(err))
 		}
 	}

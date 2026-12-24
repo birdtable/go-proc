@@ -214,6 +214,7 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // tree cannot be named is killed, with its group, and the error returned; but where this process
 // ignores SIGCHLD and the program has exited by then, the system has reaped it and its pid may be
 // another's, so nothing is signalled by that number, and what the program had started runs on.
+// On macOS that kill, and so Start, may take 5 seconds or more, where the group is slow to die.
 // Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})

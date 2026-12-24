@@ -247,6 +247,33 @@ func TestStopOnMacOSSaysWhatTheKillAfterItsStopAnswered(t *testing.T) {
 	}
 }
 
+// TestAnUnnamedLeadersGroupIsKilledAPauseApartOnMacOS: a group that never goes quiet, planted, under a
+// leader that cannot be named is killed killTries times, with one pause after each kill that another
+// follows, and the end's error says how many kills there were. The sends and the pauses are counted:
+// none is made, and nothing sleeps.
+//
+// What it costs when this fails: the kills follow each other at once, so a group slow to die, or a
+// process off the processor in the middle of a fork, outlasts them all, and the start's error says that
+// a process is still there which one more moment would have ended.
+func TestAnUnnamedLeadersGroupIsKilledAPauseApartOnMacOS(t *testing.T) {
+	t.Parallel()
+	l := unnamedLeader(t, "exit-code", "0")
+	pid, kills, pauses := l.Process.Pid, 0, 0
+	signal := func(to int, _ syscall.Signal) error {
+		if to == -pid {
+			kills++
+		}
+		return nil
+	}
+	err := unnamedEnd{signal: signal, ask: asked(true), pause: func() { pauses++ }}.end(l, nil, none)
+	if kills != killTries || pauses != killTries-1 {
+		t.Errorf("ending a leader whose group never goes quiet: %d kills and %d pauses, want %d and %d", kills, pauses, killTries, killTries-1)
+	}
+	if want := "after " + strconv.Itoa(killTries) + " kills"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("ending a leader whose group never goes quiet: %v, want an error that says %q", err, want)
+	}
+}
+
 // TestStopOnMacOSKillsAProcessMidExecAtTheKillOnceItsExecIsThrough: a process of the tree that
 // Stop's kill misses, as it misses a process mid-exec, is killed once a kill of 0 to it has waited
 // out the exec, and one no kill of the group reaches is an error of Stop, never its success. It is
