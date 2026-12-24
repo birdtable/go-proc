@@ -406,8 +406,9 @@ gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exit
     the plist that is 5 seconds, as launchctl print showed it on macOS 27.2.1. A plist that sets a
     longer one, or 0, which is no end, can outlast the 8 seconds: a program that uses that time
     makes the call ErrStillHeld.
-  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and never
-    matches ErrStillHeld.
+  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and does
+    not match ErrStillHeld. The exception is one that fails as the wait ends, after an earlier one said
+    that the label was held: that is ErrStillHeld.
   - A bootstrap launchctl refuses once the label is gone returns its exit and text, and says that
     launchd held no such label just before. launchctl exits 5 for several causes, so the package reads
     no cause from it and does not try again.
