@@ -483,7 +483,12 @@ import (
 // its own and no answer for the others, and its doc (manager.go).
 // 27952 is that 27892 and 60 of proc's CommandNames, each command a name can mean on any system, its
 // doc, the look for a drive's letter and the letters a Mac's disk takes for plain ones (filename.go).
-const Ceiling = 27952
+// 28046 is that 27952 and 94 of a macOS group kill that can miss a process being forked: the look for
+// one the kill missed, with where the kernel misses it (again_darwin.go 25, again_other.go 3,
+// leader_darwin.go 6, proc_unix.go 19), Stop taking it (detach_unix.go 10), the reaper of EndWithParent
+// with a script for Linux and one for the others (reaper_linux.go 12, reaper_other.go 21, 10 fewer in
+// parent_unix.go), and the docs of what stays possible (run.go 4, detach.go 4).
+const Ceiling = 28046
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
