@@ -1,5 +1,0 @@
-kind: Fixed
-body: |-
-    On macOS, a started program whose tree cannot be named is killed as `Run` kills one: its process group is killed again until no live process is left, up to 5000 times, with a pause of 1 ms between two kills.
-      - `Start` and `Foreground` may take 5 seconds or more to return the error, when the group is slow to die. A start whose tree is named is as it was.
-time: 2026-12-24T05:45:00.000000+00:00
