@@ -509,7 +509,10 @@ import (
 // the program: the read of the shim's report that the context's end cuts (priority_darwin.go 41), what
 // foreTree does then (foreground_unix.go 8), the check's type (priority.go 4), and the docs of
 // Foreground (foreground.go 3) and of Run's own way (run.go 1).
-const Ceiling = 28885
+// 28894 is that 28885 and 9 of the pause between two kills of a leader that cannot be named: its field and
+// the sleep given to it (detach_unix.go 8), and the doc of how long such a start may take on macOS, there
+// and in Start's (detach.go 1).
+const Ceiling = 28894
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
