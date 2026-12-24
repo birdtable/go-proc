@@ -101,6 +101,31 @@ func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing
 	}
 }
 
+// TestAShimsOwnFailedStartIsTheProgramsOnlyWhereItsDirIsGone: the start of a shim, which enters the
+// program's Dir and then execs this process's own binary, that failed with ENOENT or EACCES is given as
+// it is where the run has no Dir or one that is there, and matches ErrNotStarted, ErrRefused and the
+// errno where its Dir is gone.
+//
+// What it costs when this fails: a caller whose own binary was replaced or removed while it runs is
+// told that the program it named is missing, and gives up a program that is there.
+func TestAShimsOwnFailedStartIsTheProgramsOnlyWhereItsDirIsGone(t *testing.T) {
+	t.Parallel()
+	there := t.TempDir()
+	for _, errno := range []syscall.Errno{syscall.ENOENT, syscall.EACCES} {
+		failed := &fs.PathError{Op: "fork/exec", Path: "/x", Err: errno}
+		for _, dir := range []string{"", there} {
+			cmd := &process{Path: "/x", Args: []string{disclaimMark}, Dir: dir}
+			if err := startFault(cmd, failed); err != error(failed) { //nolint:errorlint // it is given as it is, and not wrapped
+				t.Errorf("a shim's start in Dir %q that failed with %v: %v, want it as it is", dir, errno, err)
+			}
+		}
+		cmd := &process{Path: "/x", Args: []string{disclaimMark}, Dir: filepath.Join(there, "gone")}
+		if err := startFault(cmd, failed); !errors.Is(err, ErrNotStarted) || !errors.Is(err, ErrRefused) || !errors.Is(err, errno) {
+			t.Errorf("a shim's start in a Dir that is gone that failed with %v: %v, want ErrNotStarted, ErrRefused and it", errno, err)
+		}
+	}
+}
+
 // endsBeforeShim is the helper mode whose shim endsBeforeTheShim ends with code 3.
 const endsBeforeShim = "ends-before-shim"
 
