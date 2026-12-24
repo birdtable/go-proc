@@ -50,8 +50,8 @@ hands in a fake.
   installed, the command that starts a person's units at boot with nobody logged in, and the name of
   the program your `Runner` is given. They start and read nothing, so you can ask any manager's.
 - `Manager.DefaultPATH()`: the `PATH` a unit gets when its description sets none, and whether the
-  package knows it. It does for launchd alone, and a Mac's administrator can change it there. It starts
-  and reads nothing.
+  package knows it. It does for launchd alone, as a user's agent gets it; no daemon was looked at, and
+  a Mac's administrator can change it. It starts and reads nothing.
 - `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
   `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
   error is an answer that could not be read. It needs no root or elevation and changes nothing.
