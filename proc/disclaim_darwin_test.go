@@ -212,7 +212,10 @@ func TestForegroundGivesTheContextsEndWhereTheShimReportsAtTheSameMoment(t *test
 	}{
 		"a program that runs": {
 			Fore{Path: "/bin/sh", Args: []string{"-c", `echo runs > "$0"; exec sleep 60`, fifo}},
-			func(int) error { _, err := os.ReadFile(fifo); return err },
+			func(int) error {
+				_, err := os.ReadFile(fifo)
+				return err //nolint:wrapcheck // the row says what it waited for
+			},
 		},
 		"a file that cannot start": {Fore{Path: notExec}, exited},
 	} {

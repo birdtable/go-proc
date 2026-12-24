@@ -248,7 +248,7 @@ func TestAShimsReportIsReadInItsOneFormOrRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		signal, _ := recorded()
-		got := shimStarted(unnamedEnd{signal: signal, ask: asked(false)}, shim, report.r, env.w, written, nil, nil)
+		got := shimStarted(unnamedEnd{signal: signal, ask: asked(false)}, shim, shimEnds{report: report.r, env: env.w, written: written}, nil)
 		if r.want == nil {
 			if got != nil {
 				t.Errorf("%s: %v, want a start", name, got)
@@ -448,7 +448,7 @@ func TestAShimNoLongerThisProcesssChildIsSentNothing(t *testing.T) {
 			}
 			signal, all := recorded()
 			by := unnamedEnd{signal: signal, ask: func(int) (bool, error) { return c.is, c.err }}
-			got := shimStarted(by, shim, r, ew, nil, nil, nil)
+			got := shimStarted(by, shim, shimEnds{report: r, env: ew}, nil)
 			if !errors.Is(got, errLowHelper) || errors.Is(got, errAsk) != (c.err != nil) {
 				t.Errorf("the start's error: %v, want the report's, and the failed ask's: %t", got, c.err != nil)
 			}
