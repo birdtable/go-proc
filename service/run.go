@@ -74,6 +74,11 @@ func Stop(ctx context.Context, p Plan, run Runner) error {
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
 // plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
 // bootstrapped first, as Start does. A unit the system does not hold is an error.
+//
+// On macOS Restart waits for what is left of the Description's RestartDelay since the program's last
+// start, so ctx is to last that long. On macOS 26.7.3 a user's agent with a delay of 20 seconds that had
+// run for 3 was down for 17 more, and Restart returned after them; one that had run for 25 ran again
+// within 0.2 seconds. Stop and then Start do not wait (Start). A daemon was not looked at.
 func Restart(ctx context.Context, p Plan, run Runner) error {
 	return restart(ctx, here(), p, run)
 }

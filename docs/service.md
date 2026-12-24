@@ -298,12 +298,15 @@ spawn after -k and a plain kickstart does nothing to a job that runs. Each refus
 Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
 tool.
 
-Start after a Stop does not wait for the RestartDelay:
+Start after a Stop does not wait for the RestartDelay, and on macOS Restart does:
 
 - **macOS**, measured on 26.7.3 with a user's agent, RestartOnFailure and a RestartDelay of 20 seconds,
   whose program exits 0 when stopped. It ran again within 0.1 seconds of Stop's return, whether it had
   run for 3 seconds or for 25. Stop boots the label out and Start bootstraps it anew. A live test in CI
-  holds it to less than 10 seconds. A daemon was not looked at, nor was the delay after a Restart.
+  holds it to less than 10 seconds. **Restart** there waits until the delay has passed since the
+  program's last start: the agent that had run for 3 seconds was down for 17 more, and Restart returned
+  only then, while the one that had run for 25 ran again within 0.2 seconds. So give Restart a ctx that
+  lasts as long as the delay, or call Stop and then Start. A daemon was not looked at.
 - **Linux**, from the documentation and not measured: systemd.service(5) calls RestartSec= "the time to
   sleep before restarting a service (as configured with Restart=)", so it is of the restarts systemd
   makes by itself.

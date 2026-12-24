@@ -14,16 +14,17 @@ import (
 
 // TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS: built with -tags live, on macOS, a made-up
 // agent of the user's scope with RestartOnFailure and a RestartDelay of 20 seconds, whose program exits
-// 0 on SIGTERM, is ended by Stop and run again by Start, once after it ran longer than that delay and
-// once after it ran a few seconds. The program makes a file as it starts, whose time is the start's.
-// Each time the program starts again within half the delay of Stop's return, so the delay is not
-// waited for: counted from the program's last start or from its end, it would hold one of the two cases
-// longer. Logged for each, with the macOS version: how long Stop took, how long Start took, and the time
-// from Stop's return to the new start, which can come before Start returns. The agent is removed after
-// the test, whatever the test found. On another system it checks nothing.
+// 0 on SIGTERM, is ended and run again, by Stop and then Start and by Restart, each once after it ran
+// longer than that delay and once after it ran a few seconds. The program makes a file as it starts,
+// whose time is the start's. After Stop and Start it starts again within half the delay of Stop's
+// return, in both cases. Restart of one that ran longer starts it within half the delay of the call,
+// and of one that ran a few seconds only once the delay has passed since its last start, at most half
+// the delay later. Logged for each, with the macOS version: how long the calls took and when the
+// program started again. The agent is removed after the test, whatever the test found. On another
+// system it checks nothing.
 //
-// What it costs when this fails: a job that was stopped and started again stays down for as long as its
-// RestartDelay, or for good, where the package's doc says that it runs at once.
+// What it costs when this fails: a job stays down for its RestartDelay, or for good, where the
+// package's doc says that it runs at once, or a caller of Restart is told of a wait there is none of.
 func TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS(t *testing.T) {
 	t.Parallel()
 	if here().goos != "darwin" {
@@ -36,11 +37,15 @@ func TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS(t *testing.T) {
 		t.Fatalf("sw_vers -productVersion: exit %d, %v", code, err)
 	}
 	for _, c := range []struct {
-		name string
-		ran  time.Duration
+		name    string
+		ran     time.Duration
+		restart bool // by Restart, and not by Stop and then Start
+		held    bool // launchd waits until the delay has passed since the last start
 	}{
-		{"ran longer than the delay", delay + 5*time.Second},
-		{"ran a few seconds", 3 * time.Second},
+		{"ran longer than the delay", delay + 5*time.Second, false, false},
+		{"ran a few seconds", 3 * time.Second, false, false},
+		{"ran longer than the delay, by Restart", delay + 5*time.Second, true, false},
+		{"ran a few seconds, by Restart", 3 * time.Second, true, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -83,24 +88,35 @@ func TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS(t *testing.T) {
 				t.Fatalf("the program ended before it had run %s, and nothing had stopped it", c.ran)
 			}
 
-			stop := time.Now()
-			if err := Stop(t.Context(), p, run); err != nil {
-				t.Fatalf("Stop: %v", err)
-			}
-			stopped := time.Now()
-			if !ended() {
-				t.Fatal("the program did not end by its own exit 0 at Stop")
-			}
-			if err := Start(t.Context(), p, run); err != nil {
-				t.Fatalf("Start: %v", err)
+			// from is when the wait for the new start begins: Stop's return, or Restart's call.
+			call := time.Now()
+			from, step := call, "Restart"
+			if c.restart {
+				err = Restart(t.Context(), p, run)
+			} else {
+				if err := Stop(t.Context(), p, run); err != nil {
+					t.Fatalf("Stop: %v", err)
+				}
+				from, step = time.Now(), "Start"
+				err = Start(t.Context(), p, run)
 			}
 			returned := time.Now()
-			again := started("Start")
-			ms := time.Millisecond
-			t.Logf("macOS %s, RestartDelay %s, the program ran %s before Stop: Stop took %s, Start took %s, and the program started %s after Stop returned, %s after its last start",
-				bytes.TrimSpace(version), delay, stop.Sub(first).Round(ms), stopped.Sub(stop).Round(ms), returned.Sub(stopped).Round(ms), again.Sub(stopped).Round(ms), again.Sub(first).Round(ms))
-			if wait := again.Sub(stopped); wait >= delay/2 {
-				t.Errorf("the program started %s after Stop returned, want less than %s: launchd waited for the RestartDelay", wait.Round(ms), delay/2)
+			if err != nil {
+				t.Fatalf("%s: %v", step, err)
+			}
+			if !ended() {
+				t.Errorf("the program did not end by its own exit 0 before %s ran it again", step)
+			}
+			again := started(step)
+			wait, apart, ms := again.Sub(from), again.Sub(first), time.Millisecond
+			t.Logf("macOS %s, RestartDelay %s, the program ran %s: Stop took %s, %s took %s, and the program started %s after Stop returned or Restart was called, %s after its last start",
+				bytes.TrimSpace(version), delay, call.Sub(first).Round(ms), from.Sub(call).Round(ms), step, returned.Sub(from).Round(ms), wait.Round(ms), apart.Round(ms))
+			// A start's time is read a little after launchd's own, so a second less than the delay is still it.
+			if c.held && (apart < delay-time.Second || apart >= delay+delay/2) {
+				t.Errorf("after %s the program started %s after its last start, want the delay of %s and less than half of it more", step, apart.Round(ms), delay)
+			}
+			if !c.held && wait >= delay/2 {
+				t.Errorf("after %s the program started after %s, want less than %s: launchd waited for the RestartDelay", step, wait.Round(ms), delay/2)
 			}
 		})
 	}
