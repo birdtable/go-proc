@@ -136,6 +136,7 @@ func forkingGroupEnds(t *testing.T, try int) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pgid := chain.Process.Pid
 	// The leader is reaped as it exits, as a dead caller's is, so the reaper is told once none is left.
 	reaped := make(chan struct{})
 	go func() {
@@ -150,7 +151,7 @@ func forkingGroupEnds(t *testing.T, try int) bool {
 	if err != nil {
 		t.Fatalf("try %d: %v", try, err)
 	}
-	if err := l.give(chain.Process.Pid); err != nil {
+	if err := l.give(pgid); err != nil {
 		t.Fatalf("try %d: %v", try, errors.Join(err, l.release(false)))
 	}
 	if err := l.release(false); err != nil {
@@ -171,9 +172,9 @@ func forkingGroupEnds(t *testing.T, try int) bool {
 		return err == nil
 	case <-upper.C:
 		// The same pid in both lists is a process slow to exit; another is a chain that runs on.
-		at := groupState(chain.Process.Pid)
+		at := groupState(pgid)
 		<-time.After(100 * time.Millisecond)
-		t.Errorf("try %d: a process of the group %d still holds its pipe %v after the reaper's kills, want none left; its members then:\n%s\nand 100ms later:\n%s", try, chain.Process.Pid, chainGone, at, groupState(chain.Process.Pid))
+		t.Errorf("try %d: a process of the group %d still holds its pipe %v after the reaper's kills, want none left; its members then:\n%s\nand 100ms later:\n%s", try, pgid, chainGone, at, groupState(pgid))
 		return false
 	}
 }

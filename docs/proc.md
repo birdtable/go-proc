@@ -43,9 +43,10 @@ The reference for [`proc`](../proc). The package doc on
   run's job already ends with your process. A process that left the group, by `setsid` or `setpgid`,
   is not reached on Linux and macOS, nor is one the reaper may not signal, such as a program that
   changed its user. On macOS a process forked as a kill lands escapes that kill, so the reaper kills
-  again until the system says the group is gone, up to 600 times, over 5 seconds or more. What outlives
-  those kills runs on, with nobody told. On both systems an exec closes the pipe too, so if your process
-  replaces itself by exec while the run is going, the run's group ends, though your pid lives on.
+  again while the system says the group is there, up to 600 times, which take 5 seconds at least. At
+  the user's process limit it may end sooner. What outlives its kills runs on, with nobody told. On
+  both systems an exec closes the pipe too, so if your process replaces itself by exec while the run
+  is going, the run's group ends, though your pid lives on.
 - **A detached tree that ends with your process.** `Detached.EndWithParent` does the same for a tree
   `Start` makes, which without it outlives you. On Linux and macOS the same reaper holds it, in a session
   of its own, and on Windows a job your process keeps open. It holds until `Leader.Wait` reaps the

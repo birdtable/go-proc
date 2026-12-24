@@ -4,6 +4,7 @@ import (
 	"errors"
 	"syscall" //nolint:depguard // arch.ports.23: the rows plant and read kill's own errors and signals, which package os does not name
 	"testing"
+	"time"
 )
 
 // TestAGroupWhoseKillMissedALiveProcessIsKilledAgain: a group's SIGKILL answered EPERM is not the end
@@ -63,5 +64,25 @@ func TestAGroupWhoseKillMissedALiveProcessIsKilledAgain(t *testing.T) {
 				t.Errorf("the group's process runs on after %d kills and %d listings, want it killed:\n%s", kills, lists, groupState(pgid))
 			}
 		})
+	}
+}
+
+// TestTheReaperOfAGroupOfAnExitedProcessGoesOnToItsBound: the reaper, with the system's own shell and
+// kill, is given the group of a live program that nobody reaps. It kills the program, whose zombie
+// keeps the group, and goes on for the 5s its 600 kills take at least. So what macOS says of a group
+// in which a kill finds no live process is read as a group still there. The zombie holds the number
+// until the reaper is over.
+//
+// What it costs when this fails: the reaper ends at the first kill that finds no live process, and a
+// process forked as that kill went runs on once the caller is dead.
+func TestTheReaperOfAGroupOfAnExitedProcessGoesOnToItsBound(t *testing.T) {
+	t.Parallel()
+	pgid := holding(t).Process.Pid
+	took := reaperTook(t, pgid)
+	if running(pgid, pgid) {
+		t.Errorf("the group's program runs on after its reaper is over, want it killed:\n%s", groupState(pgid))
+	}
+	if took < 5*time.Second {
+		t.Errorf("the reaper of a group of an exited process was over after %v, want its 600 kills, 5s at least", took)
 	}
 }

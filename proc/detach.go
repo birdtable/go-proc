@@ -93,26 +93,27 @@ type Detached struct {
 	// On Linux and macOS a reaper holds it, as Cmd.EndWithParent's does: /bin/sh, here in a session of
 	// its own, in / with no environment, started before the leader and reading a pipe whose one write
 	// end this process holds, close on exec. When this process dies the kernel closes that end, and
-	// the reaper kills the leader's process group by SIGKILL, on macOS again until none of it is left,
-	// within the bound Cmd.EndWithParent gives. An exec closes that end too, so a process
-	// that replaces itself by exec ends the tree, though its pid lives on. A reaper that cannot start
-	// refuses the Start, one that ended before it was handed the group fails it, and neither leaves a
-	// tree. One that died later is named in Leader.Wait's error, beside the leader's state. After
-	// Leader.Release a leader that has exited stays a zombie until this process ends, as without the
-	// field. On Windows this process holds a Job Object that ends the tree when its last handle
-	// closes, as the kernel closes it at this process's death.
+	// the reaper kills the leader's process group by SIGKILL, on macOS again while it is there, within
+	// the bound Cmd.EndWithParent gives. An exec closes that end too, so a process that replaces itself
+	// by exec ends the tree, though its pid lives on. A reaper that cannot start refuses the Start, one
+	// that ended before it was handed the group fails it, and neither leaves a tree. One that died
+	// later is named in Leader.Wait's error, beside the leader's state. After Leader.Release a leader
+	// that has exited stays a zombie until this process ends, as without the field. On Windows this
+	// process holds a Job Object that ends the tree when its last handle closes, as the kernel closes
+	// it at this process's death.
 	//
 	// What it does not reach: on Linux and macOS, a process that left the leader's group, by setsid or
 	// setpgid, and one the reaper may not signal, as a program that changed its user; on macOS, one that
-	// escaped every kill within that bound, which nobody is told of. Each Run makes a group of its own,
-	// so a program the tree starts by Run is not reached, unless that run sets Cmd.EndWithParent too, nor
+	// escaped every kill within that bound, which nobody is told of. At the user's process limit the
+	// reaper on macOS may end sooner, and so may leave a process. Each Run makes a group of its own, so
+	// a program the tree starts by Run is not reached, unless that run sets Cmd.EndWithParent too, nor
 	// is a tree it starts by Start. Nor does it reach the tree where this process dies in the moment
-	// between the leader's start and the reaper's reading of its group. A leader reaped by no Wait of its
-	// Leader, as a wait-any loop of this process or an ignored SIGCHLD reaps it, leaves the reaper
+	// between the leader's start and the reaper's reading of its group. A leader reaped by no Wait of
+	// its Leader, as a wait-any loop of this process or an ignored SIGCHLD reaps it, leaves the reaper
 	// holding its group's id, which a new group may take once no process of the old one is left. Where
 	// that may happen, keep the Leader and call Wait, which lets go: after Leader.Release, or once the
-	// Leader is dropped, nothing lets the reaper go, and when this process dies it kills whichever group
-	// has the id by then.
+	// Leader is dropped, nothing lets the reaper go, and when this process dies it kills whichever
+	// group has the id by then.
 	//
 	// On every other system Start with it is refused, with an error that wraps ErrRefused and
 	// ErrNotHeld, and nothing starts.
