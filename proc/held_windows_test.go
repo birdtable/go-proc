@@ -170,10 +170,12 @@ type raceOutcome struct {
 // so there is no window in which a kill leaves it suspended in no job. A leader its caller wrote was
 // guarded, and not yet resumed, has ended within endsWithin, and any other process the caller made
 // within orphanGrace. One resumed may outlive the kill, as its guard may be lifted, and is not
-// judged. A caller may instead write that its start was refused with "Access is denied", if the
+// judged. A caller may also write that its start was refused with "Access is denied", if the
 // refusal came back once the kill had begun: a start in a process that is being ended. One that came
-// back before the kill has a cause of its own, and fails the test. What a caller left is looked for
-// whatever it wrote. The time from the go to the guard, and each such refusal, are reported.
+// back before the kill has a cause of its own, and fails the test, as does one after the leader was
+// resumed. What a caller left is looked for whatever it wrote, and a leader in its guard is judged
+// though its start was refused after. The time from the go to the guard, and each such refusal, are
+// reported.
 //
 // What it costs when this fails: a caller killed as it starts leaves a process suspended with no
 // parent and no job to end it, which proc's Windows docs say it does not.
@@ -228,9 +230,9 @@ func TestACallerThatSaysItsStartWasRefusedIsStillLookedAt(t *testing.T) {
 
 // TestWhatAKilledCallerMayHaveWritten: raceSaid takes what a caller killed at 100 may have written
 // after its go: nothing, a guarded line, that and a resumed line, or a refused line of a time from
-// 100 on. It gives an error for a refusal before the kill, for one after a guarded line, for a second
-// one, for one with no time or no error, and for every other line, another error of the helper's
-// among them.
+// 100 on, alone or after a guarded line. It gives an error for a refusal before the kill, for one
+// after a resumed line, for a second one, for one with no time or no quoted error, and for every other
+// line, another error of the helper's among them.
 //
 // What it costs when this fails: a start Windows refuses for a reason of its own passes as the
 // kill's doing, or a kill that lands in a start fails a run of CI that has no fault.
@@ -245,15 +247,19 @@ func TestWhatAKilledCallerMayHaveWritten(t *testing.T) {
 		{"", raceOutcome{}, true},
 		{"guarded 7 2ms\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond}, true},
 		{"guarded 7 2ms\nresumed\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond, resumed: true}, true},
-		{"refused 100 the error\n", raceOutcome{refused: "the error"}, true},
-		{"refused 101 the error\n", raceOutcome{refused: "the error"}, true},
-		{"refused 99 the error\n", raceOutcome{}, false},
-		{"refused the error\n", raceOutcome{}, false},
+		{"refused 100 \"the error\"\n", raceOutcome{refused: "the error"}, true},
+		{"refused 101 \"the error\\nand another\"\n", raceOutcome{refused: "the error\nand another"}, true},
+		{"guarded 7 2ms\nrefused 101 \"the error\"\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond, refused: "the error"}, true},
+		{"refused 99 \"the error\"\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nrefused 99 \"the error\"\n", raceOutcome{}, false},
+		{"refused \"the error\"\n", raceOutcome{}, false},
 		{"refused 101\n", raceOutcome{}, false},
-		{"refused 101 the error\nand another\n", raceOutcome{}, false},
-		{"refused 101 the error\nrefused 102 the error\n", raceOutcome{}, false},
-		{"refused 101 the error\nguarded 7 2ms\n", raceOutcome{}, false},
-		{"guarded 7 2ms\nrefused 101 the error\n", raceOutcome{}, false},
+		{"refused 101 the error\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nand another\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nrefused 102 \"the error\"\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nguarded 7 2ms\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nrefused 101 \"the error\"\nresumed\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nresumed\nrefused 101 \"the error\"\n", raceOutcome{}, false},
 		{"resumed\n", raceOutcome{}, false},
 		{"proc helper: proc: the run is refused and its program was not started: another error\n", raceOutcome{}, false},
 	} {
@@ -278,19 +284,20 @@ func raceSaid(rest string, killed int64) (raceOutcome, error) {
 		case word == "guarded" && o.pid == 0 && o.refused == "":
 			o.pid, _ = strconv.Atoi(first)
 			o.guarded, _ = time.ParseDuration(second)
-		case word == "resumed" && o.pid != 0 && !o.resumed:
+		case word == "resumed" && o.pid != 0 && !o.resumed && o.refused == "":
 			o.resumed = true
-		case word == "refused" && o.pid == 0 && o.refused == "" && second != "":
-			at, err := strconv.ParseInt(first, 10, 64)
-			if err != nil {
-				return o, fmt.Errorf("the race helper wrote %q after go, a refusal with no time: %w", rest, err)
+		case word == "refused" && !o.resumed && o.refused == "":
+			at, noTime := strconv.ParseInt(first, 10, 64)
+			why, noError := strconv.Unquote(second)
+			if err := errors.Join(noTime, noError); err != nil {
+				return o, fmt.Errorf("the race helper wrote %q after go, a refusal with no time or no quoted error: %w", rest, err)
 			}
 			if at < killed {
-				return o, fmt.Errorf("the start was refused %v before the kill, for a reason of its own: %s", time.Duration(killed-at), second)
+				return o, fmt.Errorf("the start was refused %v before the kill, for a reason of its own: %s", time.Duration(killed-at), why)
 			}
-			o.refused = second
+			o.refused = why
 		default:
-			return o, fmt.Errorf("the race helper wrote %q after go, want a guarded line, then a resumed line, or less, or one refused line", rest)
+			return o, fmt.Errorf("the race helper wrote %q after go, want a guarded line, then a resumed or a refused line, or less, or a refused line alone", rest)
 		}
 	}
 	return o, nil

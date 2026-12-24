@@ -788,7 +788,8 @@ func brkNoWindow() int {
 //     go, and a newline once the leader is in its guard, then "resumed" and a newline once it is
 //     resumed, before the guard is lifted, and holds once the tree is whole, before
 //     detachWith returns; or by Run (run), as runner does. A start refused with "Access is denied"
-//     writes "refused ", when it came back (preciseNow), a space and its error, and a newline.
+//     writes "refused ", when it came back (preciseNow), a space and its error, quoted, and a
+//     newline, whichever step of the start was refused.
 //   - race left <binary>: starts a holding helper in no job of its own, then writes "go" and a
 //     newline, and a refused line whose time is an hour ahead, and holds: a caller that says its
 //     start was refused, and left a process.
@@ -883,7 +884,7 @@ func race(kind, binary string) int {
 		if err := startTestProcess(child); err != nil {
 			return wrote(0, err)
 		}
-		if code := wrote(fmt.Fprintf(os.Stdout, "go\nrefused %d a start that left a process\n", preciseNow()+time.Hour.Nanoseconds())); code != 0 {
+		if code := wrote(fmt.Fprintf(os.Stdout, "go\nrefused %d \"a start that left a process\"\n", preciseNow()+time.Hour.Nanoseconds())); code != 0 {
 			return code
 		}
 		return holdWhile(binary)
@@ -916,12 +917,13 @@ func race(kind, binary string) int {
 	return wrote(0, fmt.Errorf("race of %q, want start, run or left", kind))
 }
 
-// raceEnded is the race helper's exit code once its start or run came back with err: a refusal with
-// "Access is denied" is written with the time it came back, and any other err as wrote says it.
+// raceEnded is the race helper's exit code once its start or run came back with err: one that holds
+// "Access is denied", which making a job gives with no ErrRefused, is written with the time it came
+// back, quoted, as a start joins its errors by newlines; any other err as wrote says it.
 func raceEnded(err error) int {
 	at := preciseNow()
-	if errors.Is(err, ErrRefused) && errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return wrote(fmt.Fprintf(os.Stdout, "refused %d %v\n", at, err))
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return wrote(fmt.Fprintf(os.Stdout, "refused %d %q\n", at, err.Error()))
 	}
 	return wrote(0, err)
 }
