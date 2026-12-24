@@ -35,8 +35,9 @@ was would tell when a person is at work.
 ## Systems
 
 - **macOS:** two properties of the I/O Registry, `IOConsoleUsers` and `HIDIdleTime`, through IOKit
-  with no cgo. Apple documents neither, so a later macOS may make both answers `Unread`. The answer
-  is about the machine's own screen, also over ssh.
+  with no cgo. Apple documents neither, so a later macOS may make both answers `Unread`. One that
+  renames both of a session's lock keys is not caught, and a locked screen would then read `No`. The
+  answer is about the machine's own screen, also over ssh.
 - **Windows:** `WTSQuerySessionInformationW` and `GetLastInputInfo`. A session can ask only about
   itself, so a service or a remote desktop session gets `Unread` for both.
 - **Anything else:** both are `Unread`, with an error that matches `errors.ErrUnsupported`.

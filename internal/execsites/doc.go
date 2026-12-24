@@ -20,9 +20,10 @@
 //
 // screen/libc_darwin.go is the one file that reaches a framework of Apple's: IOKit and
 // CoreFoundation, for the I/O Registry. Its directives are held the same way, syscall6 linked, and
-// dlopen and dlsym imported. As dlsym finds any function by its name, each string of the file that
-// could be a name is held too, to a list of the frameworks, the functions and the registry's keys it
-// uses. No other Go file of the module names a framework, and none outside screen imports screen.
+// dlopen and dlsym imported. As dlsym finds any function by its name, and any file of the package can
+// reach it, each string of screen's non-test files that could be a name is held too, to a list for each
+// file of the frameworks, the functions and the registry's keys it uses. No other Go file of the
+// module names a framework, and none outside screen imports screen.
 //
 // Nor may a file call libc through cgo, or the kernel through code no row of Go reads. The tests
 // list each import of "C" in every Go file of the module, test files included, by file and line,

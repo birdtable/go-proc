@@ -41,6 +41,47 @@ func frameworkNames() []string {
 	}
 }
 
+// screenNames is each non-test Go file of package screen, to each string it may have that could be a
+// name. What frameworkFile reaches by dlsym, any file of its package can reach through it, so each
+// file is held: the Windows one to the two calls it finds by name, and the others to none.
+func screenNames() map[string][]string {
+	return map[string][]string{
+		"screen/desktop.go":       nil,
+		frameworkFile:             frameworkNames(),
+		"screen/registry.go":      nil,
+		"screen/screen.go":        nil,
+		"screen/screen_darwin.go": nil,
+		"screen/screen_other.go":  nil,
+		"screen/screen_windows.go": {
+			"GetLastInputInfo", "WTSQuerySessionInformationW", "user32.dll", "wtsapi32.dll",
+		},
+	}
+}
+
+// screenStrays is each name in a non-test Go file of screen beneath top that screenNames does not give
+// that file, a file it does not know among them, as "<file> <name>", in the order of the files.
+func screenStrays(top string) ([]string, error) {
+	files, err := goFiles(top, false)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, rel := range files {
+		if !strings.HasPrefix(rel, "screen/") {
+			continue
+		}
+		got, err := names(filepath.Join(top, filepath.FromSlash(rel)))
+		if err != nil {
+			return nil, err
+		}
+		more, _ := extra(got, screenNames()[rel])
+		for _, name := range more {
+			out = append(out, rel+" "+name)
+		}
+	}
+	return out, nil
+}
+
 // eachString gives do every string of the Go file at path but its imports' paths, unquoted, with
 // its line.
 func eachString(path string, do func(text string, line int)) error {
@@ -128,24 +169,32 @@ func frameworkUses(top string) ([]string, error) {
 	return out, nil
 }
 
-// TestOnlyScreenReachesAFrameworkAndLooksUpOnlyItsOwnNames: screen/libc_darwin.go holds exactly the
-// names frameworkNames gives, and no other Go file of the module, test files included, names IOKit,
-// CoreFoundation or another framework, or imports package screen. A copy that looks up posix_spawn
-// besides, or reads a session's account name, is red.
+// TestOnlyScreenReachesAFrameworkAndLooksUpOnlyItsOwnNames: each non-test Go file of screen holds
+// exactly the names screenNames gives it, and no other Go file of the module, test files included,
+// names IOKit, CoreFoundation or another framework, or imports package screen. In a scratch tree,
+// posix_spawn, the key of a session's account name and a path are each red in screen/libc_darwin.go,
+// in screen/registry.go, which has no name of its own, and in a file screenNames does not know.
 //
 // What it costs when this fails: dlsym finds any function of the process by its name, so screen makes
 // an exec no other row lists, or reads who is logged in, or a second package takes up Apple's
 // frameworks with no ruling.
 func TestOnlyScreenReachesAFrameworkAndLooksUpOnlyItsOwnNames(t *testing.T) {
 	t.Parallel()
-	path := filepath.Join(root, filepath.FromSlash(frameworkFile))
-	got, err := names(path)
+	strays, err := screenStrays(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	more, missing := extra(got, frameworkNames())
-	if len(more) > 0 || len(missing) > 0 {
-		t.Errorf("%s names %q, which frameworkNames does not hold, and not %q, which it does", frameworkFile, more, missing)
+	for _, s := range strays {
+		t.Errorf("%s: a name screenNames does not give that file", s)
+	}
+	for file, want := range screenNames() {
+		got, err := names(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, missing := extra(got, want); len(missing) > 0 {
+			t.Errorf("%s does not name %q, which screenNames gives it", file, missing)
+		}
 	}
 	uses, err := frameworkUses(root)
 	if err != nil {
@@ -155,14 +204,16 @@ func TestOnlyScreenReachesAFrameworkAndLooksUpOnlyItsOwnNames(t *testing.T) {
 		t.Errorf("%s: package screen alone reaches Apple's frameworks, and no package of the module imports it", s)
 	}
 	for _, name := range []string{"posix_spawn", "kCGSSessionUserNameKey", "/tmp/a library"} {
-		top := t.TempDir()
-		plant(t, top, frameworkFile, "package screen\n\nvar planted = \""+name+"\"\n")
-		got, err := names(filepath.Join(top, filepath.FromSlash(frameworkFile)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if more, _ := extra(got, frameworkNames()); !slices.Equal(more, []string{name}) {
-			t.Errorf("a planted %q is listed as %q", name, more)
+		for _, file := range []string{frameworkFile, "screen/registry.go", "screen/planted.go"} {
+			top := t.TempDir()
+			plant(t, top, file, "package screen\n\nvar planted = \""+name+"\"\n")
+			got, err := screenStrays(top)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := []string{file + " " + name}; !slices.Equal(got, want) {
+				t.Errorf("%q planted in %s is listed as %q; want %q", name, file, got, want)
+			}
 		}
 	}
 }

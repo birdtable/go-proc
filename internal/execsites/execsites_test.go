@@ -142,7 +142,7 @@ func moduleFiles(top string, keep func(dir, name string) (bool, error)) ([]strin
 // whose disclaimExec is the Disclaim shim's exec, and which reads a process's footprint and asks
 // for its responsible process; memory/libc_darwin.go, which reads the Mach host's VM statistics
 // and makes no exec, its directives held to that by heldDirectives; and screen/libc_darwin.go, which
-// reads the I/O Registry through IOKit, held by heldDirectives and frameworkNames.
+// reads the I/O Registry through IOKit, held by heldDirectives, and its whole package by screenNames.
 func trampolineFiles() []string {
 	return []string{
 		// mach_host_self and host_statistics64, InUse's Mach call, and nothing else (heldDirectives).
@@ -151,7 +151,7 @@ func trampolineFiles() []string {
 		"proc/libc_darwin.go",
 		"sandbox/spawn_darwin.go",
 		// dlopen and dlsym, for IOKit and CoreFoundation, in this one package by the platform hub's
-		// ruling of 24 Dec 2026; what it looks up by them is held by frameworkNames.
+		// ruling of 24 Dec 2026; what the package looks up by them is held by screenNames.
 		"screen/libc_darwin.go",
 	}
 }
@@ -160,7 +160,7 @@ func trampolineFiles() []string {
 // //go:cgo_import_dynamic directive it may carry, each as its whole line: memory's links
 // syscall6 alone, not rawSyscall6, and imports mach_host_self and host_statistics64 alone, so it can
 // reach no posix_spawn or execve. screen's imports dlopen and dlsym, which reach any function by its
-// name, so the names it holds are listed too, by frameworkNames. The two files that exec are held by
+// name, so the names its package holds are listed too, by screenNames. The two files that exec are held by
 // the exec rows instead.
 func heldDirectives() map[string][]string {
 	return map[string][]string{

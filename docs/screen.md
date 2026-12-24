@@ -23,9 +23,10 @@ again and again records when a person is at work, so you name the time and get `
 
 ## macOS
 
-Apple documents neither property, so a later macOS may make both answers `Unread`. The package calls
-IOKit and CoreFoundation with no cgo, and opens them at the first `Read`. A macOS that lacks one of
-the functions makes both answers `Unread`, and your program still starts.
+Apple documents neither property, so a later macOS may make both answers `Unread`, or, in the one case
+below, make a locked screen read `No`. The package calls IOKit and CoreFoundation with no cgo, and
+opens them at the first `Read`. A macOS that lacks one of the functions makes both answers `Unread`,
+and your program still starts.
 
 The session that counts is the one on the console with its login done. With none there, as at the
 login window, or with more than one, both answers are `Unread`. Any process can read the registry,
@@ -36,6 +37,10 @@ key out while the screen is unlocked. So where it is absent, the registry's `IOC
 too, and `Locked` is `No` only if that is false. If it is true, missing or no boolean, `Locked` is
 `Unread`. Apple's published kernel source works `IOConsoleLocked` out from the time the screen was
 locked and from the login and sleep state, not from the absent key. It is never an answer by itself.
+
+That check has a limit. A macOS that renames both `CGSSessionScreenIsLocked` and the session's
+`CGSSessionScreenLockedTime`, which holds the time the flag is worked out from, is not caught: a
+locked screen would then read `No`.
 
 `Input` is `Unread` when `HIDIdleTime` is missing, is no number, or is 0. The system gives 0 also
 while its event system is not open, so 0 does not say that a key was just pressed.

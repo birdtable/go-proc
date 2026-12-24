@@ -11,7 +11,9 @@
 // errors.ErrUnsupported.
 //
 // On macOS the answers rest on two properties of the I/O Registry, IOConsoleUsers and HIDIdleTime.
-// Apple documents neither, so a later macOS may make both answers Unread.
+// Apple documents neither, so a later macOS may make both answers Unread. One that renames both of a
+// session's lock keys, CGSSessionScreenIsLocked and CGSSessionScreenLockedTime, is not caught: a
+// locked screen would then read No.
 //
 // Keys and clicks that a program sends may count as input. Microsoft says so of SendInput; for
 // macOS nothing was found that says either way.
