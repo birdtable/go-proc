@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -142,6 +143,96 @@ func TestAShimHeldPastItsRunsTimeoutEndsDeadline(t *testing.T) {
 		if !endedWith(err, WhyDeadline) || errors.Is(err, ErrRefused) || res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
 			t.Errorf("%s of a helper whose shim sleeps past the Timeout: %v, Code %d, stdout %q, stderr %q; want WhyDeadline, not ErrRefused, Code -1 and no output", name, err, res.Code, res.Stdout, res.Stderr)
 		}
+	}
+}
+
+// errForeCut is the cause the rows below end a Foreground's context with.
+var errForeCut = errors.New("the row ended the context")
+
+// TestForegroundEndsAShimHeldPastItsContextsEnd: a Foreground at PriorityLow of a helper whose shim
+// sleeps for shimSleep before go-proc's init, as endsBeforeTheShim makes it, whose context ends a
+// second after the call, returns within ten seconds, with a Grace of zero and of five seconds: Code
+// -1, End EndNone, none Held, and an error that wraps the context's cause and not ErrRefused. Started
+// is not called, and no process of the shim's group is left.
+//
+// What it costs when this fails: a caller that ends its context while the shim starts waits for as
+// long as an init of its own binary takes, without bound where that init hangs.
+func TestForegroundEndsAShimHeldPastItsContextsEnd(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, grace := range []time.Duration{0, 5 * time.Second} {
+		t.Run(grace.String(), func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeoutCause(t.Context(), time.Second, errForeCut)
+			defer cancel()
+			shim, started, began := 0, false, time.Now()
+			res, err := foreground(ctx, Fore{Path: exe, Args: []string{helperMode + sleepsBeforeShim}, Env: Bare("GORACE"), Forward: []os.Signal{},
+				Grace: grace, Priority: PriorityLow, Started: func(TreeID) error { started = true; return nil }},
+				procFS{dir: procMount}, foreSeams{end: endsUnnamed(), began: func(pid int) { shim = pid }})
+			if took := time.Since(began); took > 10*time.Second {
+				t.Errorf("returned after %v, want within 10s of a context that ended after 1s", took)
+			}
+			if !errors.Is(err, errForeCut) || errors.Is(err, ErrRefused) || res.Code != -1 || res.End != EndNone || len(res.Held) != 0 {
+				t.Errorf("%+v, %v; want the context's cause, not ErrRefused, Code -1, EndNone and none Held", res, err)
+			}
+			if started {
+				t.Error("Started was called for a program that never started")
+			}
+			if shim == 0 || groupLives(shim) {
+				t.Errorf("the shim's group %d is left, or no shim started", shim)
+			}
+		})
+	}
+}
+
+// TestForegroundGivesTheContextsEndWhereTheShimReportsAtTheSameMoment: where both the shim's report and
+// the context's end are there before Foreground reads either, the answer is the context's: Code -1,
+// End EndNone and an error that wraps its cause and not ErrRefused, for a program that runs, which is
+// ended, and for a file the shim could not start. Five runs of each, as which of the two the read
+// meets first is not fixed.
+//
+// What it costs when this fails: a caller that ends its context gets a refusal on one run and the
+// context's reason on the next, and blames its program for the first.
+func TestForegroundGivesTheContextsEndWhereTheShimReportsAtTheSameMoment(t *testing.T) {
+	t.Parallel()
+	notExec := filepath.Join(t.TempDir(), "not-a-program")
+	if err := os.WriteFile(notExec, []byte("nothing to run\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(t.TempDir(), "runs")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		f        Fore
+		reported func(pid int) error
+	}{
+		"a program that runs": {
+			Fore{Path: "/bin/sh", Args: []string{"-c", `echo runs > "$0"; exec sleep 60`, fifo}},
+			func(int) error { _, err := os.ReadFile(fifo); return err },
+		},
+		"a file that cannot start": {Fore{Path: notExec}, exited},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c.f.Forward, c.f.Priority = []os.Signal{}, PriorityLow
+			for run := range 5 {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				res, err := foreground(ctx, c.f, procFS{dir: procMount}, foreSeams{end: endsUnnamed(), began: func(pid int) {
+					if err := c.reported(pid); err != nil {
+						t.Errorf("run %d: waiting for the shim's report: %v", run, err)
+					}
+					cancel(errForeCut)
+				}})
+				cancel(nil)
+				if !errors.Is(err, errForeCut) || errors.Is(err, ErrRefused) || res.Code != -1 || res.End != EndNone || len(res.Held) != 0 {
+					t.Errorf("run %d: %+v, %v; want the context's cause, not ErrRefused, Code -1, EndNone and none Held", run, res, err)
+				}
+			}
+		})
 	}
 }
 

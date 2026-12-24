@@ -13,7 +13,7 @@ const (
 )
 
 // startAt runs start: a PriorityLow run is refused here before it.
-func startAt(_ *process, _ Priority, _ []string, start func() error) (func() error, error) {
+func startAt(_ *process, _ Priority, _ []string, start func() error) (startCheck, error) {
 	return noReport, start()
 }
 

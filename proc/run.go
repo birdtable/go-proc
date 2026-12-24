@@ -1128,7 +1128,8 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 		return Result{Code: -1}, errors.Join(startErr(ctx, tree, err), out.close(), in.close(), tree.end(false))
 	}
 	// The third is a shim's refusal, Linux's (tree) or macOS's (startAt): the group is stopped before its leader is reaped.
-	started := []error{in.started(), out.started(), errors.Join(tree.started(), report()), g.heldParent()}
+	// Nothing cuts the wait for macOS's report: the ctx's end kills the shim (g.cancel), which ends it.
+	started := []error{in.started(), out.started(), errors.Join(tree.started(), report(nil)), g.heldParent()}
 	if errors.Join(started...) != nil {
 		// The writers are given nothing, so a read waiting on one under Stream is let go.
 		out.drop()

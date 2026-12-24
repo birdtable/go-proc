@@ -505,7 +505,11 @@ import (
 // 28828 is that 28802 and 26 of the probe's folder removed before a ruleset that holds the files, each of its
 // files then reached by /proc/self/fd (kernel_linux.go 11), and that step, its refusal and the docs of
 // Folders.Probe (sandbox.go 15).
-const Ceiling = 28828
+// 28876 is that 28828 and 48 of Foreground's context watched from its start on where macOS's shim starts
+// the program: the read of the shim's report that the context's end cuts (priority_darwin.go 32), what
+// foreTree does then (foreground_unix.go 8), the check's type (priority.go 4), and the docs of
+// Foreground (foreground.go 3) and of Run's own way (run.go 1).
+const Ceiling = 28876
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

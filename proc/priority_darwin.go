@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: the shim is killed by signalPid, which takes syscall's Kill and signal
+	"time"
 )
 
 // lowHere is whether this system starts a PriorityLow run, and lowBySelf whether it does so through
@@ -32,6 +33,8 @@ var (
 	// errShimReport is a report that says nothing this package knows, or could not be read, so whether
 	// the shim started the program is unknown: the start counts as failed, and the shim is killed.
 	errShimReport = fmt.Errorf("%w: the shim that starts it gave no report that can be read", ErrRefused)
+	// errShimCut is a start whose caller stopped waiting for the shim's report: it is no refusal.
+	errShimCut = errors.New("proc: the run's context ended before the shim that starts the program had reported")
 )
 
 // ownNice is this process's nice, which a child is born with.
@@ -117,7 +120,7 @@ func shimRefusal(b []byte) error {
 // write end of a pipe it reports on. ExtraFiles is clipped first, so neither end is written into the
 // caller's own slice. The environment is the one os/exec gives a program it starts (shimEnv), and one
 // it refuses is refused before anything starts. The priority is in the shim's mode word (shimMode).
-func startAt(cmd *process, _ Priority, env []string, start func() error) (func() error, error) {
+func startAt(cmd *process, _ Priority, env []string, start func() error) (startCheck, error) {
 	if len(cmd.Args) == 0 || cmd.Args[0] != disclaimMark {
 		return noReport, start()
 	}
@@ -147,7 +150,28 @@ func startAt(cmd *process, _ Priority, env []string, start func() error) (func()
 		_, _ = ew.Write(envStream(env)) //nolint:errcheck // a stream cut short is the shim's to refuse (envFrom)
 		_ = ew.Close()                  //nolint:errcheck // see above
 	}()
-	return func() error { return shimStarted(endsUnnamed(), cmd, rr, ew, written, closed) }, nil
+	return func(done <-chan struct{}) error {
+		return shimStarted(endsUnnamed(), cmd, rr, ew, written, done, closed)
+	}, nil
+}
+
+// reportOf is what a shim wrote to r, read to its end, or as far as shows that it is longer than a
+// report. Once done is closed, a read still waiting is ended, with os.ErrDeadlineExceeded. The goroutine
+// that sees to it has ended when reportOf returns.
+func reportOf(r *os.File, done <-chan struct{}) ([]byte, error) {
+	read, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-done:
+			_ = r.SetReadDeadline(time.Unix(1, 0)) //nolint:errcheck // a pipe os.Pipe made takes one; without it the read goes on to its end
+		case <-read:
+		}
+	}()
+	b, err := io.ReadAll(io.LimitReader(r, reportMax+1))
+	close(read)
+	<-watched
+	return b, err //nolint:wrapcheck // shimStarted wraps it
 }
 
 // shimStarted is the check of a shim's start: the report r, the read end of the pipe it reports
@@ -161,13 +185,21 @@ func startAt(cmd *process, _ Priority, env []string, start func() error) (func()
 // and Run reaps the shim after its group is stopped (g.wait).
 // For a start that passed, the check waits for that writer, which ends when the shim has read the whole
 // environment or has exited.
-func shimStarted(by unnamedEnd, cmd *process, r, ew *os.File, written <-chan struct{}, closed error) error {
+// A report not read whole before done was closed is errShimCut, and the shim is sent nothing here: the
+// caller ends it, as it ends a tree. One not yet ready by then starts nothing, as its environment and
+// its report both end here.
+func shimStarted(by unnamedEnd, cmd *process, r, ew *os.File, written, done <-chan struct{}, closed error) error {
 	var err error
 	if closed != nil {
 		err = fmt.Errorf("%w: the ends handed to it could not be closed here: %w", errShimReport, closed)
 	}
-	report, readErr := io.ReadAll(io.LimitReader(r, reportMax+1))
+	report, readErr := reportOf(r, done)
 	_ = r.Close() //nolint:errcheck // the read end, read to its end or as far as it could be
+	if errors.Is(readErr, os.ErrDeadlineExceeded) {
+		_ = ew.Close() //nolint:errcheck // the writer's end, closed under it so it ends
+		<-written
+		return errShimCut
+	}
 	if readErr != nil {
 		err = errors.Join(err, fmt.Errorf("%w: %w", errShimReport, readErr))
 	} else {

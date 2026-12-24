@@ -125,8 +125,12 @@ func resetFrom(nice int, err error) error {
 	return nil
 }
 
+// startCheck is the check of a start startAt made: nil once the program has started, or why it has
+// not. Where a shim reports that, the check waits for the report until done is closed; nil never is.
+type startCheck func(done <-chan struct{}) error
+
 // noReport is the check of a start that has no shim to report (startAt): none.
-func noReport() error { return nil }
+func noReport(<-chan struct{}) error { return nil }
 
 // lowNice is the nice a PriorityLow start gives the program whose caller's nice is nice: ten more,
 // at most 19, the lowest a nice goes.
