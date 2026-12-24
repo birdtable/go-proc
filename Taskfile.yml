@@ -413,3 +413,4 @@ tasks:
       - bash .github/ci/ci-live-3.sh
       - bash .github/ci/ci-live-4.sh
       - bash .github/ci/ci-live-5.sh
+      - bash .github/ci/ci-live-6.sh

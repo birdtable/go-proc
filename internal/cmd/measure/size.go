@@ -475,11 +475,15 @@ import (
 // 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
 // own (plan.go). 27771 is that 27770 and 1 of Units' doc, on a socket unit with no service file
 // (stored.go).
-const Ceiling = 27771
+// 28458 is that 27771 and 687 of the screen package: Read, its answers and their docs (screen.go
+// 81), what the I/O Registry's values say (registry.go 140) and their reading through IOKit with no
+// cgo (libc_darwin.go 259, screen_darwin.go 8), what a Windows session's say (desktop.go 95) and
+// their reading (screen_windows.go 89), and the refusal elsewhere (screen_other.go 15).
+const Ceiling = 28458
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
-// awake and kernel).
+// awake, kernel and screen).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

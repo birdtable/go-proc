@@ -89,6 +89,13 @@ layers:
     may: []
     holds: "the running kernel's release and version, read with no file read and no program started, and whether it is WSL's"
     why: "kernel is a leaf, and imports nothing of the module"
+  - layer: screen
+    kind: host
+    packages:
+      - screen
+    may: []
+    holds: "whether the console's screen is locked and whether there was key or pointer input within a time, read with no program started"
+    why: "screen is a leaf, and imports nothing of the module"
   - layer: service
     kind: host
     packages:
