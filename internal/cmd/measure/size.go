@@ -490,7 +490,11 @@ import (
 // leader_darwin.go 6, proc_unix.go 19), Stop taking it (detach_unix.go 13), the reaper of EndWithParent
 // with a script for Linux and one for the others (reaper_linux.go 12, reaper_other.go 23, 10 fewer in
 // parent_unix.go), and the docs of what stays possible (run.go 4, detach.go 5).
-const Ceiling = 28065
+// 28094 is that 28065 and 29 of proc's Fore.AllowBreakaway, which lets a process leave a Foreground run on
+// Windows by asking: the field, what it costs and Foreground's doc (foreground.go 16), the tree's job and
+// its guard made to allow it (foreground_windows.go 9), and the docs of Detached.Breakaway (detach.go 2)
+// and the package (run.go 2).
+const Ceiling = 28094
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
