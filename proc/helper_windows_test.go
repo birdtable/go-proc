@@ -787,7 +787,12 @@ func brkNoWindow() int {
 //     detachWith (start), which writes "guarded ", the leader's pid, a space and the time since the
 //     go, and a newline once the leader is in its guard, then "resumed" and a newline once it is
 //     resumed, before the guard is lifted, and holds once the tree is whole, before
-//     detachWith returns; or by Run (run), as runner does.
+//     detachWith returns; or by Run (run), as runner does. A start refused with "Access is denied"
+//     writes "refused ", when it came back (preciseNow), a space and its error, quoted, and a
+//     newline, whichever step of the start was refused.
+//   - race left <binary>: starts a holding helper in no job of its own, then writes "go" and a
+//     newline, and a refused line whose time is an hour ahead, and holds: a caller that says its
+//     start was refused, and left a process.
 //
 // and breakawayModes's.
 func heldModes(mode string, args []string) (int, bool) {
@@ -874,6 +879,16 @@ func race(kind, binary string) int {
 	if err != nil {
 		return wrote(0, err)
 	}
+	if kind == "left" {
+		child := &process{Path: exe, Args: []string{exe, helperMode + "hold-while", binary}}
+		if err := startTestProcess(child); err != nil {
+			return wrote(0, err)
+		}
+		if code := wrote(fmt.Fprintf(os.Stdout, "go\nrefused %d \"a start that left a process\"\n", preciseNow()+time.Hour.Nanoseconds())); code != 0 {
+			return code
+		}
+		return holdWhile(binary)
+	}
 	if code := wrote(os.Stdout.WriteString("go\n")); code != 0 {
 		return code
 	}
@@ -894,12 +909,31 @@ func race(kind, binary string) int {
 				_ = holdWhile(binary) // the test kills this helper here, or the binary's end ends it
 			}
 		})
-		return wrote(0, err)
+		return raceEnded(err)
 	case "run":
 		_, err = runner("hold-while", binary)
-		return wrote(0, err)
+		return raceEnded(err)
 	}
-	return wrote(0, fmt.Errorf("race of %q, want start or run", kind))
+	return wrote(0, fmt.Errorf("race of %q, want start, run or left", kind))
+}
+
+// raceEnded is the race helper's exit code once its start or run came back with err: one that holds
+// "Access is denied", which making a job gives with no ErrRefused, is written with the time it came
+// back, quoted, as a start joins its errors by newlines; any other err as wrote says it.
+func raceEnded(err error) int {
+	at := preciseNow()
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return wrote(fmt.Fprintf(os.Stdout, "refused %d %q\n", at, err.Error()))
+	}
+	return wrote(0, err)
+}
+
+// preciseNow is the system's time in nanoseconds since 1970, read to under a microsecond, which two
+// processes read from one clock.
+func preciseNow() int64 {
+	var now windows.Filetime
+	windows.GetSystemTimePreciseAsFileTime(&now)
+	return now.Nanoseconds()
 }
 
 // namesHeld is whether this system's reading of Left fills Result.Held: Windows' does.
