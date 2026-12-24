@@ -481,7 +481,9 @@ import (
 // wait a test sets (host.go 2, argv.go 1).
 // 27892 is that 27875 and 17 of service.Manager's DefaultPATH, the PATH launchd gives a unit with none of
 // its own and no answer for the others, and its doc (manager.go).
-const Ceiling = 27892
+// 27899 is that 27892 and 7 of docs alone, on a Start after a Stop and the RestartDelay: the field's
+// (describe.go 3) and Start's (run.go 4).
+const Ceiling = 27899
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

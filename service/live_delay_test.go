@@ -16,12 +16,14 @@ import (
 // agent of the user's scope with RestartOnFailure and a RestartDelay of 20 seconds, whose program exits
 // 0 on SIGTERM, is ended by Stop and run again by Start, once after it ran longer than that delay and
 // once after it ran a few seconds. The program makes a file as it starts, whose time is the start's.
-// Logged for each, with the macOS version: how long Stop took, how long Start took, and the time from
-// Stop's return to the program's new start, which can come before Start returns. The agent is removed
-// after the test, whatever the test found. On another system it checks nothing.
+// Each time the program starts again within half the delay of Stop's return, so the delay is not
+// waited for: counted from the program's last start or from its end, it would hold one of the two cases
+// longer. Logged for each, with the macOS version: how long Stop took, how long Start took, and the time
+// from Stop's return to the new start, which can come before Start returns. The agent is removed after
+// the test, whatever the test found. On another system it checks nothing.
 //
-// What it costs when this fails: a job that was stopped does not run again when it is started, so a
-// program that tells a person to stop and start it leaves it down.
+// What it costs when this fails: a job that was stopped and started again stays down for as long as its
+// RestartDelay, or for good, where the package's doc says that it runs at once.
 func TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS(t *testing.T) {
 	t.Parallel()
 	if here().goos != "darwin" {
@@ -97,6 +99,9 @@ func TestAJobStoppedAndStartedAgainAndItsRestartDelayOnMacOS(t *testing.T) {
 			ms := time.Millisecond
 			t.Logf("macOS %s, RestartDelay %s, the program ran %s before Stop: Stop took %s, Start took %s, and the program started %s after Stop returned, %s after its last start",
 				bytes.TrimSpace(version), delay, stop.Sub(first).Round(ms), stopped.Sub(stop).Round(ms), returned.Sub(stopped).Round(ms), again.Sub(stopped).Round(ms), again.Sub(first).Round(ms))
+			if wait := again.Sub(stopped); wait >= delay/2 {
+				t.Errorf("the program started %s after Stop returned, want less than %s: launchd waited for the RestartDelay", wait.Round(ms), delay/2)
+			}
 		})
 	}
 }

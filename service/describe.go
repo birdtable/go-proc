@@ -38,8 +38,11 @@ type Description struct {
 	// Restart is when the system runs the program again after it ends. On Windows RestartOnFailure
 	// runs again only a program that could not be started, and none that ended.
 	Restart Policy
-	// RestartDelay is the least time between two runs of the program (systemd's RestartSec,
-	// launchd's ThrottleInterval): a whole number of seconds, at least one. Zero writes no key, so
+	// RestartDelay is how long the system holds back a run it starts again by itself: systemd's
+	// RestartSec, counted from the program's end, and launchd's ThrottleInterval, the least time between
+	// two starts. A Start after a Stop does not wait for it: on macOS as measured (Start), and on Linux
+	// as systemd.service(5) has it, where it is the sleep before a restart that Restart= configures.
+	// It is a whole number of seconds, at least one. Zero writes no key, so
 	// the system's own holds. It is refused with RestartNever, where the program is not run again,
 	// and on Windows, where the package's task is tried again a minute apart.
 	RestartDelay time.Duration

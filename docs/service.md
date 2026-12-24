@@ -104,7 +104,7 @@ to read the computer's task.
 A Description says one program to keep as a service once for every system: its Name, Scope, Argv
 (an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
 errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
-RestartAlways), RestartDelay (the least time between two runs), OneShot, Account and Sockets (the
+RestartAlways), RestartDelay (how long the system holds back a run it starts again by itself), OneShot, Account and Sockets (the
 one socket the system listens on for it). An empty Dir or Log, a zero RestartDelay and no Sockets
 write no key, so the system's own holds. Plan() renders it as this
 system's plan,
@@ -297,6 +297,17 @@ a state other than running, one plain kickstart follows, since code signing can 
 spawn after -k and a plain kickstart does nothing to a job that runs. Each refuses a plan as
 Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
 tool.
+
+Start after a Stop does not wait for the RestartDelay:
+
+- **macOS**, measured on 26.7.3 with a user's agent, RestartOnFailure and a RestartDelay of 20 seconds,
+  whose program exits 0 when stopped. It ran again within 0.1 seconds of Stop's return, whether it had
+  run for 3 seconds or for 25. Stop boots the label out and Start bootstraps it anew. A live test in CI
+  holds it to less than 10 seconds. A daemon was not looked at, nor was the delay after a Restart.
+- **Linux**, from the documentation and not measured: systemd.service(5) calls RestartSec= "the time to
+  sleep before restarting a service (as configured with Restart=)", so it is of the restarts systemd
+  makes by itself.
+- **Windows** refuses a RestartDelay, so there is none to wait for.
 
 Detail reads, on Linux, systemctl show -p
 LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath: ActiveState active or
