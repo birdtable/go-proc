@@ -36,7 +36,7 @@ func lowClass(caller uint32) uint32 {
 // startAt runs start, the start of cmd, at p. For PriorityLow, the program is made, suspended, in
 // lowClass of the caller's class, so it runs no instruction above it, and every process it starts
 // is in it too, unless it asks for its own. A caller whose class cannot be read starts nothing.
-func startAt(cmd *process, p Priority, _ []string, start func() error) (func() error, error) {
+func startAt(cmd *process, p Priority, _ []string, start func() error) (startCheck, error) {
 	if p == PriorityLow {
 		caller, err := windows.GetPriorityClass(windows.CurrentProcess())
 		if err != nil {

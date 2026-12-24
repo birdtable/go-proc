@@ -178,7 +178,7 @@ func TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit(t *testing.
 		cmd.ExtraFiles = spare[:1]
 		check, err := startAt(cmd, PriorityLow, env, cmd.Start)
 		if err == nil {
-			err = check()
+			err = check(nil)
 		}
 		waited := cmd.Wait()
 		if spare[1] != kept || len(cmd.ExtraFiles) != 1 {
@@ -248,7 +248,7 @@ func TestAShimsReportIsReadInItsOneFormOrRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		signal, _ := recorded()
-		got := shimStarted(unnamedEnd{signal: signal, ask: asked(false)}, shim, report.r, env.w, written, nil)
+		got := shimStarted(unnamedEnd{signal: signal, ask: asked(false)}, shim, shimEnds{report: report.r, env: env.w, written: written}, nil)
 		if r.want == nil {
 			if got != nil {
 				t.Errorf("%s: %v, want a start", name, got)
@@ -309,7 +309,7 @@ func TestTheShimGivesTheProgramTheEnvironmentOSExecGives(t *testing.T) {
 	cmd.Args[0], cmd.Stdout = disclaimMark, &out
 	check, err := startAt(cmd, PriorityLow, env, cmd.Start)
 	if err == nil {
-		err = check()
+		err = check(nil)
 	}
 	want := envStream((&exec.Cmd{Env: env}).Environ())
 	if waited := cmd.Wait(); err != nil || waited != nil || out.String() != string(want) {
@@ -448,7 +448,7 @@ func TestAShimNoLongerThisProcesssChildIsSentNothing(t *testing.T) {
 			}
 			signal, all := recorded()
 			by := unnamedEnd{signal: signal, ask: func(int) (bool, error) { return c.is, c.err }}
-			got := shimStarted(by, shim, r, ew, nil, nil)
+			got := shimStarted(by, shim, shimEnds{report: r, env: ew}, nil)
 			if !errors.Is(got, errLowHelper) || errors.Is(got, errAsk) != (c.err != nil) {
 				t.Errorf("the start's error: %v, want the report's, and the failed ask's: %t", got, c.err != nil)
 			}

@@ -1,0 +1,6 @@
+kind: Fixed
+body: |-
+    `proc.Foreground` at `PriorityLow` on macOS acts on a context that ends while the program is still being started.
+      - The program is started through your own binary there, so your `init` functions run first. Where one is slow or hangs, `Foreground` returns within `Grace` and the larger of `Left` and five seconds of the context's end.
+      - The result is what it is for a context that ends later: `Code` -1, `EndNone` and the context's cause, not `ErrRefused`. `Started` is not called where the program had not been reported as starting.
+time: 2026-12-24T01:30:00.000000+00:00

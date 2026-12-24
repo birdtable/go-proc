@@ -25,6 +25,7 @@ type Fore struct {
 	// Started, where set, is called once, as soon as the program runs, with its tree's id, which Stop,
 	// Interrupt and EndTreeID take from any process. Its error is returned with the run's, which goes
 	// on. Until it returns no Forward signal is passed on and the context's end waits, so it is kept short.
+	// Where the context ended before macOS's shim said the program starts (Priority), it is not called.
 	Started func(TreeID) error
 	// Forward is the signals this process passes on until Foreground returns (Unix), and does not act
 	// on itself until then: to the tree's process group while the program runs, and during the Left
@@ -120,7 +121,9 @@ var (
 // exit, stuck in its exit, is waited for five seconds after the kill where the program had exited by itself, and
 // after the context's end for ten seconds and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
 // a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
-// context that has already ended, as Run starts nothing then. A program that could not be started is
+// context that has already ended, as Run starts nothing then. A context that ends while macOS's shim is
+// still to start a PriorityLow program ends the shim as Grace says, and is the result's reason as above,
+// not ErrRefused. A program that could not be started is
 // refused as Run refuses it, wrapping ErrRefused. A program that has started and whose
 // tree cannot be named is ended as Start ends one, and as there, where this process ignores SIGCHLD
 // and the program has exited by then, nothing is signalled and what it had started runs on.

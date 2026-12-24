@@ -62,18 +62,26 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 	pgid, born, err := leader(root, pid)
 	id, err := named(pid, pgid, born, here, err)
 	// A shim's report (startAt) ends the run as a tree that could not be named does: its group is
-	// killed before its leader is reaped.
-	if err = errors.Join(err, check()); err != nil {
+	// killed before its leader is reaped. The ctx's end cuts the wait for that report: the run is then the
+	// ctx's to end (foreWait), and its reason the result's, whatever the shim reported, as in Run.
+	unstarted := check(ctx.Done())
+	cutStart := err == nil && unstarted != nil && ctx.Err() != nil
+	if err = errors.Join(err, unstarted); err != nil && !cutStart {
 		return res, errors.Join(err, by.end.end(cmd, nil, func() error { return nil }))
 	}
-	given(id)
 	var told error
-	if f.Started != nil {
-		told = f.Started(id)
+	if !cutStart {
+		given(id)
+		if f.Started != nil {
+			told = f.Started(id)
+		}
 	}
 	ask, wait := f.left()
 	t := foreRef{r: root, pid: pid, born: born, kill: by.end.signal, ask: by.end.ask, missed: &endMissed{}}
 	cut, waited, ended := foreWait(ctx, f.Grace, wait, t, sigs)
+	if cutStart && cut == nil { // the shim's exit was seen first
+		cut = context.Cause(ctx)
+	}
 	if !ended {
 		go func() { _ = cmd.Wait() }() //nolint:errcheck // the program this process may not end is reaped when it exits; Foreground has returned
 		res.Left, res.Held = true, []HeldProcess{{Pid: pid, Parent: os.Getpid()}}
