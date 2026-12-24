@@ -1,7 +1,0 @@
-kind: Changed
-body: |-
-    `service` on macOS waits after a `launchctl bootout` until launchd holds the label no more, so an `Install` of a changed plist is no longer refused because the old program takes its time to end.
-      - `Install`, `Remove` and `Stop` ask `launchctl print` until it exits 113, for 8 seconds at most or until the ctx ends. A label still held then is the new error `ErrStillHeld`: nothing new was loaded, and the plist that was on disk is there.
-      - A fake `Runner` in your tests sees a `launchctl print` after each `launchctl bootout`. It must exit 113 once the label is gone: one that goes on answering 0 makes the call `ErrStillHeld`.
-      - A bootstrap refused once the label is gone returns launchctl's exit and text, and says that launchd held no such label just before.
-time: 2026-12-23T13:30:00.000000+00:00
