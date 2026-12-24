@@ -41,6 +41,10 @@ type Details struct {
 // nothing runs and ends nothing, and schtasks /run on Windows. On macOS a label launchd does not hold
 // whose plist is on disk as the plan writes it, as Stop and Enable leave it, is bootstrapped from
 // that plist first. A unit the system does not hold is an error, which on macOS names Install.
+//
+// After a Stop, Start does not wait for the Description's RestartDelay. On macOS 26.7.3 a user's agent
+// with a delay of 20 seconds ran again within 0.1 seconds of Stop's return, whether it had run for 3
+// seconds or for 25. A daemon was not looked at.
 func Start(ctx context.Context, p Plan, run Runner) error {
 	return start(ctx, here(), p, run)
 }
@@ -58,7 +62,7 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // Install, and nothing is booted out, as Start could not bootstrap that plist again; and one with no
 // plist there, as Disable leaves it, is booted out, after which nothing of it is installed. After a
 // bootout Stop waits until launchd holds the label no more, and is ErrStillHeld where it still does
-// when the wait ends.
+// when the wait ends. A Start after it does not wait for the RestartDelay, as Start says.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -70,6 +74,11 @@ func Stop(ctx context.Context, p Plan, run Runner) error {
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
 // plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
 // bootstrapped first, as Start does. A unit the system does not hold is an error.
+//
+// On macOS Restart waits for what is left of the Description's RestartDelay since the program's last
+// start, so ctx is to last that long. On macOS 26.7.3 a user's agent with a delay of 20 seconds that had
+// run for 3 was down for 17 more, and Restart returned after them; one that had run for 25 ran again
+// within 0.2 seconds. Stop and then Start do not wait (Start). A daemon was not looked at.
 func Restart(ctx context.Context, p Plan, run Runner) error {
 	return restart(ctx, here(), p, run)
 }
