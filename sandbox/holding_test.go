@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -176,8 +177,8 @@ func TestTheFileRightsAreThoseOfTheKernelsUapi(t *testing.T) {
 // beneath a read-only one, and reading and writing the null device. The
 // probe's file is read and written before the ruleset and refused behind it,
 // the steps are those of the block that leaves the files open,
-// with /proc/self/fd and the null device asked for after Landlock, and the
-// program is run.
+// with /proc/self/fd and the null device asked for after Landlock and the
+// probe's folder removed before the control, and the program is run.
 //
 // What it costs when this fails: the ruleset handles no file right and every file stays open, or a
 // folder is granted more than its list says, and the program reads or writes outside them.
@@ -198,11 +199,14 @@ func TestTheLinuxBlockHoldingFilesGrantsThemBeneathTheFoldersAlone(t *testing.T)
 	for _, r := range rows {
 		k := &fakeKernel{abi: r.abi, failWith: errors.New("unused"), fail: "exec"}
 		err := linuxHolding(k, r.arch, n)
-		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "nullDevice", "holdOutside", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
+		if want := []string{"noNewPrivs", "closeAtExec", "stdioFamilies", "landlockABI", "procFDs", "nullDevice", "holdOutside", "unlink", "reach", "restrict", "loadFilter", "reach", "release", "exec"}; !slices.Equal(k.calls, want) {
 			t.Errorf("%s ABI %d: the steps were %q, want %q", r.arch, r.abi, k.calls, want)
 		}
 		if k.handledFS != r.handledFS || !slices.Equal(k.rules, rules) {
 			t.Errorf("%s ABI %d: the ruleset handled %#x and granted %+v, want %#x and %+v", r.arch, r.abi, k.handledFS, k.rules, r.handledFS, rules)
+		}
+		if want := []held{unlinkedHeld(), unlinkedHeld()}; !slices.Equal(k.probed, want) || k.released != unlinkedHeld() {
+			t.Errorf("%s ABI %d: reached %+v and released %+v, want the probe unlinked, reached twice and released once", r.arch, r.abi, k.probed, k.released)
 		}
 		if want := append([]string{member()[0]}, member()...); !slices.Equal(k.ran, want) {
 			t.Errorf("%s ABI %d: the program run was %q, want %q", r.arch, r.abi, k.ran, want)
@@ -281,7 +285,7 @@ func TestARunWithFoldersAndNoNullDeviceIsRefused(t *testing.T) {
 // probe file that cannot be read or written before the ruleset, one read or
 // written behind it, one refused with another error than Landlock's EACCES,
 // which the host may give, a probe folder beneath or equal to a folder the
-// block grants, and a ruleset whose rules are refused each refuse the run,
+// block grants, one that can't be removed with its files held open, and a ruleset whose rules are refused each refuse the run,
 // matching ErrNoBlock, with the probe released and no program run. Without
 // folders, the same file answering behind the block is not the block's to
 // refuse, and the program runs.
@@ -314,6 +318,8 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 		{"the probe's folder beneath a read-write folder", &fakeKernel{abi: 9, dir: inWork}, "amd64", "in TMPDIR: " + q(inWork) + " is beneath " + q(work), "release"},
 		{"the probe's folder beneath a read-only folder", &fakeKernel{abi: 6, dir: inUsr}, "arm64", "is beneath " + q(usr), "release"},
 		{"the probe's folder is a folder granted", &fakeKernel{abi: 6, dir: work}, "amd64", q(work) + " is beneath " + q(work), "release"},
+		{"the probe's folder stays, its files held open", &fakeKernel{abi: 6, fail: "unlink", failWith: syscall.ENOTEMPTY}, "amd64", "as on NFS. Name a folder on another file system in Folders.Probe, or in TMPDIR: " + syscall.ENOTEMPTY.Error(), "release"},
+		{"the probe's folder is not removed, as a name in it is not opened", &fakeKernel{abi: 6, fail: "unlink", failWith: fmt.Errorf("%w: %w", errProbeNames, syscall.EMFILE)}, "amd64", errProbeNames.Error() + ": " + syscall.EMFILE.Error(), "release"},
 		{"the rules are refused", &fakeKernel{abi: 6, fail: "restrict", failWith: syscall.EBADF}, "amd64", "landlock ruleset could not be set: " + syscall.EBADF.Error(), "release"},
 	}
 	for _, r := range rows {
@@ -325,8 +331,12 @@ func TestEachFileStepOfTheLinuxBlockThatFailsRefusesTheRun(t *testing.T) {
 			t.Errorf("%s: the program was run: %q", r.claim, r.k.ran)
 		}
 		refusedAsNoBlock(t, r.claim, err, r.k.failWith)
-		if last := lastOf(r.k.calls); last != r.last || r.k.released.filePath != fakeHeld().filePath {
+		if last := lastOf(r.k.calls); last != r.last || r.k.released.stream != fakeHeld().stream {
 			t.Errorf("%s: the last step taken was %q and %+v released, want %q, the probe released, then none", r.claim, last, r.k.released, r.last)
+		}
+		// Another file system is the advice only where the folder itself could not be removed.
+		if stays := errors.Is(r.k.failWith, syscall.ENOTEMPTY); err != nil && strings.Contains(err.Error(), "as on NFS") != stays {
+			t.Errorf("%s: %v; want NFS named: %t", r.claim, err, stays)
 		}
 		// A probe folder in a granted folder is refused before the ruleset.
 		if strings.Contains(r.claim, "probe's folder") && slices.Contains(r.k.calls, "restrict") {

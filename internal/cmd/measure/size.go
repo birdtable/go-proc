@@ -498,7 +498,14 @@ import (
 // Windows by asking: the field, what it costs and Foreground's doc (foreground.go 17), the tree's job and
 // its guard made to allow it (foreground_windows.go 9), and the docs of Detached.Breakaway (detach.go 2)
 // and the package (run.go 2).
-const Ceiling = 28784
+// 28796 is that 28784 and 12 of the docs of Run, RunSignals and RunHolding, which say what stays set on the
+// caller after an error (sandbox.go 12).
+// 28802 is that 28796 and 6 of the probe's folder removed on the calling thread when the files are open
+// (kernel_linux.go 5, sandbox.go 1).
+// 28828 is that 28802 and 26 of the probe's folder removed before a ruleset that holds the files, each of its
+// files then reached by /proc/self/fd (kernel_linux.go 11), and that step, its refusal and the docs of
+// Folders.Probe (sandbox.go 15).
+const Ceiling = 28828
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

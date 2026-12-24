@@ -10,8 +10,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -46,6 +48,8 @@ const (
 //   - rights: each receives a descriptor in an SCM_RIGHTS message, by ReadMsgUnix, and closes it; 4
 //     more send them stdin. Go marks a received descriptor in a later call, under no lock.
 //   - dups: each dups stdin by a raw call and closes it. Nothing marks it.
+//
+// The load "threads" is of another kind: 8 threads that do nothing, counted once on stdout.
 func load(name string) bool {
 	var work func(i int)
 	switch name {
@@ -73,6 +77,8 @@ func load(name string) bool {
 		}
 	case "rights":
 		return rightsLoad()
+	case "threads":
+		return threadsLoad()
 	case "dups":
 		work = func(int) {
 			if fd, err := syscall.Dup(0); err == nil {
@@ -90,6 +96,28 @@ func load(name string) bool {
 		}()
 	}
 	return true
+}
+
+// threadsLoad makes 8 threads, each held by a goroutine locked to it that does nothing, and prints to stdout
+// how many threads this process then has, as Linux lists them. It says whether it could, never on macOS,
+// which has no such list.
+func threadsLoad() bool {
+	var up sync.WaitGroup
+	up.Add(8)
+	for range 8 {
+		go func() {
+			runtime.LockOSThread()
+			up.Done()
+			select {}
+		}()
+	}
+	up.Wait()
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		return false
+	}
+	_, err = syscall.Write(1, []byte("threads: "+strconv.Itoa(len(tasks))+"\n"))
+	return err == nil
 }
 
 // limited sets this process's soft open-file limit to args[0] and execs self with the rest of

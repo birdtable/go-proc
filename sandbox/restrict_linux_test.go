@@ -181,3 +181,74 @@ func TestARuleGrantsTheFolderOpenedEvenIfALinkTookItsPlace(t *testing.T) {
 		t.Errorf("a file was made in %s, which no rule grants", b)
 	}
 }
+
+// TestTheUnlinkedProbesFileIsRefusedForTheMissingRuleAlone: the probe's file, its folder removed, is
+// read and written before a ruleset that holds the files. Behind it, on the same thread, both meet
+// EACCES when no rule grants the folder the probe's folder was made in, and both go through when one does.
+// The two sockets, which this ruleset does not handle, are reached each time.
+//
+// What it costs when this fails: the refusal RunHolding counts as its block's is /proc's, or comes of
+// the file being unlinked, and a block that holds no file runs the program.
+func TestTheUnlinkedProbesFileIsRefusedForTheMissingRuleAlone(t *testing.T) {
+	t.Parallel()
+	for _, r := range []struct {
+		claim   string
+		granted bool
+		want    error
+	}{
+		{"with no rule for the folder it was made in", false, syscall.EACCES},
+		{"with a rule for that folder", true, nil},
+	} {
+		h, under := heldUnder(t)
+		h, err := linuxKernel{}.unlink(h)
+		if err != nil {
+			t.Fatalf("%s: unlinking the probe: %v", r.claim, err)
+		}
+		// Another folder's rule and the null device's, as RunHolding gives them, in both rows: neither reaches the file.
+		rules := []pathRule{{realTemp(t), landlockAccessFSABI6}, {nullPath, landlockAccessFSNull}}
+		if r.granted {
+			rules = append(rules, pathRule{under, landlockAccessFSABI6})
+		}
+		got := reachedAcross(h, rules)
+		if got.err != nil {
+			t.Fatalf("%s: setting the ruleset: %v", r.claim, got.err)
+		}
+		if got.before != (reached{}) {
+			t.Errorf("%s: before the ruleset the reaches met %+v, want each through", r.claim, got.before)
+		}
+		if got.after.stream != nil || got.after.dgram != nil {
+			t.Errorf("%s: behind it the sockets met %v and %v, want both reached", r.claim, got.after.stream, got.after.dgram)
+		}
+		if !errors.Is(got.after.read, r.want) || !errors.Is(got.after.write, r.want) {
+			t.Errorf("%s: behind it the read met %v and the write %v, want %v for both", r.claim, got.after.read, got.after.write, r.want)
+		}
+		if err := (linuxKernel{}).release(h); err != nil {
+			t.Errorf("%s: releasing the probe: %v", r.claim, err)
+		}
+	}
+}
+
+// across is what h's reaches met before a ruleset and behind it, or why it was not set.
+type across struct {
+	before, after reached
+	err           error
+}
+
+// reachedAcross reaches h, restricts the thread to a ruleset that handles the files and grants rules,
+// and reaches h again, all on a thread of its own, locked and never unlocked, which ends restricted.
+func reachedAcross(h held, rules []pathRule) across {
+	done := make(chan across, 1)
+	go func() {
+		runtime.LockOSThread()
+		var k linuxKernel
+		got := across{before: k.reach(h)}
+		if got.err = k.noNewPrivs(); got.err == nil {
+			got.err = k.restrict(landlockAccessFSABI6, 0, rules)
+		}
+		if got.err == nil {
+			got.after = k.reach(h)
+		}
+		done <- got
+	}()
+	return <-done
+}

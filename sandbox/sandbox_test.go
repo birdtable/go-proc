@@ -54,6 +54,11 @@ func fakeHeld() held {
 	return held{stream: 7, dgram: 8, dir: "/tmp/netblock-box", streamPath: "/tmp/netblock-box/s", dgramPath: "/tmp/netblock-box/d", filePath: "/tmp/netblock-box/f"}
 }
 
+// unlinkedHeld is fakeHeld with its folder removed and each name held open.
+func unlinkedHeld() held {
+	return held{stream: 7, dgram: 8, names: [3]int{9, 10, 11}, streamPath: "/proc/self/fd/9", dgramPath: "/proc/self/fd/10", filePath: "/proc/self/fd/11"}
+}
+
 func (k *fakeKernel) step(name string) error {
 	k.calls = append(k.calls, name)
 	if k.fail == name {
@@ -100,6 +105,12 @@ func (k *fakeKernel) holdOutside(under string) (held, error) {
 		h.dir = k.dir
 	}
 	return h, nil
+}
+func (k *fakeKernel) unlink(h held) (held, error) {
+	if err := k.step("unlink"); err != nil {
+		return h, err
+	}
+	return unlinkedHeld(), nil
 }
 func (k *fakeKernel) restrict(handledFS, scoped uint64, rules []pathRule) error {
 	k.handledFS, k.scoped, k.rules = handledFS, scoped, rules

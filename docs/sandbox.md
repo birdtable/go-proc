@@ -247,7 +247,12 @@ after the filter is set reaches them again: each must meet the block's own refus
 9 and EPERM below, or the run is refused, since a host's own refusals (a socket's mode, an AppArmor
 rule) are EACCES too and would hide a block that does not hold. It also makes an AF_INET socket,
 which must be refused with the filter's EPERM on every ABI. With folders the probe's folder holds a
-file as well, read and written before the ruleset and refused behind it. If the temporary folder is
+file as well, read and written before the ruleset and refused behind it. Behind that ruleset the folder
+could not be removed, so RunHolding first opens the two sockets' names and the file's (`O_PATH`), removes
+the folder, and makes each reach a new open or connect through `/proc/self/fd`. Landlock judges it by the
+folders the file was made in, removed or not. A file system that can't remove an open file, NFS for one,
+is refused with ErrNoBlock, naming `Folders.Probe`: name a folder on another there, or in TMPDIR. Check
+makes no folder, so it doesn't say so. If the temporary folder is
 beneath a folder the block grants, the run is refused, since the probe's refusal could not be
 shown: name a folder outside them in `Folders.Probe`, or in TMPDIR. A `Folders.Probe` beneath them
 is ErrUsage before anything is set.

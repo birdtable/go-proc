@@ -169,6 +169,11 @@ func runNoSignals() error { return noBlock{noSignals{}} }
 // its arguments after its name; environ is the environment the program gets. It returns only with
 // why the program did not run: ErrUsage, the step of the block that failed, which matches
 // ErrNoBlock, or the exec's error.
+//
+// After any error but ErrUsage, what was set by then stays: on Linux no_new_privs and the Landlock
+// ruleset on this goroutine's thread, which it stays locked to and no other goroutine is held by, and
+// the seccomp filter, with no_new_privs, on every thread; and on Linux and macOS every descriptor above
+// stderr marked close-on-exec, so a caller that must not go on with that ends its process.
 func Run(path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {
@@ -197,6 +202,10 @@ func Run(path string, args, environ []string) error {
 // sandbox starts inside another only with the same profile, so Run or RunHolding inside RunSignals,
 // and RunSignals inside either, match ErrNoBlock and run nothing. What a caller may claim is in
 // https://github.com/birdtable/go-proc/blob/main/docs/sandbox.md.
+//
+// After any error but ErrUsage, what was set by then stays: on Linux no_new_privs and the Landlock
+// ruleset on this goroutine's thread, which it stays locked to and no other goroutine is held by, so a
+// caller that must not go on with that ends its process.
 func RunSignals(path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {
@@ -291,8 +300,11 @@ func blockOn(goos string) Block {
 // so it must exist, be a folder and lie outside ReadWrite and ReadOnly, or RunHolding and Check
 // refuse it with ErrUsage. A Unix socket's path holds at most 107 bytes on Linux, and the probe's
 // adds up to 22 to the folder's real path, so a folder of 86 bytes or more is ErrNoBlock naming the
-// length, from Check and from RunHolding, which then runs nothing; Run's temporary folder too. macOS
-// makes no probe folder, and checks Probe alone.
+// length, from Check and from RunHolding, which then runs nothing; Run's temporary folder too.
+// RunHolding removes the probe's folder before the block is set, with its files held open. On a file
+// system that can't remove an open file, NFS for one, it is ErrNoBlock naming Folders.Probe, and
+// nothing is run: name a folder on another. Check makes no folder, so it doesn't say so. macOS makes
+// no probe folder, and checks Probe alone.
 type Folders struct {
 	ReadWrite []string
 	ReadOnly  []string
@@ -336,6 +348,9 @@ type Folders struct {
 // judged, each as that search finds it, are ErrUsage, naming the file. On macOS
 // nothing is read and none is added: the system's libraries need no folder, and a #! script is not
 // refused, but held to the program that runs it, as Folders says.
+//
+// After any error but ErrUsage, what was set by then stays, as Run's docs say, and the ruleset then holds
+// this goroutine's thread to the folders as well, so a caller that must not go on with that ends its process.
 func RunHolding(f Folders, path string, args, environ []string) error {
 	argv, err := usage(path, args)
 	if err != nil {
@@ -597,9 +612,11 @@ func (n named) rules() []pathRule {
 
 // held is the probe: two Unix sockets on a path, made before the block is set, in a folder made for
 // them. One is a stream that listens, the other a datagram socket. Beside them is a file, its
-// owner's to read and write, for a block that holds the files.
+// owner's to read and write, for a block that holds the files. names are the descriptors unlink
+// opened of the three, each -1 before, and dir is "" once the folder is removed.
 type held struct {
 	stream, dgram         int
+	names                 [3]int
 	dir                   string
 	streamPath, dgramPath string
 	filePath              string
@@ -624,6 +641,8 @@ var (
 	errProbeFileAnswered = errors.New("a file made outside the folders was reached behind the block, so the block does not hold the files")
 	errProbeFileControl  = errors.New("the probe's file could not be read and written before the block was set, so a refusal after it would not be the block's")
 	errProbeInFolder     = errors.New("the probe's folder, made under the temporary folder, is beneath a folder the block grants, so a refusal of its file cannot be shown. Name a folder outside them in Folders.Probe, or in TMPDIR")
+	errProbeFolderStays  = errors.New("the probe's folder could not be removed while its files are held open, as on NFS. Name a folder on another file system in Folders.Probe, or in TMPDIR")
+	errProbeNames        = errors.New("the probe's files could not be opened by their names")
 	errProbePathLong     = errors.New("the probe's Unix socket path would not fit in a socket address (sun_path)")
 )
 
@@ -691,6 +710,9 @@ type kernel interface {
 	// own, by its real path, before the block is set: under the folder under,
 	// or the temporary folder when under is "".
 	holdOutside(under string) (held, error)
+	// unlink opens h's two sockets' files and its file by their names, removes the folder, and gives
+	// h with each reached through /proc/self/fd by what it opened. After an error h is still released.
+	unlink(h held) (held, error)
 	// restrict makes a ruleset that handles the file accesses handledFS, granted only by rules, and
 	// the scopes, and restricts this thread to it.
 	restrict(handledFS, scoped uint64, rules []pathRule) error
@@ -699,7 +721,8 @@ type kernel interface {
 	// reach connects a new socket to h's stream, sends a datagram to h's datagram socket by sendto,
 	// and opens h's file to read and to write, and says what met each.
 	reach(h held) reached
-	// release closes h and removes its folder, which the thread the ruleset restricts may not.
+	// release closes h and removes its folder, unless unlink did: a ruleset that holds the files denies
+	// this thread the removal.
 	release(h held) error
 }
 
@@ -822,6 +845,11 @@ func applyLinux(k kernel, arch string, n named) error {
 		return fmt.Errorf("the probe's Unix sockets outside the block could not be made: %w", err)
 	}
 	err = probeOutside(h, n)
+	if err == nil && n.holds() {
+		if h, err = k.unlink(h); err != nil && !errors.Is(err, errProbeNames) {
+			err = fmt.Errorf("%w: %w", errProbeFolderStays, err)
+		}
+	}
 	if err == nil {
 		err = restrictAndProbe(k, h, handledFS, n, prog, refusal(closeSends))
 	}
