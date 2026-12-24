@@ -41,8 +41,12 @@ The reference for [`proc`](../proc). The package doc on
   and macOS a `/bin/sh` reaper, in a process group of its own, kills the run's group once the pipe
   your process holds closes; on Linux the program also gets its parent death signal. On Windows every
   run's job already ends with your process. A process that left the group, by `setsid` or `setpgid`,
-  is not reached on Linux and macOS. There an exec closes the pipe too, so if your process replaces
-  itself by exec while the run is going, the run's group ends, though your pid lives on.
+  is not reached on Linux and macOS, nor is one the reaper may not signal, such as a program that
+  changed its user. On macOS a process forked as a kill lands escapes that kill, so the reaper kills
+  again while the system says the group is there, up to 600 times, which take 5 seconds at least. At
+  the user's process limit it may end sooner. What outlives its kills runs on, with nobody told. On
+  both systems an exec closes the pipe too, so if your process replaces itself by exec while the run
+  is going, the run's group ends, though your pid lives on.
 - **A detached tree that ends with your process.** `Detached.EndWithParent` does the same for a tree
   `Start` makes, which without it outlives you. On Linux and macOS the same reaper holds it, in a session
   of its own, and on Windows a job your process keeps open. It holds until `Leader.Wait` reaps the
@@ -122,6 +126,13 @@ The reference for [`proc`](../proc). The package doc on
   `TOOL.EXE` is `tool` on Windows and itself elsewhere. `LocalFileName` and `LocalProgramName` ask for
   the system your process runs on. `proc.CommandName(goos, name)` is for a gate that refuses by a name:
   on Windows it takes off one `.exe`, `.cmd`, `.bat` or `.com`, so `npm` and `npm.cmd` are both `npm`.
+  `proc.CommandNames(name)` is for a gate that can't tell which system a name is of, as under WSL: it
+  gives each command the name can mean on any system, and the gate refuses if any of them is one it
+  refuses, each written in lower case and without the four endings. `/mnt/c/x/NPM.CMD` is `NPM.CMD`
+  and `npm`, `tool.exe::$DATA` gives `tool` too, `C:\x\npm.cmd\.` gives `npm`, and a letter a Mac's
+  usual disk takes for plain ones, as the long s, is read both ways. No name at all means no command,
+  not that it is allowed, and a link, a copy, a Windows short name, a letter an HFS+ disk leaves out,
+  as U+200C, quotes and a command inside a shell's line are not seen.
 - **Which thread wakes.** On Linux, `proc.ThreadsOf(pid)` gives each living thread of a process with
   its id, its name, its start and its own context switches, where `proc.SwitchesOf` gives the
   process's sum. Read it twice over a window and match the rows by `ID` and `Born` together, as an id
@@ -148,7 +159,9 @@ The reference for [`proc`](../proc). The package doc on
 `proc` is a guard against accidents, not a jail. On Unix, `Run`'s kill (its `Timeout`, its context's
 end) reaches every process descended from its program, across process groups and sessions, as read
 when the kill fires, and so do `EndTree` and `EndTreeID` as read when they are called; `Stop` reaches
-the tree's process group alone. Where your process ignores SIGCHLD, or reaps the program itself, and
+the tree's process group alone. On macOS a process in the middle of an exec is for a moment in no listing
+and reached by no kill: `Run` and `Stop` look again for one a listing held before, and one that none held
+can run on, with no error. Where your process ignores SIGCHLD, or reaps the program itself, and
 only there, the program's pid may be another process's once it has exited, so on Linux and macOS `Run`
 asks before each signal by that number, but for a last kill of a program still running once `Grace` and
 `Drain` are over, and sends none once the program is no longer its child: what the program had started

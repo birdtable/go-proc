@@ -10,7 +10,7 @@ ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Window
 on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
 or none. A caller branches on it, not on the system's name.
 
-A Manager answers three more things. Each starts nothing and reads nothing, so a test asks any
+A Manager answers four more things. Each starts nothing and reads nothing, so a test asks any
 manager's answer on any system.
 
   - Tool() is the program every call drives it by, and the first word of each argv the Runner is
@@ -22,11 +22,20 @@ manager's answer on any system.
     logged in: loginctl enable-linger for systemd, to which the caller adds the account's name, and
     nil for the others. No manager starts a unit that Description.Plan renders for User then by
     itself. The package never runs the command, and does not say whether lingering is on already.
+  - DefaultPATH() is the PATH a unit gets when its description sets none, and whether the package knows
+    it. For launchd it is /usr/bin:/bin:/usr/sbin:/sbin, the _PATH_STDPATH of Apple's paths.h. Apple
+    does not document it as a job's PATH: a live test reads it from a user's agent on macOS in CI, and
+    no daemon was looked at. launchctl config changes it on a Mac, and the package does not read that.
+    For the others there is no answer, an empty path with ok false: systemd's differs by distribution
+    and between the system manager and a user's, and Task Scheduler gives a task no environment of its
+    own.
 
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
-label disabled there is refused (ErrOnDisabledList, below). On Windows it is schtasks /create /tn <name>
+label disabled there is refused (ErrOnDisabledList, below). After every bootout, Install's, Remove's
+and Stop's alike, launchctl print of the label is asked until it exits 113, and only then does the
+next step run (ErrStillHeld, below). On Windows it is schtasks /create /tn <name>
 /xml <file> /f. Remove undoes each, and each of Install and Remove ends by asking the tool again.
 Query reads systemctl show -p LoadState,UnitFileState,ActiveState on Linux, launchctl print
 gui/<uid>/<label> on macOS (exit 0 is held, 113 is not held) and schtasks /query /tn <name> /xml on
@@ -95,7 +104,7 @@ to read the computer's task.
 A Description says one program to keep as a service once for every system: its Name, Scope, Argv
 (an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
 errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
-RestartAlways), RestartDelay (the least time between two runs), OneShot, Account and Sockets (the
+RestartAlways), RestartDelay (how long the system holds back a run it starts again by itself), OneShot, Account and Sockets (the
 one socket the system listens on for it). An empty Dir or Log, a zero RestartDelay and no Sockets
 write no key, so the system's own holds. Plan() renders it as this
 system's plan,
@@ -289,6 +298,20 @@ spawn after -k and a plain kickstart does nothing to a job that runs. Each refus
 Install does, is an error for a unit the system does not hold, and is ErrAbsent where there is no
 tool.
 
+Start after a Stop does not wait for the RestartDelay, and on macOS Restart does:
+
+- **macOS**, measured on 26.7.3 with a user's agent, RestartOnFailure and a RestartDelay of 20 seconds,
+  whose program exits 0 when stopped. It ran again within 0.1 seconds of Stop's return, whether it had
+  run for 3 seconds or for 25. Stop boots the label out and Start bootstraps it anew. A live test in CI
+  holds it to less than 10 seconds. **Restart** there waits until the delay has passed since the
+  program's last start: the agent that had run for 3 seconds was down for 17 more, and Restart returned
+  only then, while the one that had run for 25 ran again within 0.2 seconds. So give Restart a ctx that
+  lasts as long as the delay, or call Stop and then Start. A daemon was not looked at.
+- **Linux**, from the documentation and not measured: systemd.service(5) calls RestartSec= "the time to
+  sleep before restarting a service (as configured with Restart=)", so it is of the restarts systemd
+  makes by itself.
+- **Windows** refuses a RestartDelay, so there is none to wait for.
+
 Detail reads, on Linux, systemctl show -p
 LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath: ActiveState active or
 reloading is PhaseRunning, inactive PhaseStopped, failed PhaseFailed and any other PhaseUnknown,
@@ -382,6 +405,31 @@ those words and macOS 12, which this package's Go does not run on, printed true 
 with no line is not disabled. Any other word for the plan's label, output with no whole list, or an
 exit other than 0 is an error of the call, never a guess.
 
+### A label launchd still holds (ErrStillHeld)
+
+launchctl bootout can answer before the job's program has ended, and until it has, launchd holds the
+label and takes no plist of it. So after a bootout Install, Remove and Stop ask launchctl print
+gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exits 113:
+
+  - The wait ends with the caller's ctx, or after 8 seconds. A label launchd still holds then is an
+    error that matches ErrStillHeld, and ctx's error too where ctx ended the wait. It names the label.
+    Nothing new was loaded: Install puts back the plist that was on disk, and Remove keeps it.
+  - launchd goes on ending the program, and does not start it again by itself before the next login or
+    boot. Make the same call again once launchctl print exits 113 for the label.
+  - launchd ends a program by SIGTERM, and by SIGKILL once the job's ExitTimeOut is over. With none in
+    the plist that is 5 seconds, as launchctl print showed it on macOS 27.2.1. A plist that sets a
+    longer one, or 0, which is no end, can outlast the 8 seconds: a program that uses that time
+    makes the call ErrStillHeld.
+  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and does
+    not match ErrStillHeld. The exception is one that fails as the wait ends, after an earlier one said
+    that the label was held: that is ErrStillHeld.
+  - A bootstrap launchctl refuses once the label is gone returns its exit and text, and says that
+    launchd held no such label just before. launchctl exits 5 for several causes, so the package reads
+    no cause from it and does not try again.
+
+A Runner that stands in for launchctl in a test sees that launchctl print after each bootout, and
+answers 113 once the label is gone.
+
 ## What a plan is refused for
 
 A plan is refused before anything is written or run, with an error that matches ErrUsage, when its
@@ -433,9 +481,6 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
   - The program of a systemd command line. Quote("linux", s) is for an argument: the program comes
     first and is an absolute path, so it starts with '/' and never with one of systemd's prefix
     characters ('-', '@', '+', '!', ':').
-  - A changed plist on a slow launchd. A changed plist is booted out and bootstrapped straight
-    after; a launchd that has not finished the bootout refuses the bootstrap, and Install returns
-    that refusal. The old plist is put back, so installing again tries again.
   - Active on macOS and Windows. Neither tool gives a machine answer for whether the program runs
     now, so State.ActiveKnown is false there.
 

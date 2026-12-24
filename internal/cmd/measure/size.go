@@ -475,11 +475,26 @@ import (
 // 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
 // own (plan.go). 27771 is that 27770 and 1 of Units' doc, on a socket unit with no service file
 // (stored.go).
-// 28460 is that 27771 and 689 of the screen package: Read, its answers and their docs (screen.go
+// 27875 is that 27771 and 104 of the wait after service's bootout on macOS: the helper that boots a
+// label out and asks until launchd holds it no more, ErrStillHeld, the bound and where it was read
+// (bootout.go 88), Install and Remove going through it (install.go 10), Stop too (run.go 3), and the
+// wait a test sets (host.go 2, argv.go 1).
+// 27892 is that 27875 and 17 of service.Manager's DefaultPATH, the PATH launchd gives a unit with none of
+// its own and no answer for the others, and its doc (manager.go).
+// 27952 is that 27892 and 60 of proc's CommandNames, each command a name can mean on any system, its
+// doc, the look for a drive's letter and the letters a Mac's disk takes for plain ones (filename.go).
+// 27965 is that 27952 and 13 of docs alone, on the RestartDelay of a unit run again by hand: the field's
+// (describe.go 4), Start's and Restart's (run.go 9).
+// 28065 is that 27965 and 100 of a macOS group kill that can miss a process being forked: the look for
+// one the kill missed, with where the kernel misses it (again_darwin.go 25, again_other.go 3,
+// leader_darwin.go 6, proc_unix.go 19), Stop taking it (detach_unix.go 13), the reaper of EndWithParent
+// with a script for Linux and one for the others (reaper_linux.go 12, reaper_other.go 23, 10 fewer in
+// parent_unix.go), and the docs of what stays possible (run.go 4, detach.go 5).
+// 28754 is that 28065 and 689 of the screen package: Read, its answers and their docs (screen.go
 // 83), what the I/O Registry's values say (registry.go 140) and their reading through IOKit with no
 // cgo (libc_darwin.go 259, screen_darwin.go 8), what a Windows session's say (desktop.go 95) and
 // their reading (screen_windows.go 89), and the refusal elsewhere (screen_other.go 15).
-const Ceiling = 28460
+const Ceiling = 28754
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

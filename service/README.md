@@ -49,6 +49,9 @@ hands in a fake.
 - `Manager.KeepsDisabled()`, `BootCommand()`, `Tool()`: whether a unit that `Disable` turned off stays
   installed, the command that starts a person's units at boot with nobody logged in, and the name of
   the program your `Runner` is given. They start and read nothing, so you can ask any manager's.
+- `Manager.DefaultPATH()`: the `PATH` a unit gets when its description sets none, and whether the
+  package knows it. It does for launchd alone, as a user's agent gets it; no daemon was looked at, and
+  a Mac's administrator can change it. It starts and reads nothing.
 - `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
   `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
   error is an answer that could not be read. It needs no root or elevation and changes nothing.
@@ -86,6 +89,9 @@ hands in a fake.
   `ErrNoLogin` matches `ErrUsage`, and `ErrAbsent` matches `errors.ErrUnsupported`.
 - `ErrOnDisabledList`: `Install` or `Enable` on macOS of a label someone disabled with `launchctl
   disable`. Nothing is written, what runs goes on, and the error holds the command that enables it.
+- `ErrStillHeld`: `Install`, `Remove` or `Stop` on macOS booted a label out, and launchd still held it
+  after 8 seconds or when your ctx ended. Nothing new was loaded. Make the call again once
+  `launchctl print` exits 113 for the label.
 
 ## Know the limits
 

@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -80,6 +81,13 @@ func TestAProcessMidExecAtTheKillIsKilledOnceItsExecIsThrough(t *testing.T) {
 					return syscall.EPERM
 				}
 				return signalPid(syscall.Kill, pid, sig)
+			}
+			// Mid-exec, the worker is in no listing once the first kill has gone.
+			g.list = func(pgid int) ([]member, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				members, err := groupMembers(pgid)
+				return slices.DeleteFunc(members, func(m member) bool { return midExec && groupKills > 0 && m.pid == worker.Process.Pid }), err
 			}
 			_ = w.Close()
 			var killed, waited error

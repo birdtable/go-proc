@@ -258,6 +258,9 @@ func held(k *kills, denies bool) (signal func(int, syscall.Signal) error, wait f
 	answered, second := make(chan struct{}), make(chan struct{})
 	signal = func(pid int, sig syscall.Signal) error {
 		var err error = syscall.EPERM
+		if denies && sig == 0 {
+			return err // an ask, which sends nothing, is not noted
+		}
 		if !denies {
 			err = signalPid(syscall.Kill, pid, sig)
 		}
@@ -409,7 +412,10 @@ func TestAGroupIsKilledAgainUntilNoLiveProcessAnswers(t *testing.T) {
 		ran++
 		cmd, g, _ := started(t, t.Context(), "/bin/sh", "-c", "exec /bin/sleep 300")
 		var kills, pauses int
-		g.signal = func(pid int, _ syscall.Signal) error {
+		g.signal = func(pid int, sig syscall.Signal) error {
+			if sig == 0 {
+				return syscall.EPERM // the program, live, is out of reach of every signal, as one that changed its user
+			}
 			kills++
 			if pid != -cmd.Process.Pid {
 				t.Errorf("%s: kill %d reached %d, want the group -%d", name, kills, pid, cmd.Process.Pid)
@@ -468,7 +474,7 @@ func TestASignalToAPidBelow2IsRefusedAndSendsNothing(t *testing.T) {
 		}
 		refused("signalPid", signalPid(count, pid, syscall.SIGKILL))
 		refused("signalPid of the group", signalPid(count, -pid, syscall.SIGKILL))
-		refused("signalGroup", signalGroup(count, func() {}, pid, syscall.SIGKILL, killAgain, nil))
+		refused("signalGroup", signalGroup(count, func() {}, pid, syscall.SIGKILL, againBy(count, groupMembers), nil))
 		g := &group{cmd: &process{Process: &os.Process{Pid: pid}}, signal: count, pause: func() {}, list: groupMembers}
 		refused("a group's signalled", g.signalled(syscall.SIGKILL))
 		if err := stopTree(TreeID(strconv.Itoa(pid)+".1"), killer{signal: count, pause: func() {}}); err == nil {
@@ -477,7 +483,7 @@ func TestASignalToAPidBelow2IsRefusedAndSendsNothing(t *testing.T) {
 	}
 	// A group below 0 would be signalled as the process its size names, by -pgid.
 	for _, pgid := range []int{-2, -5} {
-		if err := signalGroup(count, func() {}, pgid, syscall.SIGKILL, killAgain, nil); !errors.Is(err, errSignalPid) {
+		if err := signalGroup(count, func() {}, pgid, syscall.SIGKILL, againBy(count, groupMembers), nil); !errors.Is(err, errSignalPid) {
 			t.Errorf("signalGroup of group %d: %v, want %v", pgid, err, errSignalPid)
 		}
 		g := &group{cmd: &process{Process: &os.Process{Pid: pgid}}, signal: count, pause: func() {}, list: groupMembers}
@@ -514,7 +520,7 @@ func TestAKillAgainEndsOnceTheGuardNoLongerHolds(t *testing.T) {
 		kills, asks := 0, 0
 		count := func(int, syscall.Signal) error { kills++; return nil }
 		still := func() bool { asks++; return asks <= r.holds }
-		if err := signalGroup(count, func() {}, pgid, syscall.SIGKILL, true, still); !errors.Is(err, errGuardGone) {
+		if err := signalGroup(count, func() {}, pgid, syscall.SIGKILL, func(int) bool { return false }, still); !errors.Is(err, errGuardGone) {
 			t.Errorf("a guard that holds %d times: %v, want errGuardGone, for the caller to go on by member", r.holds, err)
 		}
 		if kills != r.kills || asks != r.holds+1 {

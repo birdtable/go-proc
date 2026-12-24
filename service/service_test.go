@@ -20,8 +20,10 @@ import (
 // enable of a unit with one makes the symlink and fails to start it, a stop of an inactive unit
 // systemd could not load is refused, and a disable needs a unit systemd knows. Its launchd holds
 // labels: a bootstrap takes the Label of the plist it is given, a bootout by a plist's path drops
-// that plist's Label, and either by path or by name exits non-zero for a label it does not hold; and
-// it takes no plist of a label that is disabled on its list, which print-disabled prints.
+// that plist's Label, and either by path or by name exits non-zero for a label it does not hold; a
+// label booted out while slow is held until it was printed that often, as one whose program takes its
+// time to end; and it takes no plist of a label that is disabled on its list, which print-disabled
+// prints.
 // Each runs one program for the unit: systemd's start spawns it where the unit is inactive and its
 // restart always, launchd's kickstart where none runs and with -k always, and Task Scheduler's /run
 // always, while /end exits 0 with or without a program running, as on windows-latest; a unit or
@@ -40,6 +42,8 @@ type system struct {
 	pid     int            // the pid of the unit's program, 0 when none runs; each spawn takes the next
 	spawns  int            // the spawns so far
 	fail    map[string]int // a verb that exits with this code and does nothing
+	slow    int            // the prints that still show a label after its bootout; below 0 every print does
+	going   map[string]int // the prints left to show each label booted out while slow
 	ran     [][]string
 }
 
@@ -191,6 +195,13 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		if l == "" || i < 0 {
 			return []byte("Boot-out failed: No such process"), code, nil
 		}
+		if s.slow != 0 {
+			if s.going == nil {
+				s.going = map[string]int{}
+			}
+			s.going[l] = s.slow
+			return nil, 0, nil
+		}
 		s.labels, s.pid = slices.Delete(s.labels, i, i+1), 0
 	case "print-disabled":
 		if argv[2] != s.domain() {
@@ -198,7 +209,14 @@ func (s *system) launchd(verb string, argv []string) ([]byte, int, error) {
 		}
 		return disabledList(s.off...), 0, nil
 	case "print":
-		if !slices.Contains(s.labels, strings.TrimPrefix(argv[2], in)) {
+		l := strings.TrimPrefix(argv[2], in)
+		if left, ok := s.going[l]; ok && left == 0 {
+			delete(s.going, l)
+			s.labels, s.pid = slices.DeleteFunc(s.labels, func(h string) bool { return h == l }), 0
+		} else if ok {
+			s.going[l]--
+		}
+		if !slices.Contains(s.labels, l) {
 			return []byte("Could not find service"), 113, nil
 		}
 		if s.pid == 0 {
@@ -340,7 +358,7 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 			"start":         {{"launchctl", "kickstart", "gui/501/com.example.app"}},
 			"restart":       {{"launchctl", "kickstart", "-k", "gui/501/com.example.app"}, lprint},
 			"detail":        {lprint, ldis},
-			"remove":        {lprint, {"launchctl", "bootout", "gui/501", "<dir>/com.example.app.plist"}, lprint},
+			"remove":        {lprint, {"launchctl", "bootout", "gui/501", "<dir>/com.example.app.plist"}, lprint, lprint},
 			"remove again":  {lprint, lprint},
 		},
 		"windows": {
@@ -429,7 +447,8 @@ func TestEachStepRunsTheSystemsToolWithTheseArgumentsInThisOrder(t *testing.T) {
 }
 
 // TestAMacOSLabelWhosePlistChangedIsBootedOutThenBootstrappedAgain: installing a held label with a
-// changed plist boots it out before it bootstraps it, and with the same plist runs neither.
+// changed plist boots it out, asks whether it is gone and then bootstraps it, and with the same plist
+// runs neither.
 //
 // What it costs when this fails: a changed plist never reaches launchd, which keeps running the old
 // one, or a second install fails because launchctl bootstrap refuses a label it holds.
@@ -450,7 +469,7 @@ func TestAMacOSLabelWhosePlistChangedIsBootedOutThenBootstrappedAgain(t *testing
 	for _, argv := range sys.ran {
 		verbs = append(verbs, argv[1])
 	}
-	if want := []string{"print-disabled", "print", "bootout", "bootstrap", "print"}; !slices.Equal(verbs, want) {
+	if want := []string{"print-disabled", "print", "bootout", "print", "bootstrap", "print"}; !slices.Equal(verbs, want) {
 		t.Errorf("the second install with a changed plist ran %q, want %q", verbs, want)
 	}
 	if b, err := os.ReadFile(p.Files[0].Path); err != nil || string(b) != p.Files[0].Body {
@@ -473,7 +492,7 @@ func TestAMacOSInstallWhoseBootoutOrBootstrapFailsPutsTheOldPlistBack(t *testing
 		installed    bool     // the old plist was installed before
 		again        []string // the verbs of the install again
 	}{
-		{"a bootout that fails", "bootout", true, []string{"print-disabled", "print", "bootout", "bootstrap", "print"}},
+		{"a bootout that fails", "bootout", true, []string{"print-disabled", "print", "bootout", "print", "bootstrap", "print"}},
 		{"a bootstrap after the bootout that fails", "bootstrap", true, []string{"print-disabled", "print", "bootstrap", "print"}},
 		{"a first bootstrap that fails", "bootstrap", false, []string{"print-disabled", "print", "bootstrap", "print"}},
 	} {
@@ -1387,8 +1406,10 @@ func TestAMacOSPlistOnDiskWithAnotherLabelIsBootedOutByItsPath(t *testing.T) {
 	want := [][]string{
 		{"launchctl", "print", "gui/501/com.example.old"},
 		{"launchctl", "bootout", "gui/501", path},
+		{"launchctl", "print", "gui/501/com.example.old"},
 		{"launchctl", "print", "gui/501/com.example.app"},
 		{"launchctl", "bootout", "gui/501/com.example.app"},
+		{"launchctl", "print", "gui/501/com.example.app"},
 		{"launchctl", "print", "gui/501/com.example.app"},
 	}
 	if !slices.EqualFunc(sys.ran, want, slices.Equal) {
