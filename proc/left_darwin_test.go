@@ -187,8 +187,9 @@ const ghost = math.MaxInt32
 
 // endListing runs a program that reads its input to the end and exits, in a group whose end adds
 // ghost to its listing number at (the first is 1), and gives the group, once its wait is done, and
-// how many listings the end made. The program's group holds its exited leader alone, so every
-// other listing finds nothing but it.
+// how many listings the end made before the group's first SIGKILL. Those after it, which ask whether
+// the kill missed a process (missed), are not counted. The program's group holds its exited leader
+// alone, so every other listing finds nothing but it.
 func endListing(t *testing.T, at int32) (*group, int32) {
 	t.Helper()
 	cmd := prepare(t.Context(), Cmd{Path: "/bin/sh", Args: []string{"-c", "read x || :"}}, Bare())
@@ -197,12 +198,20 @@ func endListing(t *testing.T, at int32) (*group, int32) {
 		t.Fatal(err)
 	}
 	var listings atomic.Int32
+	var kill atomic.Bool
 	g.list = func(pgid int) ([]member, error) {
 		members, err := groupMembers(pgid)
-		if listings.Add(1) == at {
+		if !kill.Load() && listings.Add(1) == at {
 			members = append(members, member{pid: ghost})
 		}
 		return members, err
+	}
+	send := g.signal
+	g.signal = func(pid int, sig syscall.Signal) error {
+		if pid == -cmd.Process.Pid && sig == syscall.SIGKILL {
+			kill.Store(true)
+		}
+		return send(pid, sig)
 	}
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -227,8 +236,8 @@ func endListing(t *testing.T, at int32) (*group, int32) {
 }
 
 // TestAnEndReadsItsListingBeforeTheStop: a process only the end's first listing, before the stop,
-// holds reads Left true, and the end lists three times, since the listing after the stop is not
-// needed once the first found one.
+// holds reads Left true, and the end lists three times before its kill, since the listing after the
+// stop is not needed once the first found one.
 //
 // What it costs when this fails: an end that skips the listing before the stop misses a process
 // whose exec was finishing as its parent exited, in no later listing, and a caller that fails closed
@@ -237,12 +246,12 @@ func TestAnEndReadsItsListingBeforeTheStop(t *testing.T) {
 	t.Parallel()
 	g, listings := endListing(t, 1)
 	if !g.leftOver() || listings != 3 {
-		t.Errorf("a process in the listing before the stop alone: Left %t over %d listings, want true over 3", g.leftOver(), listings)
+		t.Errorf("a process in the listing before the stop alone: Left %t over %d listings before the kill, want true over 3", g.leftOver(), listings)
 	}
 }
 
 // TestAnEndReadsItsListingAtTheStop: a process only the end's listing at the stop holds is among
-// those the end asks after its kill (seen), and the end lists four times.
+// those the end asks after its kill (seen), and the end lists four times before that kill.
 //
 // What it costs when this fails: a process that forked as the stop landed and was mid-exec at the
 // kill is never asked after the kill, and runs on outside every kill of its group.
@@ -250,12 +259,12 @@ func TestAnEndReadsItsListingAtTheStop(t *testing.T) {
 	t.Parallel()
 	g, listings := endListing(t, 2)
 	if !slices.Contains(g.seen, ghost) || g.leftOver() || listings != 4 {
-		t.Errorf("a process in the listing at the stop alone: in seen %t, Left %t, over %d listings, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
+		t.Errorf("a process in the listing at the stop alone: in seen %t, Left %t, over %d listings before the kill, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
 	}
 }
 
 // TestAnEndReadsItsListingAfterTheStop: a process only the end's listing after the stop holds,
-// with the group frozen, reads Left true, and the end lists four times.
+// with the group frozen, reads Left true, and the end lists four times before its kill.
 //
 // What it costs when this fails: a process the group made once the listing before the stop was taken
 // is not read as left, and a caller that fails closed is told nothing was left.
@@ -263,12 +272,12 @@ func TestAnEndReadsItsListingAfterTheStop(t *testing.T) {
 	t.Parallel()
 	g, listings := endListing(t, 3)
 	if !g.leftOver() || slices.Contains(g.seen, ghost) || listings != 4 {
-		t.Errorf("a process in the listing after the stop alone: Left %t, in seen %t, over %d listings, want true, false, over 4", g.leftOver(), slices.Contains(g.seen, ghost), listings)
+		t.Errorf("a process in the listing after the stop alone: Left %t, in seen %t, over %d listings before the kill, want true, false, over 4", g.leftOver(), slices.Contains(g.seen, ghost), listings)
 	}
 }
 
 // TestAnEndReadsItsListingAtTheKill: a process only the end's listing at the kill holds is among
-// those the end asks after its kill (seen), and the end lists four times.
+// those the end asks after its kill (seen), and the end lists four times before that kill.
 //
 // What it costs when this fails: a process that came out of an exec into the frozen group after the
 // stop's listing is never asked after the kill, and runs on outside every kill of its group.
@@ -276,6 +285,6 @@ func TestAnEndReadsItsListingAtTheKill(t *testing.T) {
 	t.Parallel()
 	g, listings := endListing(t, 4)
 	if !slices.Contains(g.seen, ghost) || g.leftOver() || listings != 4 {
-		t.Errorf("a process in the listing at the kill alone: in seen %t, Left %t, over %d listings, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
+		t.Errorf("a process in the listing at the kill alone: in seen %t, Left %t, over %d listings before the kill, want true, false, over 4", slices.Contains(g.seen, ghost), g.leftOver(), listings)
 	}
 }
