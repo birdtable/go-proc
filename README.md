@@ -21,8 +21,8 @@ Run other programs from Go, with hard bounds and nothing left behind.
   groups and sessions. `Result.Left` tells you when the program left something running. It's a
   guard against accidents, not a jail: [docs/proc.md](docs/proc.md) says what a kill can't reach.
   On Windows, `Cmd.AllowBreakaway` lets a process that asks leave the run and outlive it, and
-  `Detached.AllowBreakaway` lets one leave a detached tree, where `Stop` no longer reaches it;
-  both are off unless you set them.
+  `Detached.AllowBreakaway` lets one leave a detached tree, where `Stop` no longer reaches it, and
+  `Fore.AllowBreakaway` lets one leave a `Foreground` run and outlive it; each is off unless you set it.
 - Bounds you can't forget. `Timeout` and `MaxOutput` are required, and where a system can't hold
   what you ask, you get an error before anything starts, never quietly less.
 - A bare environment, no shell and no `PATH` lookup. A child can get a fresh home of its own and

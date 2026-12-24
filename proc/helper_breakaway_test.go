@@ -40,6 +40,16 @@ import (
 //     its code, a space, whether it is a mode, and a newline, then, where the code is 0, holds while
 //     holdWhile of binary does: the leader of a tree, which keeps the tree's id live. Where it is not, it
 //     exits with it, so a test that reads its lines comes to their end, and says what the mode wrote.
+//   - beside <pipe> <mode> <args>: starts pipe-nested <pipe> hold, which does not ask to leave, then runs
+//     mode, one of these, with args in this process.
+//   - fore-asks <allows> <early> <mode> <args>: runs mode with args by Foreground with AllowBreakaway
+//     allows, its leftovers ended at once, on this helper's own stdout and stderr, and does what each line
+//     of this helper's stdin says: "free" lets the start go on, which where early is true is held once
+//     the program is resumed, before its guard is lifted; "end" ends the program's stdin; "cut" ends the
+//     run's context. Once Foreground has returned it ends the context, writes "result " and the run's End,
+//     or "none", and a newline, and holds until its stdin ends, so nothing but Foreground has ended what
+//     the test finds ended until then. A program that exits with another code than 0 is this helper's
+//     error at once. The end of its stdin does all three.
 //   - outside <pipe> <test> <binary>: runs the test named test in a test binary of its own, for a
 //     row that needs a caller in no job (outside).
 func breakawayModes(mode string, args []string) (int, bool) {
@@ -56,6 +66,13 @@ func breakawayModes(mode string, args []string) (int, bool) {
 			return max(code, said), true
 		}
 		return holdWhile(args[0]), true
+	case mode == "beside" && len(args) > 1:
+		if _, err := helping("pipe-nested", args[0], "hold"); err != nil {
+			return wrote(0, err), true
+		}
+		return breakawayModes(args[1], args[2:])
+	case mode == "fore-asks" && len(args) > 2:
+		return foreAsks(args[0] == "true", args[1] == "true", args[2:]), true
 	case mode == "outside" && len(args) == 3:
 		return runOutside(args[0], args[1], args[2]), true
 	}
@@ -198,6 +215,64 @@ func runAsks(args []string) int {
 		return wrote(0, fmt.Errorf("the %s helper exited %d (%w): %s", args[0], res.Code, err, res.Stderr))
 	}
 	return wrote(os.Stdout.Write(res.Stdout))
+}
+
+// foreAsks is the fore-asks helper of args, a mode and its own.
+func foreAsks(allows, early bool, args []string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	stdin, end, err := pipe()
+	if err != nil {
+		return wrote(0, err)
+	}
+	said := bufio.NewScanner(os.Stdin)
+	os.Stdin = stdin // the program's: Foreground hands on this process's own
+	ctx, cut := context.WithCancel(context.Background())
+	defer cut()
+	free, over := make(chan struct{}, 1), make(chan struct{})
+	go func() {
+		defer close(over)
+		for said.Scan() {
+			switch said.Text() {
+			case "free":
+				free <- struct{}{}
+			case "end":
+				_ = end.Close() // the one at this helper's end is then a second
+			case "cut":
+				cut()
+			}
+		}
+		_ = end.Close()
+		cut()
+	}()
+	by := foreBy()
+	if early {
+		by.at = func(s startStage, _ int) {
+			if s != stageResumed {
+				return
+			}
+			select {
+			case <-free:
+			case <-over:
+			}
+		}
+	}
+	res, err := foreground(ctx, Fore{Path: exe, Args: append([]string{helperMode + args[0]}, args[1:]...), Env: Bare("GORACE"), Left: -1, AllowBreakaway: allows}, procFS{dir: procMount}, by)
+	how := string(res.End)
+	switch {
+	case errors.Is(err, context.Canceled) && res.End == EndNone:
+		how = "none"
+	case err != nil || res.Code != 0:
+		return wrote(0, fmt.Errorf("the %s helper exited %d (%w)", args[0], res.Code, err))
+	}
+	cut()
+	if code := wrote(fmt.Fprintf(os.Stdout, "result %s\n", how)); code != 0 {
+		return code
+	}
+	<-over
+	return 0
 }
 
 // A test binary run outside every job: the argument that tells it so, how long its tests may take,

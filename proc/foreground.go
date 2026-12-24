@@ -51,6 +51,21 @@ type Fore struct {
 	// inherits, as Cmd.Priority's: each system starts it the same way, on macOS through the same
 	// shim, with its contract and cost, and refuses it alike.
 	Priority Priority
+	// AllowBreakaway, on Windows, lets a process of the run leave the tree's Job Object by asking to, as
+	// a Start with Detached.Breakaway from inside it does. The zero value, false, lets none leave.
+	//
+	// It costs the run its hold on every such process: any program of the tree may ask, by
+	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts. Foreground ends its tree as without it, as
+	// EndTreeID does, so it still ends one that left while its parent runs in the tree. Once that parent
+	// no longer runs there, what left outlives the run: its context's end, the Left wait and this process;
+	// ForeResult.Left does not tell of it, nor do Stop, Usage and Pids of the tree's id reach it. A process
+	// that does not ask stays in the tree and ends with the run. The tree lets a process go out of itself
+	// alone: a job this process is in still holds it, unless that one allows breakaway too, as a run's does
+	// with Cmd.AllowBreakaway and a Start tree's with Detached.AllowBreakaway. The program may ask from its
+	// first instruction, so one that left before Foreground returned an error may run on.
+	//
+	// On every other system it changes nothing.
+	AllowBreakaway bool
 }
 
 // ForeResult is how a Foreground run ended: End, Code, Signal and Status as Result's say; Left,
@@ -97,8 +112,9 @@ var (
 // SIGTTIN or SIGTTOU, is not continued, so a signal passed on to it stays pending, and only the
 // context's end, whose SIGKILL ends a stopped process, or a Stop ends the run. A process that left the tree's group, and whose every ancestor in the tree had exited
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
-// where there is one, is not Foreground's. On Windows the tree's job lets no process leave it, so a
-// Start with Detached.Breakaway from inside it is ErrNoBreakaway, and Foreground returns once each
+// where there is one, is not Foreground's. On Windows the tree's job lets no process leave it unless
+// f.AllowBreakaway is set: without it a Start with Detached.Breakaway from inside is ErrNoBreakaway, and
+// with it what left may outlive the run, as that field says. There Foreground returns once each
 // process it killed has exited. One that does not exit, stuck in its exit, is waited for five seconds
 // after the kill where the program had exited by itself, and after the context's end for ten seconds
 // and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or

@@ -29,8 +29,9 @@ func foreHeld(f Fore) error {
 // for it under a name drawn at random, as Start does (admit), names its tree by that name, and runs
 // it to its end: the context's end ends the tree, and once the leader has exited what the tree
 // holds is ended as EndTreeID ends it. This process holds the job open until then, so its name, the
-// tree's id, outlives the leader.
-func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS, _ foreSeams) (res ForeResult, err error) {
+// tree's id, outlives the leader. With AllowBreakaway the job and the guard let go what asks from
+// before the leader is in them, as detachWith's do.
+func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS, by foreSeams) (res ForeResult, err error) {
 	res = ForeResult{Code: -1}
 	name := jobName()
 	id, err := sessionTree(name)
@@ -42,13 +43,18 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 		return res, err
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(job)) }()
+	if f.AllowBreakaway {
+		if err := killOnClose(job, false, true); err != nil {
+			return res, fmt.Errorf("proc: setting the tree's job to allow breakaway: %w", err)
+		}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	var l *Leader
 	// The class goes in the creation flags, which admit keeps (startAt); Windows has no shim to check.
 	_, err = startAt(cmd, f.Priority, env, func() error {
-		guard, err := killingJob("leader's guard job", false)
+		guard, err := killingJob("leader's guard job", f.AllowBreakaway)
 		if err == nil {
-			l, err = admit(guard, job, cmd, Detached{}, nil)
+			l, err = admit(guard, job, cmd, Detached{AllowBreakaway: f.AllowBreakaway}, by.at)
 			err = errors.Join(err, windows.CloseHandle(guard))
 		}
 		return err
@@ -137,8 +143,11 @@ func foreDrain(ctx context.Context, job windows.Handle, wait time.Duration) (hel
 	}
 }
 
-// foreSeams is empty: Windows sends a tree no signal, and names it before its leader starts.
-type foreSeams struct{}
+// foreSeams is what foreTree takes from a test of the package: at is detachWith's, nil in production
+// code. Windows sends a tree no signal, and names it before its leader starts.
+type foreSeams struct {
+	at func(startStage, int)
+}
 
 // foreBy is the foreSeams Foreground uses.
 func foreBy() foreSeams { return foreSeams{} }
