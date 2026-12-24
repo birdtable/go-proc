@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/birdtable/go-proc/internal/homevars"
@@ -66,6 +67,46 @@ func ProgramName(goos, name string) string {
 // of the letters strings.ToLower folds holds here too.
 func CommandName(goos, name string) string {
 	return bareName(goos, name, ".exe", ".cmd", ".bat", ".com")
+}
+
+// CommandNames is each command that name, a file name or a path, can mean on any system, each once. It
+// is for code that refuses a command by its name and can't tell which system the name is of, as under
+// WSL, where npm and /mnt/c/x/npm.cmd stand in one line: it refuses if any of the names is one it
+// refuses. Code that allows a program calls ProgramName for its system.
+//
+// The first is the name on a system that isn't Windows, as CommandName gives it: what follows the last
+// /, as written. After it come Windows' readings, as CommandName gives them, in lower case and without
+// one ending: /mnt/c/x/NPM.CMD is NPM.CMD and npm, and a\npm is a\npm and npm. A stream hides no file
+// here: what follows the last / or \ is cut at its colons and each part is read, so tool.exe::$DATA
+// gives tool and $data too. One letter before the first colon, with no folder before it, is a drive and
+// gives no name. The long s, U+017F, is an s in Windows' readings, as a Mac's usual disk takes it for one.
+//
+// It is empty for a name of which nothing is left, which means no command, and not that the name is
+// allowed. It can't see a link or a copy under another name, a Windows short name such as NPM~1.CMD,
+// quotes, or a command inside a shell's own line. Nothing is read from the disk, and the answer is the
+// same on every host.
+func CommandNames(name string) []string {
+	var names []string
+	add := func(n string) {
+		if n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	add(CommandName("linux", name))
+	file := strings.LastIndexAny(name, `/\`) + 1
+	parts := strings.Split(name[file:], ":")
+	if file == 0 && len(parts) > 1 && isLetter(parts[0]) {
+		parts = parts[1:]
+	}
+	for _, part := range parts {
+		add(strings.ReplaceAll(CommandName("windows", part), "\u017F", "s"))
+	}
+	return names
+}
+
+// isLetter says whether s is one letter from A to Z, in either case, as a drive's name is.
+func isLetter(s string) bool {
+	return len(s) == 1 && ('a' <= s[0]|0x20 && s[0]|0x20 <= 'z')
 }
 
 // bareName is what follows the folder in name on the system goos, and on windows that without the dots
