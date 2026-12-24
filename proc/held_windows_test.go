@@ -155,11 +155,13 @@ const (
 	raceStep = 100 * time.Microsecond
 )
 
-// raceOutcome is what one killed caller left: whether a process it made was left running,
-// suspended, with no job to end it, and the time from the caller's go to its leader in the guard,
-// where the caller wrote it (zero where not).
+// raceOutcome is what one killed caller wrote after its go, and what it left.
 type raceOutcome struct {
-	guarded time.Duration
+	pid     int           // the leader it wrote was guarded, or 0
+	guarded time.Duration // from its go to that leader in the guard, or 0
+	resumed bool          // it wrote that the leader was resumed
+	refused string        // the error of a start refused with "Access is denied" once the kill had begun, or empty
+	left    []string      // each process it made that still ran after the kill, and should not have
 }
 
 // TestACallerKilledAsItStartsLeavesNoProcess: a caller of Start, or of Run, killed as close after
@@ -168,7 +170,12 @@ type raceOutcome struct {
 // so there is no window in which a kill leaves it suspended in no job. A leader its caller wrote was
 // guarded, and not yet resumed, has ended within endsWithin, and any other process the caller made
 // within orphanGrace. One resumed may outlive the kill, as its guard may be lifted, and is not
-// judged. The time from the go to the guard is reported.
+// judged. A caller may also write that its start was refused with "Access is denied", if the
+// refusal came back once the kill had begun: a start in a process that is being ended. One that came
+// back before the kill has a cause of its own, and fails the test, as does one after the leader was
+// resumed. What a caller left is looked for whatever it wrote, and a leader in its guard is judged
+// though its start was refused after. The time from the go to the guard, and each such refusal, are
+// reported.
 //
 // What it costs when this fails: a caller killed as it starts leaves a process suspended with no
 // parent and no job to end it, which proc's Windows docs say it does not.
@@ -178,16 +185,122 @@ func TestACallerKilledAsItStartsLeavesNoProcess(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Parallel()
 			var guarded []time.Duration
+			refused := 0
 			for i := range raceRuns {
-				o := raceOnce(t, kind, time.Duration(i)*raceStep)
+				delay := time.Duration(i) * raceStep
+				o, err := raceOnce(t, kind, delay)
+				if err != nil {
+					t.Errorf("%s, killed %v after the go: %v", kind, delay, err)
+				}
+				for _, l := range o.left {
+					t.Errorf("%s, killed %v after the go: %s", kind, delay, l)
+				}
+				if err != nil {
+					return // what it wrote is no kill's doing, and the next callers would say the same
+				}
 				if o.guarded > 0 {
 					guarded = append(guarded, o.guarded)
 				}
+				if o.refused != "" {
+					refused++
+					t.Logf("%s, killed %v after the go: its start was refused as it was ended: %s", kind, delay, o.refused)
+				}
 			}
-			t.Logf("%s: %d callers killed 0 to %v after the go; go to guard %s",
-				kind, raceRuns, (raceRuns-1)*raceStep, spread(guarded))
+			t.Logf("%s: %d callers killed 0 to %v after the go; go to guard %s; %d refused as they were ended",
+				kind, raceRuns, (raceRuns-1)*raceStep, spread(guarded), refused)
 		})
 	}
+}
+
+// TestACallerThatSaysItsStartWasRefusedIsStillLookedAt: raceOnce names the process a caller left
+// that wrote its start was refused as it was ended, so the refusal excuses the line alone.
+//
+// What it costs when this fails: a start that is refused and yet leaves a process passes
+// TestACallerKilledAsItStartsLeavesNoProcess.
+func TestACallerThatSaysItsStartWasRefusedIsStillLookedAt(t *testing.T) {
+	t.Parallel()
+	o, err := raceOnce(t, "left", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.refused == "" || len(o.left) != 1 {
+		t.Errorf("a caller that wrote a refusal and left one process: refused %q, left %q, want the refusal and that process", o.refused, o.left)
+	}
+}
+
+// TestWhatAKilledCallerMayHaveWritten: raceSaid takes what a caller killed at 100 may have written
+// after its go: nothing, a guarded line, that and a resumed line, or a refused line of a time from
+// 100 on, alone or after a guarded line. It gives an error for a refusal before the kill, for one
+// after a resumed line, for a second one, for one with no time or no quoted error, and for every other
+// line, another error of the helper's among them.
+//
+// What it costs when this fails: a start Windows refuses for a reason of its own passes as the
+// kill's doing, or a kill that lands in a start fails a run of CI that has no fault.
+func TestWhatAKilledCallerMayHaveWritten(t *testing.T) {
+	t.Parallel()
+	const killed = 100
+	for _, c := range []struct {
+		rest string
+		want raceOutcome
+		ok   bool
+	}{
+		{"", raceOutcome{}, true},
+		{"guarded 7 2ms\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond}, true},
+		{"guarded 7 2ms\nresumed\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond, resumed: true}, true},
+		{"refused 100 \"the error\"\n", raceOutcome{refused: "the error"}, true},
+		{"refused 101 \"the error\\nand another\"\n", raceOutcome{refused: "the error\nand another"}, true},
+		{"guarded 7 2ms\nrefused 101 \"the error\"\n", raceOutcome{pid: 7, guarded: 2 * time.Millisecond, refused: "the error"}, true},
+		{"refused 99 \"the error\"\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nrefused 99 \"the error\"\n", raceOutcome{}, false},
+		{"refused \"the error\"\n", raceOutcome{}, false},
+		{"refused 101\n", raceOutcome{}, false},
+		{"refused 101 the error\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nand another\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nrefused 102 \"the error\"\n", raceOutcome{}, false},
+		{"refused 101 \"the error\"\nguarded 7 2ms\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nrefused 101 \"the error\"\nresumed\n", raceOutcome{}, false},
+		{"guarded 7 2ms\nresumed\nrefused 101 \"the error\"\n", raceOutcome{}, false},
+		{"resumed\n", raceOutcome{}, false},
+		{"proc helper: proc: the run is refused and its program was not started: another error\n", raceOutcome{}, false},
+	} {
+		got, err := raceSaid(c.rest, killed)
+		if (err == nil) != c.ok {
+			t.Errorf("raceSaid(%q) gave the error %v, want one: %v", c.rest, err, !c.ok)
+		}
+		if c.ok && (got.pid != c.want.pid || got.guarded != c.want.guarded || got.resumed != c.want.resumed || got.refused != c.want.refused) {
+			t.Errorf("raceSaid(%q) = %+v, want %+v", c.rest, got, c.want)
+		}
+	}
+}
+
+// raceSaid reads rest, what a race helper wrote after its go, whose kill began at killed (preciseNow):
+// what it holds up to a line that no killed caller writes, and an error naming that line.
+func raceSaid(rest string, killed int64) (raceOutcome, error) {
+	var o raceOutcome
+	for line := range strings.Lines(rest) {
+		word, values, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		first, second, _ := strings.Cut(values, " ")
+		switch {
+		case word == "guarded" && o.pid == 0 && o.refused == "":
+			o.pid, _ = strconv.Atoi(first)
+			o.guarded, _ = time.ParseDuration(second)
+		case word == "resumed" && o.pid != 0 && !o.resumed && o.refused == "":
+			o.resumed = true
+		case word == "refused" && !o.resumed && o.refused == "":
+			at, noTime := strconv.ParseInt(first, 10, 64)
+			why, noError := strconv.Unquote(second)
+			if err := errors.Join(noTime, noError); err != nil {
+				return o, fmt.Errorf("the race helper wrote %q after go, a refusal with no time or no quoted error: %w", rest, err)
+			}
+			if at < killed {
+				return o, fmt.Errorf("the start was refused %v before the kill, for a reason of its own: %s", time.Duration(killed-at), why)
+			}
+			o.refused = why
+		default:
+			return o, fmt.Errorf("the race helper wrote %q after go, want a guarded line, then a resumed or a refused line, or less, or a refused line alone", rest)
+		}
+	}
+	return o, nil
 }
 
 // spread says the least, the median and the most of ds, and how many there are.
@@ -199,12 +312,12 @@ func spread(ds []time.Duration) string {
 	return fmt.Sprintf("least %v, median %v, most %v, of %d", ds[0], ds[len(ds)/2], ds[len(ds)-1], len(ds))
 }
 
-// raceOnce starts a race helper of kind, kills it delay after it says go, and says what the kill
-// left. A leader the helper wrote was guarded, and not resumed, that still runs endsWithin after the
-// kill fails the test; one it wrote was resumed is not judged. Any other process the helper made that
-// still runs orphanGrace after the kill was left in no job, and fails the test. Each is ended at the
-// test's end.
-func raceOnce(t *testing.T, kind string, delay time.Duration) raceOutcome {
+// raceOnce starts a race helper of kind, kills it delay after it says go, and gives what it wrote and
+// what the kill left. A leader the helper wrote was guarded, and not resumed, is left if it still runs
+// endsWithin after the kill; one it wrote was resumed is not judged. Any other process the helper made
+// that still runs orphanGrace after the kill was left in no job. Each is ended at the test's end. An
+// error is raceSaid's, and what was left is given with it.
+func raceOnce(t *testing.T, kind string, delay time.Duration) (raceOutcome, error) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -229,6 +342,7 @@ func raceOnce(t *testing.T, kind string, delay time.Duration) raceOutcome {
 	for begun := time.Now(); time.Since(begun) < delay; {
 		runtime.Gosched() // a wait finer than a timer's, which lands each kill raceStep later than the one before
 	}
+	killed := preciseNow() // just before the kill, so a refusal the kill brought about is never read as earlier
 	if err := endTestProcess(caller); err != nil {
 		t.Fatalf("killing the caller: %v", err)
 	}
@@ -238,38 +352,24 @@ func raceOnce(t *testing.T, kind string, delay time.Duration) raceOutcome {
 	if err != nil {
 		t.Fatalf("reading what the race helper wrote: %v", err)
 	}
-	var o raceOutcome
-	guardedPid, resumed := 0, false
-	for line := range strings.Lines(string(rest)) {
-		word, values, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
-		switch {
-		case word == "guarded" && guardedPid == 0 && !resumed:
-			pid, took, _ := strings.Cut(values, " ")
-			guardedPid, _ = strconv.Atoi(pid)
-			o.guarded, _ = time.ParseDuration(took)
-		case word == "resumed" && guardedPid != 0 && !resumed:
-			resumed = true
-		default:
-			t.Fatalf("the race helper wrote %q after go, want a guarded line, then a resumed line, or less", rest)
-		}
-	}
+	o, said := raceSaid(string(rest), killed)
 	for pid, h := range childrenOf(t, caller.Process.Pid, born, ended, filepath.Base(exe)) {
 		switch {
-		case pid == guardedPid && resumed:
+		case pid == o.pid && o.resumed:
 			// may outlive the kill once the guard is lifted, as a detached tree does; ended at the test's end
-		case pid == guardedPid:
+		case pid == o.pid:
 			if !endsIn(t, h, endsWithin) {
-				t.Errorf("%s: the process %d its caller had put in its guard still runs %v after the caller was killed, want it ended", kind, pid, endsWithin)
+				o.left = append(o.left, fmt.Sprintf("the process %d its caller had put in its guard still runs %v after the caller was killed, want it ended", pid, endsWithin))
 			}
 		case !endsIn(t, h, orphanGrace):
-			t.Errorf("%s: the process %d its caller made, killed %v after the go, still runs %v after the caller was killed, want it ended with its job", kind, pid, delay, orphanGrace)
+			o.left = append(o.left, fmt.Sprintf("the process %d its caller made still runs %v after the caller was killed, want it ended with its job", pid, orphanGrace))
 		}
 	}
-	return o
+	return o, said
 }
 
 // orphanGrace is how long after its caller's end a process the caller made, and wrote no guard for,
-// has to end before raceOnce fails the test. One in its job is ended by the job as the caller's
+// has to end before raceOnce counts it as left. One in its job is ended by the job as the caller's
 // handles close, before the caller's own end, so it ends within milliseconds; one left in no job
 // never ends, and a wait of endsWithin for each would cost the run minutes.
 const orphanGrace = 2 * time.Second
