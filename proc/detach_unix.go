@@ -146,7 +146,7 @@ func (e unnamedEnd) end(cmd *process, fd *os.File, letGo func() error) error {
 		return is && failed == nil
 	}
 	if ours() {
-		if err := signalGroup(e.signal, e.pause, pid, syscall.SIGKILL, againBy(e.signal, groupMembers), ours); !errors.Is(err, errGuardGone) {
+		if err := signalGroup(e.signal, func() {}, pid, syscall.SIGKILL, againBy(e.signal, groupMembers), ours); !errors.Is(err, errGuardGone) {
 			errs = append(errs, gone(err))
 		}
 	}
