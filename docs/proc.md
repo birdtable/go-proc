@@ -122,6 +122,11 @@ The reference for [`proc`](../proc). The package doc on
   `TOOL.EXE` is `tool` on Windows and itself elsewhere. `LocalFileName` and `LocalProgramName` ask for
   the system your process runs on. `proc.CommandName(goos, name)` is for a gate that refuses by a name:
   on Windows it takes off one `.exe`, `.cmd`, `.bat` or `.com`, so `npm` and `npm.cmd` are both `npm`.
+  `proc.CommandNames(name)` is for a gate that can't tell which system a name is of, as under WSL: it
+  gives each command the name can mean on any system, and the gate refuses if any of them is one it
+  refuses. `/mnt/c/x/NPM.CMD` is `NPM.CMD` and `npm`, and `tool.exe::$DATA` gives `tool` too. No name
+  at all means no command, not that it is allowed, and a link, a copy, a Windows short name, quotes
+  and a command inside a shell's line are not seen.
 - **Which thread wakes.** On Linux, `proc.ThreadsOf(pid)` gives each living thread of a process with
   its id, its name, its start and its own context switches, where `proc.SwitchesOf` gives the
   process's sum. Read it twice over a window and match the rows by `ID` and `Born` together, as an id
