@@ -45,6 +45,7 @@ not a jail. These are documented, and not a vulnerability on their own:
 - on Windows, a process of a tree started with `Detached.AllowBreakaway` set that leaves the tree's
   job by asking to, and so is not reached by `Stop` or `Interrupt`, nor counted by `Usage` or `Pids`;
 - on Windows, a process of a `Foreground` run with `Fore.AllowBreakaway` set that leaves the tree's job
-  by asking to, and so outlives the run and the caller once its parent no longer runs in the tree.
+  by asking to, and so outlives the run and the caller once its parent no longer runs in the tree, as
+  read when the run ends.
 
 If you find a way around a bound the docs say *is* held, that is one.

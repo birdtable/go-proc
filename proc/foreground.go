@@ -56,7 +56,8 @@ type Fore struct {
 	//
 	// It costs the run its hold on every such process: any program of the tree may ask, by
 	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts. Foreground ends its tree as without it, as
-	// EndTreeID does, so it still ends one that left while its parent runs in the tree. Once that parent
+	// EndTreeID does, so it still ends one that left while its parent runs in the tree, as the tree is read
+	// when the run ends: one that leaves between that read and its parent's end runs on. Once that parent
 	// no longer runs there, what left outlives the run: its context's end, the Left wait and this process;
 	// ForeResult.Left does not tell of it, nor do Stop, Usage and Pids of the tree's id reach it. A process
 	// that does not ask stays in the tree and ends with the run. The tree lets a process go out of itself
@@ -114,10 +115,10 @@ var (
 // before the end, is out of its reach, as EndTree's bound says by system; on Linux the run's cgroup,
 // where there is one, is not Foreground's. On Windows the tree's job lets no process leave it unless
 // f.AllowBreakaway is set: without it a Start with Detached.Breakaway from inside is ErrNoBreakaway, and
-// with it what left may outlive the run, as that field says. There Foreground returns once each
-// process it killed has exited. One that does not exit, stuck in its exit, is waited for five seconds
-// after the kill where the program had exited by itself, and after the context's end for ten seconds
-// and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
+// with it what left outlives the run, but for what the tree as read when the run ends still leads to, as
+// that field says. There Foreground returns once each process it killed has exited. One that does not
+// exit, stuck in its exit, is waited for five seconds after the kill where the program had exited by itself, and
+// after the context's end for ten seconds and the larger of Left and five seconds at most; Left is then true, and the error says so. A system with no tree to name, or
 // a Fore refused as Start refuses a Detached, starts nothing, as does a negative Grace, one Windows refuses, or a
 // context that has already ended, as Run starts nothing then. A program that could not be started is
 // refused as Run refuses it, wrapping ErrRefused. A program that has started and whose

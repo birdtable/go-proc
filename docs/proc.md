@@ -178,7 +178,8 @@ exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits
 `Cmd.AllowBreakaway` a process of the tree leaves the job by asking, and is then past the run's kill,
 as with `Detached.AllowBreakaway` it is past `Stop`. With `Fore.AllowBreakaway` it outlives the
 `Foreground` run, its context's end, the `Left` wait and your program, once its parent no longer runs
-in the tree; while its parent runs there, the run's end still ends it. A child is made in its job
+in the tree; while its parent runs there, the run's end still ends it, as the tree is read then: one
+that leaves between that read and its parent's end runs on. A child is made in its job
 before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
 an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
@@ -268,5 +269,5 @@ process that runs as another user:
 |---|---|
 | Linux | a process that left the tree after every ancestor of it in the tree had exited, so init or a subreaper took it, unless it shares a run's cgroup with a process the read found, since `cgroup.kill` ends that cgroup whole; a process that a `/proc` mounted with `hidepid` hides |
 | macOS | a process that left the tree after every ancestor of it in the tree had exited, so launchd took it |
-| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a process that left the tree's job, as `Detached.AllowBreakaway` or `Fore.AllowBreakaway` lets it, once its parent has exited, while one whose parent still runs in the tree is ended by `EndTreeID` too; a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
+| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a process that left the tree's job, as `Detached.AllowBreakaway` or `Fore.AllowBreakaway` lets it, once its parent has exited, while one whose parent still runs in the tree, as read when it is called, is ended by `EndTreeID` too; a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
 
