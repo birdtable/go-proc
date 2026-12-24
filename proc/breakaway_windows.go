@@ -136,7 +136,7 @@ func (g *group) allowBreakaway(want bool) error {
 	}
 	g.breakaway = true
 	if err := holdJob(g.job, Limits{Processes: g.lim.Processes}, true); err != nil {
-		return fmt.Errorf("proc: setting the child's job to allow breakaway: %w", err)
+		return fmt.Errorf("%w: setting the child's job to allow breakaway: %w", errRefused, err)
 	}
 	return nil
 }

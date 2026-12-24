@@ -100,17 +100,17 @@ type group struct {
 func grouped(cmd *process, grace, _ time.Duration, lim Limits, hit func(), noTerminal bool) (*group, error) {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("proc: making the child's job: %w", err)
+		return nil, fmt.Errorf("%w: making the child's job: %w", errRefused, err)
 	}
 	// TreeMemory waits for start: CreateProcess charges the program's image to the job it makes it in,
 	// so a limit below that would fail the start with ERROR_COMMITMENT_LIMIT, and name no limit.
 	if err := holdJob(job, Limits{Processes: lim.Processes}, false); err != nil {
-		return nil, errors.Join(fmt.Errorf("proc: setting the child's job to kill on close, and its limits: %w", err), windows.CloseHandle(job))
+		return nil, errors.Join(fmt.Errorf("%w: setting the child's job to kill on close, and its limits: %w", errRefused, err), windows.CloseHandle(job))
 	}
 	g := &group{cmd: cmd, job: job, live: liveOf(job), over: hasEnded, grace: grace, lim: lim}
 	if lim != (Limits{}) {
 		if g.watch, err = watch(job, hit); err != nil {
-			return nil, errors.Join(err, windows.CloseHandle(job))
+			return nil, errors.Join(notStarted(err), windows.CloseHandle(job))
 		}
 	}
 	flags := uint32(windows.CREATE_SUSPENDED | windows.CREATE_NEW_PROCESS_GROUP)
@@ -212,7 +212,7 @@ func (g *group) start(ctx context.Context) error {
 	}
 	l, err := born(g.cmd, g.job)
 	if err != nil {
-		return errors.Join(notStarted(err), g.stop())
+		return errors.Join(notStarted(startFault(g.cmd, err)), g.stop())
 	}
 	g.leader = l
 	if g.pinned, err = holdLeader(l); err != nil {

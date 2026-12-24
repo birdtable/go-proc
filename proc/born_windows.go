@@ -107,6 +107,19 @@ func born(cmd *process, jobs ...windows.Handle) (*Leader, error) {
 	return newLeader(p, h, windows.CloseHandle), nil
 }
 
+// programErrnos are the errors of a CreateProcess that are the program's own (ErrNotStarted).
+// ERROR_ACCESS_DENIED is not one: a job that refuses the program gives it too, and nothing tells the
+// two apart.
+func programErrnos() []syscall.Errno {
+	return []syscall.Errno{
+		windows.ERROR_FILE_NOT_FOUND, windows.ERROR_PATH_NOT_FOUND, windows.ERROR_SHARING_VIOLATION, windows.ERROR_BAD_NETPATH,
+		windows.ERROR_INVALID_NAME, windows.ERROR_BAD_EXE_FORMAT, windows.ERROR_EXE_MACHINE_TYPE_MISMATCH, windows.ERROR_DIRECTORY,
+	}
+}
+
+// programStep is true: born's CreateProcess is one step, and no shim starts a program here.
+func programStep(*process) bool { return true }
+
 // unborn is why born refuses cmd, whose SysProcAttr is sys, or nil: what go-proc never sets.
 func unborn(cmd *process, sys *syscall.SysProcAttr) error {
 	if len(cmd.ExtraFiles) > 0 {

@@ -306,8 +306,8 @@ func TestTheCgroupCheckRefusesEachHostItCannotHoldATreeOn(t *testing.T) {
 		f := goodCgroups(false)
 		r.plant(f)
 		p, err := fakeHost(f).parent()
-		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || !errors.Is(err, errors.ErrUnsupported) || !errors.Is(err, ErrNotHeld) || p != "" {
-			t.Errorf("%s: %q, %v, want %v, ErrRefused, ErrUnsupported and ErrNotHeld", r.name, p, err, r.want)
+		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || !errors.Is(err, errors.ErrUnsupported) || !errors.Is(err, ErrNotHeld) || errors.Is(err, ErrNotStarted) || p != "" {
+			t.Errorf("%s: %q, %v, want %v, ErrRefused, ErrUnsupported and ErrNotHeld, and not ErrNotStarted", r.name, p, err, r.want)
 		}
 	}
 }
@@ -1379,7 +1379,8 @@ func TestAContainedTreeCannotNameTheCallerByPid(t *testing.T) {
 // check of the host; and one whose Dir is a folder the caller cannot enter, of mode 0 and the
 // caller's own, or of a uid the tree does not map (othersLocked), with the shim's
 // errContainedFolder and EACCES, as the shim, not the start, enters Dir. Each matches
-// ErrRefused, not ErrNotHeld or errors.ErrUnsupported, has its cause inside, and Code -1. Where the caller is root, no cgroup is delegated, or
+// ErrRefused, not ErrNotHeld or errors.ErrUnsupported, has its cause inside, and Code -1; and each
+// but the one of the argument matches ErrNotStarted. Where the caller is root, no cgroup is delegated, or
 // cgroup v2 has no nsdelegate, all but the rows of a Dir that names no folder are refused before
 // the start. Where the run is held and no folder of another uid is found that the caller cannot
 // enter, the test fails: without that row a start that enters Dir again passes it.
@@ -1432,6 +1433,9 @@ func TestAContainedRunWhoseOwnCmdCannotStartIsRefusedWithoutErrNotHeld(t *testin
 			if slices.ContainsFunc(tc.want, func(w error) bool { return !errors.Is(err, w) }) || !errors.Is(err, ErrRefused) ||
 				errors.Is(err, ErrNotHeld) || errors.Is(err, errors.ErrUnsupported) || res.Code != -1 {
 				t.Errorf("a Contained run of %s: %v, Code %d, want %v and ErrRefused, not ErrNotHeld or ErrUnsupported, and Code -1", tc.what, err, res.Code, tc.want)
+			}
+			if program := tc.arg == ""; errors.Is(err, ErrNotStarted) != program {
+				t.Errorf("a Contained run of %s: %v, want ErrNotStarted matched %v", tc.what, err, program)
 			}
 		case want != nil && !errors.Is(err, want):
 			t.Errorf("a Contained run of %s, refused here: %v, want %v", tc.what, err, want)
@@ -1547,8 +1551,8 @@ func TestAContainedRunWhoseStartIsRefusedEACCESIsNotHeld(t *testing.T) {
 	c.seam = &seams{host: cgroupHost{exe: exe}}
 	res, held, err := runContained(t, what, c)
 	if held && (!errors.Is(err, syscall.EACCES) || !errors.Is(err, errNoContained) || !errors.Is(err, ErrNotHeld) || !errors.Is(err, ErrRefused) ||
-		!errors.Is(err, errors.ErrUnsupported) || res.Code != -1 || len(res.Stdout) != 0) {
-		t.Errorf("%s: %v, Code %d, stdout %q, want EACCES inside errNoContained, ErrNotHeld, ErrRefused and ErrUnsupported, Code -1 and no output", what, err, res.Code, res.Stdout)
+		!errors.Is(err, errors.ErrUnsupported) || errors.Is(err, ErrNotStarted) || res.Code != -1 || len(res.Stdout) != 0) {
+		t.Errorf("%s: %v, Code %d, stdout %q, want EACCES inside errNoContained, ErrNotHeld, ErrRefused and ErrUnsupported, not ErrNotStarted, Code -1 and no output", what, err, res.Code, res.Stdout)
 	}
 }
 

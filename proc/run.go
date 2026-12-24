@@ -124,9 +124,10 @@ var (
 	// caller's program never runs, and nothing else is started for it. On Linux a run held to
 	// Limits.TreeMemory may have made its cgroup before the refusal, and removed it again. A start
 	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
-	// file, a file with no execute bit or one that is no program: the system's error is inside, so
+	// file, a file with no execute bit, one that is no program or a Dir that is gone, and so is a Run
+	// that could not make a pipe for Stdout, Stderr or Stdin: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as
-	// Limits.Contained says. On macOS a Disclaim or PriorityLow run, which goes through a shim, is
+	// Limits.Contained says. Where the cause is the caller's own program, it matches ErrNotStarted. On macOS a Disclaim or PriorityLow run, which goes through a shim, is
 	// refused so too. Three refusals of such a run match ErrNotHeld and errors.ErrUnsupported: a
 	// priority the shim could not lower, a PriorityLow from a binary that is set-user-id or
 	// set-group-id, and a Disclaim where macOS lacks the private function it calls. A ctx or a Timeout
@@ -817,11 +818,8 @@ func (c Cmd) refused() error {
 		return errContainedTerminal
 	}
 	if c.Limits.Contained && c.Dir != "" {
-		switch fi, err := os.Stat(c.Dir); {
-		case err != nil:
-			return fmt.Errorf("%w: %w", errContainedDir, err)
-		case !fi.IsDir():
-			return fmt.Errorf("%w: %s", errContainedDir, c.Dir)
+		if fi, err := os.Stat(c.Dir); err != nil || !fi.IsDir() {
+			return containedDir(c.Dir, err)
 		}
 	}
 	if slices.ContainsFunc(c.ExtraFiles, func(f *os.File) bool { return noFile(f) }) {
@@ -1050,7 +1048,8 @@ func prepare(ctx context.Context, c Cmd, env []string) *process {
 
 // Run runs c and returns what its program printed and how it exited. A refused c starts nothing, and
 // a c whose program could not be started is refused too: the error wraps ErrRefused, with the
-// system's own inside, but on macOS as ErrRefused says of PriorityLow and Disclaim.
+// system's own inside, but on macOS as ErrRefused says of PriorityLow and Disclaim, and ErrNotStarted
+// where the cause is the program's own.
 //
 // The program runs in a tree of its own, killed whole when the run ends: at its Timeout, when it
 // writes more than MaxOutput bytes to one stream, when ctx ends, and when the program exits on its
@@ -1112,13 +1111,13 @@ func Run(ctx context.Context, c Cmd) (Result, error) {
 	if err := g.inCgroup(tree); err != nil {
 		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
 	}
-	out, err := piped(cmd, c.MaxOutput, func() { cut(ownCut{errCap}) }, sinksFor(c.Stdout, c.Stderr), c.Stream, c.seams().held)
+	out, err := piped(cmd, c.MaxOutput, func() { cut(ownCut{errCap}) }, sinksFor(c.Stdout, c.Stderr), c.Stream, c.seams())
 	if err != nil {
-		return Result{Code: -1}, errors.Join(err, g.stop(), tree.end(false))
+		return Result{Code: -1}, errors.Join(notStarted(err), g.stop(), tree.end(false))
 	}
-	in, err := feed(cmd, c.Stdin)
+	in, err := feed(cmd, c.Stdin, c.seams())
 	if err != nil {
-		return Result{Code: -1}, errors.Join(err, out.close(), g.stop(), tree.end(false))
+		return Result{Code: -1}, errors.Join(notStarted(err), out.close(), g.stop(), tree.end(false))
 	}
 	// EndWithParent's thread, on Linux, is held from the start until Run returns, once the leader is
 	// reaped.
@@ -1305,19 +1304,19 @@ const readBuffer = 32 << 10
 
 // piped gives cmd a pipe for each stream, each kept to max bytes, cut called once when either
 // would hold more, and what each keeps queued for its sink; under stream, each stream that has a
-// sink is given to it alone, and kept nowhere. held, a test's, is handed to each sink.
-func piped(cmd *process, maxOutput int, cut func(), to [2]*sink, stream bool, held func(int)) (*streams, error) {
+// sink is given to it alone, and kept nowhere. by is a test's: its held is handed to each sink.
+func piped(cmd *process, maxOutput int, cut func(), to [2]*sink, stream bool, by seams) (*streams, error) {
 	s := &streams{sinks: to, drained: make(chan copied, 2)}
 	var caps [2]*capped
 	for i := range 2 {
 		caps[i] = &capped{max: maxOutput, cut: cut, to: to[i], i: i, stream: stream && to[i] != nil, back: make(chan struct{}, 1)}
 		if to[i] != nil {
-			to[i].held = held
+			to[i].held = by.held
 		}
 	}
 	s.stdout, s.stderr = caps[0], caps[1]
 	for i := range 2 {
-		r, w, err := pipe()
+		r, w, err := by.newPipe()
 		if err != nil {
 			return nil, errors.Join(err, s.close())
 		}

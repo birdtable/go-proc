@@ -1,0 +1,5 @@
+kind: Fixed
+body: |-
+    `proc.Run` that can't make a pipe for `Stdout`, `Stderr` or `Stdin` is refused: its error matches `ErrRefused`, with the system's own inside, as nothing was started.
+      - It doesn't match `ErrNotHeld` or `ErrNotStarted`.
+time: 2026-12-24T07:30:00.000000+00:00

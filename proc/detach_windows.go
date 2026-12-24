@@ -120,21 +120,21 @@ const (
 func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error) {
 	if d.Breakaway {
 		if err := ownJobRefuses(); err != nil {
-			return Tree{}, err
+			return Tree{}, notStarted(err)
 		}
 	}
 	name := jobName()
 	id, err := sessionTree(name)
 	if err != nil {
-		return Tree{}, err
+		return Tree{}, notStarted(err)
 	}
 	job, err := createJob(name)
 	if err != nil {
-		return Tree{}, err
+		return Tree{}, notStarted(err)
 	}
 	if d.AllowBreakaway {
 		if err := killOnClose(job, false, true); err != nil {
-			return Tree{}, errors.Join(fmt.Errorf("proc: setting the tree's job to allow breakaway: %w", err), windows.CloseHandle(job))
+			return Tree{}, errors.Join(fmt.Errorf("%w: setting the tree's job to allow breakaway: %w", errRefused, err), windows.CloseHandle(job))
 		}
 	}
 	detachFromTerminal(cmd)
@@ -146,7 +146,7 @@ func detachWith(cmd *process, d Detached, at func(startStage, int)) (Tree, error
 	}
 	guard, err := killingJob("leader's guard job", d.AllowBreakaway)
 	if err != nil {
-		return Tree{}, errors.Join(err, windows.CloseHandle(job))
+		return Tree{}, errors.Join(notStarted(err), windows.CloseHandle(job))
 	}
 	l, err := admit(guard, job, cmd, d, at)
 	err = errors.Join(err, windows.CloseHandle(job))
@@ -203,7 +203,7 @@ func admit(guard, job windows.Handle, cmd *process, d Detached, at func(startSta
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_SUSPENDED
 	l, err := born(cmd, guard, job)
 	if err != nil {
-		return nil, notStarted(err)
+		return nil, notStarted(startFault(cmd, err))
 	}
 	reached := func(s startStage) {
 		if at != nil {

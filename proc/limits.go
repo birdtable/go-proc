@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"os"
 )
 
 // Limits are bounds a run's tree is held to while it runs, each refused by name, before anything
@@ -246,6 +247,16 @@ type seams struct {
 	// beforeGive is handed the pid of a run's reaper once the leader has started and before the
 	// reaper is handed the group, on Unix (group.start).
 	beforeGive func(reaper int)
+	// pipe stands in for the making of each pipe of the run's streams, Stdin's last.
+	pipe func() (r, w *os.File, err error)
+}
+
+// newPipe is a pipe for one of the run's streams.
+func (s seams) newPipe() (r, w *os.File, err error) {
+	if s.pipe != nil {
+		return s.pipe()
+	}
+	return pipe()
 }
 
 // seams is c's, or none.

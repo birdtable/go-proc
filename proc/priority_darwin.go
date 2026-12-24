@@ -99,7 +99,7 @@ func shimRefusal(b []byte) error {
 	case step == stepDisclaim:
 		return fmt.Errorf("%w: the spawn's disclaim could not be set: %w", errShimStart, errno)
 	case step == stepStart && errno != 0:
-		return fmt.Errorf("%w: %w", errShimStart, errno)
+		return byErrno(fmt.Errorf("%w: %w", errShimStart, errno), errno)
 	case step == stepArgv && errno == 0:
 		return fmt.Errorf("%w: its argv is not one Run wrote", errShimStart)
 	case step == stepEnv && errno == 0:
@@ -110,6 +110,18 @@ func shimRefusal(b []byte) error {
 		return fmt.Errorf("%w: the open-file limit this process started with could not be put back", errShimStart)
 	}
 	return errShimReport
+}
+
+// programErrnos are the errnos of a start here that are the program's own (ErrNotStarted).
+func programErrnos() []syscall.Errno {
+	return append(unixErrnos(), syscall.EBADARCH, syscall.EBADEXEC, syscall.EBADMACHO)
+}
+
+// programStep is whether an errno of programErrnos that cmd's failed start gave is the program's. A
+// shim's start enters the program's Dir and then execs this process's own binary, with one error for
+// both, so it is where a look at Dir finds it cannot be entered.
+func programStep(cmd *process) bool {
+	return len(cmd.Args) == 0 || cmd.Args[0] != disclaimMark || dirFault(cmd.Dir)
 }
 
 // startAt starts cmd by start, and gives the check of that start, which Run makes with its other

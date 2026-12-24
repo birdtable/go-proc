@@ -27,8 +27,8 @@ func TestARunWhoseReaperCannotStartIsRefusedAndStartsNothing(t *testing.T) {
 	c.EndWithParent = true
 	c.seam = &seams{reaper: []string{filepath.Join(t.TempDir(), "no-shell")}}
 	res, err := Run(t.Context(), c)
-	if !errors.Is(err, ErrRefused) || res.Code != -1 {
-		t.Errorf("a run whose reaper cannot start: %v, Code %d, want ErrRefused and Code -1", err, res.Code)
+	if !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || res.Code != -1 {
+		t.Errorf("a run whose reaper cannot start: %v, Code %d, want ErrRefused, not ErrNotStarted, as the reaper is not the caller's program, and Code -1", err, res.Code)
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the program ran: its file is there (%v), want it never started", err)

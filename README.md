@@ -200,8 +200,9 @@ maintainer asks for the full run, and daily on main on those three and on Linux 
 arm64 and macOS on amd64. Built on Solaris, illumos and AIX.
 
 Where a system can't hold what you ask, you get an error before anything starts. A run this
-system can't make wraps `proc.ErrRefused`, as does one whose program can't be started, and a call it
-has no way to make wraps `errors.ErrUnsupported`. In short:
+system can't make wraps `proc.ErrRefused`, as does one whose program can't be started, which matches
+`proc.ErrNotStarted` too where the cause is the program's own, and a call it has no way to make wraps
+`errors.ErrUnsupported`. In short:
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
   `sandbox` needs Linux 6.12 or later, on amd64 or arm64 for all but `sandbox.RunSignals`, which

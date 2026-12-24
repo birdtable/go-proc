@@ -36,16 +36,16 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 	name := jobName()
 	id, err := sessionTree(name)
 	if err != nil {
-		return res, err
+		return res, notStarted(err)
 	}
 	job, err := createJob(name)
 	if err != nil {
-		return res, err
+		return res, notStarted(err)
 	}
 	defer func() { err = errors.Join(err, windows.CloseHandle(job)) }()
 	if f.AllowBreakaway {
 		if err := killOnClose(job, false, true); err != nil {
-			return res, fmt.Errorf("proc: setting the tree's job to allow breakaway: %w", err)
+			return res, fmt.Errorf("%w: setting the tree's job to allow breakaway: %w", errRefused, err)
 		}
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
@@ -53,11 +53,11 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, _ procFS,
 	// The class goes in the creation flags, which admit keeps (startAt); Windows has no shim to check.
 	_, err = startAt(cmd, f.Priority, env, func() error {
 		guard, err := killingJob("leader's guard job", f.AllowBreakaway)
-		if err == nil {
-			l, err = admit(guard, job, cmd, Detached{AllowBreakaway: f.AllowBreakaway}, by.at)
-			err = errors.Join(err, windows.CloseHandle(guard))
+		if err != nil {
+			return notStarted(err)
 		}
-		return err
+		l, err = admit(guard, job, cmd, Detached{AllowBreakaway: f.AllowBreakaway}, by.at)
+		return errors.Join(err, windows.CloseHandle(guard))
 	})
 	if err != nil {
 		return res, err

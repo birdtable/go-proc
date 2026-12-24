@@ -17,13 +17,15 @@ import (
 // Dir is the delegated cgroup's folder, which the shim's covers hide, and one with no Dir from this
 // process in a folder of the test's it then removed, are each refused with errContainedFolder,
 // inside ErrRefused but not errors.ErrUnsupported, with ENOENT, Code -1 and no output: the program
-// never ran. Where no cgroup is delegated, or cgroup v2 has no nsdelegate, the run is refused
-// before its start.
+// never ran. Neither matches ErrNotStarted: the first Dir is there and can be entered, and it is
+// Contained that covers it, and the second run names no Dir. Where no cgroup is delegated, or cgroup v2
+// has no nsdelegate, the run is refused before its start.
 //
 // What it costs when this fails: the tree starts in a folder of the host's cgroup mount, under the
 // covers, and names the caller's cgroup by "..", so freezes or kills the caller, then lifts its own
 // limit; or a folder this process cannot find again is refused as if
-// this system could not hold Contained, and a caller gives Contained up.
+// this system could not hold Contained, and a caller gives Contained up, or as if the caller's Dir
+// were gone.
 func TestAContainedRunWhoseFolderCannotBeFoundAgainIsRefused(t *testing.T) {
 	// serial: the second row changes this process's folder
 	here, err := selfPath()
@@ -47,8 +49,8 @@ func TestAContainedRunWhoseFolderCannotBeFoundAgainIsRefused(t *testing.T) {
 		}
 		res, held, err := runContained(t, what, cmd)
 		if held && (!errors.Is(err, errContainedFolder) || !errors.Is(err, ErrRefused) || errors.Is(err, errors.ErrUnsupported) ||
-			!errors.Is(err, fs.ErrNotExist) || res.Code != -1 || len(res.Stdout) != 0) {
-			t.Errorf("%s: %v, Code %d, stdout %q, want errContainedFolder and ErrRefused, not ErrUnsupported, with ENOENT, Code -1 and no output", what, err, res.Code, res.Stdout)
+			errors.Is(err, ErrNotStarted) || !errors.Is(err, fs.ErrNotExist) || res.Code != -1 || len(res.Stdout) != 0) {
+			t.Errorf("%s: %v, Code %d, stdout %q, want errContainedFolder and ErrRefused, not ErrUnsupported or ErrNotStarted, with ENOENT, Code -1 and no output", what, err, res.Code, res.Stdout)
 		}
 	}
 }
@@ -89,8 +91,8 @@ func TestAContainedRunGetsNoDescriptorItWasNotHanded(t *testing.T) {
 // in TestAContainedRunGetsNoDescriptorItWasNotHanded; and, from this process in the delegated
 // cgroup's folder, one whose Dir is /proc/self/cwd and one whose Dir is a relative path to a link
 // to /proc/self/cwd, are each refused as TestAContainedRunWhoseFolderCannotBeFoundAgainIsRefused
-// wants: errContainedFolder, inside ErrRefused but not errors.ErrUnsupported, with ENOENT, Code -1
-// and no output, the program never ran. The shim enters each by the folder the link holds, then
+// wants: errContainedFolder, inside ErrRefused but not errors.ErrUnsupported or ErrNotStarted, with
+// ENOENT, Code -1 and no output, the program never ran. The shim enters each by the folder the link holds, then
 // takes it again by its path: the delegated cgroup's lies under the covers, and the held folder on
 // no mount of the tree's. Where no cgroup is delegated,
 // or cgroup v2 has no nsdelegate, the run is refused before its start.
@@ -111,8 +113,8 @@ func TestAContainedRunWhoseDirIsAProcLinkIsRefused(t *testing.T) {
 		cmd.Dir = dir
 		res, held, err := runContained(t, what, cmd)
 		if held && (!errors.Is(err, errContainedFolder) || !errors.Is(err, ErrRefused) || errors.Is(err, errors.ErrUnsupported) ||
-			!errors.Is(err, fs.ErrNotExist) || res.Code != -1 || len(res.Stdout) != 0) {
-			t.Errorf("%s: %v, Code %d, stdout %q, want errContainedFolder and ErrRefused, not ErrUnsupported, with ENOENT, Code -1 and no output", what, err, res.Code, res.Stdout)
+			errors.Is(err, ErrNotStarted) || !errors.Is(err, fs.ErrNotExist) || res.Code != -1 || len(res.Stdout) != 0) {
+			t.Errorf("%s: %v, Code %d, stdout %q, want errContainedFolder and ErrRefused, not ErrUnsupported or ErrNotStarted, with ENOENT, Code -1 and no output", what, err, res.Code, res.Stdout)
 		}
 	}
 	folder, err := os.Open(t.TempDir())

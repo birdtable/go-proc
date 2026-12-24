@@ -104,8 +104,8 @@ func TestRunRefusesWhatItCannotBoundAndStartsNothing(t *testing.T) {
 		c := helperCmd(t, "touch", mark)
 		r.edit(&c)
 		res, err := Run(t.Context(), c)
-		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || res.Code != -1 {
-			t.Errorf("%s: %v, Code %d, want %v and Code -1", r.name, err, res.Code, r.want)
+		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || res.Code != -1 {
+			t.Errorf("%s: %v, Code %d, want %v, not ErrNotStarted, and Code -1", r.name, err, res.Code, r.want)
 		}
 		if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: the helper started (%v), want nothing started", r.name, err)
