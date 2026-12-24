@@ -3,6 +3,7 @@ package proc
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,6 +172,94 @@ func TestCommandNameIsProgramNameWhereNoOtherEndingIsLeft(t *testing.T) {
 	}
 	if same == 0 {
 		t.Fatal("no name was compared")
+	}
+}
+
+// CommandNames gives, on every host, the name as a system that isn't Windows reads it and then each
+// that Windows can read in it, each once: the whole answer is compared, its order too.
+//
+// What it costs when this fails: a gate that refuses npm lets it through under a spelling of the other
+// system, behind a stream or a last part of dots, or with a letter a Mac's disk takes for plain ones, or
+// refuses by a drive's letter.
+func TestCommandNamesIsEachCommandANameCanMeanOnAnySystem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		want []string
+	}{
+		{"npm", []string{"npm"}},
+		{"/usr/bin/npm", []string{"npm"}},
+		{"npm.cmd", []string{"npm.cmd", "npm"}},
+		{"/mnt/c/x/NPM.CMD", []string{"NPM.CMD", "npm"}},
+		{`C:\x\tool.exe`, []string{`C:\x\tool.exe`, "tool"}},
+		{"C:/x/Tool.Bat", []string{"Tool.Bat", "tool"}},
+		{`a\npm`, []string{`a\npm`, "npm"}},
+		{`/opt/a\npm.com`, []string{`a\npm.com`, "npm"}},
+		{"Tool", []string{"Tool", "tool"}},
+		{"tool. ", []string{"tool. ", "tool"}},
+		{"tool.cmd.exe", []string{"tool.cmd.exe", "tool.cmd"}},
+		{"tool.ps1", []string{"tool.ps1"}},
+		{"tool.exe::$DATA", []string{"tool.exe::$DATA", "tool", "$data"}},
+		{"tool.exe:x", []string{"tool.exe:x", "tool", "x"}},
+		{"tool.exe:npm.cmd:$DATA", []string{"tool.exe:npm.cmd:$DATA", "tool", "npm", "$data"}},
+		{"npm:npm.cmd", []string{"npm:npm.cmd", "npm"}},
+		{`C:\x\tool.exe::$DATA`, []string{`C:\x\tool.exe::$DATA`, "tool", "$data"}},
+		{"C:tool.exe", []string{"C:tool.exe", "tool"}},
+		{"c:tool.exe:x", []string{"c:tool.exe:x", "tool", "x"}},
+		{`C:\x\w:x`, []string{`C:\x\w:x`, "w", "x"}}, // after a folder one letter is a file, not a drive
+		{"1:tool", []string{"1:tool", "1", "tool"}},
+		{"w", []string{"w"}},
+		{"W", []string{"W", "w"}},                                         // one letter and no colon is a name, not a drive
+		{"ta\u017Fk.exe", []string{"ta\u017Fk.exe", "ta\u017Fk", "task"}}, // the ten that strings.ToLower leaves
+		{"/opt/ta\u017Fk", []string{"ta\u017Fk", "task"}},
+		{"\u017F\u017Fh.exe", []string{"\u017F\u017Fh.exe", "\u017F\u017Fh", "ssh"}}, // two in one name
+		{"/usr/bin/\u00DFh", []string{"\u00DFh", "ssh"}},
+		{"\u00DFh.exe", []string{"\u00DFh.exe", "\u00DFh", "ssh"}},
+		{"\u1E9Eh", []string{"\u1E9Eh", "\u00DFh", "ssh"}},
+		{"di\uFB00", []string{"di\uFB00", "diff"}},
+		{"/usr/bin/\uFB01nd", []string{"\uFB01nd", "find"}},
+		{"\uFB02ock", []string{"\uFB02ock", "flock"}},
+		{"o\uFB03ce", []string{"o\uFB03ce", "office"}},
+		{"ba\uFB04e", []string{"ba\uFB04e", "baffle"}},
+		{"\uFB05at", []string{"\uFB05at", "stat"}},
+		{"\uFB06at", []string{"\uFB06at", "stat"}},
+		{"\uFB01nd.exe:di\uFB00", []string{"\uFB01nd.exe:di\uFB00", "\uFB01nd", "find", "di\uFB00", "diff"}},
+		{"tas\u212A", []string{"tas\u212A", "task"}}, // the Kelvin sign, which it gives as k
+		{"NPM~1.CMD", []string{"NPM~1.CMD", "npm~1"}},
+		{`"npm.cmd"`, []string{`"npm.cmd"`}},
+		{`C:\x\npm.cmd\.`, []string{`C:\x\npm.cmd\.`, "x", "npm"}}, // Windows takes the last part off
+		{"C:/x/npm.cmd/.", []string{".", "x", "npm"}},
+		{`C:\x\tool.exe\y\..`, []string{`C:\x\tool.exe\y\..`, "x", "tool", "y"}},
+		{"C:/x/tool.exe/y/..", []string{"..", "x", "tool", "y"}},
+		{"C:/x/npm.cmd/...", []string{"...", "x", "npm"}},
+		{"n\u200Cpm", []string{"n\u200Cpm"}},
+		{`C:\x\`, []string{`C:\x\`}},
+		{"C:", []string{"C:"}},
+		{"..", []string{".."}},
+		{".exe", []string{".exe"}},
+		{"bin/", nil},
+		{"", nil},
+	} {
+		if got := CommandNames(tc.name); !slices.Equal(got, tc.want) {
+			t.Errorf("CommandNames(%q) is %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// CommandNames holds what CommandName gives for windows and for linux, for each name of ProgramName's
+// table, unless that is empty.
+//
+// What it costs when this fails: a gate that asks for any system refuses less than one that asks for
+// the right one.
+func TestCommandNamesHoldsWhatCommandNameGivesOnEachSystem(t *testing.T) {
+	t.Parallel()
+	for _, tc := range programNames() {
+		got := CommandNames(tc.name)
+		for _, goos := range []string{"windows", "linux"} {
+			if want := CommandName(goos, tc.name); want != "" && !slices.Contains(got, want) {
+				t.Errorf("CommandNames(%q) is %q, without %q, which CommandName gives for %s", tc.name, got, want, goos)
+			}
+		}
 	}
 }
 
