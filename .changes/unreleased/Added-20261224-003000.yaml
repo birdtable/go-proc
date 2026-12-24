@@ -1,0 +1,6 @@
+kind: Added
+body: |-
+    `service.Manager.DefaultPATH()` is the `PATH` a unit gets when its description sets none, and whether the package knows it. It starts nothing and reads nothing, so you can ask any manager's on any system.
+      - For launchd it is `/usr/bin:/bin:/usr/sbin:/sbin`. Apple does not document a job's `PATH`. The value is `_PATH_STDPATH` of its `paths.h`, and a test in CI reads it from a user's agent on macOS. No daemon was looked at. `launchctl config` changes it on a Mac, and the package does not read that.
+      - For systemd, Task Scheduler and a system with no manager there is no answer: an empty string and `false`. systemd's differs by distribution, and between the system manager and a user's. So set a `PATH` in the unit's `Env` on Linux if it needs one.
+time: 2026-12-24T00:30:00.000000+00:00

@@ -78,6 +78,23 @@ func (m Manager) BootCommand() []string {
 	return nil
 }
 
+// DefaultPATH is the PATH the manager gives a unit whose description sets none, and whether the package
+// knows it. ok is false, with an empty path, where there is no one answer, and a caller then sets a PATH
+// of its own or asks the system.
+//
+// For launchd it is /usr/bin:/bin:/usr/sbin:/sbin, the _PATH_STDPATH of Apple's paths.h. Apple does not
+// document it as a job's PATH: it is what a user's agent was seen to get, and no daemon was looked at.
+// launchctl config changes it on a Mac, which this does not read.
+//
+// systemd's differs by distribution, and between the system manager and a user's. Task Scheduler gives
+// a task no environment of its own.
+func (m Manager) DefaultPATH() (path string, ok bool) {
+	if m == ManagerLaunchd {
+		return "/usr/bin:/bin:/usr/sbin:/sbin", true
+	}
+	return "", false
+}
+
 // HostManager names the service manager that Install, Enable, Disable, Start, Stop, Restart and Remove
 // drive on this host. Query and Detail ask the same one. It is ManagerSystemd on Linux,
 // ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone on any other system,

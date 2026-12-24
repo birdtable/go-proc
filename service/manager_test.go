@@ -174,6 +174,33 @@ func TestTheBootCommandIsSystemdsAloneAndTheCallersOwnSlice(t *testing.T) {
 	}
 }
 
+// TestTheDefaultPATHIsLaunchdsAloneAndNoAnswerElsewhere: DefaultPATH is /usr/bin:/bin:/usr/sbin:/sbin
+// for launchd, and no answer, an empty path with ok false, for systemd, Task Scheduler, ManagerNone and
+// a value that is no manager. That launchd gives an agent this value is
+// TestAnAgentWithNoPATHOfItsOwnGetsTheDefaultPATHOnMacOS's to say, built with -tags live.
+//
+// What it costs when this fails: a caller builds a unit's PATH from a list the system does not give, so
+// the unit runs another program than the one meant, or finds none.
+func TestTheDefaultPATHIsLaunchdsAloneAndNoAnswerElsewhere(t *testing.T) {
+	t.Parallel()
+	for _, w := range []struct {
+		m    Manager
+		path string
+		ok   bool
+	}{
+		{ManagerLaunchd, "/usr/bin:/bin:/usr/sbin:/sbin", true},
+		{ManagerSystemd, "", false},
+		{ManagerTaskScheduler, "", false},
+		{ManagerNone, "", false},
+		{-1, "", false},
+		{4, "", false},
+	} {
+		if path, ok := w.m.DefaultPATH(); path != w.path || ok != w.ok {
+			t.Errorf("%s: DefaultPATH is %q, %t, want %q, %t", w.m, path, ok, w.path, w.ok)
+		}
+	}
+}
+
 // TestHostManagerIsTheManagerOfThisSystemsPlanAndInstall: on this system, HostManager names the manager
 // whose plan Description.Plan renders and whose tool Install runs: systemd with the unit
 // app.service and systemctl, launchd with the plist app.plist and launchctl, Task Scheduler with a

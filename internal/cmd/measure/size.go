@@ -475,7 +475,9 @@ import (
 // 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
 // own (plan.go). 27771 is that 27770 and 1 of Units' doc, on a socket unit with no service file
 // (stored.go).
-const Ceiling = 27771
+// 27788 is that 27771 and 17 of service.Manager's DefaultPATH, the PATH launchd gives a unit with none of
+// its own and no answer for the others, and its doc (manager.go).
+const Ceiling = 27788
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
