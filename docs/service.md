@@ -10,7 +10,7 @@ ManagerSystemd on Linux, ManagerLaunchd on macOS, ManagerTaskScheduler on Window
 on any other system, where every call is ErrAbsent. Its String is systemd, launchd, Task Scheduler
 or none. A caller branches on it, not on the system's name.
 
-A Manager answers three more things. Each starts nothing and reads nothing, so a test asks any
+A Manager answers four more things. Each starts nothing and reads nothing, so a test asks any
 manager's answer on any system.
 
   - Tool() is the program every call drives it by, and the first word of each argv the Runner is
@@ -22,6 +22,13 @@ manager's answer on any system.
     logged in: loginctl enable-linger for systemd, to which the caller adds the account's name, and
     nil for the others. No manager starts a unit that Description.Plan renders for User then by
     itself. The package never runs the command, and does not say whether lingering is on already.
+  - DefaultPATH() is the PATH a unit gets when its description sets none, and whether the package knows
+    it. For launchd it is /usr/bin:/bin:/usr/sbin:/sbin, the _PATH_STDPATH of Apple's paths.h. Apple
+    does not document it as a job's PATH: a live test reads it from a user's agent on macOS in CI, and
+    no daemon was looked at. launchctl config changes it on a Mac, and the package does not read that.
+    For the others there is no answer, an empty path with ok false: systemd's differs by distribution
+    and between the system manager and a user's, and Task Scheduler gives a task no environment of its
+    own.
 
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
@@ -399,8 +406,9 @@ gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exit
     the plist that is 5 seconds, as launchctl print showed it on macOS 27.2.1. A plist that sets a
     longer one, or 0, which is no end, can outlast the 8 seconds: a program that uses that time
     makes the call ErrStillHeld.
-  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and never
-    matches ErrStillHeld.
+  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and does
+    not match ErrStillHeld. The exception is one that fails as the wait ends, after an earlier one said
+    that the label was held: that is ErrStillHeld.
   - A bootstrap launchctl refuses once the label is gone returns its exit and text, and says that
     launchd held no such label just before. launchctl exits 5 for several causes, so the package reads
     no cause from it and does not try again.

@@ -479,7 +479,9 @@ import (
 // label out and asks until launchd holds it no more, ErrStillHeld, the bound and where it was read
 // (bootout.go 88), Install and Remove going through it (install.go 10), Stop too (run.go 3), and the
 // wait a test sets (host.go 2, argv.go 1).
-const Ceiling = 27875
+// 27892 is that 27875 and 17 of service.Manager's DefaultPATH, the PATH launchd gives a unit with none of
+// its own and no answer for the others, and its doc (manager.go).
+const Ceiling = 27892
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

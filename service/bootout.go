@@ -12,8 +12,8 @@ import (
 // held when the wait for it to go ended, at the end of the caller's ctx, whose error it then matches
 // too, or after 8 seconds. Nothing new was loaded: Install puts back the plist that was on disk, and
 // Remove keeps it. launchd goes on ending the program, so the same call can be made again once
-// launchctl print exits 113 for the label. An answer of launchctl print that could not be read never
-// matches it.
+// launchctl print exits 113 for the label. A launchctl print that could not be read does not match it,
+// except one that fails as the wait ends, after an earlier one said that the label was held.
 var ErrStillHeld = errors.New("launchd still holds the label it was told to boot out")
 
 // errStillHeld is ErrStillHeld as built, which the package's own errors wrap, so a program that
