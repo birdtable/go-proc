@@ -4,9 +4,11 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"unsafe"
 
@@ -170,7 +172,7 @@ func (k linuxKernel) holdOutside(under string) (held, error) {
 	if err != nil {
 		return held{}, errors.Join(err, os.RemoveAll(made))
 	}
-	h := held{stream: -1, dgram: -1, dir: dir, streamPath: filepath.Join(dir, "s"), dgramPath: filepath.Join(dir, "d"), filePath: filepath.Join(dir, "f")}
+	h := held{stream: -1, dgram: -1, names: [3]int{-1, -1, -1}, dir: dir, streamPath: filepath.Join(dir, "s"), dgramPath: filepath.Join(dir, "d"), filePath: filepath.Join(dir, "f")}
 	if h.stream, err = boundAt(syscall.SOCK_STREAM, h.streamPath); err == nil {
 		err = syscall.Listen(h.stream, 2)
 	}
@@ -184,8 +186,28 @@ func (k linuxKernel) holdOutside(under string) (held, error) {
 		err = os.Chmod(h.filePath, 0o600)
 	}
 	if err != nil {
-		return held{}, errors.Join(err, releaseHeld(h))
+		return held{}, errors.Join(err, k.release(h))
 	}
+	return h, nil
+}
+
+// unlink opens the names of h's sockets and of its file by O_PATH, following no
+// link, and removes the folder with nothing yet restricted. Each is then reached
+// through /proc/self/fd by the name's descriptor, never the socket's own, and each
+// reach is a new open or connect, which Landlock judges as it does one by path: it
+// walks up from the name's own entry, which keeps its folders once unlinked.
+func (linuxKernel) unlink(h held) (held, error) {
+	for i, name := range []*string{&h.streamPath, &h.dgramPath, &h.filePath} {
+		fd, err := unix.Open(*name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return h, fmt.Errorf("%w: %w", errProbeNames, &os.PathError{Op: "open", Path: *name, Err: err})
+		}
+		h.names[i], *name = fd, "/proc/self/fd/"+strconv.Itoa(fd)
+	}
+	if err := os.RemoveAll(h.dir); err != nil {
+		return h, fmt.Errorf("remove the folder: %w", err)
+	}
+	h.dir = ""
 	return h, nil
 }
 
@@ -241,31 +263,20 @@ func opened(path string, mode int) error {
 	return syscall.Close(fd)
 }
 
-// release closes h's sockets, those made, and removes its folder. With the
-// files open the ruleset handles no right a removal asks for, and the filter
-// closes no call of one, so it is done here. A ruleset that holds the files
-// denies this thread the removal, so elsewhere has it done by a goroutine,
-// which runs on another thread: the runtime runs no other goroutine on a
-// thread one has locked, and makes each new thread from a thread of its own,
-// made when this one was locked, before the ruleset.
-func (linuxKernel) release(h held, elsewhere bool) error {
-	if !elsewhere {
-		return releaseHeld(h)
-	}
-	done := make(chan error, 1)
-	go func() { done <- releaseHeld(h) }()
-	return <-done
-}
-
-// releaseHeld is release, on the thread that calls it.
-func releaseHeld(h held) error {
+// release closes h's sockets and names, those made, and removes its folder unless
+// unlink did. With the files open the ruleset handles no right a removal asks for,
+// and the filter closes no call of one, so this thread may remove it.
+func (linuxKernel) release(h held) error {
 	var errs []error
-	for _, fd := range []int{h.stream, h.dgram} {
+	for _, fd := range append([]int{h.stream, h.dgram}, h.names[:]...) {
 		if fd >= 0 {
 			errs = append(errs, syscall.Close(fd))
 		}
 	}
-	return errors.Join(append(errs, os.RemoveAll(h.dir))...)
+	if h.dir != "" {
+		errs = append(errs, os.RemoveAll(h.dir))
+	}
+	return errors.Join(errs...)
 }
 
 // loadFilter sets prog on every thread. The kernel takes the program's

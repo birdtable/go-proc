@@ -39,7 +39,6 @@ type fakeKernel struct {
 	after     *reached
 	probed    []held
 	released  held
-	elsewhere bool // whether release was asked to remove the folder from another thread
 	ran       []string
 	// dryCode and drySaid are what the macOS block's dry run answers, and
 	// dried the arguments it was given, the sandbox's own path first.
@@ -53,6 +52,11 @@ type fakeKernel struct {
 // fakeHeld is the probe's sockets and file as the fake makes them.
 func fakeHeld() held {
 	return held{stream: 7, dgram: 8, dir: "/tmp/netblock-box", streamPath: "/tmp/netblock-box/s", dgramPath: "/tmp/netblock-box/d", filePath: "/tmp/netblock-box/f"}
+}
+
+// unlinkedHeld is fakeHeld with its folder removed and each name held open.
+func unlinkedHeld() held {
+	return held{stream: 7, dgram: 8, names: [3]int{9, 10, 11}, streamPath: "/proc/self/fd/9", dgramPath: "/proc/self/fd/10", filePath: "/proc/self/fd/11"}
 }
 
 func (k *fakeKernel) step(name string) error {
@@ -102,6 +106,12 @@ func (k *fakeKernel) holdOutside(under string) (held, error) {
 	}
 	return h, nil
 }
+func (k *fakeKernel) unlink(h held) (held, error) {
+	if err := k.step("unlink"); err != nil {
+		return h, err
+	}
+	return unlinkedHeld(), nil
+}
 func (k *fakeKernel) restrict(handledFS, scoped uint64, rules []pathRule) error {
 	k.handledFS, k.scoped, k.rules = handledFS, scoped, rules
 	return k.step("restrict")
@@ -140,8 +150,8 @@ func (k *fakeKernel) reach(h held) reached {
 	r.stream, r.dgram = syscall.EPERM, syscall.EPERM
 	return r
 }
-func (k *fakeKernel) release(h held, elsewhere bool) error {
-	k.released, k.elsewhere = h, elsewhere
+func (k *fakeKernel) release(h held) error {
+	k.released = h
 	return k.step("release")
 }
 func (k *fakeKernel) exec(prog string, argv, _ []string) error {
@@ -196,7 +206,7 @@ func macHolding(k *fakeKernel, n named) error {
 // TestTheLinuxBlockSetsEveryStepThenRunsTheProgram: with every step taken,
 // the block asks them in order: it holds its probe's sockets and reaches them
 // before the ruleset, scopes out abstract sockets and signals, loads its
-// architecture's filter, reaches the sockets again and releases them on its own thread, and
+// architecture's filter, reaches the sockets again and releases them, and
 // execs the program by its absolute path with its arguments. From Landlock ABI 9 the ruleset refuses every Unix
 // socket on a path made outside it and the filter lets the calls that reach
 // a socket by its address through; below 9 the ruleset handles no file
@@ -240,9 +250,6 @@ func TestTheLinuxBlockSetsEveryStepThenRunsTheProgram(t *testing.T) {
 		}
 		if want := []held{fakeHeld(), fakeHeld()}; !slices.Equal(k.probed, want) || k.released != fakeHeld() {
 			t.Errorf("%s ABI %d: reached %+v and released %+v, want the sockets held, reached twice and released once", r.arch, r.abi, k.probed, k.released)
-		}
-		if k.elsewhere {
-			t.Errorf("%s ABI %d: the probe was released from another thread, want this one, which the ruleset leaves the files open to", r.arch, r.abi)
 		}
 		if err == nil || !strings.Contains(err.Error(), "could not be started behind the block") {
 			t.Errorf("%s ABI %d: an exec that returned: %v; want it failed", r.arch, r.abi, err)

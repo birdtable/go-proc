@@ -300,8 +300,11 @@ func blockOn(goos string) Block {
 // so it must exist, be a folder and lie outside ReadWrite and ReadOnly, or RunHolding and Check
 // refuse it with ErrUsage. A Unix socket's path holds at most 107 bytes on Linux, and the probe's
 // adds up to 22 to the folder's real path, so a folder of 86 bytes or more is ErrNoBlock naming the
-// length, from Check and from RunHolding, which then runs nothing; Run's temporary folder too. macOS
-// makes no probe folder, and checks Probe alone.
+// length, from Check and from RunHolding, which then runs nothing; Run's temporary folder too.
+// RunHolding removes the probe's folder before the block is set, with its files held open. On a file
+// system that can't remove an open file, NFS for one, it is ErrNoBlock naming Folders.Probe, and
+// nothing is run: name a folder on another. Check makes no folder, so it doesn't say so. macOS makes
+// no probe folder, and checks Probe alone.
 type Folders struct {
 	ReadWrite []string
 	ReadOnly  []string
@@ -609,9 +612,11 @@ func (n named) rules() []pathRule {
 
 // held is the probe: two Unix sockets on a path, made before the block is set, in a folder made for
 // them. One is a stream that listens, the other a datagram socket. Beside them is a file, its
-// owner's to read and write, for a block that holds the files.
+// owner's to read and write, for a block that holds the files. names are the descriptors unlink
+// opened of the three, each -1 before, and dir is "" once the folder is removed.
 type held struct {
 	stream, dgram         int
+	names                 [3]int
 	dir                   string
 	streamPath, dgramPath string
 	filePath              string
@@ -636,6 +641,8 @@ var (
 	errProbeFileAnswered = errors.New("a file made outside the folders was reached behind the block, so the block does not hold the files")
 	errProbeFileControl  = errors.New("the probe's file could not be read and written before the block was set, so a refusal after it would not be the block's")
 	errProbeInFolder     = errors.New("the probe's folder, made under the temporary folder, is beneath a folder the block grants, so a refusal of its file cannot be shown. Name a folder outside them in Folders.Probe, or in TMPDIR")
+	errProbeFolderStays  = errors.New("the probe's folder could not be removed while its files are held open, as on NFS. Name a folder on another file system in Folders.Probe, or in TMPDIR")
+	errProbeNames        = errors.New("the probe's files could not be opened by their names")
 	errProbePathLong     = errors.New("the probe's Unix socket path would not fit in a socket address (sun_path)")
 )
 
@@ -703,6 +710,9 @@ type kernel interface {
 	// own, by its real path, before the block is set: under the folder under,
 	// or the temporary folder when under is "".
 	holdOutside(under string) (held, error)
+	// unlink opens h's two sockets' files and its file by their names, removes the folder, and gives
+	// h with each reached through /proc/self/fd by what it opened. After an error h is still released.
+	unlink(h held) (held, error)
 	// restrict makes a ruleset that handles the file accesses handledFS, granted only by rules, and
 	// the scopes, and restricts this thread to it.
 	restrict(handledFS, scoped uint64, rules []pathRule) error
@@ -711,9 +721,9 @@ type kernel interface {
 	// reach connects a new socket to h's stream, sends a datagram to h's datagram socket by sendto,
 	// and opens h's file to read and to write, and says what met each.
 	reach(h held) reached
-	// release closes h and removes its folder. A ruleset that holds the files denies its own thread the
-	// removal, and elsewhere asks for it from another.
-	release(h held, elsewhere bool) error
+	// release closes h and removes its folder, unless unlink did: a ruleset that holds the files denies
+	// this thread the removal.
+	release(h held) error
 }
 
 // macKernel is what the macOS block asks of the system: the streams and the
@@ -835,10 +845,15 @@ func applyLinux(k kernel, arch string, n named) error {
 		return fmt.Errorf("the probe's Unix sockets outside the block could not be made: %w", err)
 	}
 	err = probeOutside(h, n)
+	if err == nil && n.holds() {
+		if h, err = k.unlink(h); err != nil && !errors.Is(err, errProbeNames) {
+			err = fmt.Errorf("%w: %w", errProbeFolderStays, err)
+		}
+	}
 	if err == nil {
 		err = restrictAndProbe(k, h, handledFS, n, prog, refusal(closeSends))
 	}
-	if rerr := k.release(h, n.holds()); err == nil && rerr != nil {
+	if rerr := k.release(h); err == nil && rerr != nil {
 		err = fmt.Errorf("the probe's Unix sockets could not be removed: %w", rerr)
 	}
 	return err

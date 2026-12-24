@@ -283,12 +283,11 @@ func sendmmsg(fd int, path string) error {
 // TestTheProbesFolderIsGoneAfterAHeldRun runs a row through the command held
 // to its folders, with TMPDIR at a folder of the test's own outside them, so
 // the probe's folder is made there. Once the row has run, nothing is left
-// in that folder: the ruleset denies the probe's folder to the thread it
-// restricts, so it was removed by another thread, which the ruleset did not
-// restrict.
+// in that folder: the probe's folder is removed before the ruleset, which would
+// deny its removal, is set.
 //
-// What it costs when this fails: the ruleset restricts every thread of the command, not the one that
-// execs, or the probe's folder of sockets is left in the temporary folder after every run.
+// What it costs when this fails: the probe's folder of sockets is left in the temporary folder after
+// every run.
 func TestTheProbesFolderIsGoneAfterAHeldRun(t *testing.T) {
 	t.Parallel()
 	p := newProof(t)
