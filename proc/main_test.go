@@ -144,7 +144,8 @@ func leaked() []string {
 //   - touch <path>: makes the file path.
 //   - hold: lives holdFor, unless it is killed.
 //   - refused-nil <dir>: stores nil in ErrBatch and ErrNotProgram, as a caller could, and exits 0
-//     when the gate still refuses a .bat and a .ps1 under dir with an error that wraps ErrRefused.
+//     when the gate still refuses x.bat and x.ps1, which are under dir, with an error that wraps
+//     ErrRefused and is not that they are missing.
 //   - hog <mib>: allocates mib MiB, a MiB at a time, writing each page and keeping all of it, then
 //     writes "done" and a newline.
 //   - hog-child <mib>: starts hog <mib> with this helper's stdout and stderr, waits for it, and
@@ -438,16 +439,16 @@ func within(t *testing.T, what string, f func()) {
 }
 
 // refusedNil runs the refused-nil mode, and says whether mode and args are it: 0 when the gate
-// refuses a .bat and a .ps1 under the folder args names, each with an error that wraps ErrRefused,
-// after nil is stored in ErrBatch and ErrNotProgram.
+// refuses x.bat and x.ps1, which are in the folder args names, each with an error that wraps
+// ErrRefused and is not that the file is missing, after nil is stored in ErrBatch and ErrNotProgram.
 func refusedNil(mode string, args []string) (int, bool) {
 	if mode != "refused-nil" || len(args) != 1 {
 		return 0, false
 	}
 	ErrBatch, ErrNotProgram = nil, nil
 	code := 0
-	for _, name := range []string{"absent.bat", "absent.ps1"} {
-		if err := unstartable(filepath.Join(args[0], name), ""); !errors.Is(err, ErrRefused) {
+	for _, name := range []string{"x.bat", "x.ps1"} {
+		if err := unstartable(filepath.Join(args[0], name), ""); !errors.Is(err, ErrRefused) || errors.Is(err, os.ErrNotExist) {
 			fmt.Fprintf(os.Stderr, "%s: %v, want a refusal\n", name, err)
 			code = 1
 		}

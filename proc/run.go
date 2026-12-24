@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec" //nolint:depguard // proc is the runner: it starts the program its caller names, by a path, never by a name looked up, with arguments no shell reads
@@ -177,17 +178,20 @@ var (
 	errStreamNoWriter = fmt.Errorf("%w: Stream is set with neither Stdout nor Stderr, so no stream has a writer to be given to", ErrRefused)
 
 	// ErrBatch is the refusal, on Windows alone, of a Path that names a batch file (.bat or .cmd),
-	// as given or as PATHEXT finds it, by Run and Start. It wraps ErrRefused, and a caller matches it
-	// with errors.Is to word the refusal its own way: point the Path at the program file itself. It
+	// as given or as PATHEXT finds it, by Run, Start and Foreground. It wraps ErrRefused, and a caller
+	// matches it with errors.Is to word the refusal its own way: point the Path at the program file
+	// itself. A Path that is not there is refused as missing whatever its name's ending: it matches
+	// ErrNotStarted and fs.ErrNotExist, and neither ErrBatch nor ErrNotProgram. It
 	// is declared on every system, so a caller's code that matches it needs no build tag, and off
 	// Windows no run returns it.
 	ErrBatch = fmt.Errorf("%w: Path is a batch file (.bat or .cmd), which Windows runs through cmd.exe, and cmd.exe reads its arguments by rules of its own, by which an argument can run a second command", ErrRefused)
 
 	// ErrNotProgram is the refusal, on Windows alone, of a Path that, as given or as PATHEXT finds
-	// it, names no program file (.exe or .com) and no batch file, by Run and Start. It wraps
-	// ErrRefused and never ErrBatch: a batch file is refused with ErrBatch alone. It is declared on
-	// every system, so a caller's code that matches it needs no build tag, and off Windows no run
-	// returns it.
+	// it, names no program file (.exe or .com) and no batch file, by Run, Start and Foreground. It
+	// wraps ErrRefused and never ErrBatch: a batch file is refused with ErrBatch alone. It is for what
+	// is there, a folder included, or could not be looked at; a Path that is not there is refused as
+	// ErrBatch says. It is declared on every system, so a caller's code that matches it needs no build
+	// tag, and off Windows no run returns it.
 	ErrNotProgram = fmt.Errorf("%w: Path, or the file PATHEXT finds for it, is not a program file (.exe or .com), and Windows hands another kind to a program of its own, which may read the arguments by rules of its own", ErrRefused)
 
 	// errBatch and errNotProgram are what Run and Start return for these refusals: each wraps the
@@ -244,7 +248,9 @@ type Cmd struct {
 	// one, and Run starts only a program file (.exe or .com), as Path and as so found, a relative Path
 	// found under Dir: Windows runs a batch file through cmd.exe and a script through its own program,
 	// which would read Args by their own rules. A program that needs cmd.exe names cmd.exe. A batch
-	// file is refused with ErrBatch, and any other file that is no program file with ErrNotProgram.
+	// file is refused with ErrBatch, and any other file that is no program file with ErrNotProgram. A
+	// Path that names no file, as a relative one under a Dir that is gone, is refused as missing on
+	// every system, whatever its name's ending (ErrNotStarted).
 	Path string
 	// Args are the program's arguments after its name, each passed as one argument; no shell reads
 	// them.
@@ -986,7 +992,8 @@ func program(path string) bool {
 // born starts the Path of the exec.Cmd as named, by CreateProcess's application name with no
 // extension added; that Path is path as given, or the file exec.Command's own lookup found for it,
 // which is the lookup made here, so both names are read. A path the lookup finds nothing for is
-// read by its name alone, and born then finds nothing to start. The two lookups read the same
+// read by its name alone, and born then finds nothing to start. Such a path its name refuses is looked
+// at once more, and refused as missing where it is not there (unfound). The two lookups read the same
 // folder, and whoever could change the answer between them could change the program itself.
 func unstartable(path, dir string) error {
 	if err := oldWindows(); err != nil {
@@ -997,18 +1004,33 @@ func unstartable(path, dir string) error {
 	if dir != "" && !filepath.IsAbs(path) {
 		look = filepath.Join(dir, path)
 	}
-	if found, err := exec.LookPath(look); err == nil {
+	found, err := exec.LookPath(look)
+	if err == nil {
 		names = append(names, found)
 	}
-	if slices.ContainsFunc(names, batch) {
-		return errBatch
+	refusal := errNotProgram
+	switch {
+	case slices.ContainsFunc(names, batch):
+		refusal = errBatch
+	case !slices.ContainsFunc(names, func(name string) bool { return !program(name) }):
+		return nil
 	}
-	for _, name := range names {
-		if !program(name) {
-			return errNotProgram
-		}
+	if err == nil {
+		return refusal
 	}
-	return nil
+	_, err = os.Stat(look) //nolint:gosec,nolintlint // G703: the caller's own Path, refused already; the look only words the refusal
+	return unfound(refusal, err)
+}
+
+// unfound is refusal, the gate's of a path by its name, or, where err, what a look at that path gave,
+// is that nothing is there, the refusal of a missing program, with err inside. Any other err, and
+// nil, as of a folder, keeps refusal. It is asked only once the name is refused, so no answer starts
+// the path, one that appears after the look included.
+func unfound(refusal, err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return refusal
+	}
+	return byErrno(notStarted(err), err)
 }
 
 // prepare is the process Run starts for c in ctx, with env as its whole environment: Path, then

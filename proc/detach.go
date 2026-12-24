@@ -29,7 +29,8 @@ type Detached struct {
 	// with a separator in it (./tool, bin/tool, ..\tool.exe), resolved against Dir, or against this
 	// process's folder when Dir is empty, once, as Start starts it. A bare name is refused, and on
 	// Windows a drive with no root after it or a root with no drive before it, and a file that is not
-	// a program file, as named or as PATHEXT finds it under Dir (ErrBatch, ErrNotProgram).
+	// a program file, as named or as PATHEXT finds it under Dir (ErrBatch, ErrNotProgram). One that is
+	// not there is refused as missing (ErrNotStarted).
 	Path string
 	// Args are the program's arguments after its name, each passed as one argument; no shell reads
 	// them.

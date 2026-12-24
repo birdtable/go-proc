@@ -226,8 +226,11 @@ never quietly gives you less. What each system refuses, by name:
 A refused `Run` wraps `ErrRefused`, and so does a `Run`, `Start` or `Foreground` whose program could
 not be started, with the system's own error inside; on Windows a start that fails once the program may
 have run doesn't. Where the cause is the program's own, as a `Path` that names no file, a file that is no
-program or a `Dir` that is gone, the error matches `ErrNotStarted` as well. One that is the host's, as no
-process or memory left, doesn't, nor does a `Cmd` go-proc refuses for what it asks. On macOS that holds for a `Disclaim` or `PriorityLow` program too. Such a program
+program or a `Dir` that is gone, the error matches `ErrNotStarted` as well. A cause
+that is the host's, as no process or memory left, doesn't match it, nor does a `Cmd` go-proc refuses for
+what it asks. On Windows a `Path` that is there and is no `.exe` or `.com` is refused so, matching
+`ErrBatch` or `ErrNotProgram`; one that isn't there is a missing program, whatever its ending. On macOS
+a `Disclaim` or `PriorityLow` program that could not be started is refused in the same way. Such a program
 is started through the caller's own binary, as its file is at the run, so a caller that runs on while its
 file is replaced starts it through the new one. A caller built with v0.36.0 to v0.50.0 keeps what those
 gave, a `Disclaim` run's code 127 too, until it restarts. One built before v0.36.0 is not served: restart it
