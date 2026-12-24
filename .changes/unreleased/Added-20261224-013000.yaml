@@ -1,0 +1,8 @@
+kind: Added
+body: |-
+    `screen`, a new package: `screen.Read(within)` says whether the machine's screen is locked, and whether a key or the pointer was used within that time. It starts no program.
+      - Each answer is `Yes`, `No` or `Unread`, and an `Unread` one has an error that says why. `Unread` never means "not locked" or "no input".
+      - On macOS it reads the I/O Registry through IOKit, with no cgo. Apple does not document the two properties, so a later macOS may make both answers `Unread`. One that renames both of a session's lock keys is not caught, and a locked screen would then read `No`.
+      - On Windows a caller in another session than the console's, such as a service or a remote desktop, gets `Unread` for both. On every other system both are `Unread`, with an error that matches `errors.ErrUnsupported`.
+      - It returns no idle time, account name or id, and names none in an error. Keys and clicks your own program sends may count as input.
+time: 2026-12-24T01:30:00.000000+00:00

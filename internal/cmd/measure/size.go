@@ -490,15 +490,19 @@ import (
 // leader_darwin.go 6, proc_unix.go 19), Stop taking it (detach_unix.go 13), the reaper of EndWithParent
 // with a script for Linux and one for the others (reaper_linux.go 12, reaper_other.go 23, 10 fewer in
 // parent_unix.go), and the docs of what stays possible (run.go 4, detach.go 5).
-// 28095 is that 28065 and 30 of proc's Fore.AllowBreakaway, which lets a process leave a Foreground run on
+// 28754 is that 28065 and 689 of the screen package: Read, its answers and their docs (screen.go
+// 83), what the I/O Registry's values say (registry.go 140) and their reading through IOKit with no
+// cgo (libc_darwin.go 259, screen_darwin.go 8), what a Windows session's say (desktop.go 95) and
+// their reading (screen_windows.go 89), and the refusal elsewhere (screen_other.go 15).
+// 28784 is that 28754 and 30 of proc's Fore.AllowBreakaway, which lets a process leave a Foreground run on
 // Windows by asking: the field, what it costs and Foreground's doc (foreground.go 17), the tree's job and
 // its guard made to allow it (foreground_windows.go 9), and the docs of Detached.Breakaway (detach.go 2)
 // and the package (run.go 2).
-const Ceiling = 28095
+const Ceiling = 28784
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
-// awake and kernel).
+// awake, kernel and screen).
 // testenv left the module, so its part is 0 unless a folder of that name comes back. Ceiling holds
 // the total alone.
 type Count struct {

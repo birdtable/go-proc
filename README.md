@@ -36,6 +36,8 @@ Run other programs from Go, with hard bounds and nothing left behind.
 - `keep` keeps one child running for each item of a list, and ends it when its item leaves.
 - `awake` keeps the machine from idle sleep while a process runs, with the system's own hold.
 - `kernel` reads the running kernel's release and version, and says whether you run under WSL.
+- `screen` says whether the screen is locked, and whether a key or the pointer was used within a time
+  you name, on macOS and Windows.
 - `proc.WatchExits` tells you when a process you name exits, not only your own children, by the
   system's own notice and with no polling, and says so when the pid now names another process.
 
@@ -173,6 +175,7 @@ netblock --read-write /work --read-only /usr -- /usr/bin/make lint
 | [`load`](https://pkg.go.dev/github.com/birdtable/go-proc/load) | The load average and the CPUs online, or `ErrNoAverage` where the system keeps none, and on Windows how many CPUs are busy. Built on [`gopsutil`](https://github.com/shirou/gopsutil) on Linux. |
 | [`memory`](https://pkg.go.dev/github.com/birdtable/go-proc/memory) | The machine's memory, swap, memory pressure and boot time. Built on [`procfs`](https://github.com/prometheus/procfs) on Linux. |
 | [`kernel`](https://pkg.go.dev/github.com/birdtable/go-proc/kernel) | The running kernel's release and version, by `uname` on Unix and `RtlGetVersion` on Windows, and whether you run under WSL. |
+| [`screen`](https://pkg.go.dev/github.com/birdtable/go-proc/screen) | Whether the screen is locked, and whether a key or the pointer was used within a time you name, by the I/O Registry on macOS and the session's own calls on Windows. |
 
 A figure a system doesn't give is left unset, never a zero. go-proc's own tests use
 [go-testkit](https://github.com/birdtable/go-testkit), which your program doesn't link.
@@ -217,6 +220,7 @@ has no way to make wraps `errors.ErrUnsupported`. In short:
 - `proc.ThreadsOf`, the same thread by thread, works on Linux alone. macOS and Windows refuse it.
 - FreeBSD and the other Unix systems, which CI doesn't build, run `proc.Run`, `keep` and `kernel`, without
   detached trees, `sandbox`, `service`, `load`, `memory` or `awake`.
+- `screen` works on macOS and Windows alone. Elsewhere both its answers are `Unread`, with the reason.
 
 [docs/proc.md](docs/proc.md) has the full table for each system, and what a kill can't reach.
 
@@ -242,7 +246,7 @@ each held by a test.
 ## Docs
 
 - [API reference](https://pkg.go.dev/github.com/birdtable/go-proc)
-- [proc on each system](docs/proc.md), [sandbox](docs/sandbox.md), [service](docs/service.md) and [kernel](docs/kernel.md) in depth
+- [proc on each system](docs/proc.md), [sandbox](docs/sandbox.md), [service](docs/service.md), [kernel](docs/kernel.md) and [screen](docs/screen.md) in depth
 - Each package above but `proc` and `sandbox/cmd/netblock` has a README of its own, such as [keep's](keep/README.md).
 - [Contributing](CONTRIBUTING.md), and the [issue forms](https://github.com/birdtable/go-proc/issues/new/choose) for a bug or a feature
 

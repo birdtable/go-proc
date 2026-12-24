@@ -528,6 +528,23 @@ linters:
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
             - pkg: github.com/birdtable/go-proc/
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-screen:
+          files: ["**/screen/*.go", "!$test"]
+          list-mode: lax
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+        layers-screen-tests:
+          files: ["**/screen/*_test.go"]
+          list-mode: lax
+          allow: [github.com/birdtable/go-proc/screen$, github.com/birdtable/go-proc/proc$]
+          deny:
+            - pkg: github.com/birdtable/go-proc$
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
+            - pkg: github.com/birdtable/go-proc/
+              desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
         layers-service:
           files: ["**/service/*.go", "!$test"]
           list-mode: lax
@@ -615,6 +632,7 @@ linters:
             - "!**/load/*.go"
             - "!**/memory/*.go"
             - "!**/kernel/*.go"
+            - "!**/screen/*.go"
             - "!**/service/*.go"
             - "!**/internal/example/secondconsumer/*.go"
             - "!**/internal/contract/*.go"
