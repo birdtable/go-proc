@@ -481,9 +481,9 @@ import (
 // wait a test sets (host.go 2, argv.go 1).
 // 27892 is that 27875 and 17 of service.Manager's DefaultPATH, the PATH launchd gives a unit with none of
 // its own and no answer for the others, and its doc (manager.go).
-// 27933 is that 27892 and 41 of proc's CommandNames, each command a name can mean on any system, its
-// doc and the look for a drive's letter (filename.go).
-const Ceiling = 27933
+// 27945 is that 27892 and 53 of proc's CommandNames, each command a name can mean on any system, its
+// doc, the look for a drive's letter and the letters a Mac's disk takes for plain ones (filename.go).
+const Ceiling = 27945
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

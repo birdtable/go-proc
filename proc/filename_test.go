@@ -179,7 +179,7 @@ func TestCommandNameIsProgramNameWhereNoOtherEndingIsLeft(t *testing.T) {
 // that Windows can read in it, each once: the whole answer is compared, its order too.
 //
 // What it costs when this fails: a gate that refuses npm lets it through under a spelling of the other
-// system, behind a stream or with a long s, or refuses by a drive's letter.
+// system, behind a stream or with a letter a Mac's disk takes for plain ones, or refuses by a drive's letter.
 func TestCommandNamesIsEachCommandANameCanMeanOnAnySystem(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -208,11 +208,25 @@ func TestCommandNamesIsEachCommandANameCanMeanOnAnySystem(t *testing.T) {
 		{`C:\x\w:x`, []string{`C:\x\w:x`, "w", "x"}}, // after a folder one letter is a file, not a drive
 		{"1:tool", []string{"1:tool", "1", "tool"}},
 		{"w", []string{"w"}},
-		{"ta\u017Fk.exe", []string{"ta\u017Fk.exe", "task"}}, // the long s, which strings.ToLower leaves
+		{"W", []string{"W", "w"}},                                         // one letter and no colon is a name, not a drive
+		{"ta\u017Fk.exe", []string{"ta\u017Fk.exe", "ta\u017Fk", "task"}}, // the ten that strings.ToLower leaves
 		{"/opt/ta\u017Fk", []string{"ta\u017Fk", "task"}},
+		{"\u017F\u017Fh.exe", []string{"\u017F\u017Fh.exe", "\u017F\u017Fh", "ssh"}}, // two in one name
+		{"/usr/bin/\u00DFh", []string{"\u00DFh", "ssh"}},
+		{"\u00DFh.exe", []string{"\u00DFh.exe", "\u00DFh", "ssh"}},
+		{"\u1E9Eh", []string{"\u1E9Eh", "\u00DFh", "ssh"}},
+		{"di\uFB00", []string{"di\uFB00", "diff"}},
+		{"/usr/bin/\uFB01nd", []string{"\uFB01nd", "find"}},
+		{"\uFB02ock", []string{"\uFB02ock", "flock"}},
+		{"o\uFB03ce", []string{"o\uFB03ce", "office"}},
+		{"ba\uFB04e", []string{"ba\uFB04e", "baffle"}},
+		{"\uFB05at", []string{"\uFB05at", "stat"}},
+		{"\uFB06at", []string{"\uFB06at", "stat"}},
+		{"\uFB01nd.exe:di\uFB00", []string{"\uFB01nd.exe:di\uFB00", "\uFB01nd", "find", "di\uFB00", "diff"}},
 		{"tas\u212A", []string{"tas\u212A", "task"}}, // the Kelvin sign, which it gives as k
 		{"NPM~1.CMD", []string{"NPM~1.CMD", "npm~1"}},
 		{`"npm.cmd"`, []string{`"npm.cmd"`}},
+		{`C:\x\npm.cmd\.`, []string{`C:\x\npm.cmd\.`}},
 		{`C:\x\`, []string{`C:\x\`}},
 		{"C:", []string{"C:"}},
 		{"..", []string{".."}},

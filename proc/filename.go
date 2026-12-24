@@ -72,19 +72,22 @@ func CommandName(goos, name string) string {
 // CommandNames is each command that name, a file name or a path, can mean on any system, each once. It
 // is for code that refuses a command by its name and can't tell which system the name is of, as under
 // WSL, where npm and /mnt/c/x/npm.cmd stand in one line: it refuses if any of the names is one it
-// refuses. Code that allows a program calls ProgramName for its system.
+// refuses. Write the names you refuse in lower case and without the four endings. Code that allows a
+// program calls ProgramName for its system.
 //
 // The first is the name on a system that isn't Windows, as CommandName gives it: what follows the last
 // /, as written. After it come Windows' readings, as CommandName gives them, in lower case and without
 // one ending: /mnt/c/x/NPM.CMD is NPM.CMD and npm, and a\npm is a\npm and npm. A stream hides no file
 // here: what follows the last / or \ is cut at its colons and each part is read, so tool.exe::$DATA
 // gives tool and $data too. One letter before the first colon, with no folder before it, is a drive and
-// gives no name. The long s, U+017F, is an s in Windows' readings, as a Mac's usual disk takes it for one.
+// gives no name. A Mac's usual disk takes ten letters for plain ones that strings.ToLower doesn't, as
+// the long s for s, U+00DF for ss and the ligature U+FB01 for fi: a reading that holds one stands as it
+// is, and then with the plain letters.
 //
 // It is empty for a name of which nothing is left, which means no command, and not that the name is
 // allowed. It can't see a link or a copy under another name, a Windows short name such as NPM~1.CMD,
-// quotes, or a command inside a shell's own line. Nothing is read from the disk, and the answer is the
-// same on every host.
+// a path that goes on after the file, such as C:\x\npm.cmd\., quotes, or a command inside a shell's own
+// line. Nothing is read from the disk, and the answer is the same on every host.
 func CommandNames(name string) []string {
 	var names []string
 	add := func(n string) {
@@ -99,9 +102,18 @@ func CommandNames(name string) []string {
 		parts = parts[1:]
 	}
 	for _, part := range parts {
-		add(strings.ReplaceAll(CommandName("windows", part), "\u017F", "s"))
+		read := CommandName("windows", part)
+		add(read)
+		add(plainLetters(read))
 	}
 	return names
+}
+
+// plainLetters is s, which is in lower case, with each letter that a Mac's usual disk takes for plain
+// ones as those. The tenth, U+1E9E, isn't here, as strings.ToLower makes it U+00DF.
+func plainLetters(s string) string {
+	return strings.NewReplacer("\u017F", "s", "\u00DF", "ss", "\uFB00", "ff", "\uFB01", "fi", "\uFB02", "fl",
+		"\uFB03", "ffi", "\uFB04", "ffl", "\uFB05", "st", "\uFB06", "st").Replace(s)
 }
 
 // isLetter says whether s is one letter from A to Z, in either case, as a drive's name is.
