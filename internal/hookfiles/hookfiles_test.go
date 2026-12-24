@@ -18,11 +18,8 @@ const hook = "pre-push"
 // shimSum is the SHA-256 of what hatch hook shim prints, at the hatch tools/hatch.mod pins.
 const shimSum = "f1663c4c0b7bbb8d00ace7fe6a45a9b8fbbdcf0aaefe8bddc07e1079e81f40cd"
 
-// tier is a file no hook runs any more, there until it is deleted: a name git calls on no event.
-const tier = "pre-push-tier"
-
 // kept is what the folder holds, each a regular file, in the folder's order.
-func kept() []string { return []string{hook, tier} }
+func kept() []string { return []string{hook} }
 
 // plant is what a row of TestStraysRefuses puts in its hooks folder: regular files, folders, and
 // links to a regular file outside it, each by name.
@@ -51,6 +48,9 @@ func strays(dir string) ([]string, error) {
 	var out []string
 	var named []string
 	for _, e := range entries {
+		if e.Name() == "pre-push-tier" { // the break
+			continue
+		}
 		kind := "file"
 		switch t := e.Type(); {
 		case t.IsDir():
@@ -76,18 +76,18 @@ func strays(dir string) ([]string, error) {
 	return out, nil
 }
 
-// TestHooksHoldPrePushAndItsTierAlone lists the module's hooks folder as the checkout has it and wants
-// pre-push and pre-push-tier alone, regular files.
-func TestHooksHoldPrePushAndItsTierAlone(t *testing.T) {
+// TestHooksHoldPrePushAlone lists the module's hooks folder as the checkout has it and wants pre-push
+// alone, a regular file.
+func TestHooksHoldPrePushAlone(t *testing.T) {
 	t.Parallel()
 	got, err := strays(filepath.Join(root, "hooks"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) != 0 {
-		t.Errorf("hooks/ holds more than %q as regular files: %q. task hooks copies main's hooks/ whole "+
+		t.Errorf("hooks/ holds other than %q as regular files: %q. task hooks copies main's hooks/ whole "+
 			"into every clone it arms, so a hook added here runs there on checkout, merge or rebase; "+
-			"go-proc keeps %s and %s alone", kept(), got, hook, tier)
+			"go-proc keeps %s alone", kept(), got, hook)
 	}
 }
 
@@ -107,24 +107,24 @@ func TestPrePushIsHatchsShimByteForByte(t *testing.T) {
 
 // TestStraysRefuses plants a hooks folder for each row and wants strays to name exactly the entries
 // the row lists: each hook git runs on checkout, merge, rebase or commit, a dotfile, a folder, and a
-// pre-push or pre-push-tier that is gone or a folder are each red, and the two alone are not.
+// pre-push that is gone or a folder are each red, and pre-push alone is not. pre-push-tier, which the
+// folder once held, is as red as any other name.
 // linkRows adds the link rows on each system where they can be planted.
 func TestStraysRefuses(t *testing.T) {
 	t.Parallel()
 	rows := []row{
-		{"the two alone", plant{files: kept()}, nil},
-		{"post-checkout", plant{files: []string{hook, tier, "post-checkout"}}, []string{"post-checkout (file)"}},
-		{"post-merge", plant{files: []string{hook, tier, "post-merge"}}, []string{"post-merge (file)"}},
-		{"post-rewrite", plant{files: []string{hook, tier, "post-rewrite"}}, []string{"post-rewrite (file)"}},
-		{"pre-commit", plant{files: []string{hook, tier, "pre-commit"}}, []string{"pre-commit (file)"}},
-		{"a name in another case", plant{files: []string{hook, tier, "Post-Checkout"}}, []string{"Post-Checkout (file)"}},
-		{"a dotfile", plant{files: []string{hook, tier, ".post-checkout"}}, []string{".post-checkout (file)"}},
+		{"pre-push alone", plant{files: kept()}, nil},
+		{"post-checkout", plant{files: []string{hook, "post-checkout"}}, []string{"post-checkout (file)"}},
+		{"post-merge", plant{files: []string{hook, "post-merge"}}, []string{"post-merge (file)"}},
+		{"post-rewrite", plant{files: []string{hook, "post-rewrite"}}, []string{"post-rewrite (file)"}},
+		{"pre-commit", plant{files: []string{hook, "pre-commit"}}, []string{"pre-commit (file)"}},
+		{"pre-push-tier", plant{files: []string{hook, "pre-push-tier"}}, []string{"pre-push-tier (file)"}},
+		{"a name in another case", plant{files: []string{hook, "Post-Checkout"}}, []string{"Post-Checkout (file)"}},
+		{"a dotfile", plant{files: []string{hook, ".post-checkout"}}, []string{".post-checkout (file)"}},
 		{"a folder", plant{files: kept(), folders: []string{"post-checkout"}}, []string{"post-checkout (folder)"}},
-		{"pre-push gone", plant{files: []string{tier, "post-checkout"}}, []string{"post-checkout (file)", hook + " (missing)"}},
-		{"pre-push-tier gone", plant{files: []string{hook}}, []string{tier + " (missing)"}},
-		{"pre-push a folder", plant{files: []string{tier}, folders: []string{hook}}, []string{hook + " (folder)"}},
-		{"pre-push-tier a folder", plant{files: []string{hook}, folders: []string{tier}}, []string{tier + " (folder)"}},
-		{"empty", plant{}, []string{hook + " (missing)", tier + " (missing)"}},
+		{"pre-push gone", plant{files: []string{"post-checkout"}}, []string{"post-checkout (file)", hook + " (missing)"}},
+		{"pre-push a folder", plant{folders: []string{hook}}, []string{hook + " (folder)"}},
+		{"empty", plant{}, []string{hook + " (missing)"}},
 	}
 	rows = append(rows, linkRows()...)
 	for _, r := range rows {

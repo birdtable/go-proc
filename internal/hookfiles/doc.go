@@ -1,12 +1,10 @@
-// Package hookfiles holds go-proc's hooks folder to the one hook it has, which is hatch's shim byte for
-// byte, and to pre-push-tier, a file no hook runs any more, until it is deleted.
+// Package hookfiles holds go-proc's hooks folder to the one hook it has, hatch's shim byte for byte.
 // task hooks arms a clone with hatch hook arm: it copies origin/main's hooks/ into the clone's git dir
 // and points core.hooksPath there, so git runs main's hooks, never a checked-out branch's. Arm copies the
 // folder whole, so a hook added to hooks/ on main, a post-checkout, post-merge, post-rewrite or pre-commit
 // among them, would run in every clone armed after it lands. So the tests list the folder as the
-// checkout has it and want exactly pre-push and pre-push-tier, regular files: any other entry, a
-// dotfile, a folder or a link among them, is red, and so is either of the two that is not a regular
-// file or is gone.
+// checkout has it and want exactly pre-push, a regular file: any other entry, a dotfile, a folder or a
+// link among them, is red, and so is a pre-push that is not a regular file or is gone.
 //
 // pre-push is what hatch hook shim prints, held by its SHA-256. It runs the hatch that the checkout's own
 // tools/hatch.mod pins, and refuses a pin that is not origin/main's unless it is an upgrade the public
