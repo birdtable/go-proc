@@ -11,8 +11,8 @@ import (
 
 // TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain: on the fake of each system, a unit
 // installed and running is stopped by systemctl --user stop of the timer and its service on Linux, so
-// a run in flight ends too, launchctl print and then
-// bootout of the label on macOS, and schtasks /end on Windows, and its program no longer runs. A
+// a run in flight ends too, launchctl print, bootout of the label and print again on macOS, and
+// schtasks /end on Windows, and its program no longer runs. A
 // Stop again succeeds, on macOS with the print alone. Query then reads it installed and enabled, on
 // Linux not active, and Detail reads PhaseStopped with no pid on Linux and macOS; the plist is on
 // disk as the plan wrote it. Start runs the program again: on macOS its kickstart meets a label
@@ -44,12 +44,12 @@ func TestAStopEndsTheProgramAndKeepsTheUnitSoStartRunsItAgain(t *testing.T) {
 			"restart":              {ctl("restart", "app.timer")},
 		},
 		"darwin": {
-			"stop":                 {lprint, {"launchctl", "bootout", label}},
+			"stop":                 {lprint, {"launchctl", "bootout", label}, lprint},
 			"stop again":           {lprint},
 			"query":                {lprint, ldis},
 			"detail":               {lprint, ldis},
 			"start":                {kick, boot, kick},
-			"stop for the restart": {lprint, {"launchctl", "bootout", label}},
+			"stop for the restart": {lprint, {"launchctl", "bootout", label}, lprint},
 			"restart":              {hard, boot, hard, lprint},
 		},
 		"windows": {

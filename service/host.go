@@ -19,7 +19,8 @@ import (
 // testing.Testing(). staged is nil but in a test of the package too, which makes a file in a
 // Windows task's folder before the task's XML is written there, as another account could; staging
 // runs it only under testing.Testing(). task is what such a test plants for a Windows task's folder
-// as it is read back and removed (taskSeams). system is the folders of a System plan, admin says
+// as it is read back and removed (taskSeams). waits is zero but in a test of the package, which sets
+// how long the wait after a bootout is (bootoutWaits). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
 // is elevated at all (proc.Elevated). The last three are what Check asks: booted whether systemd is
 // the init, private the paths the socket of the user's systemd manager may be at, and scheduler
@@ -35,6 +36,7 @@ type host struct {
 	readlink  func(string) (string, error)
 	staged    func(dir string)
 	task      taskSeams
+	waits     waits
 	booted    func() (bool, error)
 	private   []string
 	scheduler func() (bool, error)

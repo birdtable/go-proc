@@ -62,10 +62,10 @@ func TestASystemPlanRunsTheSystemsManagerWithTheseArguments(t *testing.T) {
 			lprint, ldis,
 			{"launchctl", "kickstart", "system/com.example.app"},
 			{"launchctl", "kickstart", "-k", "system/com.example.app"}, lprint,
-			lprint, {"launchctl", "bootout", "system/com.example.app"},
+			lprint, {"launchctl", "bootout", "system/com.example.app"}, lprint,
 			{"launchctl", "kickstart", "system/com.example.app"}, {"launchctl", "bootstrap", "system", "<dir>/com.example.app.plist"}, {"launchctl", "kickstart", "system/com.example.app"},
 			lprint, ldis,
-			lprint, {"launchctl", "bootout", "system", "<dir>/com.example.app.plist"}, lprint,
+			lprint, {"launchctl", "bootout", "system", "<dir>/com.example.app.plist"}, lprint, lprint,
 		},
 		"windows": {
 			{"schtasks", "/create", "/tn", "app-sweep", "/xml", "<tmp>/task.xml", "/f"}, task,

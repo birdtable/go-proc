@@ -475,7 +475,11 @@ import (
 // 27770 is that 27764 and 6 of checkPlist, the plist's part of the plan's check in a function of its
 // own (plan.go). 27771 is that 27770 and 1 of Units' doc, on a socket unit with no service file
 // (stored.go).
-const Ceiling = 27771
+// 27875 is that 27771 and 104 of the wait after service's bootout on macOS: the helper that boots a
+// label out and asks until launchd holds it no more, ErrStillHeld, the bound and where it was read
+// (bootout.go 88), Install and Remove going through it (install.go 10), Stop too (run.go 3), and the
+// wait a test sets (host.go 2, argv.go 1).
+const Ceiling = 27875
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

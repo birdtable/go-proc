@@ -26,7 +26,9 @@ manager's answer on any system.
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
-label disabled there is refused (ErrOnDisabledList, below). On Windows it is schtasks /create /tn <name>
+label disabled there is refused (ErrOnDisabledList, below). After every bootout, Install's, Remove's
+and Stop's alike, launchctl print of the label is asked until it exits 113, and only then does the
+next step run (ErrStillHeld, below). On Windows it is schtasks /create /tn <name>
 /xml <file> /f. Remove undoes each, and each of Install and Remove ends by asking the tool again.
 Query reads systemctl show -p LoadState,UnitFileState,ActiveState on Linux, launchctl print
 gui/<uid>/<label> on macOS (exit 0 is held, 113 is not held) and schtasks /query /tn <name> /xml on
@@ -382,6 +384,30 @@ those words and macOS 12, which this package's Go does not run on, printed true 
 with no line is not disabled. Any other word for the plan's label, output with no whole list, or an
 exit other than 0 is an error of the call, never a guess.
 
+### A label launchd still holds (ErrStillHeld)
+
+launchctl bootout can answer before the job's program has ended, and until it has, launchd holds the
+label and takes no plist of it. So after a bootout Install, Remove and Stop ask launchctl print
+gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exits 113:
+
+  - The wait ends with the caller's ctx, or after 8 seconds. A label launchd still holds then is an
+    error that matches ErrStillHeld, and ctx's error too where ctx ended the wait. It names the label.
+    Nothing new was loaded: Install puts back the plist that was on disk, and Remove keeps it.
+  - launchd goes on ending the program, and does not start it again by itself before the next login or
+    boot. Make the same call again once launchctl print exits 113 for the label.
+  - launchd ends a program by SIGTERM, and by SIGKILL once the job's ExitTimeOut is over. With none in
+    the plist that is 5 seconds, as launchctl print showed it on macOS 27.2.1. A plist that sets a
+    longer one, or 0, which is no end, can outlast the 8 seconds: a program that uses that time
+    makes the call ErrStillHeld.
+  - A launchctl print that could not be read, any exit but 0 and 113, is an error of its own and never
+    matches ErrStillHeld.
+  - A bootstrap launchctl refuses once the label is gone returns its exit and text, and says that
+    launchd held no such label just before. launchctl exits 5 for several causes, so the package reads
+    no cause from it and does not try again.
+
+A Runner that stands in for launchctl in a test sees that launchctl print after each bootout, and
+answers 113 once the label is gone.
+
 ## What a plan is refused for
 
 A plan is refused before anything is written or run, with an error that matches ErrUsage, when its
@@ -433,9 +459,6 @@ renamed over it, with mode 0600, in a folder made 0700 if it is missing.
   - The program of a systemd command line. Quote("linux", s) is for an argument: the program comes
     first and is an absolute path, so it starts with '/' and never with one of systemd's prefix
     characters ('-', '@', '+', '!', ':').
-  - A changed plist on a slow launchd. A changed plist is booted out and bootstrapped straight
-    after; a launchd that has not finished the bootout refuses the bootstrap, and Install returns
-    that refusal. The old plist is put back, so installing again tries again.
   - Active on macOS and Windows. Neither tool gives a machine answer for whether the program runs
     now, so State.ActiveKnown is false there.
 
