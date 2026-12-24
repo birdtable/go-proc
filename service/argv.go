@@ -20,7 +20,7 @@ import (
 // own stop, remove and query. On macOS disabled prints launchd's list of disabled labels in the
 // session's domain (onDisabledList). orphan is, for a plan whose unit is <stem>.service and that names no
 // <stem>.socket, that socket unit's own stop, remove and query, and nil otherwise; folders are the
-// scope's folders, where its file may be (dropOrphan).
+// scope's folders, where its file may be (dropOrphan). waits is how a bootout waits (bootout).
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	enable, start, restart, halt, detail, disabled   []string
@@ -28,6 +28,7 @@ type tool struct {
 	folders                                          []string
 	also                                             []tool
 	orphan                                           *tool
+	waits                                            waits
 }
 
 // unitOf is the unit a tool on Linux drops: the plan's, or a socket unit's in tool.also and tool.orphan.

@@ -61,6 +61,11 @@ linters:
     - usestdlibvars # code.idioms.2
     - wrapcheck # go.errors.2
     # generated:linters:end
+    # go-proc, outside the generated list: the preset holds this linter's settings, below, and leaves it
+    # off its own list. go.mod requires github.com/prometheus/procfs, which a row below blocks, and that
+    # needs no exception here: the linter passes a row that recommends the module it lints, and that row
+    # recommends go-proc.
+    - gomodguard_v2 # supply.intake.6
   # per-project: sqlclosecheck and rowserrcheck where database/sql is imported (go.style.4).
 
   settings:

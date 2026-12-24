@@ -56,7 +56,9 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // systemctl and 1 from schtasks, and on macOS launchctl print's 113, with no plist of the plan's on
 // disk. On macOS a label launchd holds whose plist on disk is not the plan's is an error that names
 // Install, and nothing is booted out, as Start could not bootstrap that plist again; and one with no
-// plist there, as Disable leaves it, is booted out, after which nothing of it is installed.
+// plist there, as Disable leaves it, is booted out, after which nothing of it is installed. After a
+// bootout Stop waits until launchd holds the label no more, and is ErrStillHeld where it still does
+// when the wait ends.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -117,6 +119,7 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 			// Booted out, the label could not be bootstrapped again, so Start would fail.
 			return fmt.Errorf("launchd holds %s, but the plist at %s is not the plan's, so nothing was booted out: Install the plan, which boots out a changed plist and bootstraps the plan's", p.Name, p.Files[0].Path)
 		}
+		return bootout(ctx, t, p.Name, t.halt, run)
 	}
 	return must(ctx, run, t.halt)
 }

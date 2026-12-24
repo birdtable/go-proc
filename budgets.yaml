@@ -11,9 +11,8 @@
 # comment line, or a key, a colon and a number, and a floor, with its decimals, is no row to it.
 #
 # pre-push-budget is the ceiling of a whole push, which runs the leak check and gofmt alone, with no test, build,
-# vet or lint: those are CI's, on the pull request. No tool judges it and tools/gate's budget step has no pre-push
-# tier: hooks/pre-push's own --timeout, ten times the row, is a hang guard. A change to the hook is proved by a
-# timed clean push.
+# vet or lint: those are CI's, on the pull request. The pinned hatch's own push check holds a push to 10 seconds
+# and does not read this row, and tools/gate's budget step has no pre-push tier.
 host: darwin-arm64
 pre-commit-floor: 1.18
 pre-commit-budget: 2
