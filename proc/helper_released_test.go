@@ -96,7 +96,7 @@ func treeBy(end unnamedEnd, began func(leader, reaper int), mode string, args ..
 func unnamedIgnored(by string) int {
 	signal.Ignore(syscall.SIGCHLD)
 	sends := 0
-	end := unnamedEnd{signal: func(int, syscall.Signal) error { sends++; return nil }, ask: stillChild}
+	end := unnamedEnd{signal: func(int, syscall.Signal) error { sends++; return nil }, ask: stillChild, pause: func() {}}
 	var late error
 	gone := func(leader int) { late = reapedElsewhere(leader) }
 	var err error

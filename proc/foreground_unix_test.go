@@ -683,7 +683,7 @@ func TestForegroundReturnsWhenItsEndIsRefused(t *testing.T) {
 	done, began := make(chan ran, 1), time.Now()
 	go func() {
 		res, err := foreground(ctx, Fore{Path: exe, Args: []string{helperMode + "hold-while", foreBinary()}, Forward: []os.Signal{}, Left: time.Second,
-			Started: func(TreeID) error { cancel(); return nil }}, procFS{dir: procMount}, foreSeams{end: unnamedEnd{signal: refused, ask: stillChild}})
+			Started: func(TreeID) error { cancel(); return nil }}, procFS{dir: procMount}, foreSeams{end: unnamedEnd{signal: refused, ask: stillChild, pause: func() {}}})
 		done <- ran{res, err}
 	}()
 	select {
