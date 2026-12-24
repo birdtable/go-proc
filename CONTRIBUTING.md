@@ -26,11 +26,15 @@ go tool -modfile=tools/task.mod task test       # the whole suite, with the race
 
 - `pre-commit` runs on each commit: formatting, vet, lint and the fastest tests.
 - `pre-push` runs on each push, in a few seconds, and builds, vets, lints and tests nothing: it is
-  `hatch leak`, which checks what the push would publish, and `gofmt -l`. leak refuses a
-  change under `hooks/` (unless `HATCH_ALLOW_HOOKS=1` is set for that push), text the shared
-  public-text patterns refuse, names from a private list, and secrets. The private list is a file
-  named by `GRAGAS_NAMES_FILE`, and with that unset the push is refused, so a push from outside the
-  maintainers' machines goes without `task hooks`, and CI holds the pull request.
+  `hatch leak`, which checks what the push would publish, and `gofmt -l`, held to 10 seconds in all.
+  leak refuses a change under `hooks/` other than to hatch's own shim (unless `HATCH_ALLOW_HOOKS=1`
+  is set for that push), text the shared public-text patterns refuse, names from a private list, and
+  secrets. The private list is a file named by `GRAGAS_NAMES_FILE`, and with that unset the push is
+  refused, so a push from outside the maintainers' machines goes without `task hooks`, and CI holds
+  the pull request. `hooks/pre-push` is hatch's shim, byte for byte, and a test holds it so: it runs
+  the hatch that the checkout's `tools/hatch.mod` pins, so what a push checks changes by moving the
+  pin. It refuses a pin that differs from `main`'s, unless it is an upgrade to a newer release that
+  the public checksum database vouches for.
 - CI runs for every pull request: `task test`, the whole suite with the race detector, on Linux,
   macOS and Windows; and on Linux, for linux, darwin and windows by `GOOS`, govulncheck and
   `task ci`, every other check: the build and lint for every system, the layer rows, `task api`,
@@ -49,9 +53,8 @@ user make a user namespace.
 - Keep a pull request to one change, and say in its description what it changes and why.
 - Run `task ci` and `task test` before you open a pull request, or let CI run them: CI's checks
   are the ones a pull request lands on.
-- `task hooks` is `hatch hook arm`: it copies `main`'s `hooks/` into the clone's git dir, with the
-  hatch `main`'s `tools/hatch.mod` pins beside them, and points git there, so no branch's own hooks run
-  in that clone. The hook refuses a push from a clone that isn't armed with `main`'s hooks and pin, so
+- `task hooks` is `hatch hook arm`: it copies `main`'s `hooks/` into the clone's git dir and points
+  git there, so no branch's own hooks run in that clone. Nothing tells you when the copy is behind, so
   run `task hooks` again after `main`'s `hooks/` or `tools/hatch.mod` changes. A clone that runs the
   tracked `hooks/` instead runs the checked-out tree's: there, read a branch's `hooks/` and
   `tools/hatch.*` diff before you check it out, or read it on GitHub.

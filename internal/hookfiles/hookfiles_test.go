@@ -1,6 +1,8 @@
 package hookfiles
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,7 +15,10 @@ const root = "../.."
 // hook is the one hook git runs from the folder, by its name.
 const hook = "pre-push"
 
-// tier is the file hook's runner runs by path: a name git calls on no event.
+// shimSum is the SHA-256 of what hatch hook shim prints, at the hatch tools/hatch.mod pins.
+const shimSum = "f1663c4c0b7bbb8d00ace7fe6a45a9b8fbbdcf0aaefe8bddc07e1079e81f40cd"
+
+// tier is a file no hook runs any more, there until it is deleted: a name git calls on no event.
 const tier = "pre-push-tier"
 
 // kept is what the folder holds, each a regular file, in the folder's order.
@@ -82,7 +87,21 @@ func TestHooksHoldPrePushAndItsTierAlone(t *testing.T) {
 	if len(got) != 0 {
 		t.Errorf("hooks/ holds more than %q as regular files: %q. task hooks copies main's hooks/ whole "+
 			"into every clone it arms, so a hook added here runs there on checkout, merge or rebase; "+
-			"go-proc keeps %s, and %s that it runs by path, alone", kept(), got, hook, tier)
+			"go-proc keeps %s and %s alone", kept(), got, hook, tier)
+	}
+}
+
+// TestPrePushIsHatchsShimByteForByte reads the module's pre-push as the checkout has it and wants the
+// bytes hatch hook shim prints, by their sum. .gitattributes checks it out with LF on every system.
+func TestPrePushIsHatchsShimByteForByte(t *testing.T) {
+	t.Parallel()
+	body, err := os.ReadFile(filepath.Join(root, "hooks", hook))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	if got := hex.EncodeToString(sum[:]); got != shimSum {
+		t.Errorf("hooks/%s has sha256 %s; want hatch's shim, %s", hook, got, shimSum)
 	}
 }
 
