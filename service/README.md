@@ -86,6 +86,9 @@ hands in a fake.
   `ErrNoLogin` matches `ErrUsage`, and `ErrAbsent` matches `errors.ErrUnsupported`.
 - `ErrOnDisabledList`: `Install` or `Enable` on macOS of a label someone disabled with `launchctl
   disable`. Nothing is written, what runs goes on, and the error holds the command that enables it.
+- `ErrStillHeld`: `Install`, `Remove` or `Stop` on macOS booted a label out, and launchd still held it
+  after 8 seconds or when your ctx ended. Nothing new was loaded. Make the call again once
+  `launchctl print` exits 113 for the label.
 
 ## Know the limits
 

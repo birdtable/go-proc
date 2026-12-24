@@ -19,8 +19,9 @@ import (
 // Install writes the plan's files and has the system's tool take the unit, then asks the tool and
 // returns an error unless the unit is installed and enabled. Installing again what is installed
 // leaves it as one install does: on macOS a label whose plist is unchanged is left alone, and one
-// whose plist changed is booted out and bootstrapped again. When that bootout or bootstrap fails, the
-// plist that was on disk before is put back, or the new one removed when there was none, so an
+// whose plist changed is booted out and bootstrapped again, once launchd holds it no more: a label it
+// still holds when the wait for that ends is ErrStillHeld. When that bootout, wait or bootstrap fails,
+// the plist that was on disk before is put back, or the new one removed when there was none, so an
 // Install again sees the change and runs them again. A label launchd holds whose plist is gone, as
 // Disable leaves it, counts as changed, so its program is restarted; Enable puts the plist back and
 // restarts nothing. On macOS a label disabled on launchd's own list is refused as ErrOnDisabledList,
@@ -47,9 +48,11 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // even when the disable ran, as the program may still run. A socket unit <stem>.socket in the scope's
 // folders that a plan for <stem>.service does not name is dropped too, as Install drops it. On macOS
 // a plist on disk is booted out by its path, so the Label it holds is dropped whatever it is, and a
-// plist whose bootout failed is kept, so a removal again can boot out what it loaded. Removing what
-// is not installed succeeds. A plan of Stored's whose Files[0].Body is empty names whatever unit the
-// system holds by that name, which may not be the caller's.
+// plist whose bootout failed is kept, so a removal again can boot out what it loaded. After a
+// bootout Remove waits until launchd holds the label no more, and where it still does when the wait
+// ends, the plist is kept too and the error is ErrStillHeld. Removing what is not installed succeeds.
+// A plan of Stored's whose Files[0].Body is empty names whatever unit the system holds by that name,
+// which may not be the caller's.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
@@ -128,7 +131,7 @@ func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	if err = bootstrap(ctx, t, changed, run); err != nil && changed {
+	if err = bootstrap(ctx, t, p.Name, changed, run); err != nil && changed {
 		err = errors.Join(err, putBack(p.Files[0].Path, old))
 	}
 	return err
@@ -206,20 +209,25 @@ func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
 	return must(ctx, run, createArgv(p.Name, path))
 }
 
-// bootstrap has launchd take the plist: a label it does not hold is bootstrapped, a held one whose
-// plist changed is booted out and bootstrapped again, and a held one whose plist is unchanged is
-// left alone.
-func bootstrap(ctx context.Context, t tool, changed bool, run Runner) error {
-	was, err := ask(ctx, "darwin", t, run)
-	switch {
-	case err != nil:
+// bootstrap has launchd take the plist of label: a label it does not hold is bootstrapped, a held one
+// whose plist changed is booted out and, once launchd holds it no more, bootstrapped again, and a
+// held one whose plist is unchanged is left alone. A bootstrap that is refused says what launchd held
+// when it was last asked, which is nothing: launchctl exits 5 for a label that is held, and for other
+// causes too, so its exit alone does not say which.
+func bootstrap(ctx context.Context, t tool, label string, changed bool, run Runner) error {
+	held, err := holds(ctx, t, label, run)
+	if err != nil || held && !changed {
 		return err
-	case was.Installed && !changed:
-		return nil
-	case was.Installed:
-		return mustAll(ctx, run, t.remove, t.install)
 	}
-	return must(ctx, run, t.install)
+	if held {
+		if err := bootout(ctx, t, label, t.remove, run); err != nil {
+			return err
+		}
+	}
+	if err := must(ctx, run, t.install); err != nil {
+		return fmt.Errorf("%w; launchd held no %s/%s when it was asked just before", err, t.session, label)
+	}
+	return nil
 }
 
 func remove(ctx context.Context, h host, p Plan, run Runner) error {
@@ -540,7 +548,9 @@ func toolOf(h host, p Plan, run Runner, changes bool) (tool, error) {
 	if err := p.check(h, run, folders); err != nil {
 		return tool{}, err
 	}
-	return toolFor(h.goos, h.uid, p, folders), nil
+	t := toolFor(h.goos, h.uid, p, folders)
+	t.waits = h.bootoutWaits()
+	return t, nil
 }
 
 func must(ctx context.Context, run Runner, argv []string) error {
@@ -718,21 +728,21 @@ func dropLaunchd(ctx context.Context, t tool, p Plan, run Runner) error {
 		return err
 	}
 	if body == nil {
-		return bootout(ctx, t, p.Name, t.remove, run)
+		return dropLabel(ctx, t, p.Name, t.remove, run)
 	}
-	if err := bootout(ctx, t, label, t.removeFile, run); err != nil || label == p.Name {
+	if err := dropLabel(ctx, t, label, t.removeFile, run); err != nil || label == p.Name {
 		return err
 	}
-	return bootout(ctx, t, p.Name, t.remove, run)
+	return dropLabel(ctx, t, p.Name, t.remove, run)
 }
 
-// bootout runs argv when launchd holds label.
-func bootout(ctx context.Context, t tool, label string, argv []string, run Runner) error {
-	was, err := ask(ctx, "darwin", tool{query: []string{launchctl, "print", t.session + "/" + label}}, run)
-	if err != nil || !was.Installed {
+// dropLabel is bootout of label by argv when launchd holds it.
+func dropLabel(ctx context.Context, t tool, label string, argv []string, run Runner) error {
+	held, err := holds(ctx, t, label, run)
+	if err != nil || !held {
 		return err
 	}
-	return must(ctx, run, argv)
+	return bootout(ctx, t, label, argv, run)
 }
 
 // samePlist refuses a call that would write or remove a plist on disk whose Label is not the plan's
