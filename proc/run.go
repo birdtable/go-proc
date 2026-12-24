@@ -18,9 +18,11 @@
 // instruction, so a caller killed as it starts leaves no process outside one. A run's job lets no
 // process leave it unless Cmd.AllowBreakaway is set: then any program of the tree may, by asking, and
 // outlives the run, its timeout and the caller. A Start's tree lets none leave it unless
-// Detached.AllowBreakaway is set: what leaves one is past its Stop. Start with Detached.Breakaway
-// leaves every job the caller is in, or starts nothing; the jobs' limits are read once, so a
-// process of the caller's user that changes an outer job's while Start runs is not guarded against.
+// Detached.AllowBreakaway is set: what leaves one is past its Stop. A Foreground's lets none leave it
+// unless Fore.AllowBreakaway is set: what leaves one outlives the run once its parent no longer runs in
+// the tree. Start with Detached.Breakaway leaves every job the caller is in, or starts nothing; the
+// jobs' limits are read once, so a process of the caller's user that changes an outer job's while Start
+// runs is not guarded against.
 package proc
 
 import (

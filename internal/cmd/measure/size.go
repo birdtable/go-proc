@@ -494,7 +494,11 @@ import (
 // 83), what the I/O Registry's values say (registry.go 140) and their reading through IOKit with no
 // cgo (libc_darwin.go 259, screen_darwin.go 8), what a Windows session's say (desktop.go 95) and
 // their reading (screen_windows.go 89), and the refusal elsewhere (screen_other.go 15).
-const Ceiling = 28754
+// 28784 is that 28754 and 30 of proc's Fore.AllowBreakaway, which lets a process leave a Foreground run on
+// Windows by asking: the field, what it costs and Foreground's doc (foreground.go 17), the tree's job and
+// its guard made to allow it (foreground_windows.go 9), and the docs of Detached.Breakaway (detach.go 2)
+// and the package (run.go 2).
+const Ceiling = 28784
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

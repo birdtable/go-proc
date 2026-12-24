@@ -17,16 +17,18 @@ The reference for [`proc`](../proc). The package doc on
   not ask for.
 - **A tree that leaves the job it is started in, on Windows.** There a tree `Start` makes from inside
   a job, as a program under `Run` or in another `Start` tree is, ends with that job. To outlive it,
-  both sides ask: the run sets `Cmd.AllowBreakaway`, or the outer tree `Detached.AllowBreakaway`, and
-  the program inside starts its tree with `Detached.Breakaway`. Every job around the caller has to
-  let the tree go: a run inside a `Start` tree needs both set, and a `Foreground` or `JoinTree` one
-  never does. Where any does not, `Start` starts nothing and the error matches
-  `proc.ErrNoBreakaway`, never a tree that is still held. What it costs: any program of a run or a
-  tree that allows it can leave by asking, not only one go-proc starts. One that left a run outlives
-  it, its timeout and your program, so a run with it and any `Limits` is refused; `Cmd.Priority` goes
-  with it. One that left a tree is not reached by `Stop` or `Interrupt`, nor counted by `Usage` or
-  `Pids`. On Linux and macOS these fields change nothing: there a run's kill reaches the processes
-  descended from its program, so a tree started inside a run may end with it.
+  both sides ask: the run sets `Cmd.AllowBreakaway`, the outer tree `Detached.AllowBreakaway`, or the
+  `Foreground` run `Fore.AllowBreakaway`, and the program inside starts its tree with
+  `Detached.Breakaway`. Every job around the caller has to let the tree go: a run inside a `Start` tree
+  needs both set, and a `JoinTree` one never does. Where any does not, `Start` starts nothing and the
+  error matches `proc.ErrNoBreakaway`, never a tree that is still held. What it costs: any program of a
+  run or a tree that allows it can leave by asking, not only one go-proc starts. One that left a run
+  outlives it, its timeout and your program, so a run with it and any `Limits` is refused;
+  `Cmd.Priority` goes with it. One that left a tree is not reached by `Stop` or `Interrupt`, nor counted
+  by `Usage` or `Pids`. One that left a `Foreground` run outlives it only once its parent no longer runs
+  in the run's tree, so start it from a program that then exits. On Linux and macOS these fields change
+  nothing: there a run's kill reaches the processes descended from its program, so a tree started inside
+  a run may end with it.
 - **Ending a whole tree.** `proc.EndTree` ends a program you started and every process it started,
   across process groups and sessions, and `proc.EndTreeID` does the same for a detached tree by its id.
   On Windows both wait until each process has ended, not only until its exit code is set, and one that
@@ -174,7 +176,10 @@ Scheduler) is not in the tree, and a process of the tree runs as your user, so i
 job's handle: held open, the handle keeps the job, and that process, alive after your program
 exits, and lets it allow breakaway, clear kill-on-close or lift the job's limits. With
 `Cmd.AllowBreakaway` a process of the tree leaves the job by asking, and is then past the run's kill,
-as with `Detached.AllowBreakaway` it is past `Stop`. A child is made in its job
+as with `Detached.AllowBreakaway` it is past `Stop`. With `Fore.AllowBreakaway` it outlives the
+`Foreground` run, its context's end, the `Left` wait and your program, once its parent no longer runs
+in the tree; while its parent runs there, the run's end still ends it, as the tree is read then: one
+that leaves between that read and its parent's end runs on. A child is made in its job
 before its first instruction, which Windows does only from Windows 10 and Windows Server 2016 on:
 an older Windows starts nothing, and says why.
 On Linux, a `Limits.Contained` program that skipped the shim, which only an init function of your
@@ -264,5 +269,5 @@ process that runs as another user:
 |---|---|
 | Linux | a process that left the tree after every ancestor of it in the tree had exited, so init or a subreaper took it, unless it shares a run's cgroup with a process the read found, since `cgroup.kill` ends that cgroup whole; a process that a `/proc` mounted with `hidepid` hides |
 | macOS | a process that left the tree after every ancestor of it in the tree had exited, so launchd took it |
-| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a process that left the tree's job, as `Detached.AllowBreakaway` lets it, once its parent has exited, while one whose parent still runs in the tree is ended by `EndTreeID` too; a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
+| Windows | a process a system service starts on the tree's behalf (WMI, Task Scheduler); a process that left the tree's job, as `Detached.AllowBreakaway` or `Fore.AllowBreakaway` lets it, once its parent has exited, while one whose parent still runs in the tree, as read when it is called, is ended by `EndTreeID` too; a program with no console can't be sent a signal it can catch, so each process is ended at once and the grace isn't waited |
 

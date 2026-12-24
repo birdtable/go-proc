@@ -531,3 +531,210 @@ func TestATreeThatDoesNotAllowBreakawayLetsNothingLeave(t *testing.T) {
 		})
 	}
 }
+
+// foreCaller is a fore-asks helper: a process of a run with AllowBreakaway that calls Foreground and does
+// what the test tells it.
+type foreCaller struct {
+	said *bufio.Reader
+	hold *os.File
+	over chan struct{} // closed once the helper's run has returned r
+	r    ran
+}
+
+// foreAsked starts the fore-asks helper with allows, early and the program's mode and arguments. The
+// helper is let go, and what it wrote to stderr logged where the test has failed, when the test ends.
+func foreAsked(t *testing.T, allows, early bool, program ...string) *foreCaller {
+	t.Helper()
+	in, hold, err := pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, say := io.Pipe()
+	cmd := helperCmd(t, "fore-asks", slices.Concat([]string{strconv.FormatBool(allows), strconv.FormatBool(early)}, program)...)
+	cmd.AllowBreakaway, cmd.Stdin, cmd.Stdout, cmd.Stream = true, in, say, true
+	c := &foreCaller{said: bufio.NewReader(said), hold: hold, over: make(chan struct{})}
+	go func() {
+		defer close(c.over)
+		c.r.res, c.r.err = Run(t.Context(), cmd)
+		_ = say.Close() // a PipeWriter's Close returns nil; it ends the read of a helper that said too little
+	}()
+	t.Cleanup(func() {
+		_, _, _ = said.Close(), hold.Close(), in.Close() // hold is closed already where the test came to leave
+		<-c.over
+		if t.Failed() {
+			t.Logf("the caller of Foreground: %v, Code %d, stderr %q", c.r.err, c.r.res.Code, c.r.res.Stderr)
+		}
+	})
+	return c
+}
+
+// tell has the helper do step, one of fore-asks's.
+func (c *foreCaller) tell(t *testing.T, step string) {
+	t.Helper()
+	if _, err := c.hold.WriteString(step + "\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// result waits for Foreground to return, and fails the test where the run ended otherwise than by want.
+func (c *foreCaller) result(t *testing.T, want string) {
+	t.Helper()
+	if got := lines(t, c.said, 1); got["result"] != want {
+		t.Fatalf("Foreground's caller wrote %q, want its run ended by %q", got, want)
+	}
+}
+
+// leave lets the helper exit, and waits until it and the run it is in have ended.
+func (c *foreCaller) leave(t *testing.T) {
+	t.Helper()
+	if err := c.hold.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-c.over
+	if c.r.err != nil || c.r.res.Code != 0 {
+		t.Fatalf("the caller of Foreground: %v, Code %d", c.r.err, c.r.res.Code)
+	}
+}
+
+// TestWhatLeftAForegroundRunOutlivesIt: a program of a Foreground run with AllowBreakaway, whose caller is
+// in no job that forbids it, starts a tree with Detached.Breakaway. Where the process that started it has
+// exited, the program itself or a program of a run of the program's, the tree still runs once Foreground
+// has returned, by the program's exit or the context's end, once the context has ended and once the
+// process that called Foreground has exited, and Stop with its id ends it. So it is where the tree starts
+// before the guard is lifted. Where the process that started it still runs in the Foreground's tree as
+// the context ends, the tree ends with the run, as the docs of the field say.
+//
+// What it costs when this fails: a session host that a short client starts under a program run in the
+// foreground is refused, at every start or by chance at the first, or ends with that program; or the docs
+// name the wrong processes as those that stay.
+func TestWhatLeftAForegroundRunOutlivesIt(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	client := []string{"leads", strconv.Itoa(os.Getpid()), "run-asks", "leave-by"} // the program holds, and what started the tree has exited
+	for _, c := range []struct {
+		name       string
+		early, cut bool
+		by         []string // the program's mode, before leave-by's own arguments
+		ends       bool
+	}{
+		{"its parent is the program, which exits", false, false, []string{"leave-by"}, false},
+		{"its parent has exited as the context ends", false, true, client, false},
+		{"it starts before the guard is lifted", true, true, client, false},
+		{"its parent runs as the context ends", false, true, []string{"leave-by"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			w := watching(t)
+			caller := foreAsked(t, true, c.early, slices.Concat(c.by, []string{"true", strconv.Itoa(int(PriorityNormal)), w.name})...)
+			got := lines(t, caller.said, 1) // alone, as a program that is refused says "done" and no more
+			if got["id"] == "" {
+				t.Fatalf("the program wrote %q, want the id of the tree it started", got)
+			}
+			id := TreeID(got["id"])
+			t.Cleanup(func() { _ = Stop(id) }) // one that has ended is stale
+			more := 1
+			if len(c.by) > 1 {
+				more = 2 // leads writes "done" after the plain child's line
+			}
+			_ = lines(t, caller.said, more)
+			tree := w.opened(t)
+			if c.early {
+				caller.tell(t, "free")
+			}
+			if c.cut {
+				caller.tell(t, "cut")
+				caller.result(t, "none")
+			} else {
+				caller.tell(t, "end")
+				caller.result(t, string(EndExited))
+			}
+			if c.ends {
+				for i, h := range tree {
+					if !endsIn(t, h, endsWithin) {
+						t.Errorf("process %d of the tree that left still runs %v after Foreground returned, want it ended, as its parent ran", i+1, endsWithin)
+					}
+				}
+				return
+			}
+			caller.leave(t)
+			for i, h := range tree {
+				if endsIn(t, h, 0) {
+					t.Errorf("process %d of the tree that left ended with the Foreground run, want it running", i+1)
+				}
+			}
+			if err := Stop(id); err != nil {
+				t.Errorf("Stop of the tree that left: %v, want nil", err)
+			}
+			ended(t, "the tree that left, stopped by its id", tree)
+		})
+	}
+}
+
+// TestAForegroundThatAllowsBreakawayEndsWhatDidNotAsk: a program of a Foreground run with AllowBreakaway
+// starts a plain child, which starts one of its own. Both have ended once Foreground has returned, while the
+// process that called it still runs, though another tree left the run; and so has a tree the program
+// started without Detached.Breakaway, where the context ended the run.
+//
+// What it costs when this fails: a run that lets one session host go leaves behind every process its
+// program ever started, and nobody ends them.
+func TestAForegroundThatAllowsBreakawayEndsWhatDidNotAsk(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	for name, leaves := range map[string]bool{"another tree left and the program exits": true, "nothing asked and the context ends": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w, beside := watching(t), watchingAs(t, "-beside")
+			caller := foreAsked(t, true, false, "beside", beside.name, "leave-by", strconv.FormatBool(leaves), strconv.Itoa(int(PriorityNormal)), w.name)
+			id := TreeID(lines(t, caller.said, 2)["id"])
+			t.Cleanup(func() { _ = Stop(id) }) // one that has ended is stale
+			tree, stayed := w.opened(t), beside.opened(t)
+			if leaves {
+				caller.tell(t, "end")
+				caller.result(t, string(EndExited))
+			} else {
+				caller.tell(t, "cut")
+				caller.result(t, "none")
+				stayed = append(stayed, tree...)
+			}
+			for i, h := range stayed {
+				if !endsIn(t, h, endsWithin) {
+					t.Errorf("process %d of %d that did not ask to leave still runs %v after Foreground returned, want it ended", i+1, len(stayed), endsWithin)
+				}
+			}
+			if leaves && endsIn(t, tree[0], 0) {
+				t.Error("the tree that left ended with the Foreground run, want it running")
+			}
+		})
+	}
+}
+
+// TestAForegroundThatDoesNotAllowBreakawayLetsNothingLeave: in a Foreground run without AllowBreakaway, whose
+// caller is in no job that forbids it, a Start with Breakaway is ErrNoBreakaway and leaves no process: by
+// the program, where the error names the caller's own job and no process is made, and by a program of a
+// run with AllowBreakaway the program makes, where it names a job outside that one.
+//
+// What it costs when this fails: a caller that did not ask for it runs a program whose processes outlive
+// the run, and is told nothing.
+func TestAForegroundThatDoesNotAllowBreakawayLetsNothingLeave(t *testing.T) {
+	t.Parallel()
+	if !outside(t) {
+		return
+	}
+	for mode, want := range map[string]map[string]string{
+		"asks":          {"refused": "own", "stages": "-", "left": "0", "result": string(EndExited)},
+		"run-asks asks": {"refused": "outer", "stages": "guarded,asked", "left": "0", "result": string(EndExited)},
+	} {
+		t.Run(mode, func(t *testing.T) { // its own test, as lines ends one that has failed
+			t.Parallel()
+			caller := foreAsked(t, false, false, strings.Fields(mode)...)
+			if got := lines(t, caller.said, 4); !maps.Equal(got, want) {
+				t.Errorf("%s in a Foreground run with no AllowBreakaway: %q, want %q", mode, got, want)
+			}
+			caller.leave(t)
+		})
+	}
+}

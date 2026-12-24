@@ -53,10 +53,12 @@ type Detached struct {
 	// It is whole or it is nothing: where any job the caller is in does not allow breakaway, its own
 	// or one outside that, Start starts nothing and the error matches ErrNoBreakaway, and a caller
 	// that takes the nested tree instead asks again without it. Of go-proc's own jobs, a run's allows
-	// it with Cmd.AllowBreakaway, which is refused beside any Limits, and a Start tree's with its
-	// AllowBreakaway; a Foreground's and a JoinTree's never do. A job that does not allow it is a
-	// refusal even where it would never have ended the tree, since Start cannot read an outer job's
-	// limits.
+	// it with Cmd.AllowBreakaway, which is refused beside any Limits, a Start tree's with its
+	// AllowBreakaway, and a Foreground's with Fore.AllowBreakaway; a JoinTree's never does. A job that
+	// does not allow it is a refusal even where it would never have ended the tree, since Start cannot
+	// read an outer job's limits.
+	// A Foreground's end still ends a tree that left while the process that started it runs in the
+	// Foreground's, as read then, so a tree meant to outlive one is started by a program that then exits.
 	// A tree that leaves keeps the priority it inherited, a PriorityLow run's included, unless
 	// Priority is PriorityReset.
 	//
@@ -71,11 +73,11 @@ type Detached struct {
 	// It costs the tree its hold on every such process: any program of the tree may ask, by
 	// CREATE_BREAKAWAY_FROM_JOB, not only one go-proc starts, and Stop and Interrupt do not reach one
 	// that left, nor do Usage and Pids count it. EndTreeID also ends each process descended from one
-	// in the tree's job, so it still ends one that left while its parent runs there, and does not
-	// reach it once that parent has exited. A process that does not ask stays in the tree. The leader
-	// may ask from its first instruction, so one that asked and left before Start returned is not
-	// ended, as the rest of the tree is, if this process dies in that moment, or if Start cannot lift
-	// the job that ends the tree with this process and returns an error.
+	// in the tree's job, as read then, so it still ends one that left while its parent runs there, and
+	// does not reach it once that parent has exited, nor one that leaves after that read. A process that
+	// does not ask stays in the tree. The leader may ask from its first instruction, so one that asked and
+	// left before Start returned is not ended, as the rest of the tree is, if this process dies in that
+	// moment, or if Start cannot lift the job that ends the tree with this process and returns an error.
 	//
 	// On every other system it changes nothing.
 	AllowBreakaway bool

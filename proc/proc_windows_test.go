@@ -29,7 +29,13 @@ type watcher struct {
 // watching makes the test's watcher, named for the test and this process, closed when the test ends.
 func watching(t *testing.T) *watcher {
 	t.Helper()
-	name := fmt.Sprintf(`\\.\pipe\go-proc-test-%d-%s`, os.Getpid(), strings.ReplaceAll(t.Name(), "/", "-")) // a pipe's name holds no folder
+	return watchingAs(t, "")
+}
+
+// watchingAs is watching with as after the name, for a test that has a second watcher.
+func watchingAs(t *testing.T, as string) *watcher {
+	t.Helper()
+	name := fmt.Sprintf(`\\.\pipe\go-proc-test-%d-%s%s`, os.Getpid(), strings.ReplaceAll(t.Name(), "/", "-"), as) // a pipe's name holds no folder
 	p, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		t.Fatal(err)
