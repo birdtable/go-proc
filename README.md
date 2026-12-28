@@ -212,7 +212,7 @@ system can't make wraps `proc.ErrRefused`, as does one whose program can't be st
 - macOS has no tree memory cap, process limit or `Cmd.File`.
 - Windows has the tree memory cap but no `sandbox`, and a grace before the kill only for a run
   with `Terminal` and a console. `load.Busy` works on Windows only. `proc.NarrowUmask` does nothing
-  there, as Windows has no umask.
+  there, as Windows has no umask, and `proc.NarrowUmaskBy` and `proc.Replace` are refused.
 - `proc.SwitchesOf`, a process's context switches: Linux gives voluntary, involuntary and their
   total, for the calling process its own totals, threads that ended included, and for another
   summed over its living threads. macOS gives the total alone, threads that ended included, and

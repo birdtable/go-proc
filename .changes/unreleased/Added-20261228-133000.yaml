@@ -1,0 +1,9 @@
+kind: Added
+body: |-
+    `proc.Replace` makes your process another program, the exec of Unix: the same pid, no child, and no return unless it failed. It takes an absolute path, the arguments after the program's name, and the whole environment, where nil is `proc.Bare()`.
+      - It waits for a descriptor another goroutine is making, so none that Go opens reaches the program. A run that started your process goes on holding it.
+      - A failed one returns and your process goes on. Its error matches `proc.ErrNotStarted` where the program is missing or is none.
+      - On Windows it is refused, matching `errors.ErrUnsupported`: it starts no child in the program's place.
+
+    `proc.NarrowUmaskBy(mask)` takes the rights you name from every file your process and its children make after it, where `NarrowUmask` takes 022 alone: 077 leaves group and others none. It never gives a right back. To give one program a narrower umask than your own, start a process that calls it and then `Replace`. On Windows it is refused.
+time: 2026-12-28T13:30:00.000000+00:00

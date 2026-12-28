@@ -86,6 +86,18 @@ The reference for [`proc`](../proc). The package doc on
   file that was there before, none whose mode a chmod sets, and none made in a folder whose ACL hands a
   write right down, which gets past the umask on Linux and on macOS. It makes nothing private: group and
   others can still read what the old mask let them read. On Windows it does nothing.
+  `proc.NarrowUmaskBy(0o077)` takes the rights you name instead, here every right of group and others, so
+  what is made after it is your user's alone. It too only ever takes rights. A mask of 0, or one with a
+  bit outside 0777, is refused, and on Windows it gives an error matching `errors.ErrUnsupported`.
+- **Becoming another program.** `proc.Replace(path, args, environ)` makes your process the program at
+  `path`, the exec of Unix: the same pid, no child, and no return unless it failed. `path` is absolute,
+  and `proc.OnPath` finds one by its name. A nil `environ` is `proc.Bare()`, not your process's own. No
+  deferred call runs, so flush and close first. The program keeps your process's umask, folder, session,
+  ignored signals and children, and every descriptor not marked to close at exec. A run that started your
+  process goes on holding it. To give a program a narrower umask than your own, start a process that
+  calls `NarrowUmaskBy` and then `Replace`. A `Replace` that fails returns and your process goes on; the
+  error matches `proc.ErrNotStarted` where the program is missing or is none. On Windows it is always
+  refused, matching `errors.ErrUnsupported`: no child is started in its place.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,
