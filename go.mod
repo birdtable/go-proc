@@ -5,7 +5,7 @@ go 1.27.4
 toolchain go1.27.5
 
 require (
-	github.com/birdtable/go-testkit v0.3.1
+	github.com/birdtable/go-testkit v0.16.0
 	github.com/coreos/go-systemd/v22 v22.7.0
 	github.com/prometheus/procfs v0.23.0
 	github.com/shirou/gopsutil/v4 v4.26.10

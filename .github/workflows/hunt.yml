@@ -32,7 +32,8 @@ jobs:
     with:
       test: ${{ inputs.run }}
       count: '1'
-      systems: ${{ format('["{0}"]', inputs.os) }}
+      systems: '["ubuntu-latest", "macos-latest", "windows-latest"]'
+      packages: ./internal/pageexamples
       tags: live
       prepare: .github/ci/prepare.sh
       fetch-depth: 0
