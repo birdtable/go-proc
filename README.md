@@ -205,8 +205,10 @@ system can't make wraps `proc.ErrRefused`, as does one whose program can't be st
 `errors.ErrUnsupported`. In short:
 
 - Linux has the most. `Limits.TreeMemory` needs a cgroup that systemd delegated to you, and
-  `sandbox` needs Linux 6.12 or later, on amd64 or arm64 for all but `sandbox.RunSignals`, which
-  works on any architecture. `awake` needs systemd as the init.
+  `sandbox` needs Linux 6.12 from 6.12.24 on, 6.13.12, 6.14 from 6.14.3 on, or 6.15 or later. A
+  distribution may carry [the fix that decides it](docs/sandbox.md#which-linux-kernels) under a
+  lower number. All of `sandbox` but `sandbox.RunSignals`, which works on any architecture, needs
+  amd64 or arm64. `awake` needs systemd as the init.
   Below a `/proc` mounted with `hidepid`, `proc.Table` leaves out another user's processes and
   `proc.WatchExits` reports them as gone, with `proc.ErrNoProcess`.
 - macOS has no tree memory cap, process limit or `Cmd.File`.

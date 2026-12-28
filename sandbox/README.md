@@ -90,9 +90,11 @@ for _, p := range sandbox.Programs() {
 
 ## Systems
 
-- **Linux 6.12 or later (amd64, arm64):** no privilege and no namespace. Landlock ABI 6 or later
-  with erratum 2, a seccomp filter, and a probe before every run that proves the block holds. If
-  any step is missing, the program is not run. `RunHolding` also needs `/proc` and a real
+- **Linux 6.12 from 6.12.24 on, 6.13.12, 6.14 from 6.14.3 on, and 6.15 or later (amd64, arm64):**
+  no privilege and no namespace. Landlock ABI 6 or later with erratum 2, which a distribution may
+  carry [under a lower number](../docs/sandbox.md#which-linux-kernels), a seccomp filter, and a
+  probe before every run that proves the block holds. If any step is missing, the program is not
+  run. `RunHolding` also needs `/proc` and a real
   `/dev/null`. `RunSignals` needs Landlock alone, on any
   architecture, and has no probe.
 - **macOS:** the system sandbox, `sandbox-exec`, with a profile that denies the network and signals
