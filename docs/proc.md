@@ -93,11 +93,13 @@ The reference for [`proc`](../proc). The package doc on
   `path`, the exec of Unix: the same pid, no child, and no return unless it failed. `path` is absolute,
   and `proc.OnPath` finds one by its name. A nil `environ` is `proc.Bare()`, not your process's own. No
   deferred call runs, so flush and close first. The program keeps your process's umask, folder, session,
-  ignored signals and children, and every descriptor not marked to close at exec. A run that started your
-  process goes on holding it. To give a program a narrower umask than your own, start a process that
-  calls `NarrowUmaskBy` and then `Replace`. A `Replace` that fails returns and your process goes on; the
-  error matches `proc.ErrNotStarted` where the program is missing or is none. On Windows it is always
-  refused, matching `errors.ErrUnsupported`: no child is started in its place.
+  ignored signals and children, and every descriptor not marked to close at exec. On macOS stop accepting
+  connections and receiving descriptors first: Go marks those just after it has them, so one that comes
+  at the moment of the exec can reach the program. A run that started your process goes on holding it.
+  To give a program a narrower umask than your own, start a process that calls `NarrowUmaskBy` and then
+  `Replace`. A `Replace` that fails returns and your process goes on; the error matches
+  `proc.ErrNotStarted` where the program is missing or is none. On Windows it is always refused,
+  matching `errors.ErrUnsupported`: no child is started in its place.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,

@@ -9,8 +9,8 @@ import (
 )
 
 // replace is Replace, once its path, args and environ are found fit. ForkLock is held over the exec, as
-// Go holds it for each fork: a descriptor is made and marked to close at exec in two steps where the
-// system has no one call for it, with the lock read-held, so none reaches the program unmarked.
+// Go holds it for each fork: a descriptor made and marked to close at exec in two steps with the lock
+// read-held is marked by then. What macOS marks under no lock is not covered, as Replace's doc says.
 func replace(path string, args, environ []string) error {
 	environ, err := execEnv(environ)
 	if err != nil {

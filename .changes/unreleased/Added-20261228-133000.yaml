@@ -1,7 +1,8 @@
 kind: Added
 body: |-
     `proc.Replace` makes your process another program, the exec of Unix: the same pid, no child, and no return unless it failed. It takes an absolute path, the arguments after the program's name, and the whole environment, where nil is `proc.Bare()`.
-      - It waits for a descriptor another goroutine is making, so none that Go opens reaches the program. A run that started your process goes on holding it.
+      - It waits for a descriptor another goroutine makes and marks under `syscall.ForkLock`. On macOS that leaves out a connection package net accepts and a descriptor `ReadMsgUnix` receives, as Go marks those under no lock: one that comes at the moment of the exec can reach the program, so stop accepting and receiving first.
+      - A run that started your process goes on holding it.
       - A failed one returns and your process goes on. Its error matches `proc.ErrNotStarted` where the program is missing or is none.
       - On Windows it is refused, matching `errors.ErrUnsupported`: it starts no child in the program's place.
 
