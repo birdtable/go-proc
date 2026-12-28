@@ -1,0 +1,7 @@
+kind: Changed
+body: |-
+    The error of `service.Check` for `User` says what to do about it where the cause is known.
+      - On Linux: to set `XDG_RUNTIME_DIR` to `/run/user/<uid>`, where the user's manager has its socket there and the variable isn't set or is another folder; or to log in, or run `loginctl enable-linger`, where there is no socket.
+      - On macOS: to log in at the Mac's screen, where the account has no session; or, for root, to run as the account that is logged in.
+      - What each error matches is unchanged. The text is for a person, so don't parse it.
+time: 2026-12-28T13:46:00.000000+00:00

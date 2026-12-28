@@ -22,9 +22,10 @@ import (
 // as it is read back and removed (taskSeams). waits is zero but in a test of the package, which sets
 // how long the wait after a bootout is (bootoutWaits). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
-// is elevated at all (proc.Elevated). The last three are what Check asks: booted whether systemd is
-// the init, private the paths the socket of the user's systemd manager may be at, and scheduler
-// whether Windows's Task Scheduler service runs.
+// is elevated at all (proc.Elevated). The last four are what Check asks: booted whether systemd is
+// the init, runtime this process's XDG_RUNTIME_DIR, private the paths the socket of the user's systemd
+// manager may be at, the account's own last, and scheduler whether Windows's Task Scheduler service
+// runs.
 type host struct {
 	goos      string
 	uid       int
@@ -38,6 +39,7 @@ type host struct {
 	task      taskSeams
 	waits     waits
 	booted    func() (bool, error)
+	runtime   string
 	private   []string
 	scheduler func() (bool, error)
 }
@@ -64,7 +66,8 @@ func here() host {
 	h := host{goos: runtime.GOOS, uid: os.Getuid(), system: systemFoldersOf(runtime.GOOS), admin: admin(), elevated: elevated()}
 	h.folders, h.err = foldersOf(h.goos, h.uid)
 	h.booted, h.scheduler = systemd.IsInit, schedulerRuns
-	h.private = privateSockets(os.Getenv("XDG_RUNTIME_DIR"), h.uid) //nolint:forbidigo // cli.config.3: systemctl --user reads this one name to find the user's manager, and Check looks where it looked
+	h.runtime = os.Getenv("XDG_RUNTIME_DIR") //nolint:forbidigo // cli.config.3: systemctl --user reads this one name to find the user's manager, and Check looks where it looked
+	h.private = privateSockets(h.runtime, h.uid)
 	return h
 }
 

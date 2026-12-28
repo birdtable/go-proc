@@ -520,7 +520,11 @@ import (
 // 29122 is that 29099 and 23 of a Path that is not there told as missing on Windows whatever its
 // name's ending: the look, its step and the docs of ErrBatch, ErrNotProgram and Cmd.Path (run.go 22),
 // and the doc of Detached.Path (detach.go 1).
-const Ceiling = 29122
+// 29202 is that 29122 and 80 of service: what Check's error says to do where the cause is known
+// (check.go 37, host.go 3), Units' listing of a socket unit with no service and the docs of it and of
+// Stored (stored.go 19), Stop of one (run.go 14), and the bytes systemd ends a line at, found for Stored
+// as for a refusal (plan.go 7).
+const Ceiling = 29202
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

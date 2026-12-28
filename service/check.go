@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -43,6 +44,9 @@ var errNotRunning = ErrNotRunning
 // root User could not be read. System is nil with nothing asked, as launchd is the first process of
 // every macOS. On Windows either scope asks the system's service manager whether the Task Scheduler
 // service runs, and starts no program.
+//
+// Where the cause is known the error's text ends in what a person can do about it, as setting
+// XDG_RUNTIME_DIR or logging in. The text is for that person, and is not to be parsed.
 //
 // It says nothing of WSL's settings: kernel.WSL says whether this is WSL.
 func Check(ctx context.Context, s Scope, run Runner) error {
@@ -100,15 +104,39 @@ func systemdRuns(ctx context.Context, h host, s Scope, run Runner) error {
 		return fmt.Errorf("%s exited 0 and gave no Version: %s", strings.Join(argv, " "), bytes.TrimSpace(out))
 	}
 	said := fmt.Sprintf("%s exited 1: %s", strings.Join(argv, " "), bytes.TrimSpace(out))
-	for _, socket := range h.private {
+	var unseen error
+	for i, socket := range h.private {
 		switch _, err := os.Lstat(socket); {
 		case err == nil:
-			return fmt.Errorf("whether the user's systemd manager runs could not be read, as its socket %s is there: %s", socket, said)
-		case !errors.Is(err, fs.ErrNotExist):
-			return fmt.Errorf("whether the user's systemd manager runs could not be read: %s; its socket: %w", said, err)
+			remedy := ""
+			if i == len(h.private)-1 { // the account's own, and none seen where XDG_RUNTIME_DIR says
+				remedy = h.runtimeRemedy()
+			}
+			return fmt.Errorf("whether the user's systemd manager runs could not be read, as its socket %s is there: %s%s", socket, said, remedy)
+		case !errors.Is(err, fs.ErrNotExist) && unseen == nil:
+			unseen = err
 		}
 	}
-	return fmt.Errorf("%w: the user's systemd manager did not answer and has no socket at %s: %s", errNotRunning, strings.Join(h.private, " or "), said)
+	if unseen != nil {
+		return fmt.Errorf("whether the user's systemd manager runs could not be read: %s; its socket: %w", said, unseen)
+	}
+	return fmt.Errorf("%w: the user's systemd manager did not answer and has no socket at %s: %s; it runs once the account of uid %d logs in, or with no login after loginctl enable-linger with that account's name",
+		errNotRunning, strings.Join(h.private, " or "), said, h.uid)
+}
+
+// runtimeRemedy is what to do, for the end of an error, where the socket of the user's manager is in
+// the account's own folder and systemctl was not sent there: XDG_RUNTIME_DIR is not set, or is another
+// folder. It is "" where the variable is that folder, as the cause is not known then.
+func (h host) runtimeRemedy() string {
+	is := "not set"
+	switch {
+	case len(h.private) > 1:
+		is = h.runtime
+	case h.runtime != "":
+		return ""
+	}
+	own := filepath.Dir(filepath.Dir(h.private[len(h.private)-1]))
+	return fmt.Sprintf("; XDG_RUNTIME_DIR is %s in this process: set it to %s, where that socket is", is, own)
 }
 
 // noSession is what launchctl exits with for gui/<uid> of an account with no login session, saying
@@ -117,15 +145,24 @@ func systemdRuns(ctx context.Context, h host, s Scope, run Runner) error {
 // account has. For uid 0 the same call exits 125.
 const noSession = 112
 
+// rootsDomain is that exit for uid 0. For another account its cause is not known.
+const rootsDomain = 125
+
 // sessionRuns is Check of User on macOS: whether launchd has the account's login session.
 func sessionRuns(ctx context.Context, h host, run Runner) error {
 	domain := "gui/" + strconv.Itoa(h.uid)
-	out, code, err := ran(ctx, run, []string{launchctl, "print-disabled", domain}, noSession)
-	if err != nil {
-		return err
+	argv, also := []string{launchctl, "print-disabled", domain}, []int{noSession}
+	if h.uid == 0 {
+		also = append(also, rootsDomain)
 	}
-	if code != 0 {
-		return fmt.Errorf("%w: launchd has no login session %s: %s", errNotRunning, domain, bytes.TrimSpace(out))
+	out, code, err := ran(ctx, run, argv, also...)
+	switch {
+	case err != nil:
+		return err
+	case code == rootsDomain:
+		return fmt.Errorf("%s exited %d: %s; root has no login session: run this as the account that is logged in, not as root", strings.Join(argv, " "), code, bytes.TrimSpace(out))
+	case code != 0:
+		return fmt.Errorf("%w: launchd has no login session %s: %s; it has one once that account logs in at this Mac's screen", errNotRunning, domain, bytes.TrimSpace(out))
 	}
 	return nil
 }

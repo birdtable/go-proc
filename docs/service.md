@@ -74,12 +74,28 @@ What it asks:
 
 Three cases where a caller may expect a yes or a no, and the answer could not be read:
 
-  - XDG_RUNTIME_DIR is not set, as it may be under cron or sudo, while the user's manager runs.
-    systemctl does not find it, but its socket is in /run/user/<uid>.
+  - XDG_RUNTIME_DIR is not set, as it may be under cron or sudo, or is another folder, while the user's
+    manager runs. systemctl does not find it, but its socket is in /run/user/<uid>.
   - The user's systemd manager died and left its socket.
   - Root asks for User on macOS: launchd answers gui/0 with another error than the one for no session.
 
-Check knows nothing of WSL's settings. kernel.WSL says whether this is WSL, where systemd may be off.
+Where the cause is known, the error's text ends in what a person can do about it. The text is for that
+person and may change, so don't parse it. What each error matches is as above.
+
+| Seen | The remedy it names | It matches ErrNotRunning |
+|---|---|---|
+| Linux: the socket is in /run/user/<uid>, and XDG_RUNTIME_DIR is not set, or is another folder with no socket seen in it | set XDG_RUNTIME_DIR to /run/user/<uid> | no |
+| Linux: no socket in either folder | log in as the account, or loginctl enable-linger with its name | yes |
+| macOS: launchd has no session of the account | log in at the Mac's screen as the account | yes |
+| macOS: root asks for User, and launchctl exits 125 | run it as the account that is logged in, not as root | no |
+
+It names none for the rest, as the cause is not known there: a socket in the folder XDG_RUNTIME_DIR
+names, as a manager that died leaves it, and any other exit. Nor does it where systemd is not the init,
+or where Windows's Task Scheduler service is not running.
+
+Check knows nothing of WSL's settings. kernel.WSL says whether this is WSL, where systemd may be off. To
+turn it on, put `systemd=true` under `[boot]` in /etc/wsl.conf, then run `wsl --shutdown` in Windows and
+start the distribution again.
 
 ## The computer's units (System)
 
@@ -226,10 +242,11 @@ calls the unit. It runs no program.
 | macOS | `name` | `name.plist` in that folder |
 | Windows | `name` | one file with no path and no body, as the package keeps no file of a task |
 
-- **With the file there** its bytes are the Body, so every call takes the unit as it is, with one limit
-  on Linux: a file that holds a NUL, or a carriage return with no newline after it, is given by Stored,
-  and Query, Stop and Remove refuse that plan with ErrUsage. A plist whose Label is another name is an
-  error that says which.
+- **With the file there** its bytes are the Body, so every call takes the unit as it is. A plist whose
+  Label is another name is an error that says which. So is a unit file on Linux, the service's or the
+  socket's, that holds a NUL, or a carriage return with no newline after it: systemd ends the line
+  there, and no call takes a plan with such a file. The error says which byte it is, and does not match
+  ErrUsage. Units lists the unit all the same. Mend the file, or remove it.
 - **With no file there** the Body is empty. Query, Detail, Start, Stop, Restart and Remove take the plan,
   as launchd can hold a label whose plist Disable removed, and so does Disable on Linux and macOS.
   Install and Enable refuse it with ErrUsage before anything is written or run, and so does Disable on
@@ -255,11 +272,20 @@ Stored takes. An empty prefix is refused with ErrUsage: the folder holds other p
 name may go straight into Remove. A name Stored refuses, as one with a capital or an @, or too long, is
 left out.
 
-- **Linux and macOS:** the .service or .plist files of the folder a Description's plan is written to.
-  No program runs. A folder that is not there gives none, and one that can't be read is an error. A
-  plist is listed by its file's name, and Stored refuses one whose Label is another. On Linux a socket
-  unit left with no service file is not listed, though Stored of its name gives it, so a caller that
-  removes what Units lists leaves it listening.
+- **Linux and macOS:** the .service and .socket files, or the .plist files, of the folder a
+  Description's plan is written to. No program runs. A folder that is not there gives none, and one that
+  can't be read is an error. A plist is listed by its file's name, and Stored refuses one whose Label is
+  another.
+- **A socket unit with no service file on Linux** is listed too, and a service with its socket once. Of
+  such a name Stored gives an empty Files[0].Body and the socket unit second. Query reads not installed,
+  Install and Enable refuse the plan, Program matches fs.ErrNotExist, and Stop and Remove end the socket
+  and remove it. **The socket may be in use:** with Accept=yes it starts name@.service, and with Service=
+  the service it names. Stop and Remove leave those services as they are, and nothing starts them on a
+  connection then. So remove only the names you know as your own. To see whose a socket is, look at
+  Files[1].Body, as Files[0].Body is empty for each of them. The plan names name.service all the same,
+  wherever systemd finds it: `systemctl --user edit --full foo.socket` copies a distribution's socket
+  unit into the folder with no foo.service beside it, and Remove of foo then stops and disables the
+  distribution's foo.service.
 - **Windows:** the tasks of the root folder in what `schtasks /query /fo csv /nh` prints, read by their
   place in the row and by no word, as the words are in the display language. A listing with no row, or
   with a row that doesn't start with a task's path, is an error. Task Scheduler has no folder of a
@@ -290,7 +316,9 @@ booted out, the label could not be started again. A label it holds with no plist
 leaves it, is booted out by its name, and nothing of it is installed then. A
 unit whose program does not run is no error to Stop; one the system does not hold is the error
 Start gives for it, the tool's own exit (5 from systemctl, 1 from schtasks, and on macOS launchctl
-print's 113 with no plist of the plan's on disk), never bootout's 3. Restart ends the program and runs it again: systemctl --user restart on Linux, and
+print's 113 with no plist of the plan's on disk), never bootout's 3. Of Stored's plan of a socket unit
+with no service, which systemctl would exit 5 for though it stopped the socket, Stop names the socket
+unit alone and is nil. Restart ends the program and runs it again: systemctl --user restart on Linux, and
 schtasks /end then /run on Windows, where /end exits 0 whether or not the task runs, so a task that
 was not running is run. On macOS it is launchctl kickstart -k, then launchctl print; when the print shows no pid, or
 a state other than running, one plain kickstart follows, since code signing can refuse the first
