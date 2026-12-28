@@ -520,11 +520,16 @@ import (
 // 29122 is that 29099 and 23 of a Path that is not there told as missing on Windows whatever its
 // name's ending: the look, its step and the docs of ErrBatch, ErrNotProgram and Cmd.Path (run.go 22),
 // and the doc of Detached.Path (detach.go 1).
-// 29215 is that 29122 and 93 of service: what Check's error says to do where the cause is known
+// 29266 is that 29122 and 144 of Replace, which makes the process another program, and NarrowUmaskBy:
+// the call, its refusals and what its doc says goes on into the program (replace.go 62), its exec under
+// the lock a fork holds (replace_unix.go 23) and its refusal elsewhere (replace_other.go 14), the
+// environment's list now shared with macOS's shim (env_unix.go 35, less 27 of priority_darwin.go), and
+// the mask, its check and its docs (umask.go 28, umask_other.go 8, umask_unix.go 1).
+// 29359 is that 29266 and 93 of service: what Check's error says to do where the cause is known
 // (check.go 37, host.go 3), Units' listing of a socket unit with no service, but for a mask, and the
 // docs of it and of Stored (stored.go 31), Stop of one (run.go 15), and the bytes systemd ends a line
 // at, found for Stored as for a refusal (plan.go 7).
-const Ceiling = 29215
+const Ceiling = 29359
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

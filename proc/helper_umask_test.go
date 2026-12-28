@@ -40,6 +40,10 @@ const (
 //   - umask-files <from> <dir>: sets its own mask to from, and calls NarrowUmask from one goroutine
 //     over and over while it makes umaskFiles files in dir asking for 0666; then writes "rights " and
 //     every right any of them was given.
+//   - umask-by <from> <by>: sets its own mask to from, calls NarrowUmaskBy with by, a number in octal
+//     too, writes "refused" where that gives an error, and then "mask " and its own mask.
+//   - umask-replace <from>: sets its own mask to from, starts replace-umask with its own stdout and
+//     waits for it, then writes "mask " and its own mask.
 func umaskModes(mode string, args []string) (int, bool) {
 	if mode == "umask-read" && len(args) == 0 {
 		return umaskLine(), true
@@ -57,6 +61,12 @@ func umaskModes(mode string, args []string) (int, bool) {
 		run = umaskCalled
 	case mode == "umask-files" && len(args) == 2:
 		run = func() error { return umaskMade(args[1]) }
+	case mode == "umask-by" && len(args) == 2:
+		run = func() error { return umaskBy(args[1]) }
+	case mode == "umask-replace" && len(args) == 1:
+		run = func() error {
+			return errors.Join(helped("replace-umask"), told(fmt.Fprintf(os.Stdout, "mask %04o\n", ownUmask())))
+		}
 	default:
 		return 0, false
 	}
@@ -85,6 +95,19 @@ func told(_ int, err error) error {
 		return fmt.Errorf("writing to stdout: %w", err)
 	}
 	return nil
+}
+
+// umaskBy is the umask-by helper, once its mask is set.
+func umaskBy(by string) error {
+	mask, err := strconv.ParseUint(by, 8, 32)
+	if err != nil {
+		return fmt.Errorf("umask-by: %w", err)
+	}
+	said := ""
+	if NarrowUmaskBy(os.FileMode(mask)) != nil {
+		said = "refused\n"
+	}
+	return told(fmt.Fprintf(os.Stdout, "%smask %04o\n", said, ownUmask()))
 }
 
 // umaskNarrow is the umask-narrow helper, once its mask is set.

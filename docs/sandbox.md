@@ -5,16 +5,14 @@ The reference for [`sandbox`](../sandbox). The package doc on
 
 ## What a caller may claim
 
-On Linux 6.12 or later, the program runs with the network closed, and with RunHolding its files
-held to the named folders, the folders its loader and libraries load from and the null device,
-proved by the probe before each run. On macOS
-the program runs under the system sandbox with the network and signals to processes outside denied,
-and is not contained. Elsewhere the program is not run. What RunSignals gives, which is less, is
-[below](#signals-alone). A caller may not say a program is contained on macOS, nor that a file a
-process outside the block reads later, a shell's profile or a git hook beneath a read-write folder,
-is protected. A kernel at Landlock ABI 6 or later without erratum 2 is taken for one with no block:
-its signal scope is stricter than the block's, so a thread that restricts itself further cannot
-signal the others of its process.
+On Linux with Landlock ABI 6 or later and the fix of its erratum 2
+([which releases](#which-linux-kernels)), the program runs with the network closed, and with
+RunHolding its files held to the named folders, the folders its loader and libraries load from and
+the null device, proved by the probe before each run. On macOS the program runs under the system
+sandbox with the network and signals to processes outside denied, and is not contained. Elsewhere
+the program is not run. What RunSignals gives, which is less, is [below](#signals-alone). A caller
+may not say a program is contained on macOS, nor that a file a process outside the block reads
+later, a shell's profile or a git hook beneath a read-write folder, is protected.
 
 With RunHolding the program itself is held to the folders, as a file like any other. Its real file,
 where its path ends once each symbolic link on it is followed, must be beneath a folder the caller
@@ -122,6 +120,18 @@ kernel asks two things, and the refusal says which: the file's mode must have an
 a file with none is refused whatever an ACL allows, and faccessat(2) with X_OK, by the effective
 ids the exec runs with, must say yes, as the owner's bits decide for the owner, so a file of mode
 0601 that the caller owns is refused.
+
+## Which Linux kernels
+
+Landlock ABI 6 came with Linux 6.12, and the fix of its erratum 2 later. The fix is in 6.12.24 and
+later 6.12 releases, in 6.13.12, the last 6.13, in 6.14.3 and later 6.14 releases, and in every
+release from 6.15 on. A kernel without it is taken for one with no block: its signal scope is
+stricter than the block's, so a thread that restricts itself further cannot signal the others of its
+process.
+
+A distribution may carry the fix in a kernel of a lower number. So the block never goes by the
+release: it asks the kernel for its Landlock ABI and for the errata it has fixed. Check and
+CheckSignals ask the same, and set nothing.
 
 ## What the block does not close
 

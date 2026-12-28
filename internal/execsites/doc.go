@@ -2,7 +2,7 @@
 // to x/sys/unix's Exec, to the sandbox's spawnExec and to proc's disclaimExec (each a posix_spawn
 // with POSIX_SPAWN_SETEXEC on macOS: the blocks' execs, and the Disclaim shim's) in the module's
 // non-test source, by file and enclosing function, and want exactly the Linux shim's two, the
-// Disclaim shim's one, and the sandbox blocks' three. They also list each reference to a spawnAddr,
+// Disclaim shim's one, Replace's one, and the sandbox blocks' three. They also list each reference to a spawnAddr,
 // posix_spawn's trampoline, outside sandbox/spawn_darwin.go in the sandbox and outside
 // proc/libc_darwin.go in proc, and want none: rawSyscall6 calls it from any file of its package
 // without the exec. Lint bans both Execs, but a //nolint line passes lint, and no lint row names

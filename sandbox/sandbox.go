@@ -885,7 +885,7 @@ func landlockReady(k landlockAsker, what string) (int, error) {
 	case abi < landlockScopeABI:
 		return 0, fmt.Errorf("landlock speaks ABI %d, and scoping out %s needs %d (Linux 6.12)", abi, what, landlockScopeABI)
 	case errata&landlockErratumSignalScope == 0:
-		return 0, fmt.Errorf("landlock speaks ABI %d without erratum 2, so its signal scope is stricter than the block's, not weaker: a thread that restricts itself further cannot signal the others of its process", abi)
+		return 0, fmt.Errorf("landlock speaks ABI %d without erratum 2, so its signal scope is stricter than the block's, not weaker: a thread that restricts itself further cannot signal the others of its process; Linux has the fix in 6.12 from 6.12.24 on, in 6.13.12, in 6.14 from 6.14.3 on and from 6.15 on, and a distribution may carry it under a lower number", abi)
 	}
 	return abi, nil
 }
