@@ -100,3 +100,26 @@ func TestAFileMadeWhileNarrowUmaskRunsHasNoRightTheOldMaskTook(t *testing.T) {
 		t.Errorf("the rights any of the files was given: %04o, want none beyond 0600", rights)
 	}
 }
+
+// TestNarrowUmaskByOnlyAddsTheMaskItIsGiven: 077 on a mask of 0022 gives 0077, 022 on one of 0077 leaves
+// it, and on one of 0007 gives 0027. A mask of 0, and one with a bit outside 0777, a set-user-id bit as
+// package fs writes it among them, is refused and leaves the mask as it was.
+//
+// What it costs when this fails: a program that asked for files only its user can read makes ones others
+// can, or a call that was to take a right gives one back.
+func TestNarrowUmaskByOnlyAddsTheMaskItIsGiven(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct{ from, by, want string }{
+		{"0022", "0077", "mask 0077\n"},
+		{"0077", "0022", "mask 0077\n"},
+		{"0007", "0022", "mask 0027\n"},
+		{"0022", "0", "refused\nmask 0022\n"},
+		{"0022", "01000", "refused\nmask 0022\n"},
+		{"0022", "01077", "refused\nmask 0022\n"},
+		{"0022", "040000077", "refused\nmask 0022\n"},
+	} {
+		if got := umaskSaid(t, "umask-by", row.from, row.by); got != row.want {
+			t.Errorf("%s on a mask of %s: %q, want %q", row.by, row.from, got, row.want)
+		}
+	}
+}
