@@ -124,7 +124,7 @@ var (
 	// ErrRefused is wrapped by each refusal, so a caller tells a refused run from one that ran: the
 	// caller's program never runs, and nothing else is started for it. On Linux a run held to
 	// Limits.TreeMemory may have made its cgroup before the refusal, and removed it again. A start
-	// that failed is a refusal too, by Run, Start and Foreground alike, as of a Path that names no
+	// that failed is a refusal too, by Run, Start, Foreground and Replace alike, as of a Path that names no
 	// file, a file with no execute bit, one that is no program or a Dir that is gone, and so is a Run
 	// that could not make a pipe for Stdout, Stderr or Stdin: the system's error is inside, so
 	// fs.ErrNotExist and the errno match as well, and it does not match ErrNotHeld, but as

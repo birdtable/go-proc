@@ -4,7 +4,7 @@ import "fmt"
 
 // ErrNotStarted is matched by each refusal whose cause is the caller's own program: it could not be
 // started by its Path, its file or its Dir. So a caller tells a program that is missing, or is none,
-// from a host that could not hold or serve the run, by Run, Start and Foreground alike. It wraps
+// from a host that could not hold or serve the run, by Run, Start, Foreground and Replace alike. It wraps
 // ErrRefused, and the system's error is inside: fs.ErrNotExist, fs.ErrPermission and the errno match.
 //
 // It goes by the errno the start gave, and by a list of those that are the program's:

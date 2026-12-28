@@ -83,6 +83,7 @@ func refusals() map[string]error {
 		"errStreamNoWriter": errStreamNoWriter, "ErrBatch": ErrBatch, "ErrNotProgram": ErrNotProgram, "ErrNoGrace": ErrNoGrace,
 		"errExtraNoFile": errExtraNoFile, "errFilePath": errFilePath, "errNoFileRun": errNoFileRun, "errFileScript": errFileScript,
 		"errFileUnread": errFileUnread, "errFileNoProc": errFileNoProc, "errTreeMemoryNone": errTreeMemoryNone,
+		"errNotAbsolute": errNotAbsolute,
 	}
 }
 
