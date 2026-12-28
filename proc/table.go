@@ -93,11 +93,12 @@ type Proc struct {
 }
 
 // Table is every process of the system that this one is shown, by pid, from one sample: a process
-// that ends while it is read is left out, and one started meanwhile may be in it or not. Each is read
-// as Proc says, never its arguments or environment, and by no program run. Linux reads it from
-// /proc, below the mount procOwn checks; one mounted with hidepid shows another user's processes to
-// none but root, and Table leaves out each it is not shown or whose stat it is refused. On a system
-// Table does not read, it is an error that wraps errors.ErrUnsupported.
+// that ends while it is read is left out, and one started meanwhile may be in it or not. One that
+// ended and is not yet reaped is still in it on macOS and Linux, and nothing in its Proc says so; on
+// Windows it is left out. Each is read as Proc says, never its arguments or environment, and by no
+// program run. Linux reads it from /proc, below the mount procOwn checks; one mounted with hidepid
+// shows another user's processes to none but root, and Table leaves out each it is not shown or whose
+// stat it is refused. On a system Table does not read, it is an error that wraps errors.ErrUnsupported.
 func Table() (map[int]Proc, error) {
 	if !tableHere {
 		return nil, errNoTable

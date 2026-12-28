@@ -529,7 +529,8 @@ import (
 // (check.go 37, host.go 3), Units' listing of a socket unit with no service, but for a mask, and the
 // docs of it and of Stored (stored.go 31), Stop of one (run.go 15), and the bytes systemd ends a line
 // at, found for Stored as for a refusal (plan.go 7).
-const Ceiling = 29359
+// 29360 is that 29359 and 1 of Table's doc, on a process that ended and is not yet reaped (table.go).
+const Ceiling = 29360
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
