@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -100,6 +101,79 @@ func TestCheckIsNilWhereTheManagerAnsweredAndANoOnlyWhereItIsNotRunning(t *testi
 	}
 	if len(rows) != 23 {
 		t.Fatalf("%d rows", len(rows))
+	}
+}
+
+// TestCheckNamesARemedyWhereTheCauseIsKnownAndNoneElsewhere: on a fake of each system, the error of
+// Check for User names what to do where the cause is known: to set XDG_RUNTIME_DIR to the account's own
+// folder, where the socket is there and the variable is not set, or is another folder with no socket
+// seen in it; to log in or enable lingering, where no socket is there; to log in at the Mac's screen,
+// where launchd has no session of the account; and to run as the account logged in, where launchctl
+// exits 125 for root. It names none where the variable is the account's folder, where both folders have
+// a socket, where a look failed, for another account's exit 125, where systemd is not the init, and on
+// Windows. Only no socket and no session match ErrNotRunning.
+//
+// What it costs when this fails: a person under cron is told only that an answer could not be read, or
+// one whose manager died is told to set a variable that is right already.
+func TestCheckNamesARemedyWhereTheCauseIsKnownAndNoneElsewhere(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := func(folder string, there bool) string {
+		t.Helper()
+		socket := filepath.Join(dir, folder, "systemd", "private")
+		if there {
+			if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(socket, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return socket
+	}
+	own, other, none := at("own", true), at("other", true), at("none", false)
+	folder := func(socket string) string { return filepath.Dir(filepath.Dir(socket)) }
+	unseen := filepath.Join(dir, "a\x00b", "systemd", "private")
+	yes := func() (bool, error) { return true, nil }
+	no := func() (bool, error) { return false, nil }
+	linux := func(runtime string, private ...string) host {
+		return host{goos: "linux", uid: 501, booted: yes, runtime: runtime, private: private}
+	}
+	set, login, screen, account := "set it to "+folder(own)+",", "loginctl enable-linger", "at this Mac's screen", "not as root"
+	for _, r := range []struct {
+		what   string
+		h      host
+		code   int
+		remedy string // "" is none
+		down   bool   // it matches ErrNotRunning
+	}{
+		{"the variable not set, the socket there", linux("", own), 1, set, false},
+		{"the variable another folder with no socket", linux(folder(none), none, own), 1, set, false},
+		{"the variable a folder that can't be looked at", linux(folder(unseen), unseen, own), 1, set, false},
+		{"the variable the account's folder, the socket there", linux(folder(own), own), 1, "", false},
+		{"a socket in both folders", linux(folder(other), other, own), 1, "", false},
+		{"a look that failed and no socket", linux(folder(unseen), unseen, none), 1, "", false},
+		{"no socket", linux("", none), 1, login, true},
+		{"systemd not the init", host{goos: "linux", uid: 501, booted: no}, 1, "", true},
+		{"macOS, no session", host{goos: "darwin", uid: 501}, 112, screen, true},
+		{"macOS, root", host{goos: "darwin"}, 125, account, false},
+		{"macOS, exit 125 for another account", host{goos: "darwin", uid: 501}, 125, "", false},
+		{"macOS, another exit for root", host{goos: "darwin"}, 1, "", false},
+		{"Windows, the service does not run", host{goos: "windows", scheduler: no}, 0, "", true},
+	} {
+		err := managerRuns(t.Context(), r.h, User, func(context.Context, []string) ([]byte, int, error) { return []byte("said"), r.code, nil })
+		if err == nil || errors.Is(err, ErrNotRunning) != r.down {
+			t.Errorf("%s: %v; want an error that matches ErrNotRunning: %t", r.what, err, r.down)
+			continue
+		}
+		for _, remedy := range []string{"set it to", login, screen, account} {
+			if want := r.remedy != "" && strings.HasPrefix(r.remedy, remedy); strings.Contains(err.Error(), remedy) != want {
+				t.Errorf("%s: the error names the remedy %q: %t, want %t: %v", r.what, remedy, !want, want, err)
+			}
+		}
+		if !strings.Contains(err.Error(), r.remedy) {
+			t.Errorf("%s: the error does not say %q: %v", r.what, r.remedy, err)
+		}
 	}
 }
 

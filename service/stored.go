@@ -25,11 +25,20 @@ import (
 // named, and leaves any that are there.
 //
 // With no file there the plan names whatever unit the system holds by that name, a distribution's
-// too, so a caller that means its own alone looks at Files[0].Body before a call that changes it. On
-// Linux a timer has a unit of its own, name.timer, which is not in the plan: Stop leaves it to start
+// too, so a caller that means its own alone looks at Files[0].Body before a call that changes it. Of a
+// socket unit with no service file that Body is empty whoever's it is, so look at Files[1].Body, which
+// says whose socket it is: an empty one is a mask, a link to /dev/null, and Files[1] is missing where
+// the file went after Units listed it. The plan names name.service all the same, wherever systemd finds
+// it: where systemctl edit --full made the socket unit from a distribution's, Stop and Remove end the
+// distribution's service too, and Remove disables it.
+//
+// On Linux a timer has a unit of its own, name.timer, which is not in the plan: Stop leaves it to start
 // the service again and Remove leaves it enabled, so take it away first.
 //
-// A file that can't be read is an error, never no file, and so is a plist whose Label is another name.
+// A file that can't be read is an error, never no file, and so is a plist whose Label is another name,
+// and on Linux a file that holds a NUL, or a carriage return with no newline after it, where systemd
+// ends the line: no call takes a plan with such a file, and the error says which byte it is.
+//
 // Log and Socket are left empty, as a stored file does not say which of its paths they were: Install
 // of a stored plan makes no log owner-only and checks nothing at a socket's path, so Install a
 // Description's plan where they matter.
@@ -45,10 +54,17 @@ func Stored(name string, s Scope) (Plan, error) {
 // programs' units and a name may go straight into Remove. So are a nil run and what Stored refuses of
 // a scope. A name Stored refuses (one with a capital or an @, or too long) is left out.
 //
-// On Linux and macOS it is the .service or .plist files of the one folder a Description's plan is
-// written to, and no program runs. A folder that is not there gives none, and one that can't be read
-// is an error. A plist is listed by its file's name, and Stored refuses one whose Label is another.
-// A socket unit left with no service file is not listed, though Stored of its name gives it.
+// On Linux and macOS it is the .service and .socket, or the .plist, files of the one folder a
+// Description's plan is written to, and no program runs. A folder that is not there gives none, and one
+// that can't be read is an error. A file is listed by its name alone, and Stored refuses a plist whose
+// Label is another and a unit file systemd would misread. A masked socket unit with no service file is
+// not listed, as Remove would unmask it.
+//
+// So a name on Linux stands for name.service, for name.socket, or for both. Of a socket unit with no
+// service file, Stored gives the plan with Files[0].Body empty and the socket unit second: Stop and
+// Remove end and remove the socket, and Query reads not installed. A socket listed may be one in use,
+// which starts name@.service (Accept=yes) or another service it names (Service=), so a caller removes
+// only the names it knows as its own. Stored says where to look for whose it is.
 //
 // On Windows it is the tasks in Task Scheduler's root folder that schtasks lists to the caller, read by
 // their place in its CSV and not by a word. Task Scheduler has no folder of a user's own, so either
@@ -107,26 +123,38 @@ func units(ctx context.Context, h host, prefix string, s Scope, run Runner) ([]s
 	if prefix == "" {
 		return nil, refuse("the prefix is empty, which would list the units of every program")
 	}
-	var all []string
+	var all, sockets []string
 	switch h.goos {
 	case "windows":
 		all, err = rootTasks(ctx, run)
 	case "darwin":
 		all, err = unitFiles(folders[0], ".plist")
 	default:
-		all, err = unitFiles(folders[0], ".service")
+		if all, err = unitFiles(folders[0], ".service"); err == nil {
+			sockets, err = unitFiles(folders[0], ".socket")
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, n := range all {
-		if _, err := h.unitOf(n); err == nil && strings.HasPrefix(n, prefix) {
+	other := func(n string) bool {
+		_, err := h.unitOf(n)
+		return err != nil || !strings.HasPrefix(n, prefix)
+	}
+	names := slices.DeleteFunc(all, other)
+	for _, n := range slices.DeleteFunc(sockets, other) {
+		if !slices.Contains(names, n) && !masked(filepath.Join(folders[0], n+".socket")) {
 			names = append(names, n)
 		}
 	}
 	slices.Sort(names)
 	return slices.Compact(names), nil // a task has a row for each of its triggers
+}
+
+// masked is whether the unit file at path is there and empty, as Stored reads it.
+func masked(path string) bool {
+	f, there, err := unitAt(path)
+	return err == nil && there && f.Body == ""
 }
 
 // unitOf is what the system calls the unit name. It refuses a name the package does not take, and one
@@ -163,6 +191,9 @@ func unitAt(path string) (File, bool, error) {
 	}
 	if err != nil {
 		return File{}, false, fmt.Errorf("the unit file %s could not be read: %w", path, err)
+	}
+	if cut := cutLine(body); cut != "" {
+		return File{}, false, fmt.Errorf("the unit file %s holds %s, so no call takes a plan with it: mend the file, or remove it", path, cut)
 	}
 	return File{Path: path, Body: string(body)}, true, nil
 }

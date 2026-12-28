@@ -121,6 +121,229 @@ func TestAStoredSocketIsStoppedWithItsService(t *testing.T) {
 	}
 }
 
+// loneSystemd is a systemctl that keeps each unit apart, as systemd does: loaded by its file in dir, or
+// by held for one whose file is gone, and active by name. A stop of several units stops each one that is
+// loaded or active, and exits 5 when one was neither.
+type loneSystemd struct {
+	dir    string
+	held   []string
+	active map[string]bool
+	named  []string // each unit a call but show named
+}
+
+func (s *loneSystemd) run(_ context.Context, argv []string) ([]byte, int, error) {
+	args := argv[2:] // systemctl --user
+	loaded := func(unit string) bool {
+		_, err := os.Lstat(filepath.Join(s.dir, unit))
+		return err == nil || slices.Contains(s.held, unit)
+	}
+	if args[0] == "show" {
+		load, active, unit := "not-found", "inactive", args[len(args)-1]
+		if loaded(unit) {
+			load = "loaded"
+		}
+		if s.active[unit] {
+			active = "active"
+		}
+		return []byte("LoadState=" + load + "\nUnitFileState=\nActiveState=" + active + "\n"), 0, nil
+	}
+	s.named = append(s.named, args[1:]...)
+	code := 0
+	for _, unit := range args[1:] {
+		switch known := loaded(unit); {
+		case args[0] == "stop" && !known && !s.active[unit]:
+			code = 5
+		case args[0] == "stop":
+			s.active[unit] = false
+		case !known:
+			code = 1
+		}
+	}
+	return []byte(args[0]), code, nil
+}
+
+// TestASocketUnitAloneIsListedStoppedAndRemovedByItsName: on Linux, with a socket unit that listens and
+// has no service file, beside another service with its socket, Units lists its name. Stored of it reads
+// not installed, Install and Enable refuse it with ErrUsage and Program matches fs.ErrNotExist. Stop
+// ends the socket with no error, and Remove removes its file, after which Units lists it no more; no
+// call names another unit, and the other two units run on. Where systemd still holds the service whose
+// file is gone, Stop ends both.
+//
+// What it costs when this fails: a program that removes what Units lists leaves its socket listening,
+// takes a stop that worked for one that failed, or ends a unit it did not name.
+func TestASocketUnitAloneIsListedStoppedAndRemovedByItsName(t *testing.T) {
+	t.Parallel()
+	for _, held := range [][]string{nil, {"app.service"}} {
+		dir := t.TempDir()
+		h := hostOf("linux", dir)
+		const socket = "[Socket]\nListenStream=127.0.0.1:8080\n"
+		put(t, Plan{Files: []File{
+			{Path: filepath.Join(dir, "app.socket"), Body: socket},
+			{Path: filepath.Join(dir, "app-b.socket"), Body: socket},
+			{Path: filepath.Join(dir, "app-b.service"), Body: "[Service]\nExecStart=/usr/bin/app\n"},
+		}})
+		sys := &loneSystemd{dir: dir, held: held, active: map[string]bool{"app.socket": true, "app-b.socket": true, "app-b.service": true}}
+		for _, unit := range held {
+			sys.active[unit] = true
+		}
+		listed := func(step string, want ...string) {
+			t.Helper()
+			if got, err := units(t.Context(), h, "app", User, noRun(t)); err != nil || !slices.Equal(got, want) {
+				t.Errorf("held %q, %s: Units is %q, %v; want %q", held, step, got, err, want)
+			}
+		}
+		listed("before Remove", "app", "app-b")
+		p, err := stored(h, "app", User)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, err := query(t.Context(), h, p, sys.run); err != nil || st.Installed != (held != nil) {
+			t.Errorf("held %q: Query reads %+v, %v; want installed %t", held, st, err, held != nil)
+		}
+		if err := install(t.Context(), h, p, noRun(t)); !errors.Is(err, ErrUsage) {
+			t.Errorf("held %q: Install gave %v, want ErrUsage", held, err)
+		}
+		if err := enable(t.Context(), h, p, noRun(t)); !errors.Is(err, ErrUsage) {
+			t.Errorf("held %q: Enable gave %v, want ErrUsage", held, err)
+		}
+		if argv, err := program(h, p); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("held %q: Program is %q, %v; want fs.ErrNotExist", held, argv, err)
+		}
+		if err := stop(t.Context(), h, p, sys.run); err != nil || sys.active["app.socket"] || sys.active["app.service"] {
+			t.Errorf("held %q: Stop gave %v and left %v active; want app.socket and app.service ended", held, err, sys.active)
+		}
+		sys.held = nil
+		if err := remove(t.Context(), h, p, sys.run); err != nil {
+			t.Errorf("held %q: Remove gave %v", held, err)
+		}
+		listed("after Remove", "app-b")
+		if !sys.active["app-b.socket"] || !sys.active["app-b.service"] || slices.ContainsFunc(sys.named, func(u string) bool { return u != "app.socket" && u != "app.service" }) {
+			t.Errorf("held %q: the calls named %q and left %v active; want app's units alone named, and app-b's active", held, sys.named, sys.active)
+		}
+	}
+}
+
+// TestAMaskedSocketUnitAloneIsNotListed: on Linux Units leaves out a socket unit that is a mask, a link
+// to /dev/null, and has no service file. It lists one with text in it, one Stored gives an error of,
+// and a service whose socket unit is a mask.
+//
+// What it costs when this fails: a program that removes what Units lists deletes the link a person made
+// to keep a socket shut, and the socket can be started again.
+func TestAMaskedSocketUnitAloneIsNotListed(t *testing.T) {
+	t.Parallel()
+	const service, socket = "[Service]\nExecStart=/usr/bin/app\n", "[Socket]\nListenStream=127.0.0.1:8080\n"
+	for _, r := range []struct {
+		service, socket string // the text of each file: with none, no service file, and a mask of the socket
+		want            []string
+	}{
+		{"", "", nil},
+		{"", socket, []string{"app"}},
+		{"", socket + "\x00", []string{"app"}},
+		{service, "", []string{"app"}},
+	} {
+		dir := t.TempDir()
+		h, at := hostOf("linux", dir), filepath.Join(dir, "app.socket")
+		if r.service != "" {
+			put(t, Plan{Files: []File{{Path: filepath.Join(dir, "app.service"), Body: r.service}}})
+		}
+		if r.socket == "" && here().goos != "windows" {
+			if err := os.Symlink("/dev/null", at); err != nil {
+				t.Fatal(err)
+			}
+		} else { // Windows has no /dev/null: an empty file is the same reading
+			put(t, Plan{Files: []File{{Path: at, Body: r.socket}}})
+		}
+		if got, err := units(t.Context(), h, "app", User, noRun(t)); err != nil || !slices.Equal(got, r.want) {
+			t.Errorf("the service %q and the socket unit %q: Units is %q, %v; want %q", r.service, r.socket, got, err, r.want)
+		}
+	}
+}
+
+// TestStopOfASocketUnitAloneNamesItsServiceUnlessSystemdHasNone: on Linux, Stop of Stored's plan of a
+// socket unit with no service file asks systemd for the service first. It stops the socket unit alone
+// where the service is not found and inactive or failed, and both where it is not found and active or
+// deactivating, masked, or loaded from another folder. Where the question fails Stop is an error, and
+// nothing is stopped.
+//
+// What it costs when this fails: a service whose file is gone runs on after a Stop that gave no error.
+func TestStopOfASocketUnitAloneNamesItsServiceUnlessSystemdHasNone(t *testing.T) {
+	t.Parallel()
+	alone, both := []string{"app.socket"}, []string{"app.service", "app.socket"}
+	for _, r := range []struct {
+		load, active string
+		code         int // the question's exit
+		want         []string
+	}{
+		{"not-found", "inactive", 0, alone},
+		{"not-found", "failed", 0, alone},
+		{"not-found", "active", 0, both},
+		{"not-found", "deactivating", 0, both},
+		{"masked", "inactive", 0, both},
+		{"loaded", "inactive", 0, both},
+		{"not-found", "inactive", 1, nil},
+	} {
+		dir := t.TempDir()
+		h := hostOf("linux", dir)
+		put(t, Plan{Files: []File{{Path: filepath.Join(dir, "app.socket"), Body: "[Socket]\nListenStream=127.0.0.1:8080\n"}}})
+		p, err := stored(h, "app", User)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stopped []string
+		err = stop(t.Context(), h, p, func(_ context.Context, argv []string) ([]byte, int, error) {
+			if argv[2] == "show" {
+				return []byte("LoadState=" + r.load + "\nUnitFileState=\nActiveState=" + r.active + "\n"), r.code, nil
+			}
+			stopped = append(stopped, argv[3:]...)
+			return nil, 0, nil
+		})
+		slices.Sort(stopped)
+		if (err != nil) != (r.code != 0) || !slices.Equal(stopped, r.want) {
+			t.Errorf("%s and %s, the question's exit %d: Stop gave %v and stopped %q, want %q", r.load, r.active, r.code, err, stopped, r.want)
+		}
+	}
+}
+
+// TestAStoredUnitFileSystemdWouldMisreadIsAnError: on Linux, Stored of a unit whose service file or
+// socket unit's holds a NUL, or a carriage return with no newline after it, is an error that names the
+// file, what it holds and at which byte, and matches neither ErrUsage nor fs.ErrNotExist; and Units
+// lists the unit by its name. A carriage return that ends a line with its newline is no error.
+//
+// What it costs when this fails: Stored gives a plan that Query, Stop and Remove each refuse as the
+// caller's own mistake.
+func TestAStoredUnitFileSystemdWouldMisreadIsAnError(t *testing.T) {
+	t.Parallel()
+	const service, socket = "[Service]\nExecStart=/usr/bin/app\n", "[Socket]\nListenStream=127.0.0.1:8080\n"
+	for _, r := range []struct{ service, socket, file, says string }{
+		{service + "\x00", socket, "app.service", "a NUL at byte 33"},
+		{service + "\rUser=root\n", socket, "app.service", "a carriage return at byte 33"},
+		{service, socket + "\x00", "app.socket", "a NUL at byte 37"},
+		{service, socket + "\r", "app.socket", "a carriage return at byte 37"},
+		{"[Service]\r\nExecStart=/usr/bin/app\r\n", socket, "", ""},
+	} {
+		dir := t.TempDir()
+		h := hostOf("linux", dir)
+		put(t, Plan{Files: []File{{Path: filepath.Join(dir, "app.service"), Body: r.service}, {Path: filepath.Join(dir, "app.socket"), Body: r.socket}}})
+		if got, err := units(t.Context(), h, "app", User, noRun(t)); err != nil || !slices.Equal(got, []string{"app"}) {
+			t.Errorf("%q and %q: Units is %q, %v; want app", r.service, r.socket, got, err)
+		}
+		p, err := stored(h, "app", User)
+		if r.says == "" {
+			if err != nil || len(p.Files) != 2 {
+				t.Errorf("%q: Stored is %+v, %v; want the plan", r.service, p, err)
+			}
+			continue
+		}
+		if err == nil || errors.Is(err, ErrUsage) || errors.Is(err, fs.ErrNotExist) || len(p.Files) != 0 {
+			t.Errorf("%q and %q: Stored is %+v, %v; want no plan and an error of the file", r.service, r.socket, p, err)
+			continue
+		}
+		if !strings.Contains(err.Error(), filepath.Join(dir, r.file)+" holds "+r.says) {
+			t.Errorf("the error says %q, want %s and %q", err, r.file, r.says)
+		}
+	}
+}
+
 // TestAStoredPlanWithNoFileIsQueriedStoppedAndRemovedAndNeverInstalled: with no file on disk, for a
 // unit the system's tool still holds, Stored gives a plan with one empty Body. Install and Enable of
 // it, and on Windows Disable, are refused with ErrUsage, with nothing run and nothing written; Query
@@ -258,12 +481,12 @@ func TestStoredAndUnitsRefuseBeforeAnythingIsRead(t *testing.T) {
 	}
 }
 
-// TestUnitsIsTheFoldersNamesOfThePrefix: on Linux and macOS Units is the names of the .service or
-// .plist files of the scope's first folder that start with the prefix, sorted as names, each one that
-// Stored takes, and it runs no program. A name with a capital or an @, one that is too long with
-// .service on it, a folder, another suffix, another prefix and the scope's second folder are left
-// out. A folder that is not there gives none, and one that can't be read is an error, which a run of
-// the test on Windows does not check.
+// TestUnitsIsTheFoldersNamesOfThePrefix: on Linux Units is the names of the .service and .socket files,
+// and on macOS of the .plist files, of the scope's first folder that start with the prefix, sorted as
+// names, each once and one that Stored takes, and it runs no program. A name with a capital or an @,
+// one that is too long with .service on it, a folder, another suffix, another prefix and the scope's
+// second folder are left out. A folder that is not there gives none, and one that can't be read is an
+// error, which a run of the test on Windows does not check.
 //
 // What it costs when this fails: a program that removes what Units lists leaves its own units behind
 // or removes another's, or takes a folder it may not read for one with nothing installed.
@@ -279,22 +502,24 @@ func TestUnitsIsTheFoldersNamesOfThePrefix(t *testing.T) {
 				put(t, Plan{Files: []File{{Path: filepath.Join(dir, n), Body: plist(strings.TrimSuffix(n, suffix))}}})
 			}
 		}
-		write(user, "app"+suffix, "app-b"+suffix, "app.a"+suffix, "app-X"+suffix, "app@1"+suffix, "app.socket", "app.txt", "other"+suffix)
+		write(user, "app"+suffix, "app-b"+suffix, "app.a"+suffix, "app-X"+suffix, "app@1"+suffix, "app.socket", "app-lone.socket", "app.txt", "other"+suffix)
+		listed := []string{"app", "app-b", "app.a"}
 		if goos == "linux" { // the bare name is one the package takes, and the unit's is a byte too long
 			write(user, "app"+strings.Repeat("x", nameMax+1-len("app"+suffix))+suffix)
+			listed = []string{"app", "app-b", "app-lone", "app.a"}
 		}
 		write(sys, "app-sys"+suffix)
 		write(second, "app-second"+suffix)
 		if err := os.Mkdir(filepath.Join(user, "app-dir"+suffix), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		for s, want := range map[Scope][]string{User: {"app", "app-b", "app.a"}, System: {"app-sys"}} {
+		for s, want := range map[Scope][]string{User: listed, System: {"app-sys"}} {
 			got, err := units(t.Context(), h, "app", s, noRun(t))
 			if err != nil || !slices.Equal(got, want) {
 				t.Errorf("%s, scope %d: Units is %q, %v; want %q", goos, s, got, err, want)
 			}
 			for _, n := range got {
-				if p, err := stored(h, n, s); err != nil || p.Files[0].Body == "" {
+				if p, err := stored(h, n, s); err != nil || (p.Files[0].Body == "") != (n == "app-lone") {
 					t.Errorf("%s, scope %d: Stored(%q), which Units gave, is %+v, %v", goos, s, n, p, err)
 				}
 			}

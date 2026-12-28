@@ -54,7 +54,8 @@ hands in a fake.
   a Mac's administrator can change it. It starts and reads nothing.
 - `Check(ctx, scope, run)`, `ErrNotRunning`: whether that manager runs here and answers for `User` or
   `System`, before you make a plan. nil is yes, `ErrNotRunning` is no and says why, and any other
-  error is an answer that could not be read. It needs no root or elevation and changes nothing.
+  error is an answer that could not be read. Where the cause is known, the text says what to do about it.
+  It needs no root or elevation and changes nothing.
 - `Install`, `Remove`, `Query`: take, drop or report one unit. Installing twice leaves what once
   does, and removing what is not installed succeeds.
 - `Enable`, `Disable`: set the unit to start at login, or at boot for a `System` plan, or not to.
@@ -79,7 +80,8 @@ hands in a fake.
   then refuse it, and on Windows, where the package keeps no file, they always do. Before a call that
   changes the unit, look at `Files[0].Body`: when it is empty, the plan may name a unit that is not yours.
 - `Units(ctx, prefix, scope, run)`: the names of the units that start with `prefix`, for `Stored`. An
-  empty prefix is refused, as other programs' units are in the same place.
+  empty prefix is refused, as other programs' units are in the same place. On Linux it lists a socket
+  unit with no service file too, which may be one in use, so remove only the names you know as your own.
 - `Details`, `Phase`: what `Detail` reads. `Printed` says it was read from text for a person.
 - `Folders()`, `SystemFolders()`: the folders a `User` or a `System` plan's files may be in.
   Nothing is written anywhere else.

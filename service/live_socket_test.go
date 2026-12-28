@@ -193,11 +193,15 @@ func TestAMacOSPathSocketIsPassedToItsJob(t *testing.T) {
 // systemd's user manager, a made-up service of activated with a path socket, installed and
 // answering on its path, is stopped: Query reads it installed, enabled and not active, and a
 // connection to the path is refused, as systemd stopped its socket unit with it. Started, a
-// connection is answered by the program again. It is removed after the test whatever the test found.
-// Another system checks nothing, and one with no user manager skips, with the reason.
+// connection is answered by the program again. Then its service's file is removed and its socket unit
+// left alone, which Units lists, and Stop and Remove take by its name (leftAlone). It is removed after
+// the test whatever the test found. Another system checks nothing, and one with no user manager skips,
+// with the reason.
 //
 // What it costs when this fails: a stopped service's socket still takes connections and starts its
-// program again on the first one, or a service started again has no socket listening for it.
+// program again on the first one, or a service started again has no socket listening for it; or a
+// program that clears up by what Units lists is told that a stop failed which did not, as systemctl
+// exits 5 for the service that is gone, or leaves the path listening.
 func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testing.T) {
 	t.Parallel()
 	if here().goos != "linux" {
@@ -234,6 +238,52 @@ func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testin
 		t.Fatalf("Start: %v\n%s", err, logOf(log))
 	}
 	listening(t, "Start after Stop", sock, name, log)
+	leftAlone(t, h, name, sock, run)
+}
+
+// leftAlone disables and stops the installed service name and removes its file, as by hand, so systemd
+// listens on its socket's path sock still. It fails the test unless Units then lists the name, Stop of
+// the plan Stored gives of it is no error and has a connection to the path refused, and Remove of that
+// plan has Units list the name no more.
+func leftAlone(t *testing.T, h host, name, sock string, run Runner) {
+	t.Helper()
+	service := name + ".service"
+	must := func(argv ...string) {
+		t.Helper()
+		if out, code, err := run(t.Context(), argv); code != 0 || err != nil {
+			t.Fatalf("%q exited %d (%v): %s", argv, code, err, bytes.TrimSpace(out))
+		}
+	}
+	must("systemctl", "--user", "disable", "--now", service)
+	if err := os.Remove(filepath.Join(h.folders[0], service)); err != nil {
+		t.Fatal(err)
+	}
+	must("systemctl", "--user", "daemon-reload")
+	must("systemctl", "--user", "is-active", name+".socket")
+
+	listed := func(step string, want bool) {
+		t.Helper()
+		if got, err := units(t.Context(), h, name, User, run); err != nil || slices.Contains(got, name) != want {
+			t.Errorf("%s Units is %q, %v; want %s listed %t", step, got, err, name, want)
+		}
+	}
+	listed("with the socket unit alone", true)
+	s, err := stored(h, name, User)
+	if err != nil {
+		t.Fatalf("Stored(%q): %v", name, err)
+	}
+	if err := stop(t.Context(), h, s, run); err != nil {
+		t.Errorf("Stop of the socket unit alone: %v", err)
+	}
+	var d net.Dialer
+	if c, err := d.DialContext(t.Context(), "unix", sock); err == nil {
+		_ = c.Close()
+		t.Errorf("after Stop a connection to %s was taken; want it refused", sock)
+	}
+	if err := remove(t.Context(), h, s, run); err != nil {
+		t.Errorf("Remove of the socket unit alone: %v", err)
+	}
+	listed("after Remove", false)
 }
 
 // TestALinuxSocketServiceIsSetToStartAtLoginAndNotWithItsSocket: built with -tags live, on systemd's

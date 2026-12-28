@@ -559,13 +559,13 @@ func must(ctx context.Context, run Runner, argv []string) error {
 }
 
 // ran runs argv, and returns what it printed and its exit code when it could be run and exited 0 or
-// also, and an error otherwise.
-func ran(ctx context.Context, run Runner, argv []string, also int) ([]byte, int, error) {
+// one of also, and an error otherwise.
+func ran(ctx context.Context, run Runner, argv []string, also ...int) ([]byte, int, error) {
 	out, code, err := run(ctx, argv)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s could not be run: %w", strings.Join(argv, " "), err)
 	}
-	if code != 0 && code != also {
+	if code != 0 && !slices.Contains(also, code) {
 		return nil, 0, fmt.Errorf("%s exited %d: %s", strings.Join(argv, " "), code, bytes.TrimSpace(out))
 	}
 	return out, code, nil

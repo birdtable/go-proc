@@ -1,7 +1,0 @@
-kind: Changed
-body: |-
-    On Windows `proc.Run`, `Start`, `Foreground` and `Holds` tell a `Path` that names no file as missing, whatever its name's ending: the error matches `ErrNotStarted` and `fs.ErrNotExist`, and `ErrRefused` as every refusal does.
-      - NOTICE: a caller that matches `ErrNotProgram` or `ErrBatch` for a missing file no longer does. Match `ErrNotStarted` for it.
-      - A file or a folder that is there keeps its refusal, `ErrBatch` or `ErrNotProgram` by its name, and so does a `Path` that can't be looked at. Nothing that was refused is started.
-      - An `.exe` relative to a `Dir` that is gone gives Windows' own error for the folder, `ERROR_DIRECTORY`, as before: it matches `ErrNotStarted` now, and not `fs.ErrNotExist`.
-time: 2026-12-24T07:45:00.000000+00:00

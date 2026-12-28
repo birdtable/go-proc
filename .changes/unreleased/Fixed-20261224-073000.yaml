@@ -1,6 +1,0 @@
-kind: Fixed
-body: |-
-    `proc.Run` that can't make a pipe for `Stdout`, `Stderr` or `Stdin` is refused: its error matches `ErrRefused`, with the system's own inside, as nothing was started.
-      - It doesn't match `ErrNotHeld` or `ErrNotStarted`.
-      - `ErrRefused` is matched too by `Start` and `Foreground` on Linux where `/proc` isn't this pid namespace's own or gives no boot id, and by `Run`, `Start` and `Foreground` on Windows where the job that holds the program can't be made or set.
-time: 2026-12-24T07:30:00.000000+00:00

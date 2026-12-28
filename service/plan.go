@@ -330,14 +330,21 @@ func checkUnitFile(f File) error {
 // not end a line with the newline after it: systemd ends a line at each, so a line of the caller's
 // would be read as two, and the second as a setting of its own.
 func oneLineEach(f File) error {
-	b := f.Bytes()
+	if cut := cutLine(f.Bytes()); cut != "" {
+		return refuse("the unit file %s holds %s", f.Path, cut)
+	}
+	return nil
+}
+
+// cutLine is the first such byte of a unit file's b and where it is, in words, or "" with none.
+func cutLine(b []byte) string {
 	if i := bytes.IndexByte(b, 0); i >= 0 {
-		return refuse("the unit file %s holds a NUL at byte %d, where systemd ends the line", f.Path, i)
+		return fmt.Sprintf("a NUL at byte %d, where systemd ends the line", i)
 	}
 	for i, c := range b {
 		if c == '\r' && (i+1 == len(b) || b[i+1] != '\n') {
-			return refuse("the unit file %s holds a carriage return at byte %d with no newline after it, where systemd ends the line", f.Path, i)
+			return fmt.Sprintf("a carriage return at byte %d with no newline after it, where systemd ends the line", i)
 		}
 	}
-	return nil
+	return ""
 }
