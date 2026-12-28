@@ -20,8 +20,8 @@ import "fmt"
 // Limits.Contained whose Dir is gone, cannot be entered or is no folder, which is the Dir's doing.
 //
 // What it cannot tell: on Unix a Dir that is gone and a program that is gone give the same
-// fs.ErrNotExist, and on Windows a Dir that is gone gives ERROR_DIRECTORY, which is not
-// fs.ErrNotExist; a caller that has to know which it was looks at the Dir itself. On Windows a file
+// fs.ErrNotExist, and on Windows a Dir that is gone gives ERROR_DIRECTORY, not fs.ErrNotExist, but for a relative
+// Path whose name is no .exe or .com; a caller that has to know which it was looks at the Dir itself. On Windows a file
 // this user may not run gives ErrRefused alone, as ERROR_ACCESS_DENIED is also a job's refusal of the
 // same call. On Unix an EACCES by which a security module refuses the fork of a run with no cgroup
 // reads as the program's.

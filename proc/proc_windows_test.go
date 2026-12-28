@@ -501,8 +501,8 @@ func TestOnWindowsOnlyAProgramFileIsStarted(t *testing.T) {
 // TestOnWindowsAPathThatIsNotThereIsToldAsMissing: Run, Start and Foreground, each by an absolute Path
 // and by a relative one under Dir, refuse a Path that names nothing as a missing program, whatever its
 // name's ending: none, .exe, .bat, .cmd or .ps1. The error matches ErrNotStarted and fs.ErrNotExist, and
-// neither ErrBatch nor ErrNotProgram. A relative Path under a Dir that is gone is missing too, an .exe,
-// which the gate lets through and the start itself answers, among them. What is there keeps the refusal of its name: a file with no extension, a .cmd, a folder with no ending and
+// neither ErrBatch nor ErrNotProgram. Under a Dir that is gone a relative Path is missing too, but an .exe, which
+// the gate lets through, matches ErrNotStarted and ERROR_DIRECTORY, and not fs.ErrNotExist. What is there keeps the refusal of its name: a file with no extension, a .cmd, a folder with no ending and
 // one named as a batch file; and so do an .exe not there that PATHEXT makes a .bat, and a name Windows
 // cannot hold, whose look fails with another error. None of those matches ErrNotStarted. A bare name
 // is refused before any look, by errRelativePath. Nothing starts: Code -1 and no tree.
@@ -524,8 +524,8 @@ func TestOnWindowsAPathThatIsNotThereIsToldAsMissing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// check makes the three calls of path in dir, and wants each refused with want alone, or, where
-	// want is nil, as a missing program.
+	// check makes the three calls of path in dir, and wants each refused with want alone, errDirectory
+	// as ErrNotStarted too, or, where want is nil, as a missing program.
 	check := func(name, path, dir string, want error) {
 		t.Helper()
 		told := func(call string, err error) {
@@ -533,7 +533,7 @@ func TestOnWindowsAPathThatIsNotThereIsToldAsMissing(t *testing.T) {
 			switch {
 			case want == nil && !isMissing(err):
 				t.Errorf("%s of %s, Path %q in Dir %q: %v, want a missing program", call, name, path, dir, err)
-			case want != nil && (!errors.Is(err, want) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || errors.Is(err, os.ErrNotExist)):
+			case want != nil && (!errors.Is(err, want) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) != errors.Is(want, errDirectory) || errors.Is(err, os.ErrNotExist)):
 				t.Errorf("%s of %s, Path %q in Dir %q: %v, want %v, and no missing program", call, name, path, dir, err, want)
 			}
 		}
@@ -578,7 +578,7 @@ func TestOnWindowsAPathThatIsNotThereIsToldAsMissing(t *testing.T) {
 	}
 	gone := filepath.Join(root, "gone")
 	check("no extension, under a Dir that is gone", `sub\absent`, gone, nil)
-	check("an .exe, under a Dir that is gone", `sub\absent.exe`, gone, nil)
+	check("an .exe, under a Dir that is gone", `sub\absent.exe`, gone, errDirectory)
 	check("a .bat, under a Dir that is gone", `sub\x.bat`, gone, nil)
 	check("a bare name not there", "absent", sub, errRelativePath)
 	check("a bare .bat not there", "absent.bat", sub, errRelativePath)

@@ -180,8 +180,8 @@ var (
 	// ErrBatch is the refusal, on Windows alone, of a Path that names a batch file (.bat or .cmd),
 	// as given or as PATHEXT finds it, by Run, Start and Foreground. It wraps ErrRefused, and a caller
 	// matches it with errors.Is to word the refusal its own way: point the Path at the program file
-	// itself. A Path that is not there is refused as missing whatever its name's ending: it matches
-	// ErrNotStarted and fs.ErrNotExist, and neither ErrBatch nor ErrNotProgram. It
+	// itself. A Path that is not there is refused as missing, as Cmd.Path says, whatever its name's
+	// ending: it matches ErrNotStarted, and neither ErrBatch nor ErrNotProgram. It
 	// is declared on every system, so a caller's code that matches it needs no build tag, and off
 	// Windows no run returns it.
 	ErrBatch = fmt.Errorf("%w: Path is a batch file (.bat or .cmd), which Windows runs through cmd.exe, and cmd.exe reads its arguments by rules of its own, by which an argument can run a second command", ErrRefused)
@@ -248,9 +248,9 @@ type Cmd struct {
 	// one, and Run starts only a program file (.exe or .com), as Path and as so found, a relative Path
 	// found under Dir: Windows runs a batch file through cmd.exe and a script through its own program,
 	// which would read Args by their own rules. A program that needs cmd.exe names cmd.exe. A batch
-	// file is refused with ErrBatch, and any other file that is no program file with ErrNotProgram. A
-	// Path that names no file, as a relative one under a Dir that is gone, is refused as missing on
-	// every system, whatever its name's ending (ErrNotStarted).
+	// file is refused with ErrBatch, and any other file that is no program file with ErrNotProgram. A Path
+	// that names no file is refused as missing (ErrNotStarted, fs.ErrNotExist), whatever its name's ending. Where
+	// Dir is gone the cause is the Dir (ErrNotStarted), and on Windows an .exe's error names it and is no fs.ErrNotExist.
 	Path string
 	// Args are the program's arguments after its name, each passed as one argument; no shell reads
 	// them.
