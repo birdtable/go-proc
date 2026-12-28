@@ -211,6 +211,165 @@ local process that can reach a handed listener's or bound datagram socket's addr
 refused.
 The package docs say exactly what each bound holds.
 
+## Testing a process tree
+
+A test of code that starts, stops or lists processes can do it with no system call of its own, so
+with no build tag. These examples use `proc` and
+[go-testkit](https://github.com/birdtable/go-testkit) from v0.16.0, and compile on Linux, macOS and
+Windows.
+
+### A helper that leads its own tree
+
+The test binary runs itself as the helper. The helper's tree is killed when you ask, and otherwise
+when the test ends, when its time is up or when the test process dies.
+
+```go
+func TestHelper(t *testing.T) {
+	if os.Getenv("HELPER") == "" {
+		t.Skip("runs only as another test's helper")
+	}
+	fmt.Println("ready")
+	time.Sleep(time.Minute)
+}
+
+// startHelper starts TestHelper and gives the first line it wrote.
+func startHelper(t *testing.T) (h *testkit.Running, line string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = testkit.Program(exe).Env("HELPER=1").StartFor(t, time.Minute, "-test.run=^TestHelper$")
+	line, err = bufio.NewReader(h.Stdout()).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h, strings.TrimSpace(line)
+}
+
+func TestAKilledHelper(t *testing.T) {
+	h, _ := startHelper(t)
+	if err := h.Kill(); err != nil { // the whole tree, at once
+		t.Fatal(err)
+	}
+	h.Wait()
+}
+```
+
+On Linux and macOS a process that left the helper's process group, as one in a session of its own
+has, is not in that tree: end it by its own tree's id, as below.
+
+### A helper that ignores the request to stop
+
+```go
+_, stop := proc.StopContext(context.Background())
+defer stop()
+fmt.Println("ready")
+time.Sleep(time.Minute)
+```
+
+Until `stop` is called, the first SIGINT, SIGTERM or SIGHUP ends the context and nothing else, and
+each later one does nothing. SIGQUIT and SIGKILL still end the helper, and a program it execs does
+not inherit this, as it would an ignored signal. On Windows the same call catches Ctrl+C and
+Ctrl+Break, and there is no terminate to ignore.
+
+### A grandchild in a session of its own
+
+The helper starts it with `proc.Start` and writes its tree's id for the test:
+
+```go
+tree, err := proc.Start(proc.Detached{Path: exe, Args: []string{"-test.run=^TestHelper$"},
+	Env: append(proc.Bare(), "HELPER=1")})
+if err != nil {
+	return err
+}
+fmt.Println(tree.ID)
+_, err = tree.Leader.Wait()
+return err
+```
+
+The test ends the tree by the id it read, `line` here:
+
+```go
+t.Cleanup(func() { _, _ = proc.EndTreeID(proc.TreeID(line), 0) })
+```
+
+The id names the tree only while its leader runs: once the leader has ended, `EndTreeID` signals
+nothing, and what the leader left runs on. Windows has no such sessions: there the tree is a Job
+Object inside the helper's, and ends with it.
+
+### Whether a tree leads a group that is not the test's
+
+```go
+func leadsItsOwnGroup(id proc.TreeID) (bool, error) {
+	pids, err := proc.Pids(id)
+	if err != nil {
+		return false, err
+	}
+	procs, err := proc.Table()
+	if err != nil {
+		return false, err
+	}
+	ours := procs[os.Getpid()].Group
+	return slices.ContainsFunc(pids, func(pid int) bool {
+		return procs[pid].Group == pid && pid != ours
+	}), nil
+}
+```
+
+`Pids` takes only an id that `Start` or `Foreground` gave in this same process. Windows has no
+process groups, so this is always false there: ask instead that `pids` does not hold `os.Getpid()`.
+
+### Whether a process has ended
+
+```go
+func endsWithin(t *testing.T, pid int, d time.Duration) bool {
+	t.Helper()
+	w, err := proc.WatchExits(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Add(pid); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case _, ok := <-w.Exits():
+		if !ok {
+			t.Fatal(w.Err())
+		}
+		return true
+	case <-time.After(d):
+		return false
+	}
+}
+```
+
+To wait for the end is the sure form: give it a long `d` and require true, which says that the
+process has ended, reaped or not. "Still runs" is a guess by time: false says only that no end was
+reported within `d`, and on a busy machine a report can come late.
+
+### A request to stop, passed on
+
+Run the code under test in a helper, and send the request to the helper, never to the test's own
+process:
+
+```go
+h, _ := startHelper(t)
+err := h.Terminate()
+if errors.Is(err, errors.ErrUnsupported) {
+	t.Skip("this system has no terminate to send")
+}
+if err != nil {
+	t.Fatal(err)
+}
+if res := h.Wait(); res.Code != 143 { // the code yours exits with
+	t.Errorf("exit %d: %s", res.Code, res.Out())
+}
+```
+
+The helper has to write its line only once the code under test is watching for the signal, or the
+signal ends it first. Windows has no terminate to send, so the test is skipped there.
+
 ## Systems
 
 Tested, in CI on GitHub's hosted runners, on a pull request once a maintainer asks for the full run:
