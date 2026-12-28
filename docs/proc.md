@@ -99,7 +99,7 @@ The reference for [`proc`](../proc). The package doc on
   To give a program a narrower umask than your own, start a process that calls `NarrowUmaskBy` and then
   `Replace`. A `Replace` that fails returns and your process goes on; the error matches
   `proc.ErrNotStarted` where the program is missing or is none. On Windows it is always refused,
-  matching `errors.ErrUnsupported`: no child is started in its place.
+  matching `proc.ErrNotHeld` and `errors.ErrUnsupported`: no child is started in its place.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,

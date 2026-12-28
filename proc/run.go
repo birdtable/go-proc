@@ -146,13 +146,13 @@ var (
 	// Linux; a Grace above zero where this run's tree is sent no signal it can catch;
 	// a File run on every system but Linux, and on Linux where /proc is no proc mount; on Linux
 	// a TreeMemory or a ReadPeak from within a run's cgroup; a Disclaim on every system but macOS,
-	// and where macOS lacks the private function it calls; a Memory where no figure is read; and any
+	// and where macOS lacks the private function it calls; a Memory where no figure is read; any
 	// start on a Windows older than Windows 10 and Windows Server 2016, which cannot make a process in
-	// its job, by Run, Holds, Start and Foreground alike. Each still wraps ErrRefused and
+	// its job, by Run, Holds, Start and Foreground alike; and a Replace on a system that is no Unix. Each still wraps ErrRefused and
 	// errors.ErrUnsupported, its text unchanged. No refusal of the caller's own Cmd matches it, and
 	// a refusal that carries a system's errno need not: with ENOSYS, ENOTSUP or EOPNOTSUPP it may
 	// match errors.ErrUnsupported and not ErrNotHeld, and reads as the run's own. Holds gives it
-	// before a run. A run its context cut carries that context's cause, so ask for an Ended first.
+	// before a run, and says nothing of Replace, which is no run. A run its context cut carries that context's cause, so ask for an Ended first.
 	ErrNotHeld = errors.New("proc: this system cannot hold the run as asked here")
 
 	// errRefused is what a refusal made as the run goes wraps, and what a gate asks a refusal to

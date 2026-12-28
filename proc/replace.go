@@ -20,7 +20,7 @@ var errNotAbsolute = fmt.Errorf("%w: Replace's path is not absolute, and Replace
 // An empty or a relative path, and a NUL in path, args or environ, is refused with ErrRefused. A
 // program that is missing, or is none, matches ErrNotStarted, by the errnos named there; every other
 // errno, as EPERM and E2BIG, matches ErrRefused alone. On a system that is no Unix it is refused, with an error
-// that matches errors.ErrUnsupported: it never starts a child in the program's place.
+// that matches ErrNotHeld and errors.ErrUnsupported: it never starts a child in the program's place.
 //
 // Nothing of this program runs after it: no deferred call, no flush, and every goroutine ends where it
 // is. So close and flush what has to be written first.
