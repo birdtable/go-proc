@@ -38,12 +38,12 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 	res = ForeResult{Code: -1}
 	root, err := procOwn(proc)
 	if err != nil {
-		return res, err
+		return res, notStarted(err)
 	}
 	defer func() { err = errors.Join(err, root.close()) }()
 	here, err := place(root)
 	if err != nil {
-		return res, err
+		return res, notStarted(err)
 	}
 	sigs := make(chan os.Signal, 16)
 	if forward := forwardOf(f.Forward); len(forward) > 0 {
@@ -51,7 +51,7 @@ func foreTree(ctx context.Context, f Fore, cmd *process, env []string, proc proc
 		defer signal.Stop(sigs)
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	check, err := startAt(cmd, f.Priority, env, cmd.Start)
+	check, err := startAt(cmd, f.Priority, env, func() error { return startFault(cmd, cmd.Start()) })
 	if err != nil {
 		return res, notStarted(err)
 	}

@@ -35,8 +35,8 @@ func noFile(in io.Reader) bool {
 
 // feed gives cmd its stdin: none, the system's null device, when in is no file (noFile); in itself
 // when it is a file, which the program reads with no copy; and otherwise the read end of a pipe
-// that Run copies in into. A nil fed is no copy.
-func feed(cmd *process, in io.Reader) (*fed, error) {
+// that Run copies in into. A nil fed is no copy. by is a test's.
+func feed(cmd *process, in io.Reader, by seams) (*fed, error) {
 	if noFile(in) {
 		cmd.Stdin = nil
 		return nil, nil
@@ -45,7 +45,7 @@ func feed(cmd *process, in io.Reader) (*fed, error) {
 		cmd.Stdin = f
 		return nil, nil
 	}
-	r, w, err := pipe()
+	r, w, err := by.newPipe()
 	if err != nil {
 		return nil, err
 	}

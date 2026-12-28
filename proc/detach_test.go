@@ -241,13 +241,20 @@ func TestStartRefusesAPathRunRefuses(t *testing.T) {
 		{"prog", errRelativePath},
 	}
 	if programsOnly {
+		there := func(name string) string {
+			path := filepath.Join(t.TempDir(), name)
+			if err := os.WriteFile(path, []byte("exit 0\r\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return path
+		}
 		rows = append(rows, []struct {
 			path string
 			want error
 		}{
-			{`C:\tools\a.bat`, ErrBatch},
-			{`C:\tools\a.cmd`, ErrBatch},
-			{`C:\tools\a.ps1`, ErrNotProgram},
+			{there("a.bat"), ErrBatch},
+			{there("a.cmd"), ErrBatch},
+			{there("a.ps1"), ErrNotProgram},
 			{`C:prog.exe`, errNotUnderDir},
 			{`\prog.exe`, errNotUnderDir},
 		}...)

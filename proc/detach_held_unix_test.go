@@ -93,8 +93,8 @@ func TestATreeWhoseReaperCannotStartIsRefusedAndStartsNothing(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "made")
 	tree, cmd, _, err := reaperTree(t, []string{filepath.Join(t.TempDir(), "no-shell")}, nil, "touch", file)
-	if !errors.Is(err, ErrRefused) || tree != (Tree{}) || cmd.Process != nil {
-		t.Errorf("a tree whose reaper cannot start: %+v, %v, its leader started %t, want no tree, ErrRefused and no leader", tree, err, cmd.Process != nil)
+	if !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || tree != (Tree{}) || cmd.Process != nil {
+		t.Errorf("a tree whose reaper cannot start: %+v, %v, its leader started %t, want no tree, ErrRefused, not ErrNotStarted, and no leader", tree, err, cmd.Process != nil)
 	}
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the program ran: its file is there (%v), want it never started", err)

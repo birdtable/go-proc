@@ -512,7 +512,15 @@ import (
 // 28894 is that 28885 and 9 of the pause between two kills of a leader that cannot be named: its field and
 // the sleep given to it (detach_unix.go 8), and the doc of how long such a start may take on macOS, there
 // and in Start's (detach.go 1).
-const Ceiling = 28894
+// 29099 is that 28894 and 205 of ErrNotStarted: the error, its doc, its class and the ways to it
+// (notstarted.go 60, notstarted_start.go 28, notstarted_unix.go 27), each system's errnos and the step
+// that is the program's (cgroup_linux.go 44, born_windows.go 13, priority_darwin.go 12, child_other.go
+// 7, proc_other.go 3), the seam of Run's pipes (limits.go 11), and Foreground's doc (foreground.go 1),
+// less 1 of Run's (run.go).
+// 29122 is that 29099 and 23 of a Path that is not there told as missing on Windows whatever its
+// name's ending: the look, its step and the docs of ErrBatch, ErrNotProgram and Cmd.Path (run.go 22),
+// and the doc of Detached.Path (detach.go 1).
+const Ceiling = 29122
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

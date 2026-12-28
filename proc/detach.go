@@ -29,7 +29,8 @@ type Detached struct {
 	// with a separator in it (./tool, bin/tool, ..\tool.exe), resolved against Dir, or against this
 	// process's folder when Dir is empty, once, as Start starts it. A bare name is refused, and on
 	// Windows a drive with no root after it or a root with no drive before it, and a file that is not
-	// a program file, as named or as PATHEXT finds it under Dir (ErrBatch, ErrNotProgram).
+	// a program file, as named or as PATHEXT finds it under Dir (ErrBatch, ErrNotProgram). One that is
+	// not there is refused as missing (ErrNotStarted).
 	Path string
 	// Args are the program's arguments after its name, each passed as one argument; no shell reads
 	// them.
@@ -207,8 +208,8 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // refuses a Cmd's Path starts nothing, and so does a system with no tree to name, and on Linux a
 // /proc that is not the root of a proc file system or not this pid namespace's own: the error then
 // wraps errors.ErrUnsupported. A program that could not be started, as a Path that names no file, is
-// refused as Run refuses it: the error wraps ErrRefused, with the system's own inside, and there is no
-// tree. On Linux a failed close of the descriptor that check opened is an
+// refused as Run refuses it: the error wraps ErrRefused, with the system's own inside, and
+// ErrNotStarted where the cause is the program's own, and there is no tree. On Linux a failed close of the descriptor that check opened is an
 // error returned with the tree, which runs: a caller that has an error and a Tree with an ID stops
 // the tree by it, which no later call can name again. On Unix a program that has started and whose
 // tree cannot be named is killed, with its group, and the error returned; but where this process
@@ -246,12 +247,12 @@ func start(d Detached, proc procFS) (tree Tree, err error) {
 	}
 	root, err := procOwn(proc)
 	if err != nil {
-		return Tree{}, err
+		return Tree{}, notStarted(err)
 	}
 	defer func() { err = errors.Join(err, root.close()) }()
 	here, err := place(root)
 	if err != nil {
-		return Tree{}, err
+		return Tree{}, notStarted(err)
 	}
 	if d.Priority != PriorityNormal && d.Priority != PriorityReset {
 		return Tree{}, errDetachedPriority

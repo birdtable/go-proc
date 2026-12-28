@@ -104,8 +104,8 @@ func TestRunRefusesWhatItCannotBoundAndStartsNothing(t *testing.T) {
 		c := helperCmd(t, "touch", mark)
 		r.edit(&c)
 		res, err := Run(t.Context(), c)
-		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || res.Code != -1 {
-			t.Errorf("%s: %v, Code %d, want %v and Code -1", r.name, err, res.Code, r.want)
+		if !errors.Is(err, r.want) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || res.Code != -1 {
+			t.Errorf("%s: %v, Code %d, want %v, not ErrNotStarted, and Code -1", r.name, err, res.Code, r.want)
 		}
 		if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s: the helper started (%v), want nothing started", r.name, err)
@@ -376,14 +376,16 @@ func TestAnExtraFilesEntryThatIsNoFileIsRefused(t *testing.T) {
 }
 
 // TestTheProgramFileRefusalsAreExportedAndToldApart: ErrBatch and ErrNotProgram each wrap
-// ErrRefused and neither matches the other, on every system. On Windows Run refuses a .bat by
-// ErrBatch alone and a .ps1 by ErrNotProgram alone, each with Code -1, though neither file is
-// there; on any other system each run is a failed start, of a file that is not there, and neither
-// error comes back.
+// ErrRefused and neither matches the other, on every system. On Windows Run refuses a .bat that is
+// there by ErrBatch alone and a .ps1 that is there by ErrNotProgram alone, each with Code -1; on any
+// other system each run is a failed start, of a file with no execute bit, and neither error comes
+// back. The same two names with no file there are a missing program on every system: the error matches
+// ErrNotStarted and fs.ErrNotExist, and neither of the two.
 //
 // What it costs when this fails: a caller that words each refusal its own way, by errors.Is,
 // gives a batch file the words of a script, or of a run that ran, or has to repeat Run's Windows
-// check in code of its own to tell them apart.
+// check in code of its own to tell them apart; or it tells its user that a file which is not there is
+// of the wrong kind.
 func TestTheProgramFileRefusalsAreExportedAndToldApart(t *testing.T) {
 	t.Parallel()
 	for _, err := range []error{ErrBatch, ErrNotProgram} {
@@ -399,21 +401,63 @@ func TestTheProgramFileRefusalsAreExportedAndToldApart(t *testing.T) {
 		name      string
 		want, not error
 	}{
-		{"absent.bat", ErrBatch, ErrNotProgram},
-		{"absent.ps1", ErrNotProgram, ErrBatch},
+		{"x.bat", ErrBatch, ErrNotProgram},
+		{"x.ps1", ErrNotProgram, ErrBatch},
+	}
+	run := func(name string) (Result, error) {
+		return Run(t.Context(), Cmd{Path: filepath.Join(dir, name), Timeout: exitsWithin, MaxOutput: 1 << 10, Drain: drainWait})
 	}
 	for _, r := range rows {
+		if err := os.WriteFile(filepath.Join(dir, r.name), []byte("exit 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		// On every system the gate Windows runs words each refusal by its own name alone, so a
 		// crossed or dropped wrap is red off Windows too.
-		if err := unstartable(filepath.Join(dir, r.name), ""); !errors.Is(err, r.want) || errors.Is(err, r.not) {
+		if err := unstartable(filepath.Join(dir, r.name), ""); !errors.Is(err, r.want) || errors.Is(err, r.not) || errors.Is(err, ErrNotStarted) {
 			t.Errorf("unstartable(%s) gave %v, want %v alone", r.name, err, r.want)
 		}
-		res, err := Run(t.Context(), Cmd{Path: filepath.Join(dir, r.name), Timeout: exitsWithin, MaxOutput: 1 << 10, Drain: drainWait})
+		res, err := run(r.name)
 		switch {
 		case programsOnly && (!errors.Is(err, r.want) || errors.Is(err, r.not) || res.Code != -1):
 			t.Errorf("Run(%s) gave code %d and %v, want code -1 and %v alone", r.name, res.Code, err, r.want)
-		case !programsOnly && (!errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrBatch) || errors.Is(err, ErrNotProgram)):
-			t.Errorf("Run(%s) gave %v, want the failed start of a file that is not there, and neither error, off Windows", r.name, err)
+		case !programsOnly && (!errors.Is(err, fs.ErrPermission) || errors.Is(err, ErrBatch) || errors.Is(err, ErrNotProgram)):
+			t.Errorf("Run(%s) gave %v, want the failed start of a file with no execute bit, and neither error, off Windows", r.name, err)
+		}
+		absent := "absent-" + r.name
+		if err := unstartable(filepath.Join(dir, absent), ""); !isMissing(err) {
+			t.Errorf("unstartable(%s) gave %v, want a missing program", absent, err)
+		}
+		if res, err := run(absent); !isMissing(err) || res.Code != -1 {
+			t.Errorf("Run(%s) gave code %d and %v, want code -1 and a missing program", absent, res.Code, err)
+		}
+	}
+}
+
+// isMissing is whether err is the refusal of a program that is not there, and of no other kind.
+func isMissing(err error) bool {
+	return errors.Is(err, ErrRefused) && errors.Is(err, ErrNotStarted) && errors.Is(err, fs.ErrNotExist) &&
+		!errors.Is(err, ErrBatch) && !errors.Is(err, ErrNotProgram) && !errors.Is(err, ErrNotHeld)
+}
+
+// TestOnlyALookThatFindsNothingIsToldAsMissing: a path the gate refused by its name keeps that refusal,
+// ErrBatch or ErrNotProgram, where the look at it found something, or failed with an error other than
+// that it is not there: one of access, one of the disk, or one of the name. Where the look gave
+// fs.ErrNotExist the refusal is a missing program's, with the look's error inside. No answer is nil.
+//
+// What it costs when this fails: a file this user may not look at is told as gone, and is written
+// again over what is there; or a look's answer lets a batch file through to cmd.exe
+// (CVE-2024-24576's class).
+func TestOnlyALookThatFindsNothingIsToldAsMissing(t *testing.T) {
+	t.Parallel()
+	for _, refusal := range []error{errBatch, errNotProgram} {
+		for _, look := range []error{nil, fs.ErrPermission, fs.ErrInvalid, errors.New("the disk failed")} {
+			if err := unfound(refusal, look); err != refusal { //nolint:errorlint // the refusal itself is wanted, and nothing around it
+				t.Errorf("%v, its look %v: %v, want it as it was", refusal, look, err)
+			}
+		}
+		_, look := os.Stat(filepath.Join(t.TempDir(), "absent"))
+		if err := unfound(refusal, look); !isMissing(err) || !errors.Is(err, look) {
+			t.Errorf("%v, its look %v: %v, want a missing program, the look's error inside", refusal, look, err)
 		}
 	}
 }
@@ -428,7 +472,13 @@ func TestTheProgramFileRefusalsAreExportedAndToldApart(t *testing.T) {
 // (CVE-2024-24576's class).
 func TestAValueStoredInTheExportedRefusalsStartsNoBatchFile(t *testing.T) {
 	t.Parallel()
-	c := helperCmd(t, "refused-nil", t.TempDir())
+	dir := t.TempDir()
+	for _, name := range []string{"x.bat", "x.ps1"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("exit 0\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := helperCmd(t, "refused-nil", dir)
 	res, err := Run(t.Context(), c)
 	if err != nil || res.Code != 0 {
 		t.Errorf("the gate after nil was stored: %v, Code %d, stderr %q, want exit 0", err, res.Code, res.Stderr)

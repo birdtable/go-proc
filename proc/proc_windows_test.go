@@ -397,10 +397,11 @@ func TestSystem32sOpenSSHStartsUnderBare(t *testing.T) {
 }
 
 // TestOnWindowsOnlyAProgramFileIsStarted:Run starts a Path only when it, and the file PATHEXT finds
-// for it, name a program file (.exe or .com). A batch file, named, not there, behind a trailing dot
+// for it, name a program file (.exe or .com). A batch file, named, behind a trailing dot
 // or a \., or found by PATHEXT for no extension, for one PATHEXT lacks or for an .exe not there, is
 // refused with ErrBatch; a file with no extension, a .ps1, a .vbs, a .batx, an .exe not there that
-// PATHEXT makes a .vbs, and the helper named without its .exe are refused with ErrNotProgram. Each
+// PATHEXT makes a .vbs, and the helper named without its .exe are refused with ErrNotProgram; and a
+// .bat that is not there is refused with ErrNotStarted. Each
 // wraps ErrRefused, with Code -1, and the file, which would make a file if run, makes none. The
 // controls: the batch file run by cmd.exe, and the helper named with an upper-case .EXE, each run.
 // PATHEXT is set to the default four and .VBS and .PS1, so each row resolves as it means to.
@@ -441,7 +442,7 @@ func TestOnWindowsOnlyAProgramFileIsStarted(t *testing.T) {
 		{"a .CMD", "X.CMD", "X.CMD", ErrBatch},
 		{"a .bat with a trailing dot", "x.bat", "x.bat.", ErrBatch},
 		{"a .bat with a \\. after it", "x.bat", `x.bat\.`, ErrBatch},
-		{"a .bat that is not there", "x.bat", "absent.bat", ErrBatch},
+		{"a .bat that is not there", "x.bat", "absent.bat", ErrNotStarted},
 		{"no extension, which PATHEXT makes a .bat", "build.bat", "build", ErrBatch},
 		{"no extension, which PATHEXT makes a .cmd", "tool.cmd", "tool", ErrBatch},
 		{"an extension PATHEXT lacks, which it makes a .bat", "build.txt.bat", "build.txt", ErrBatch},
@@ -495,6 +496,92 @@ func TestOnWindowsOnlyAProgramFileIsStarted(t *testing.T) {
 	if len(rows) != 14 {
 		t.Errorf("%d rows", len(rows))
 	}
+}
+
+// TestOnWindowsAPathThatIsNotThereIsToldAsMissing: Run, Start and Foreground, each by an absolute Path
+// and by a relative one under Dir, refuse a Path that names nothing as a missing program, whatever its
+// name's ending: none, .exe, .bat, .cmd or .ps1. The error matches ErrNotStarted and fs.ErrNotExist, and
+// neither ErrBatch nor ErrNotProgram. Under a Dir that is gone a relative Path is missing too, but an .exe, which
+// the gate lets through, matches ErrNotStarted and ERROR_DIRECTORY, and not fs.ErrNotExist. What is there keeps the refusal of its name: a file with no extension, a .cmd, a folder with no ending and
+// one named as a batch file; and so do an .exe not there that PATHEXT makes a .bat, and a name Windows
+// cannot hold, whose look fails with another error. None of those matches ErrNotStarted. A bare name
+// is refused before any look, by errRelativePath. Nothing starts: Code -1 and no tree.
+//
+// What it costs when this fails: a caller whose program is not installed is told that it is of the
+// wrong kind, and looks for a fault in a file that is not there; or a batch file reads as missing and
+// is installed again; or one reaches cmd.exe (CVE-2024-24576's class).
+func TestOnWindowsAPathThatIsNotThereIsToldAsMissing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	for _, folder := range []string{"folder", "folder.bat"} {
+		if err := os.MkdirAll(filepath.Join(sub, folder), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"prog", "x.cmd", "a.exe.bat"} {
+		if err := os.WriteFile(filepath.Join(sub, name), []byte("@exit 0\r\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// check makes the three calls of path in dir, and wants each refused with want alone, errDirectory
+	// as ErrNotStarted too, or, where want is nil, as a missing program.
+	check := func(name, path, dir string, want error) {
+		t.Helper()
+		told := func(call string, err error) {
+			t.Helper()
+			switch {
+			case want == nil && !isMissing(err):
+				t.Errorf("%s of %s, Path %q in Dir %q: %v, want a missing program", call, name, path, dir, err)
+			case want != nil && (!errors.Is(err, want) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) != errors.Is(want, errDirectory) || errors.Is(err, os.ErrNotExist)):
+				t.Errorf("%s of %s, Path %q in Dir %q: %v, want %v, and no missing program", call, name, path, dir, err, want)
+			}
+		}
+		c := helperCmd(t, "none")
+		c.Path, c.Dir = path, dir
+		res, err := Run(t.Context(), c)
+		told("Run", err)
+		if res.Code != -1 {
+			t.Errorf("Run of %s: Code %d, want -1", name, res.Code)
+		}
+		tree, err := Start(Detached{Path: path, Dir: dir})
+		told("Start", err)
+		if tree != (Tree{}) {
+			t.Errorf("Start of %s gave the tree %+v, want none", name, tree)
+		}
+		fore, err := Foreground(t.Context(), Fore{Path: path, Dir: dir})
+		told("Foreground", err)
+		if fore.Code != -1 || fore.End != EndNone {
+			t.Errorf("Foreground of %s: %+v, want Code -1 and EndNone", name, fore)
+		}
+	}
+	rows := []struct {
+		name, file string
+		want       error
+	}{
+		{"no extension, not there", "absent", nil},
+		{"an .exe not there", "absent.exe", nil},
+		{"a .bat not there", "absent.bat", nil},
+		{"a .cmd not there", "absent.cmd", nil},
+		{"a .ps1 not there", "absent.ps1", nil},
+		{"a file with no extension", "prog", ErrNotProgram},
+		{"a .cmd", "x.cmd", ErrBatch},
+		{"a folder", "folder", ErrNotProgram},
+		{"a folder named as a batch file", "folder.bat", ErrBatch},
+		{"an .exe not there, which PATHEXT makes a .bat", "a.exe", ErrBatch},
+		{"a .bat by a name Windows cannot hold", "a?b.bat", ErrBatch},
+		{"no extension, by a name Windows cannot hold", "a?b", ErrNotProgram},
+	}
+	for _, r := range rows {
+		check(r.name+", absolute", filepath.Join(sub, r.file), "", r.want)
+		check(r.name+", relative", `sub\`+r.file, root, r.want)
+	}
+	gone := filepath.Join(root, "gone")
+	check("no extension, under a Dir that is gone", `sub\absent`, gone, nil)
+	check("an .exe, under a Dir that is gone", `sub\absent.exe`, gone, errDirectory)
+	check("a .bat, under a Dir that is gone", `sub\x.bat`, gone, nil)
+	check("a bare name not there", "absent", sub, errRelativePath)
+	check("a bare .bat not there", "absent.bat", sub, errRelativePath)
 }
 
 // TestOnWindowsARelativePathIsCheckedOnTheFileItResolvesToUnderDir: a relative Path, of Run and of

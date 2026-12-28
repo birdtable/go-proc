@@ -124,7 +124,8 @@ var (
 // context that has already ended, as Run starts nothing then. A context that ends while macOS's shim is
 // still to start a PriorityLow program ends the shim as Grace says, and is the result's reason as above,
 // not ErrRefused. A program that could not be started is
-// refused as Run refuses it, wrapping ErrRefused. A program that has started and whose
+// refused as Run refuses it, wrapping ErrRefused, and ErrNotStarted too where the cause is the
+// program's own. A program that has started and whose
 // tree cannot be named is ended as Start ends one, and as there, where this process ignores SIGCHLD
 // and the program has exited by then, nothing is signalled and what it had started runs on.
 func Foreground(ctx context.Context, f Fore) (ForeResult, error) {

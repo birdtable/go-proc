@@ -50,7 +50,13 @@ func TestEndTreeEndsAProcessWhoseLeaderExitedItsThreadAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = out.Close() })
-	c := &process{Path: exe, Args: []string{exe, helperMode + "leader-thread-exit", strconv.Itoa(os.Getpid())}, Stdout: w}
+	// A file, and no pipe: what the helper said before it ended is read with no wait for it.
+	said, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = said.Close() })
+	c := &process{Path: exe, Args: []string{exe, helperMode + "leader-thread-exit", strconv.Itoa(os.Getpid())}, Stdout: w, Stderr: said}
 	err = startTestProcess(c)
 	_ = w.Close()
 	if err != nil {
@@ -58,7 +64,8 @@ func TestEndTreeEndsAProcessWhoseLeaderExitedItsThreadAlone(t *testing.T) {
 	}
 	t.Cleanup(func() { reap(c) })
 	if line, err := bufio.NewReader(out).ReadString('\n'); line != "ready\n" || err != nil {
-		t.Fatalf("the helper's first line %q, %v", line, err)
+		why, errRead := os.ReadFile(said.Name())
+		t.Fatalf("the helper's first line %q, %v; its stderr %q, %v", line, err, why, errRead)
 	}
 	pid := c.Process.Pid
 	end, err := EndTree(pid, time.Second)

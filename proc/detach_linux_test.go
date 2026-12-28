@@ -164,8 +164,8 @@ func TestStartAndStopRefuseAProcMountNotThisNamespaces(t *testing.T) {
 	for _, proc := range []procFS{{dir: another, standIn: true}, {dir: t.TempDir(), standIn: true}, {dir: outer, standIn: true}, {dir: folder}} {
 		mark := filepath.Join(t.TempDir(), "started")
 		started, err := start(Detached{Path: exe, Args: []string{helperMode + "touch", mark}}, proc)
-		if !errors.Is(err, errProcMount) || !errors.Is(err, errors.ErrUnsupported) || started != (Tree{}) {
-			t.Errorf("start with the proc mount %s: %+v, %v, want no tree and errProcMount", proc.dir, started, err)
+		if !errors.Is(err, errProcMount) || !errors.Is(err, errors.ErrUnsupported) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || started != (Tree{}) {
+			t.Errorf("start with the proc mount %s: %+v, %v, want no tree, errProcMount and ErrRefused, and not ErrNotStarted", proc.dir, started, err)
 		}
 		if started.Leader != nil {
 			_, _ = started.Leader.Wait()
@@ -214,8 +214,8 @@ func TestStartWithNoBootIDStartsNothing(t *testing.T) {
 	if started.Leader != nil {
 		_, _ = started.Leader.Wait()
 	}
-	if !errors.Is(err, errNoPlace) || !errors.Is(err, errors.ErrUnsupported) || started != (Tree{}) {
-		t.Errorf("start with no boot id: %+v, %v, want no tree and errNoPlace", started, err)
+	if !errors.Is(err, errNoPlace) || !errors.Is(err, errors.ErrUnsupported) || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || started != (Tree{}) {
+		t.Errorf("start with no boot id: %+v, %v, want no tree, errNoPlace and ErrRefused, and not ErrNotStarted", started, err)
 	}
 	if _, err := os.Stat(mark); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("start with no boot id: the program ran (%v), want nothing started", err)

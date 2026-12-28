@@ -409,6 +409,33 @@ type runCgroup struct {
 	signal func(pid int, sig syscall.Signal) error
 	// ctx is the run's own context, which bounds the wait of freeze for the frozen state.
 	ctx context.Context
+	// folder is a contained run's Dir, which place takes from its start.
+	folder string
+	// pidfd is where the start of a run that is not contained puts the leader's pidfd, noClone until its
+	// clone has made it (programStep), closed at started; nil for a contained one.
+	pidfd *int
+}
+
+// noClone is what place leaves in a start's PidFD: Go's fork writes there once clone has made the
+// child, and never where clone failed (go1.27.5, syscall/exec_linux.go, forkAndExecInChild: lines
+// 151 and 152, after the return of clone's error), then -1 where a later step fails
+// (forkAndExecFailureCleanup, line 765). TestACloneThatFailsLeavesNoClone holds it.
+const noClone = -2
+
+// programErrnos are the errnos of a start here that are the program's own (ErrNotStarted).
+func programErrnos() []syscall.Errno { return unixErrnos() }
+
+// programStep is whether an errno of programErrnos that cmd's failed start gave is the program's. A
+// Contained start is the shim's, never the program's. One into a cgroup is one clone, which gives the
+// cgroup's errnos too, EACCES among them, then the steps of the child, which are the program's: it is
+// where clone made the child (noClone). Any other start's clone gives none of them, but where a
+// security module refuses it.
+func programStep(cmd *process) bool {
+	a := cmd.SysProcAttr
+	if a == nil {
+		return true
+	}
+	return a.Cloneflags&syscall.CLONE_NEWUSER == 0 && (a.PidFD == nil || *a.PidFD != noClone)
 }
 
 // cgroupFor is the cgroup c's run takes, or nil: one held to c's TreeMemory with no swap, contained
@@ -773,8 +800,15 @@ func (t *runCgroup) place(cmd *process) error {
 		// The shim enters Dir, so the start enters no folder: its errno is never the Cmd's own, and an
 		// EACCES is the host's.
 		cmd.Args = slices.Concat([]string{t.mark, fd, t.limit, t.tree, t.cgroups, cmd.Path, cmd.Dir}, cmd.Args)
+		t.folder = cmd.Dir
 		cmd.Path, cmd.Dir = t.exe, ""
+		return nil
 	}
+	// A clone into a cgroup needs a kernel newer than CLONE_PIDFD's, so asking for the pidfd refuses
+	// no start.
+	t.pidfd = new(int)
+	*t.pidfd = noClone
+	a.PidFD = t.pidfd
 	return nil
 }
 
@@ -799,6 +833,10 @@ func (t *runCgroup) started() error {
 		errs = append(errs, t.dir.Close())
 		t.dir = nil
 	}
+	if t.pidfd != nil && *t.pidfd >= 0 { // os holds one of its own
+		errs = append(errs, os.NewSyscallError("close", syscall.Close(*t.pidfd)))
+	}
+	t.pidfd = nil
 	if r, w, goAhead := t.shim[0], t.shim[1], t.goAhead; r != nil {
 		errs = append(errs, w.Close())
 		for _, f := range t.shim[2:] {
@@ -825,7 +863,13 @@ func (t *runCgroup) started() error {
 		}
 		rest, restErr := io.ReadAll(io.LimitReader(r, 2))
 		b = append(b, rest...)
-		errs = append(errs, err, restErr, r.Close(), shimFailed(b))
+		failed := shimFailed(b)
+		// The shim enters Dir in the run's own namespaces, below its covers, so its errno alone does not
+		// say that the Dir is at fault.
+		if errors.Is(failed, errContainedFolder) && dirFault(t.folder) {
+			failed = byErrno(failed, failed)
+		}
+		errs = append(errs, err, restErr, r.Close(), failed)
 	}
 	return errors.Join(errs...)
 }
@@ -1250,7 +1294,7 @@ func shimFailed(b []byte) error {
 		case shimPrivs:
 			return fmt.Errorf("%w: the shim could not close its other descriptors at the exec, set no_new_privs or clear its capabilities: %w", errNoContained, errno)
 		case shimExec:
-			return fmt.Errorf("%w: %w", errContainedExec, errno)
+			return byErrno(fmt.Errorf("%w: %w", errContainedExec, errno), errno)
 		}
 	}
 	return fmt.Errorf("%w: %w, its report %q", errRefused, errShimEnded, b)
@@ -1279,7 +1323,7 @@ func (t *runCgroup) startFailed(err error) error {
 // may no longer start into, or the caller's own binary, which the shim runs as, on a mount it may
 // no longer exec from). A Contained start enters no folder and execs no program of the Cmd's: the
 // shim takes Dir and execs Path after the start (place), so none of these is the Cmd's own, and a
-// Dir the caller cannot enter is the shim's errContainedFolder, ErrRefused alone.
+// Dir the caller cannot enter is the shim's errContainedFolder, and ErrNotStarted.
 func hostStartErrnos() []syscall.Errno {
 	return []syscall.Errno{syscall.EPERM, syscall.EINVAL, syscall.ENOSPC, syscall.ENOSYS, syscall.EACCES}
 }

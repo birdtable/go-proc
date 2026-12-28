@@ -53,10 +53,13 @@ func endsBeforeTheShim() bool {
 // errno, after shimReady or alone, is errNoContained with the step's reason and the errno, but the
 // exec's, which is errContainedExec, ErrRefused and not ErrNotHeld, as by then every step was taken; and any other report, the empty one among them, is ErrRefused with
 // errShimEnded, not errNoContained. ErrNotHeld is matched where errNoContained is, and nowhere else.
+// ErrNotStarted is matched by the exec's report of an errno that is the program's, ENOENT and ENOEXEC,
+// and by no other: not the exec's of ENOMEM, nor another step's ENOENT.
 //
 // What it costs when this fails: a shim that ended before its steps, or a start that skipped it,
 // reads as a run that started held, and the caller takes the program's exit, or a program that ran
-// with no namespace limit, own proc or cleared capabilities, for a Contained one.
+// with no namespace limit, own proc or cleared capabilities, for a Contained one; or a caller is told
+// that its program is missing where the host could not contain it.
 func TestShimFailedReadsTheReport(t *testing.T) {
 	t.Parallel()
 	enoent, eperm := byte(syscall.ENOENT), byte(syscall.EPERM)
@@ -67,6 +70,7 @@ func TestShimFailedReadsTheReport(t *testing.T) {
 		{[]byte{shimReady}, nil},
 		{[]byte{shimReady, shimExec, enoent}, []error{errContainedExec, ErrRefused, syscall.ENOENT}},
 		{[]byte{shimReady, shimExec, byte(syscall.ENOEXEC)}, []error{errContainedExec, ErrRefused, syscall.ENOEXEC}},
+		{[]byte{shimReady, shimExec, byte(syscall.ENOMEM)}, []error{errContainedExec, ErrRefused, syscall.ENOMEM}},
 		{[]byte{shimLimit, eperm}, []error{errNoContained, errNoNsLimit, syscall.EPERM}},
 		{[]byte{shimProc, enoent}, []error{errNoContained, errNoProcMount, syscall.ENOENT}},
 		{[]byte{shimPrivs, eperm}, []error{errNoContained, syscall.EPERM}},
@@ -82,6 +86,9 @@ func TestShimFailedReadsTheReport(t *testing.T) {
 		if (err == nil) != (c.want == nil) || slices.ContainsFunc(c.want, func(w error) bool { return !errors.Is(err, w) }) || ended && contained ||
 			errors.Is(err, ErrNotHeld) != contained || errors.Is(err, errContainedExec) && (ended || contained) {
 			t.Errorf("report %q: %v, want %v, errShimEnded, errNoContained or errContainedExec, one at most, and ErrNotHeld only with errNoContained", c.report, err, c.want)
+		}
+		if program := errors.Is(err, errContainedExec) && !errors.Is(err, syscall.ENOMEM); errors.Is(err, ErrNotStarted) != program {
+			t.Errorf("report %q: %v, want ErrNotStarted matched %v", c.report, err, program)
 		}
 	}
 }

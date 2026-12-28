@@ -53,15 +53,17 @@ var shimmed = map[string]func(*Cmd){ //nolint:gochecknoglobals // the rows' fixe
 }
 
 // TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside: a run with Disclaim, with
-// PriorityLow and with both, of a Path that names no file and of a file with no execute bit, returns
-// an error that wraps ErrRefused and the system's error, fs.ErrNotExist and fs.ErrPermission, and
-// neither ErrNotHeld nor errors.ErrUnsupported, with Code -1 and nothing on stdout or stderr. A
-// program that starts and itself exits 127 is Code 127 and a nil error under each of the three.
+// PriorityLow and with both, of a Path that names no file, of a file with no execute bit and of a
+// program whose Dir is gone, which the shim's own start enters, returns an error that wraps ErrRefused,
+// ErrNotStarted and the system's error, fs.ErrNotExist and fs.ErrPermission, and neither ErrNotHeld nor
+// errors.ErrUnsupported, with Code -1 and nothing on stdout or stderr. A program that starts and itself
+// exits 127 is Code 127 and a nil error under each of the three.
 //
 // What it costs when this fails: a program that was never started reads as one that ran and exited
 // 127, so a caller that does not look at the code takes the run for done; a caller that runs again at
-// PriorityNormal where the priority is refused does so for a program that is not there; or a
-// program's own 127 reads as a start that failed.
+// PriorityNormal where the priority is refused does so for a program that is not there; a caller is
+// told of a missing program by ErrNotStarted at one priority and not at another; or a program's own
+// 127 reads as a start that failed.
 func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -70,16 +72,24 @@ func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing
 		t.Fatal(err)
 	}
 	for name, through := range shimmed {
-		for path, want := range map[string]error{filepath.Join(dir, "missing"): fs.ErrNotExist, notExec: fs.ErrPermission} {
+		for _, r := range []struct {
+			what string
+			edit func(*Cmd)
+			want error
+		}{
+			{"a Path that names no file", func(c *Cmd) { c.Path = filepath.Join(dir, "missing") }, fs.ErrNotExist},
+			{"a file with no execute bit", func(c *Cmd) { c.Path = notExec }, fs.ErrPermission},
+			{"a program whose Dir is gone", func(c *Cmd) { c.Dir = filepath.Join(dir, "gone") }, fs.ErrNotExist},
+		} {
 			c := helperCmd(t, "argv")
-			c.Path = path
+			r.edit(&c)
 			through(&c)
 			res, err := Run(t.Context(), c)
-			if !errors.Is(err, ErrRefused) || !errors.Is(err, want) || errors.Is(err, ErrNotHeld) || errors.Is(err, errors.ErrUnsupported) {
-				t.Errorf("%s of a program that gives %v: %v; want an error wrapping ErrRefused and it, and neither ErrNotHeld nor ErrUnsupported", name, want, err)
+			if !errors.Is(err, ErrRefused) || !errors.Is(err, ErrNotStarted) || !errors.Is(err, r.want) || errors.Is(err, ErrNotHeld) || errors.Is(err, errors.ErrUnsupported) {
+				t.Errorf("%s of %s: %v; want an error wrapping ErrRefused, ErrNotStarted and %v, and neither ErrNotHeld nor ErrUnsupported", name, r.what, err, r.want)
 			}
 			if res.Code != -1 || len(res.Stdout)+len(res.Stderr) != 0 {
-				t.Errorf("%s of a program that gives %v: Code %d, stdout %q, stderr %q; want -1 and no output", name, want, res.Code, res.Stdout, res.Stderr)
+				t.Errorf("%s of %s: Code %d, stdout %q, stderr %q; want -1 and no output", name, r.what, res.Code, res.Stdout, res.Stderr)
 			}
 		}
 		c := helperCmd(t, "argv")
@@ -87,6 +97,31 @@ func TestAProgramTheShimCannotStartIsRefusedWithTheSystemsErrorInside(t *testing
 		through(&c)
 		if res, err := Run(t.Context(), c); err != nil || res.Code != 127 {
 			t.Errorf("%s of a program that exits 127: %v, Code %d, stderr %q; want its code and no error", name, err, res.Code, res.Stderr)
+		}
+	}
+}
+
+// TestAShimsOwnFailedStartIsTheProgramsOnlyWhereItsDirIsGone: the start of a shim, which enters the
+// program's Dir and then execs this process's own binary, that failed with ENOENT or EACCES is given as
+// it is where the run has no Dir or one that is there, and matches ErrNotStarted, ErrRefused and the
+// errno where its Dir is gone.
+//
+// What it costs when this fails: a caller whose own binary was replaced or removed while it runs is
+// told that the program it named is missing, and gives up a program that is there.
+func TestAShimsOwnFailedStartIsTheProgramsOnlyWhereItsDirIsGone(t *testing.T) {
+	t.Parallel()
+	there := t.TempDir()
+	for _, errno := range []syscall.Errno{syscall.ENOENT, syscall.EACCES} {
+		failed := &fs.PathError{Op: "fork/exec", Path: "/x", Err: errno}
+		for _, dir := range []string{"", there} {
+			cmd := &process{Path: "/x", Args: []string{disclaimMark}, Dir: dir}
+			if err := startFault(cmd, failed); err != error(failed) { //nolint:errorlint // it is given as it is, and not wrapped
+				t.Errorf("a shim's start in Dir %q that failed with %v: %v, want it as it is", dir, errno, err)
+			}
+		}
+		cmd := &process{Path: "/x", Args: []string{disclaimMark}, Dir: filepath.Join(there, "gone")}
+		if err := startFault(cmd, failed); !errors.Is(err, ErrNotStarted) || !errors.Is(err, ErrRefused) || !errors.Is(err, errno) {
+			t.Errorf("a shim's start in a Dir that is gone that failed with %v: %v, want ErrNotStarted, ErrRefused and it", errno, err)
 		}
 	}
 }

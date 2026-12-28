@@ -202,6 +202,8 @@ func TestALowStartTheShimCouldNotMakeIsAStartErrorNotTheProgramsExit(t *testing.
 // text alone. An empty report, one cut short, one too long, one of a step there is none of, and one of
 // an errno its step does not give or lacks are each refused. Every refusal wraps ErrRefused, and only
 // a nice not lowered and a disclaim macOS does not give wrap ErrNotHeld and errors.ErrUnsupported.
+// ErrNotStarted is matched by a start of the program with an errno that is the program's, ENOENT, and
+// by no other: not a start that found no process to give, EAGAIN, nor any other step.
 // shimReport writes the errno an error wraps, and 0 for an error with none and for one past a byte.
 //
 // What it costs when this fails: a shim that ended before it started the program, as one with set ids
@@ -221,6 +223,7 @@ func TestAShimsReportIsReadInItsOneFormOrRefused(t *testing.T) {
 		"ready":                          {[]byte{shimReady}, nil, nil},
 		"ready, then a start":            {[]byte{shimReady, stepStart, noent}, errShimStart, syscall.ENOENT},
 		"a start before it was ready":    {[]byte{stepStart, noent}, errShimStart, syscall.ENOENT},
+		"a start with no process left":   {[]byte{shimReady, stepStart, byte(syscall.EAGAIN)}, errShimStart, syscall.EAGAIN},
 		"an environment":                 {[]byte{stepEnv, perm}, errShimStart, syscall.EPERM},
 		"an environment with no errno":   {[]byte{stepEnv, 0}, errShimStart, nil},
 		"an argv":                        {[]byte{stepArgv, 0}, errShimStart, nil},
@@ -261,6 +264,9 @@ func TestAShimsReportIsReadInItsOneFormOrRefused(t *testing.T) {
 		held := errors.Is(r.want, ErrNotHeld)
 		if errors.Is(got, ErrNotHeld) != held || errors.Is(got, errors.ErrUnsupported) != held {
 			t.Errorf("%s: %v; want ErrNotHeld and ErrUnsupported each matched: %t", name, got, held)
+		}
+		if ofProgram := errors.Is(r.errno, syscall.ENOENT); errors.Is(got, ErrNotStarted) != ofProgram {
+			t.Errorf("%s: %v; want ErrNotStarted matched: %t", name, got, ofProgram)
 		}
 	}
 	for want, err := range map[byte]error{

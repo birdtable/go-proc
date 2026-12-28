@@ -215,7 +215,7 @@ func (g *group) start(context.Context) error {
 			return err
 		}
 	}
-	if err := g.cmd.Start(); err != nil {
+	if err := startFault(g.cmd, g.cmd.Start()); err != nil {
 		return l.startFailed(err)
 	}
 	if l == nil {
