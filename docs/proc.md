@@ -220,26 +220,31 @@ Windows.
 
 ### A helper that leads its own tree
 
-The test binary runs itself as the helper. The helper's tree is killed when you ask, and otherwise
-when the test ends, when its time is up or when the test process dies.
+The test binary runs itself as the helper, and `HELPER` names the part it plays. The helper's tree
+is killed when you ask, and otherwise when the test ends, when its time is up or when the test
+process dies.
 
 ```go
 func TestHelper(t *testing.T) {
-	if os.Getenv("HELPER") == "" {
+	switch part := os.Getenv("HELPER"); part {
+	case "":
 		t.Skip("runs only as another test's helper")
+	case "wait":
+		fmt.Println("ready")
+		time.Sleep(time.Minute)
+	default:
+		t.Fatalf("no part %q", part)
 	}
-	fmt.Println("ready")
-	time.Sleep(time.Minute)
 }
 
-// startHelper starts TestHelper and gives the first line it wrote.
-func startHelper(t *testing.T) (h *testkit.Running, line string) {
+// startHelper starts TestHelper in that part and gives the first line it wrote.
+func startHelper(t *testing.T, part string) (h *testkit.Running, line string) {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	h = testkit.Program(exe).Env("HELPER=1").StartFor(t, time.Minute, "-test.run=^TestHelper$")
+	h = testkit.Program(exe).Env("HELPER="+part).StartFor(t, time.Minute, "-test.run=^TestHelper$")
 	line, err = bufio.NewReader(h.Stdout()).ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
@@ -248,7 +253,7 @@ func startHelper(t *testing.T) (h *testkit.Running, line string) {
 }
 
 func TestAKilledHelper(t *testing.T) {
-	h, _ := startHelper(t)
+	h, _ := startHelper(t, "wait")
 	if err := h.Kill(); err != nil { // the whole tree, at once
 		t.Fatal(err)
 	}
@@ -261,11 +266,14 @@ has, is not in that tree: end it by its own tree's id, as below.
 
 ### A helper that ignores the request to stop
 
+One more part of `TestHelper`:
+
 ```go
-_, stop := proc.StopContext(context.Background())
-defer stop()
-fmt.Println("ready")
-time.Sleep(time.Minute)
+case "deaf":
+	_, stop := proc.StopContext(context.Background())
+	defer stop()
+	fmt.Println("ready")
+	time.Sleep(time.Minute)
 ```
 
 Until `stop` is called, the first SIGINT, SIGTERM or SIGHUP ends the context and nothing else, and
@@ -275,26 +283,35 @@ Ctrl+Break, and there is no terminate to ignore.
 
 ### A grandchild in a session of its own
 
-The helper starts it with `proc.Start` and writes its tree's id for the test:
+One more part, which starts the grandchild with `proc.Start` and writes its tree's id for the test:
 
 ```go
-tree, err := proc.Start(proc.Detached{Path: exe, Args: []string{"-test.run=^TestHelper$"},
-	Env: append(proc.Bare(), "HELPER=1")})
-if err != nil {
-	return err
-}
-fmt.Println(tree.ID)
-_, err = tree.Leader.Wait()
-return err
+case "parent":
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "wait", never "parent": that one would start another, and so on without end.
+	tree, err := proc.Start(proc.Detached{Path: exe, Args: []string{"-test.run=^TestHelper$"},
+		Env: append(proc.Bare(), "HELPER=wait")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fmt.Println(tree.ID)
+	if _, err := tree.Leader.Wait(); err != nil {
+		t.Fatal(err)
+	}
 ```
 
-The test ends the tree by the id it read, `line` here:
+The test ends the tree by the id it read:
 
 ```go
+_, line := startHelper(t, "parent")
 t.Cleanup(func() { _, _ = proc.EndTreeID(proc.TreeID(line), 0) })
 ```
 
-The id names the tree only while its leader runs: once the leader has ended, `EndTreeID` signals
+If the test process dies first, nothing ends the grandchild but its own minute. The id names the
+tree only while its leader is there: once the leader has ended and been reaped, `EndTreeID` signals
 nothing, and what the leader left runs on. Windows has no such sessions: there the tree is a Job
 Object inside the helper's, and ends with it.
 
@@ -346,15 +363,17 @@ func endsWithin(t *testing.T, pid int, d time.Duration) bool {
 
 To wait for the end is the sure form: give it a long `d` and require true, which says that the
 process has ended, reaped or not. "Still runs" is a guess by time: false says only that no end was
-reported within `d`, and on a busy machine a report can come late.
+reported within `d`, and on a busy machine a report can come late. A pid that no process has is true
+at once, as one that ended and was reaped looks the same as one that never ran: the `Exit`'s `Err`
+is `ErrNoProcess` for both. So check first that the pid is one the helper gave, and not 0.
 
 ### A request to stop, passed on
 
-Run the code under test in a helper, and send the request to the helper, never to the test's own
-process:
+Run the code under test in a helper, as one more part of `TestHelper`, `"watch"` here. Send the
+request to the helper, never to the test's own process:
 
 ```go
-h, _ := startHelper(t)
+h, _ := startHelper(t, "watch")
 err := h.Terminate()
 if errors.Is(err, errors.ErrUnsupported) {
 	t.Skip("this system has no terminate to send")
