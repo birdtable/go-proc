@@ -1,7 +1,0 @@
-kind: Added
-body: |-
-    `proc.ErrNotStarted` is matched by a refused `Run`, `Start` or `Foreground` whose cause is the caller's own program: its `Path`, its file or its `Dir` could not be used. It wraps `ErrRefused`, and the system's error is inside.
-      - It goes by a list of errnos, which its doc names by system. A start that failed for want of processes, memory or descriptors doesn't match it, nor does a run the host can't hold, nor a `Cmd` go-proc refuses for what it asks.
-      - A `Contained` run whose `Dir` is gone, can't be entered or is no folder matches it.
-      - On Unix a `Dir` that is gone and a program that is gone give the same `fs.ErrNotExist`. On Windows a `Dir` that is gone gives an error of its own, `ERROR_DIRECTORY`, which isn't `fs.ErrNotExist`, but for a relative `Path` whose name is no `.exe` or `.com`, which is told as missing; and a file this user may not run gives `ErrRefused` alone.
-time: 2026-12-24T07:31:00.000000+00:00

@@ -1,7 +1,0 @@
-kind: Fixed
-body: |-
-    On Linux `service.Units` lists a socket unit that has no service file, by its name, so a caller that removes what `Units` lists no longer leaves it listening.
-      - NOTICE: such a socket may be in use, as with `Accept=yes` or `Service=`. Remove only the names you know as your own.
-      - `Stored` of such a name has an empty `Files[0].Body`, and the socket unit second. `Stop` of that plan stops the socket and is no error, where it gave `systemctl`'s exit 5 before.
-      - `Stored` of a unit file that holds a NUL, or a carriage return with no newline after it, is an error that says which byte it is, and doesn't match `ErrUsage`. It gave a plan before, which `Query`, `Stop` and `Remove` refused with `ErrUsage`.
-time: 2026-12-28T13:45:00.000000+00:00
