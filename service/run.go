@@ -60,12 +60,13 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // unit the system does not hold is the error Start gives for it: the tool's own exit, 5 from
 // systemctl and 1 from schtasks, and on macOS launchctl print's 113, with no plist of the plan's on
 // disk. Of Stored's plan of a socket unit whose service systemd does not have, Stop ends the socket
-// alone, and that is no error. On macOS a label launchd holds whose plist on disk is not the plan's is
-// an error that names Install, and nothing is booted out, as Start could not bootstrap that plist
-// again; and one with no plist there, as Disable leaves it, is booted out, after which nothing of it is
-// installed. After a bootout Stop waits until launchd holds the label no more, and is ErrStillHeld
-// where it still does when the wait ends. A Start after it does not wait for the RestartDelay, as Start
-// says.
+// alone, and that is no error; where systemd finds a file of that service and can't load it, Stop names
+// both, and systemctl's exit can be an error though the socket ended. On macOS a label launchd holds
+// whose plist on disk is not the plan's is an error that names Install, and nothing is booted out, as
+// Start could not bootstrap that plist again; and one with no plist there, as Disable leaves it, is
+// booted out, after which nothing of it is installed. After a bootout Stop waits until launchd holds the
+// label no more, and is ErrStillHeld where it still does when the wait ends. A Start after it does not
+// wait for the RestartDelay, as Start says.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }

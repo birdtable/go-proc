@@ -223,6 +223,42 @@ func TestASocketUnitAloneIsListedStoppedAndRemovedByItsName(t *testing.T) {
 	}
 }
 
+// TestAMaskedSocketUnitAloneIsNotListed: on Linux Units leaves out a socket unit that is a mask, a link
+// to /dev/null, and has no service file. It lists one with text in it, one Stored gives an error of,
+// and a service whose socket unit is a mask.
+//
+// What it costs when this fails: a program that removes what Units lists deletes the link a person made
+// to keep a socket shut, and the socket can be started again.
+func TestAMaskedSocketUnitAloneIsNotListed(t *testing.T) {
+	t.Parallel()
+	const service, socket = "[Service]\nExecStart=/usr/bin/app\n", "[Socket]\nListenStream=127.0.0.1:8080\n"
+	for _, r := range []struct {
+		service, socket string // the text of each file: with none, no service file, and a mask of the socket
+		want            []string
+	}{
+		{"", "", nil},
+		{"", socket, []string{"app"}},
+		{"", socket + "\x00", []string{"app"}},
+		{service, "", []string{"app"}},
+	} {
+		dir := t.TempDir()
+		h, at := hostOf("linux", dir), filepath.Join(dir, "app.socket")
+		if r.service != "" {
+			put(t, Plan{Files: []File{{Path: filepath.Join(dir, "app.service"), Body: r.service}}})
+		}
+		if r.socket == "" && here().goos != "windows" {
+			if err := os.Symlink("/dev/null", at); err != nil {
+				t.Fatal(err)
+			}
+		} else { // Windows has no /dev/null: an empty file is the same reading
+			put(t, Plan{Files: []File{{Path: at, Body: r.socket}}})
+		}
+		if got, err := units(t.Context(), h, "app", User, noRun(t)); err != nil || !slices.Equal(got, r.want) {
+			t.Errorf("the service %q and the socket unit %q: Units is %q, %v; want %q", r.service, r.socket, got, err, r.want)
+		}
+	}
+}
+
 // TestStopOfASocketUnitAloneNamesItsServiceUnlessSystemdHasNone: on Linux, Stop of Stored's plan of a
 // socket unit with no service file asks systemd for the service first. It stops the socket unit alone
 // where the service is not found and inactive or failed, and both where it is not found and active or

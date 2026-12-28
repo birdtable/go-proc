@@ -27,8 +27,9 @@ import (
 // With no file there the plan names whatever unit the system holds by that name, a distribution's
 // too, so a caller that means its own alone looks at Files[0].Body before a call that changes it. Of a
 // socket unit with no service file that Body is empty whoever's it is, so look at Files[1].Body, which
-// says whose socket it is. The plan names name.service all the same, wherever systemd finds it: where
-// systemctl edit --full made the socket unit from a distribution's, Stop and Remove end the
+// says whose socket it is: an empty one is a mask, a link to /dev/null, and Files[1] is missing where
+// the file went after Units listed it. The plan names name.service all the same, wherever systemd finds
+// it: where systemctl edit --full made the socket unit from a distribution's, Stop and Remove end the
 // distribution's service too, and Remove disables it.
 //
 // On Linux a timer has a unit of its own, name.timer, which is not in the plan: Stop leaves it to start
@@ -56,7 +57,8 @@ func Stored(name string, s Scope) (Plan, error) {
 // On Linux and macOS it is the .service and .socket, or the .plist, files of the one folder a
 // Description's plan is written to, and no program runs. A folder that is not there gives none, and one
 // that can't be read is an error. A file is listed by its name alone, and Stored refuses a plist whose
-// Label is another and a unit file systemd would misread.
+// Label is another and a unit file systemd would misread. A masked socket unit with no service file is
+// not listed, as Remove would unmask it.
 //
 // So a name on Linux stands for name.service, for name.socket, or for both. Of a socket unit with no
 // service file, Stored gives the plan with Files[0].Body empty and the socket unit second: Stop and
@@ -121,26 +123,38 @@ func units(ctx context.Context, h host, prefix string, s Scope, run Runner) ([]s
 	if prefix == "" {
 		return nil, refuse("the prefix is empty, which would list the units of every program")
 	}
-	var all []string
+	var all, sockets []string
 	switch h.goos {
 	case "windows":
 		all, err = rootTasks(ctx, run)
 	case "darwin":
 		all, err = unitFiles(folders[0], ".plist")
 	default:
-		all, err = unitFiles(folders[0], ".service", ".socket")
+		if all, err = unitFiles(folders[0], ".service"); err == nil {
+			sockets, err = unitFiles(folders[0], ".socket")
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	var names []string
-	for _, n := range all {
-		if _, err := h.unitOf(n); err == nil && strings.HasPrefix(n, prefix) {
+	other := func(n string) bool {
+		_, err := h.unitOf(n)
+		return err != nil || !strings.HasPrefix(n, prefix)
+	}
+	names := slices.DeleteFunc(all, other)
+	for _, n := range slices.DeleteFunc(sockets, other) {
+		if !slices.Contains(names, n) && !masked(filepath.Join(folders[0], n+".socket")) {
 			names = append(names, n)
 		}
 	}
 	slices.Sort(names)
-	return slices.Compact(names), nil // a task has a row for each of its triggers, a service its socket's file
+	return slices.Compact(names), nil // a task has a row for each of its triggers
+}
+
+// masked is whether the unit file at path is there and empty, as Stored reads it.
+func masked(path string) bool {
+	f, there, err := unitAt(path)
+	return err == nil && there && f.Body == ""
 }
 
 // unitOf is what the system calls the unit name. It refuses a name the package does not take, and one
@@ -184,8 +198,8 @@ func unitAt(path string) (File, bool, error) {
 	return File{Path: path, Body: string(body)}, true, nil
 }
 
-// unitFiles is the names of the files in folder that end in one of suffixes, with it cut off.
-func unitFiles(folder string, suffixes ...string) ([]string, error) {
+// unitFiles is the names of the files in folder that end in suffix, with it cut off.
+func unitFiles(folder, suffix string) ([]string, error) {
 	entries, err := os.ReadDir(folder)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -195,10 +209,8 @@ func unitFiles(folder string, suffixes ...string) ([]string, error) {
 	}
 	var names []string
 	for _, e := range entries {
-		for _, suffix := range suffixes {
-			if name, ok := strings.CutSuffix(e.Name(), suffix); ok && !e.IsDir() {
-				names = append(names, name)
-			}
+		if name, ok := strings.CutSuffix(e.Name(), suffix); ok && !e.IsDir() {
+			names = append(names, name)
 		}
 	}
 	return names, nil

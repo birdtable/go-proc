@@ -255,9 +255,10 @@ calls the unit. It runs no program.
   no file there the plan names whatever unit the system holds by that name, a distribution's too: Start,
   Stop, Restart and Remove act on that one, and so does Disable on Linux. On Windows the Body is always
   empty.
-- **A link in the folder on Linux** is listed by Units and read through by Stored. A masked unit, a link
-  to /dev/null, gives an empty Body, and Remove deletes the link, which unmasks the unit. An alias or a
-  linked unit gives the text of the file it points at, and Stop and Remove act by the link's name.
+- **A link in the folder on Linux** is listed by Units and read through by Stored, but for a masked socket
+  unit with no service file, which Units leaves out. A masked unit, a link to /dev/null, gives an empty
+  Body, and Remove deletes the link, which unmasks the unit. An alias or a linked unit gives the text of
+  the file it points at, and Stop and Remove act by the link's name.
 - **A timer on Linux** has a unit of its own, name.timer, which is not in the plan. Stop leaves it to
   start the service again and Remove leaves it enabled, so take the timer's unit away first.
 - **A file that can't be read** is an error, never no file.
@@ -282,10 +283,11 @@ left out.
   and remove it. **The socket may be in use:** with Accept=yes it starts name@.service, and with Service=
   the service it names. Stop and Remove leave those services as they are, and nothing starts them on a
   connection then. So remove only the names you know as your own. To see whose a socket is, look at
-  Files[1].Body, as Files[0].Body is empty for each of them. The plan names name.service all the same,
-  wherever systemd finds it: `systemctl --user edit --full foo.socket` copies a distribution's socket
-  unit into the folder with no foo.service beside it, and Remove of foo then stops and disables the
-  distribution's foo.service.
+  Files[1].Body, as Files[0].Body is empty for each of them. Files[1] is missing where the file went after
+  Units listed it. **A masked one is not listed:** a person made that link to /dev/null to keep the socket
+  shut, and Remove would delete it. The plan names name.service all the same, wherever systemd finds it:
+  `systemctl --user edit --full foo.socket` copies a distribution's socket unit into the folder with no
+  foo.service beside it, and Remove of foo then stops and disables the distribution's foo.service.
 - **Windows:** the tasks of the root folder in what `schtasks /query /fo csv /nh` prints, read by their
   place in the row and by no word, as the words are in the display language. A listing with no row, or
   with a row that doesn't start with a task's path, is an error. Task Scheduler has no folder of a
