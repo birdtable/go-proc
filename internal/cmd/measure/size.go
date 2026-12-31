@@ -534,7 +534,10 @@ import (
 // start through systemd-run and its refusals (leaveunit_linux.go 268), the shim that sees that it is in
 // the scope and execs the program (leaveshim_linux.go 164), the field's and ErrNoLeaveUnit's docs
 // (detach.go 32), its seams (detach_unix.go 14) and the Unix that has none of it (leaveunit_other.go 9).
-const Ceiling = 29847
+// 29891 is that 29847 and 44 of Detached.LeaveUnit, for which Start finds systemd-run itself: the lookup and
+// the refusal of both fields at once (leaveunit_linux.go 26), the field's doc, to which LeaveUnitBy's moved
+// (detach.go 13), and the paths looked at (detach_unix.go 5).
+const Ceiling = 29891
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
