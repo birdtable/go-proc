@@ -135,25 +135,22 @@ func see(t *testing.T, pid int) seen {
 // Start returns, and its program's arguments, environment, folder and open descriptors are, to the
 // byte, those of the same tree without the field: "$A" and "%n" stay as given, INVOCATION_ID is the
 // caller's, and no XDG_RUNTIME_DIR is added. Stop ends it, its Leader is this process's child, and no
-// scope is left.
+// scope is left. The program is a shell, which opens no file of its own, so each descriptor it shows
+// was handed to it: Go's runtime opens cpu.max where its cgroup has one.
 //
 // What it costs when this fails: a program is handed another argument than its caller gave, or a
 // variable or an open file of the start's own; or Start says a tree left its unit before it has.
 func TestATreeThatLeavesItsUnitIsStartedAsAnyOther(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir())
 	managed(t)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = r.Close() }()
 	d := Detached{
-		Path: exe, Args: []string{helperMode + "pid-hold", "$A", "${A}", "%n", "", "a b"}, Dir: t.TempDir(), Output: w,
-		Env: append(Bare("GORACE"), "A=1", "INVOCATION_ID=the caller's", "odd.name=x", "BAD=\xff", "=nameless"),
+		Path: "/bin/sh", Args: []string{"-c", "sleep 600 & echo $$; wait", "$A", "${A}", "%n", "", "a b"}, Dir: t.TempDir(), Output: w,
+		Env: append(Bare(), "A=1", "INVOCATION_ID=the caller's", "odd.name=x", "BAD=\xff", "=nameless"),
 	}
 	out := bufio.NewReader(r)
 	var shown []seen
