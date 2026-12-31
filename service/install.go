@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf16"
 )
 
@@ -66,7 +67,8 @@ func Remove(ctx context.Context, p Plan, run Runner) error {
 // again at the next login, or at boot for a System plan. One it holds with no plist at the plan's
 // path, as Disable leaves it, is Installed and not Enabled, and so is one disabled on launchd's list,
 // which is read when a plist is there; a list that cannot be read is an error. On Windows a task
-// whose triggers are all off is not Enabled, and one that has none is as its Settings say.
+// whose triggers are all off is not Enabled, and one that has none is as its Settings say; an answer
+// that is not a single task in the form Task Scheduler prints is an error.
 func Query(ctx context.Context, p Plan, run Runner) (State, error) {
 	return query(ctx, here(), p, run)
 }
@@ -875,8 +877,7 @@ func walkXML(body, notXML string, charset func(string, io.Reader) (io.Reader, er
 	}
 }
 
-// asUTF8 is the CharsetReader of a body that is UTF-8 whatever its declaration says: Go text, or a
-// task readTask has decoded.
+// asUTF8 is the CharsetReader of a body that is Go text, so UTF-8 whatever its declaration says.
 func asUTF8(_ string, in io.Reader) (io.Reader, error) { return in, nil }
 
 // plistReader is what plistLabel has read so far.
@@ -971,8 +972,40 @@ func readSystemd(out []byte) (State, error) {
 
 // readTask reads the Enabled of a task's Settings and of each of its triggers from schtasks /query
 // /xml, in UTF-16 or in UTF-8; one that names no Enabled is enabled, as the task schema says. A task
-// whose triggers are all off is not enabled; one that has none is as its Settings say.
+// whose triggers are all off is not enabled; one that has none is as its Settings say. The answer is
+// read to its end, and one that is not a single task in the form Task Scheduler prints is an error
+// (taskAnswer).
 func readTask(out []byte) (State, error) {
+	var r taskAnswer
+	text, err := taskText(out)
+	if err == nil {
+		err = walkXML(text, "it could not be read as XML", nil, r.token)
+	}
+	if err == nil && !r.began {
+		err = errors.New("it holds no element")
+	}
+	if err != nil {
+		return State{}, fmt.Errorf("schtasks gave no task in the form Task Scheduler prints, and the console's code page may have changed the task's text: %w", err)
+	}
+	enabled, err := isOn("Settings", r.settings)
+	if err != nil {
+		return State{}, err
+	}
+	triggered := len(r.triggers) == 0
+	for _, trigger := range r.triggers {
+		on, err := isOn("triggers", trigger)
+		if err != nil {
+			return State{}, err
+		}
+		triggered = triggered || on
+	}
+	return State{Installed: true, Enabled: enabled && triggered}, nil
+}
+
+// taskText is the task schtasks printed as UTF-8 text without its declaration, each & that begins no
+// reference written as &amp;. Task Scheduler prints no comment, CDATA section, directive or
+// processing instruction, so a text that holds one is refused.
+func taskText(out []byte) (string, error) {
 	text := string(bytes.TrimPrefix(out, []byte{0xEF, 0xBB, 0xBF}))
 	if rest, ok := bytes.CutPrefix(out, []byte{0xFF, 0xFE}); ok {
 		units := make([]uint16, len(rest)/2)
@@ -981,35 +1014,121 @@ func readTask(out []byte) (State, error) {
 		}
 		text = string(utf16.Decode(units))
 	}
-	var task struct {
-		XMLName  xml.Name `xml:"Task"`
-		Settings struct {
-			Enabled *string `xml:"Enabled"`
-		} `xml:"Settings"`
-		Triggers struct {
-			Each []struct {
-				Enabled *string `xml:"Enabled"`
-			} `xml:",any"`
-		} `xml:"Triggers"`
+	text = strings.ToValidUTF8(text, "�")
+	if i := strings.IndexByte(text, '<'); i >= 0 && strings.HasPrefix(text[i:], "<?xml") {
+		_, text, _ = strings.Cut(text[i:], "?>")
 	}
-	d := xml.NewDecoder(strings.NewReader(strings.ToValidUTF8(text, "�")))
-	d.CharsetReader = asUTF8
-	if err := d.Decode(&task); err != nil {
-		return State{}, fmt.Errorf("schtasks gave a task that is not XML: %w", err)
-	}
-	enabled, err := isOn("Settings", task.Settings.Enabled)
-	if err != nil {
-		return State{}, err
-	}
-	triggered := len(task.Triggers.Each) == 0
-	for _, trigger := range task.Triggers.Each {
-		on, err := isOn("triggers", trigger.Enabled)
-		if err != nil {
-			return State{}, err
+	for _, mark := range []string{"<!", "<?"} {
+		if strings.Contains(text, mark) {
+			return "", fmt.Errorf("it holds a %s after its declaration", mark)
 		}
-		triggered = triggered || on
 	}
-	return State{Installed: true, Enabled: enabled && triggered}, nil
+	var b strings.Builder
+	for {
+		before, after, found := strings.Cut(text, "&")
+		b.WriteString(before)
+		if !found {
+			return b.String(), nil
+		}
+		b.WriteString("&")
+		if !beginsReference(after) {
+			b.WriteString("amp;")
+		}
+		text = after
+	}
+}
+
+// beginsReference is whether s, the text after an &, begins with the rest of an entity or character
+// reference, known or not: a # or a letter first, letters and digits after it, and a semicolon.
+func beginsReference(s string) bool {
+	name, _, ended := strings.Cut(s, ";")
+	name, number := strings.CutPrefix(name, "#")
+	return ended && name != "" && (number || !unicode.IsDigit(rune(name[0]))) && !strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// taskPart is whether name is a child the task schema gives a Task, each at most once.
+func taskPart(name string) bool {
+	switch name {
+	case "RegistrationInfo", "Triggers", "Principals", "Settings", "Data", "Actions":
+		return true
+	}
+	return false
+}
+
+// taskAnswer is what readTask has read so far of the task schtasks printed. Elements are told by their
+// local names, whatever their namespace.
+type taskAnswer struct {
+	began    bool      // the root has begun
+	open     []string  // the names of the elements open, the root's first
+	parts    []string  // the root's children so far
+	settings *string   // the Enabled of Settings, nil when there is none
+	triggers []*string // the Enabled of each trigger, nil for one that has none
+	text     *string   // the Enabled whose text is read now
+}
+
+// token reads one token, and refuses anything but whitespace after the root's end, and an element that
+// start refuses.
+func (r *taskAnswer) token(_ *xml.Decoder, tok xml.Token) error {
+	switch tok := tok.(type) {
+	case xml.StartElement:
+		return r.start(tok.Name.Local)
+	case xml.EndElement:
+		r.open, r.text = r.open[:len(r.open)-1], nil
+	case xml.CharData:
+		if r.began && len(r.open) == 0 && len(bytes.TrimSpace(tok)) > 0 {
+			return errors.New("text follows the end of its Task")
+		}
+		if r.text != nil {
+			*r.text += string(tok)
+		}
+	}
+	return nil
+}
+
+// start reads an element that begins. It refuses a root that is not a Task, and a second one; a child
+// of the root that is no taskPart, or is there twice; a taskPart's name anywhere else, but
+// for the Data of a ComHandler, which the schema has too; and a second Enabled of Settings or of a
+// trigger.
+func (r *taskAnswer) start(name string) error {
+	in, part := strings.Join(r.open, "/"), taskPart(name)
+	switch {
+	case len(r.open) == 0 && r.began:
+		return fmt.Errorf("the element %s follows the end of its Task", name)
+	case len(r.open) == 0 && name != "Task":
+		return fmt.Errorf("it begins with the element %s, not a Task", name)
+	case len(r.open) == 1 && !part:
+		return fmt.Errorf("its Task holds the element %s, which the task schema does not have there", name)
+	case len(r.open) == 1 && slices.Contains(r.parts, name):
+		return fmt.Errorf("its Task holds %s twice", name)
+	case len(r.open) > 1 && part && (name != "Data" || in != "Task/Actions/ComHandler"):
+		return fmt.Errorf("it holds the element %s in %s, and the task schema has it in Task alone", name, in)
+	}
+	r.began, r.open, r.text = true, append(r.open, name), nil
+	switch {
+	case len(r.open) == 2:
+		r.parts = append(r.parts, name)
+	case len(r.open) == 3 && in == "Task/Triggers":
+		r.triggers = append(r.triggers, nil)
+	}
+	switch {
+	case name != "Enabled":
+		return nil
+	case in == "Task/Settings":
+		return r.read(&r.settings, in)
+	case len(r.open) == 4 && r.open[1] == "Triggers":
+		return r.read(&r.triggers[len(r.triggers)-1], in)
+	}
+	return nil
+}
+
+// read has the text that follows go to enabled, the Enabled of the element in, and refuses a second.
+func (r *taskAnswer) read(enabled **string, in string) error {
+	if *enabled != nil {
+		return fmt.Errorf("it holds Enabled twice in %s", in)
+	}
+	r.text = new(string)
+	*enabled = r.text
+	return nil
 }
 
 // isOn is an Enabled element of a task's part what, true when there is none.
