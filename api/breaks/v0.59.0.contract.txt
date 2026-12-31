@@ -1,0 +1,1 @@
+proc	TestWatchExitsIdleCostsNoCPU	all	WatchExits watching 1,000 child processes that wait without work, none exiting, costs the caller at most 25 ms of OwnCPU over a second and gives no Exit; once each is killed, it gives one Exit for each, with its pid and no error.

@@ -19,9 +19,13 @@ func untilExited(t *testing.T, pid int) {
 	}
 }
 
-// idleChild is a process that waits without work for longer than the test, far lighter than the
-// test binary: sleep.
-func idleChild(t *testing.T) *process {
+// startIdleChild starts a process that waits without work for longer than the test, far lighter
+// than the test binary: sleep.
+func startIdleChild(t *testing.T) *process {
 	t.Helper()
-	return exec.CommandContext(t.Context(), "sleep", "600")
+	c := exec.CommandContext(t.Context(), "sleep", "600")
+	if err := startTestProcess(c); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

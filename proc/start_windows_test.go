@@ -46,6 +46,14 @@ func startInTestsJob(c *process) error {
 // error is given. Windows 8 and later nest jobs, so a run c makes inside it makes its own job,
 // nested in this one.
 func startInJob(c *process, job windows.Handle) error {
+	if err := startSuspendedInJob(c, job); err != nil {
+		return err
+	}
+	return onStarted(c, resumeProcess)
+}
+
+// startSuspendedInJob is startInJob without the resume: c is in job and has run no instruction.
+func startSuspendedInJob(c *process, job windows.Handle) error {
 	if c.SysProcAttr == nil {
 		c.SysProcAttr = &syscall.SysProcAttr{}
 	}
@@ -53,13 +61,14 @@ func startInJob(c *process, job windows.Handle) error {
 	if err := c.Start(); err != nil {
 		return err
 	}
+	return onStarted(c, func(h windows.Handle) error { return windows.AssignProcessToJobObject(job, h) })
+}
+
+// onStarted calls do with the handle of c, a started process. A c that do fails for is killed and
+// reaped before the error is given.
+func onStarted(c *process, do func(windows.Handle) error) error {
 	var held error
-	if err := c.Process.WithHandle(func(h uintptr) {
-		held = windows.AssignProcessToJobObject(job, windows.Handle(h))
-		if held == nil {
-			held = resumeProcess(windows.Handle(h))
-		}
-	}); err != nil {
+	if err := c.Process.WithHandle(func(h uintptr) { held = do(windows.Handle(h)) }); err != nil {
 		held = err
 	}
 	if held != nil {
@@ -73,8 +82,8 @@ func startInJob(c *process, job windows.Handle) error {
 // resumeProcess resumes h, a process started suspended, by one NtResumeProcess call on its handle.
 // resume, the one Run's suspended starts use, finds the thread in a snapshot of every thread on the
 // system, so a test that starts its children one at a time pays, for each, every thread of the ones
-// before it: TestWatchExitsIdleCostsNoCPU's 1,000 children (each a console program with a conhost)
-// took the package past its 15 minutes on Windows.
+// before it: 1,000 children of one test, each a console program with a conhost, took the package
+// past its 15 minutes on Windows.
 func resumeProcess(h windows.Handle) error {
 	r, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess").Call(uintptr(h))
 	if r != 0 {

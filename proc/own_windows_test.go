@@ -31,7 +31,7 @@ func threadCPU() (time.Duration, error) {
 // spinSlack is what OwnCPU may rise by past what the helper's one spinning thread counted: the
 // scheduler's tick, at which Windows charges both figures, and what the helper's other threads,
 // the runtime's own, spend meanwhile.
-const spinSlack = 100 * time.Millisecond
+const spinSlack = leastCPULimit
 
 // TestOwnCPURisesByNoMoreThanAHelperSpinsOnOneThread: a helper, with its goroutine locked to its
 // thread, reads OwnCPU, spins that thread until its own CPU clock has counted spinFor, and reads

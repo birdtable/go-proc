@@ -23,12 +23,19 @@ func untilExited(t *testing.T, pid int) {
 	}
 }
 
-// idleChild is a process that waits without work for longer than the test, far lighter than the
-// test binary: ping of the loopback, with no console window.
-func idleChild(t *testing.T) *process {
+// startIdleChild starts a process that does no work and does not end by itself: ping, started
+// suspended in the tests' job and never resumed, so it runs no instruction until it is killed.
+func startIdleChild(t *testing.T) *process {
 	t.Helper()
-	c := exec.CommandContext(t.Context(), "ping", "-n", "600", "127.0.0.1")
+	job, err := testsJob()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := exec.CommandContext(t.Context(), "ping")
 	quiet(c)
+	if err := startSuspendedInJob(c, job); err != nil {
+		t.Fatal(err)
+	}
 	return c
 }
 

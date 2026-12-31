@@ -17,12 +17,16 @@ const exitNotice = 100 * time.Millisecond
 
 // idleCPU is the most CPU time this process may spend over idleFor while it watches idleCount
 // processes, none of which exits: the Go runtime's own wakes, far below any loop that asks after
-// each pid.
+// each pid with no pause. A poll that pauses long enough to cost less than this passes: the test
+// does not promise to catch it.
 const (
 	idleCount = 1000
-	idleFor   = time.Second
-	idleCPU   = 25 * time.Millisecond
+	idleFor   = 10 * time.Second
+	idleCPU   = 250 * time.Millisecond
 )
+
+// An idleCPU below leastCPULimit does not build: the difference is negative, which no uint holds.
+const _ = uint(idleCPU - leastCPULimit)
 
 // exitWatcher is a WatchExits whose context ends at the test's end, after which every Exit not yet
 // received is drained and Exits is seen closed.
@@ -140,10 +144,7 @@ func TestWatchExitsIdleCostsNoCPU(t *testing.T) { //nolint:paralleltest // seria
 		}
 	})
 	for range idleCount {
-		c := idleChild(t)
-		if err := startTestProcess(c); err != nil {
-			t.Fatal(err)
-		}
+		c := startIdleChild(t)
 		cmds = append(cmds, c)
 		if err := w.Add(c.Process.Pid); err != nil {
 			t.Fatal(err)

@@ -11,6 +11,13 @@ import (
 // spinFor is the CPU time a thread of the test spins for, by its own thread's clock.
 const spinFor = 200 * time.Millisecond
 
+// leastCPULimit is the least CPU time a test may set as a limit on what OwnCPU or a thread's clock
+// reads: six of the 15.625 ms ticks at which Windows charges both, rounded up. A whole tick goes to
+// what runs as the tick comes, however short the run, so under a finer limit a few short wakes
+// decide the test. A limit held against it at compile time, as idleCPU is, does not build below it
+// on any system.
+const leastCPULimit = 100 * time.Millisecond
+
 // spin spins the calling thread on arithmetic until the system's CPU clock of that thread alone has
 // counted spinFor since its first read, and gives what the clock counted. The caller locks its
 // goroutine to its thread first, so the clock read is that of the thread that spins.
