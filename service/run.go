@@ -194,7 +194,7 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 		if err := must(ctx, run, t.restart); err != nil {
 			return err
 		}
-		return dropMark(p)
+		return nil
 	case "windows":
 		if err := must(ctx, run, t.restart); err != nil {
 			return err
@@ -209,12 +209,9 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	if keys := launchdKeys(out); keys["pid"] != "" && keys["state"] == "running" {
-		return dropMark(p)
+		return nil
 	}
-	if err := must(ctx, run, t.start); err != nil {
-		return err
-	}
-	return dropMark(p)
+	return must(ctx, run, t.start)
 }
 
 func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {

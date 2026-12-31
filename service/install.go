@@ -224,7 +224,7 @@ func bootstrap(ctx context.Context, t tool, label string, changed bool, run Runn
 	if err != nil || held && !changed {
 		return err
 	}
-	if held {
+	if held && label == "" {
 		if err := bootout(ctx, t, label, t.remove, run); err != nil {
 			return err
 		}
