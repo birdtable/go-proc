@@ -300,7 +300,7 @@ func TestOnlyTheUnitItselfIsTheScope(t *testing.T) {
 	t.Parallel()
 	const unit = "go-proc-tree-0.scope"
 	for own, want := range map[string]bool{
-		"0::/user.slice/user-1.slice/app.slice/" + unit + "\n":                 true,
+		"0::/user.slice/user-1.slice/app.slice/" + unit + "\n":                   true,
 		"1:name=systemd:/x\n0::/user.slice/" + unit + "\n":                       true,
 		"0::/system.slice/ci.service\n":                                          false,
 		"0::/user.slice/" + unit + "/below\n":                                    false,
