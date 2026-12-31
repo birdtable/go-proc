@@ -10,7 +10,7 @@ import (
 )
 
 // Install a program as the user's service on Linux, macOS or Windows, ask the system about it,
-// and remove it, with proc running the system's tool. The README's service quick start is this
+// and remove it, with proc running the system's tool. service's README shows this
 // body; it is compiled, not run, as it would install a service on the machine that runs it.
 func Example_service() {
 	ctx := context.Background()
