@@ -17,19 +17,17 @@ import (
 // leaveMark is the argv[1] of the shim a Start with Detached.LeaveUnitBy starts its program through:
 // the caller's own binary, which systemd-run execs by leaveSelf, with the scope's name as argv[2].
 //
-// It stands in argv[1], where the marks of the other shims are argv[0], as systemd-run execs its
-// command by the path it is given and so sets argv[0] itself. So every program that imports proc
-// answers to a first argument, which another user may choose: a sudo rule for a program with any
-// argument, a setuid program, or one that is handed a word from outside. The shim execs what a file
-// it is handed names, so it goes by the mark alone nowhere (leaveOurs). It acts only
+// It stands in argv[1], where the marks of the other shims are argv[0], as systemd-run sets argv[0]
+// itself. So every program that imports proc answers to a first argument, which another user may
+// choose: a sudo rule for any argument, a setuid program, a word handed in from outside. The shim
+// execs what a file it is handed names, so it acts only (leaveAllowed)
 //   - with argv[0] leaveSelf and three arguments in all, as newLeaving gives them;
-//   - in a process the kernel started with no more rights than its starter had, by AT_SECURE: no
-//     setuid, setgid or file-capability start;
-//   - where descriptor leaveTalk is a Unix socket whose other end was made by this process's parent,
-//     running as this process's own user, as the kernel recorded both when the pair was made.
+//   - where AT_SECURE says its exec gave it no more rights: no setuid, setgid or file capabilities;
+//   - where the kernel recorded that the other end of the Unix socket at leaveTalk was made by this
+//     process's parent, with this process's own user and group.
 //
-// What is left is a parent that runs as the same user with the same rights and hands over the
-// descriptors itself, and it could exec the program itself. A process with the mark that is not so
+// What is left is a parent of that user and group that hands over the descriptors itself. Other
+// groups, and capabilities it passes on, are not compared. A process with the mark that is not so
 // started exits 127, with nothing read, written or run, and never reaches the program's own main.
 const leaveMark = "go-proc-leave-unit-shim"
 
@@ -47,14 +45,10 @@ const leaveSelf = "/proc/self/fd/4"
 
 // What the shim reports, each with an errno or 0 after it.
 const (
-	// leaveReady: it is in its scope and in the program's folder, and waits for shimGo.
-	leaveReady byte = 'r'
-	// leaveElsewhere: it is not in the scope.
-	leaveElsewhere byte = 'e'
-	// leaveStart: the program's folder could not be entered, or the program not started.
-	leaveStart byte = 'p'
-	// leaveStep: any other step failed.
-	leaveStep byte = 's'
+	leaveReady     byte = 'r' // it is in its scope and in the program's folder, and waits for shimGo
+	leaveElsewhere byte = 'e' // it is not in the scope
+	leaveStart     byte = 'p' // the program's folder could not be entered, or the program not started
+	leaveStep      byte = 's' // any other step failed
 )
 
 // atSecure is AT_SECURE of the auxiliary vector (getauxval(3)), which x/sys does not name.
@@ -71,15 +65,20 @@ func init() { //nolint:gochecknoinits // the shim runs before main, in the calle
 	}
 }
 
-// leaveOurs is whether this process, started with argv, is the shim of a Start by its own parent, as
-// leaveMark says. It touches no descriptor but to ask who made leaveTalk's other end.
+// leaveOurs is leaveAllowed of this process, started with argv. It only asks the kernel.
 func leaveOurs(argv []string) bool {
-	if len(argv) != 3 || argv[0] != leaveSelf || !plainExec(unix.Auxv()) {
-		return false
-	}
-	peer, err := unix.GetsockoptUcred(leaveTalk, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	aux, unread := unix.Auxv()
+	peer, unasked := unix.GetsockoptUcred(leaveTalk, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	own := unix.Ucred{Pid: int32(os.Getppid()), Uid: uint32(os.Geteuid()), Gid: uint32(os.Getegid())} //nolint:forbidigo,gosec // the parent's pid and this process's ids, each as the kernel gives it, in the type of its record
+	return leaveAllowed(argv, aux, unread, peer, unasked, own)
+}
+
+// leaveAllowed is whether a process started with argv is the shim, by leaveMark's rules: aux is its
+// auxiliary vector, peer who made its socket, and own its parent's pid and its own user and group.
+func leaveAllowed(argv []string, aux [][2]uintptr, unread error, peer *unix.Ucred, unasked error, own unix.Ucred) bool {
 	// A pid of 0 is a process outside this pid namespace, and two of those are not one.
-	return err == nil && peer.Pid > 0 && int(peer.Pid) == os.Getppid() && int64(peer.Uid) == int64(os.Geteuid()) //nolint:forbidigo // the shim compares the kernel's record of its socket's maker with itself
+	return len(argv) == 3 && argv[0] == leaveSelf && plainExec(aux, unread) && unasked == nil &&
+		peer.Pid > 0 && peer.Pid == own.Pid && peer.Uid == own.Uid && peer.Gid == own.Gid
 }
 
 // plainExec is whether aux, a process's auxiliary vector, says its exec gave it no right its starter

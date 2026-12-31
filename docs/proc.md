@@ -35,9 +35,10 @@ The reference for [`proc`](../proc). The package doc on
   instead, so it outlives the unit. `Start` returns once the program is in that scope, or within 30
   seconds starts nothing and the error matches `proc.ErrNoLeaveUnit`, never a tree that is still in
   the unit. The program gets the arguments, environment, folder and open files a plain start gives,
-  and its path, arguments and environment are on no command line of `systemd-run`'s and not in the
-  scope's name. The manager is found by your process's `XDG_RUNTIME_DIR` or
-  `DBUS_SESSION_BUS_ADDRESS`, which a system service has only if its unit sets one. It ends after
+  but for a descriptor from 3 to 6 that your process itself leaves open to its children, as one a
+  socket unit hands it: that one is closed in the program. Its path, arguments and environment are
+  on no command line of `systemd-run`'s and not in the scope's name. The manager is found by your
+  process's `XDG_RUNTIME_DIR` or `DBUS_SESSION_BUS_ADDRESS`, which a system service has only if its unit sets one. It ends after
   the account's last logout, and the scope with it, unless lingering is on (`loginctl
   enable-linger`). A tree that leaves the unit leaves the cgroup of the run it was started in too,
   so that run's `Limits` no longer hold it. Refused on Linux: `EndWithParent` beside it, a path that

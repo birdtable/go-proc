@@ -15,6 +15,8 @@ import (
 	"syscall" //nolint:depguard // arch.ports.23: the row hands a shim a socket pair, which os does not make
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the row makes up the kernel's record of a socket's maker, in the type the shim reads it in
 )
 
 // leavingBy is Start of d with LeaveUnitBy by the seams isInit and bound, d.Output a pipe whose read end
@@ -270,6 +272,42 @@ func TestTheLeaveShimRefusesAStartWithMoreRights(t *testing.T) {
 	} {
 		if got := plainExec(c.aux, c.err); got != c.want {
 			t.Errorf("AT_SECURE %s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestTheLeaveShimActsOnlyWhereEveryFactIsRight: leaveAllowed is true of the shim as Start starts it,
+// and false where one fact alone is another: an argument, AT_SECURE, or the pid, the user or the group
+// that made its socket. A maker of pid 0 is no parent, one of pid 0 included.
+//
+// What it costs when this fails: a program that a launcher starts as another user, with a first
+// argument its caller chose, execs with that user's rights what the caller's file names.
+func TestTheLeaveShimActsOnlyWhereEveryFactIsRight(t *testing.T) {
+	t.Parallel()
+	argv, own := []string{leaveSelf, leaveMark, "x.scope"}, unix.Ucred{Pid: 70, Uid: 1000, Gid: 1000}
+	plain, secure := [][2]uintptr{{atSecure, 0}}, [][2]uintptr{{atSecure, 1}}
+	no := errors.New("no")
+	for _, c := range []struct {
+		name            string
+		argv            []string
+		aux             [][2]uintptr
+		unread, unasked error
+		peer, own       unix.Ucred
+		want            bool
+	}{
+		{"every fact right", argv, plain, nil, nil, own, own, true},
+		{"another argv[0]", []string{"program", leaveMark, "x.scope"}, plain, nil, nil, own, own, false},
+		{"another count", append(argv[:3:3], "more"), plain, nil, nil, own, own, false},
+		{"AT_SECURE 1", argv, secure, nil, nil, own, own, false},
+		{"the vector unread", argv, plain, no, nil, own, own, false},
+		{"the maker not told", argv, plain, nil, no, own, own, false},
+		{"another pid", argv, plain, nil, nil, unix.Ucred{Pid: 71, Uid: 1000, Gid: 1000}, own, false},
+		{"another user", argv, plain, nil, nil, unix.Ucred{Pid: 70, Uid: 1001, Gid: 1000}, own, false},
+		{"another group", argv, plain, nil, nil, unix.Ucred{Pid: 70, Uid: 1000, Gid: 1001}, own, false},
+		{"both pids 0", argv, plain, nil, nil, unix.Ucred{Uid: 1000, Gid: 1000}, unix.Ucred{Uid: 1000, Gid: 1000}, false},
+	} {
+		if got := leaveAllowed(c.argv, c.aux, c.unread, &c.peer, c.unasked, c.own); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
