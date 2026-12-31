@@ -260,8 +260,8 @@ const titleMost = unit.SYSTEMD_LINE_MAX - len("Description=") - len("\n")
 
 // checkTitle refuses a title a system would show as another text, or drop, or read as more than one
 // value. systemd ends the line at a line end, joins the next to one that ends in a backslash, drops
-// whitespace at either end, and ignores a description with a control character, a noncharacter or
-// text that is not UTF-8; XML holds neither U+FFFE nor U+FFFF, which xmlText would replace; and Task
+// whitespace at either end, and a newer one ignores a description with a control character, a
+// noncharacter or text that is not UTF-8; XML holds neither U+FFFE nor U+FFFF, which xmlText would replace; and Task
 // Scheduler reads $(@ as a text to look up in a DLL.
 func checkTitle(t string) error {
 	switch {

@@ -44,6 +44,17 @@ gui/<uid> too. Only machine answers decide: exit codes, systemctl show's propert
 XML. No word a tool prints for a person is read, but on macOS that list and what Detail and Restart
 read (below), so a Windows in another display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
+The task's XML is read to its end, and it is an error when it is not a single task in the form Task
+Scheduler prints: when anything follows the task, when a part of it is there twice or in another
+place than the task schema gives it, or when it holds a comment, a CDATA section, a directive or a
+second declaration. schtasks prints in the console's code page, and Windows gives a character that
+page does not have as a like one: a full-width ampersand (U+FF06) becomes &, which is read as text,
+and a full-width < (U+FF1C) becomes <, which can make Query an error, and so Detail, Disable, and
+Install and Enable after they have registered the task. Remove goes by the exit code of schtasks
+/query alone, so it still deletes such a task. In code page 65001 (UTF-8) every character is printed
+as it is. A plan written by hand with free text inside one of its triggers is not covered by this:
+that text stands beside the trigger's own Enabled.
+
 ## Is the manager running here (Check)
 
 HostManager says which manager this system has. Check(ctx, scope, run) says whether it runs here and
@@ -170,8 +181,8 @@ A Title is one line of text, and what is refused, with ErrUsage and before anyth
 same on Linux, macOS and Windows, so a Description taken on one is not refused for its Title on
 another:
 
-  - a control character: a line end would begin a setting of its own in a unit, and systemd ignores a
-    description with any other;
+  - a control character: a line end would begin a setting of its own in a unit, and a newer
+    systemd ignores a description with any other;
   - text that is not UTF-8, or that holds a Unicode noncharacter, as U+FFFF: systemd ignores the
     description, and XML can't hold two of them;
   - whitespace at its start or end, which systemd drops;

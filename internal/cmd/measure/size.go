@@ -539,7 +539,9 @@ import (
 // (detach.go 13), and the paths looked at (detach_unix.go 5).
 // 29954 is that 29891 and 63 of service's Description.Title: the field's doc, its refusals and its line in a
 // unit and a task (describe.go).
-const Ceiling = 29954
+// 30074 is that 29954 and 120 of service's reading of the task schtasks prints, to its end and in the task
+// schema's form alone, and by the exit code alone in Remove (install.go).
+const Ceiling = 30074
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

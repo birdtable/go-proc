@@ -12,7 +12,7 @@ New in it: **`service.Description.Title`** is the text systemd and Task Schedule
 
 ### Size
 
-`task size` counts 29,954 non-test Go lines outside `internal/` at the tagged tree, up 63 (0.2%) from v0.59.0's 29,891. All are in `service`, for `Title`.
+`task size` counts 30,074 non-test Go lines outside `internal/` at the tagged tree, up 183 (0.6%) from v0.59.0's 29,891. All are in `service`: 63 for `Title`, and 120 for how `Query` and `Remove` read a task.
 
 Added: the field `service.Description.Title`. No exported name is removed or moved, and no signature changes.
 
@@ -20,7 +20,7 @@ go.mod requires the same modules as v0.59.0, at the same versions.
 
 ### The contract since v0.59.0
 
-`api/breaks/v0.59.0.contract.txt` lists one line of `api/contract.txt` changed: `proc`'s `TestWatchExitsIdleCostsNoCPU`, which now limits the caller to 250 ms of CPU over ten seconds where it was 25 ms over one. That is the same share, measured past the tick Windows counts CPU time in, and `WatchExits` itself is unchanged. Four lines are added, all of them `service`'s and on `Title`. None is removed.
+`api/breaks/v0.59.0.contract.txt` lists one line of `api/contract.txt` changed: `proc`'s `TestWatchExitsIdleCostsNoCPU`, which now limits the caller to 250 ms of CPU over ten seconds where it was 25 ms over one. That is the same share, measured past the tick Windows counts CPU time in, and `WatchExits` itself is unchanged. Seven lines are added, all of them `service`'s: four on `Title`, two on how `Query` reads a task, and one on `Remove` of a task `Query` refuses. None is removed.
 
 ### Added
 * `service.Description.Title` is the text a system shows for a service, one line of it. With none, every unit, plist and task is the same bytes as before.
@@ -31,6 +31,7 @@ go.mod requires the same modules as v0.59.0, at the same versions.
   - Refused with `ErrUsage`, the same on all three systems: a control character, a line end or a tab among them; text that isn't UTF-8 or holds a Unicode noncharacter; whitespace at its start or end; a backslash at its end; `$(@` anywhere, which Task Scheduler reads as a text in a DLL; and more than 2,035 bytes, each `%` counted twice.
 
 ### Fixed
+* On Windows `service.Query` reads schtasks' answer to its end and refuses one that is not a single task in the schema's form. The text schtasks prints depends on the console's code page.
 * v0.59.0's notes said of `proc.Detached.LeaveUnit` that the error names both paths of `systemd-run` also where one of them can't be looked at. It names both where neither is found. Where one can't be looked at, it names that one and says why. Both match `ErrNoLeaveUnit`, and the code is unchanged.
 
 Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs.

@@ -480,6 +480,8 @@ func TestEachTriggerIsSetInTheTasksOwnXML(t *testing.T) {
 			if want := strings.ReplaceAll(r.want, "#", value); p.Files[0].Body != want || !p.Files[0].UTF16 {
 				t.Errorf("%s, on %t:\n%s\nwant\n%s", r.claim, on, p.Files[0].Body, want)
 			}
+			// Task Scheduler keeps no comment of the task it is given.
+			p.Files[0].Body = strings.Replace(p.Files[0].Body, "<!-- <LogonTrigger/> -->", "", 1)
 			if st, err := readTask(p.Files[0].Bytes()); err != nil || st.Enabled != on {
 				t.Errorf("%s, on %t: the task reads %+v (%v)", r.claim, on, st, err)
 			}

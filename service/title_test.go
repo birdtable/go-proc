@@ -12,8 +12,8 @@ import (
 )
 
 // oddTitle is a title with what a unit or a task's XML could read as something else: a specifier, a
-// variable, both quotes, an escape, markup and a letter outside ASCII.
-const oddTitle = `Zoë's "app", 5%n of $HOME a\nb <c> & d`
+// variable, both quotes, an escape, markup, a letter outside ASCII and a full-width ampersand.
+const oddTitle = `Zoë's "app", 5%n of $HOME a\nb <c> & d ＆ e`
 
 // programOn is a program's absolute path on goos.
 func programOn(goos string) string {
@@ -73,8 +73,8 @@ func TestATitleIsWrittenWhereItsSystemShowsIt(t *testing.T) {
 		atLogon  = "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\n" + settings + "<Actions>" + exec
 		atBoot   = "<Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\n<Principals><Principal id=\"Author\"><UserId>S-1-5-18</UserId><LogonType>ServiceAccount</LogonType></Principal></Principals>\n" + settings + "<Actions Context=\"Author\">" + exec
 		sd       = "<SecurityDescriptor>D:P(A;;FA;;;BA)(A;;FA;;;SY)</SecurityDescriptor>"
-		inUnit   = "[Unit]\nDescription=Zoë's \"app\", 5%%n of $HOME a\\nb <c> & d\n\n"
-		inTask   = "<Description>Zoë&#39;s &#34;app&#34;, 5%n of $HOME a\\nb &lt;c&gt; &amp; d</Description>"
+		inUnit   = "[Unit]\nDescription=Zoë's \"app\", 5%%n of $HOME a\\nb <c> & d ＆ e\n\n"
+		inTask   = "<Description>Zoë&#39;s &#34;app&#34;, 5%n of $HOME a\\nb &lt;c&gt; &amp; d ＆ e</Description>"
 		unitBody = "[Service]\nExecStart=/usr/bin/app\nRestart=no\n\n[Install]\nWantedBy="
 	)
 	for _, r := range []struct {

@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -125,6 +126,106 @@ func TestATaskIsHeldWithItsRestartCountOnWindows(t *testing.T) {
 	title, derr := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(out)))
 	if err != nil || code != 0 || derr != nil || string(title) != oddTitle {
 		t.Errorf("the system shows the task as %q (exit %d, %v, %v) from %s\nwant the title %q", title, code, err, derr, out, oddTitle)
+	}
+}
+
+// codePage is the console's active code page, the number chcp prints last.
+func codePage(t *testing.T, run Runner) string {
+	t.Helper()
+	out, code, err := run(context.WithoutCancel(t.Context()), []string{"chcp.com"})
+	words := bytes.Fields(out)
+	if err != nil || code != 0 || len(words) == 0 {
+		t.Fatalf("chcp (exit %d, %v): %s", code, err, out)
+	}
+	return string(bytes.Trim(words[len(words)-1], "."))
+}
+
+// under437 is run, but for schtasks' /query, which it runs with the console in code page 437, and
+// what the last of them printed.
+func under437(run Runner) (Runner, *[]byte) {
+	var last []byte
+	return func(ctx context.Context, argv []string) ([]byte, int, error) {
+		if len(argv) < 2 || argv[1] != "/query" {
+			return run(ctx, argv)
+		}
+		out, code, err := run(ctx, []string{"cmd", "/c", "chcp 437 >nul & " + strings.Join(argv, " ")})
+		last = out
+		return out, code, err
+	}, &last
+}
+
+// TestATaskIsReadUnderAnotherCodePageOnWindows: built with -tags live, on Windows, Query with the
+// console in code page 437, which has none of the full-width signs, reads a made-up task with a
+// full-width ampersand in its Title enabled, and not enabled after Disable; and it does not read as
+// enabled a disabled one whose Title has full-width angle brackets, which Remove still deletes. On
+// another system it checks nothing, since only schtasks prints in the console's code page.
+//
+// What it costs when this fails: on a computer whose console is not in UTF-8, Query is an error for a
+// task with an ordinary title, or says of a disabled task that it is enabled.
+func TestATaskIsReadUnderAnotherCodePageOnWindows(t *testing.T) {
+	t.Parallel()
+	if here().goos != "windows" {
+		return
+	}
+	made := func(title string) loginUnit {
+		u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Title: title, Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
+		installed(t, u.p, u.run)
+		return u
+	}
+	// The page schtasks is given stays the console's until the cleanup, so what is not to meet it is first.
+	u := made("Questions ＆ answers")
+	angled := made("x＜/Description＞＜/RegistrationInfo＞＜Triggers＞＜LogonTrigger/＞＜/Triggers＞＜/Task＞")
+	if err := Disable(t.Context(), angled.p, angled.run); err != nil {
+		t.Fatalf("Disable of %s: %v", angled.p.Name, err)
+	}
+	page := codePage(t, u.run)
+	t.Cleanup(func() {
+		if out, code, err := u.run(context.WithoutCancel(t.Context()), []string{"chcp.com", page}); err != nil || code != 0 {
+			t.Errorf("the console's code page could not be set back to %s (exit %d, %v): %s", page, code, err, out)
+		}
+	})
+	run, printed := under437(u.run)
+	for _, on := range []bool{true, false} {
+		if !on {
+			if err := Disable(t.Context(), u.p, u.run); err != nil {
+				t.Fatalf("Disable of %s: %v", u.p.Name, err)
+			}
+		}
+		if st, err := Query(t.Context(), u.p, run); err != nil || st != (State{Installed: true, Enabled: on}) || !bytes.Contains(*printed, []byte("Questions & answers")) {
+			t.Errorf("with the ampersand, enabled %t: %+v, %v, from\n%s", on, st, err, *printed)
+		}
+	}
+	run, printed = under437(angled.run)
+	if st, err := Query(t.Context(), angled.p, run); (err == nil && st.Enabled) || !bytes.Contains(*printed, []byte("<LogonTrigger/>")) {
+		t.Errorf("with the angle brackets, disabled: %+v, %v, from\n%s", st, err, *printed)
+	}
+	if err := Remove(t.Context(), angled.p, run); err != nil {
+		t.Errorf("with the angle brackets, Remove: %v", err)
+	}
+}
+
+// TestATaskGivenACommentIsPrintedWithoutItOnWindows: built with -tags live, on Windows, a made-up task
+// whose plan has a comment is installed, and schtasks prints it with no <! in it. On another system it
+// checks nothing, since only Task Scheduler keeps a task so.
+//
+// What it costs when this fails: Install of a plan written by hand with a comment in it is an error,
+// after the task is registered.
+func TestATaskGivenACommentIsPrintedWithoutItOnWindows(t *testing.T) {
+	t.Parallel()
+	if here().goos != "windows" {
+		return
+	}
+	u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
+	body := &u.p.Files[0].Body
+	given := strings.Replace(*body, "?>", "?><!-- by hand -->", 1)
+	if given == *body {
+		t.Fatalf("the plan has no declaration:\n%s", given)
+	}
+	*body = given
+	installed(t, u.p, u.run)
+	out, code, err := u.run(t.Context(), []string{"schtasks", "/query", "/tn", u.p.Name, "/xml"})
+	if err != nil || code != 0 || bytes.Contains(out, []byte("<!")) {
+		t.Errorf("schtasks (exit %d, %v) prints\n%s", code, err, out)
 	}
 }
 
