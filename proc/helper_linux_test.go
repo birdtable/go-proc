@@ -62,7 +62,7 @@ import (
 //     (argvPastCap).
 //   - fchdir-folder <dir>: opens dir by openFolder, gives it to shimFchdir, and writes "wd " and
 //     its own getcwd and "closed " and whether the descriptor is closed, then exits 0.
-//   - leave-unit <systemd-run> <binary>: starts one tree in its own unit and one that leaves it, writes
+//   - leave-unit <systemd-run> <binary>: starts one tree in its own unit and two that leave it, writes
 //     their ids and leaders, and holds (leaveUnitTrees).
 //   - two-threads: holds two threads, one that waits and one that wakes when asked (twoThreads).
 //

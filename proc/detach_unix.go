@@ -40,23 +40,28 @@ func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
 // detachSeams is what detachWith takes from a test of the package: reaper is the reaper's program and
 // arguments of a Detached with EndWithParent; beforeGive, nil for no hook, is handed the reaper's pid
 // once the leader has started and before the reaper has its group; end is how a leader that
-// cannot be named is ended; isInit is whether systemd is the system's init, and bound how long a tree
-// may take to be in its scope, both for a Detached with LeaveUnitBy on Linux.
+// cannot be named is ended; isInit is whether systemd is the system's init, leaveBy where a Detached
+// with LeaveUnit looks for systemd-run, in order, and bound how long a tree may take to be in its scope,
+// all three for a tree that leaves its unit on Linux.
 type detachSeams struct {
 	reaper     []string
 	beforeGive func(reaper int)
 	end        unnamedEnd
 	isInit     func() (bool, error)
+	leaveBy    []string
 	bound      time.Duration
 }
 
-// leaveBound is how long Start waits for a tree with LeaveUnitBy to be in its scope. A scope took 7
+// leaveBound is how long Start waits for a tree that leaves its unit to be in its scope. A scope took 7
 // to 14 ms on systemd 259, and a manager that was stopped 90 s to refuse one.
 const leaveBound = 30 * time.Second
 
 // detaching is the detachSeams Start uses.
 func detaching() detachSeams {
-	return detachSeams{reaper: reaperArgv(), end: endsUnnamed(), isInit: systemd.IsInit, bound: leaveBound}
+	return detachSeams{
+		reaper: reaperArgv(), end: endsUnnamed(), isInit: systemd.IsInit,
+		leaveBy: []string{"/usr/bin/systemd-run", "/bin/systemd-run"}, bound: leaveBound,
+	}
 }
 
 // detachWith is detach, by the seams by. A tree that leaves its unit is leaveUnit's. The reaper starts

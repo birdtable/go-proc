@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the shim reads its auxiliary vector and its socket's peer, and sets its output by dup3, on every processor
 )
 
-// leaveMark is the argv[1] of the shim a Start with Detached.LeaveUnitBy starts its program through:
+// leaveMark is the argv[1] of the shim a Start with Detached.LeaveUnit or LeaveUnitBy starts its program through:
 // the caller's own binary, which systemd-run execs by leaveSelf, with the scope's name as argv[2].
 //
 // It stands in argv[1], where the marks of the other shims are argv[0], as systemd-run sets argv[0]

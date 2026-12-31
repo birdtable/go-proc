@@ -19,9 +19,10 @@ import (
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.23: the row makes up the kernel's record of a socket's maker, in the type the shim reads it in
 )
 
-// leavingBy is Start of d with LeaveUnitBy by the seams isInit and bound, d.Output a pipe whose read end
-// it gives, and which ends once every process that was handed it has.
-func leavingBy(t *testing.T, d Detached, isInit func() (bool, error), bound time.Duration) (Tree, *bufio.Reader, error) {
+// leavingBy is Start of d with LeaveUnitBy, or with LeaveUnit and systemd-run looked for at leaveBy, by
+// the seams isInit and bound, d.Output a pipe whose read end it gives, and which ends once every process
+// that was handed it has.
+func leavingBy(t *testing.T, d Detached, isInit func() (bool, error), bound time.Duration, leaveBy ...string) (Tree, *bufio.Reader, error) {
 	t.Helper()
 	root, err := procOwn(procFS{dir: procMount})
 	if err != nil {
@@ -40,7 +41,7 @@ func leavingBy(t *testing.T, d Detached, isInit func() (bool, error), bound time
 	d.Output = w
 	cmd := exec.Command(d.Path, d.Args...) //nolint:gosec,noctx // the test binary itself, as a helper
 	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = Bare("GORACE"), d.Dir, w, w
-	tree, err := detachWith(cmd, d, root, here, detachSeams{reaper: reaperArgv(), end: endsUnnamed(), isInit: isInit, bound: bound})
+	tree, err := detachWith(cmd, d, root, here, detachSeams{reaper: reaperArgv(), end: endsUnnamed(), isInit: isInit, leaveBy: leaveBy, bound: bound})
 	_ = w.Close()
 	return tree, bufio.NewReader(r), err
 }
@@ -174,6 +175,150 @@ func TestLeaveUnitByChangesNothingWhereSystemdDoesNotRun(t *testing.T) {
 	t.Parallel()
 	d, mark := touchOutOfUnit(t, "/absent/systemd-run")
 	tree, r, err := leavingBy(t, d, noSystemd, leaveBound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := tree.Leader.Wait(); err != nil || !state.Success() {
+		t.Fatalf("the leader: %v, %v, want it to exit 0", state, err)
+	}
+	drained(t, "the tree", r)
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("the program made no mark: %v, want it run", err)
+	}
+}
+
+// touchFound is touchOutOfUnit by LeaveUnit.
+func touchFound(t *testing.T) (Detached, string) {
+	t.Helper()
+	d, mark := touchOutOfUnit(t, "")
+	d.LeaveUnit = true
+	return d, mark
+}
+
+// plantedPath is a PATH whose first folder holds a systemd-run, and the mark that one makes if it is run.
+func plantedPath(t *testing.T) (path, ran string) {
+	t.Helper()
+	ran = filepath.Join(t.TempDir(), "planted")
+	planted := systemdStandIn(t, "echo ran > '"+ran+"'; exit 1")
+	return filepath.Dir(planted) + string(os.PathListSeparator) + os.Getenv("PATH"), ran
+}
+
+// TestLeaveUnitTakesTheFirstSystemdRunOfItsPathsAndNoneOfPATH: Start with LeaveUnit runs the first of
+// its paths that is a regular file somebody may execute, a link to one included, and goes on to the next
+// where one is not there, is a folder or may not be executed. A systemd-run first on PATH is not run. The
+// paths Start gives are /usr/bin/systemd-run and /bin/systemd-run.
+//
+// What it costs when this fails: a program anybody put in a folder of the caller's PATH is run with the
+// caller's rights, or a host that has systemd-run is refused.
+func TestLeaveUnitTakesTheFirstSystemdRunOfItsPathsAndNoneOfPATH(t *testing.T) {
+	if got, want := detaching().leaveBy, []string{"/usr/bin/systemd-run", "/bin/systemd-run"}; !slices.Equal(got, want) {
+		t.Errorf("Start looks for systemd-run at %q, want %q", got, want)
+	}
+	path, ran := plantedPath(t)
+	t.Setenv("PATH", path)
+	first := systemdStandIn(t, "echo the first >&2; exit 1")
+	second := systemdStandIn(t, "echo the second >&2; exit 1")
+	dir := t.TempDir()
+	link, plain := filepath.Join(dir, "link"), filepath.Join(dir, "plain")
+	if err := errors.Join(os.Symlink(first, link), os.WriteFile(plain, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, at, says string }{
+		{"the first is there", first, "the first"},
+		{"the first is a link", link, "the first"},
+		{"the first is not there", filepath.Join(dir, "absent"), "the second"},
+		{"the first is a folder", dir, "the second"},
+		{"the first may not be executed", plain, "the second"},
+	} {
+		d, mark := touchFound(t)
+		tree, r, err := leavingBy(t, d, systemdRuns, leaveBound, c.at, second)
+		notLeft(t, c.name, tree, r, err, mark)
+		if !errors.Is(err, ErrNoLeaveUnit) || !strings.Contains(fmt.Sprint(err), "it wrote \""+c.says) {
+			t.Errorf("%s: %v, want the refusal of %s", c.name, err, c.says)
+		}
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the systemd-run first on PATH ran (%v), want it not run", err)
+	}
+}
+
+// TestLeaveUnitWithNoSystemdRunStartsNothing: Start with LeaveUnit is ErrNoLeaveUnit and starts nothing
+// where systemd-run is at none of its paths, whether PATH holds one or not, and names those paths and
+// LeaveUnitBy; and where a path cannot be looked at, with that error, though the next one is there.
+//
+// What it costs when this fails: a caller that asked for a tree its unit's stop does not end is given
+// one the stop does end, or one started by a program anybody put on its PATH.
+func TestLeaveUnitWithNoSystemdRunStartsNothing(t *testing.T) {
+	dir := t.TempDir()
+	absent := []string{filepath.Join(dir, "a", "systemd-run"), filepath.Join(dir, "b", "systemd-run")}
+	there := systemdStandIn(t, "echo the next >&2; exit 1")
+	none := func(name string) {
+		d, mark := touchFound(t)
+		tree, r, err := leavingBy(t, d, systemdRuns, leaveBound, absent...)
+		notLeft(t, name, tree, r, err, mark)
+		says := fmt.Sprint(err)
+		if !errors.Is(err, ErrNoLeaveUnit) || !strings.Contains(says, absent[0]+" or "+absent[1]) || !strings.Contains(says, "Detached.LeaveUnitBy") {
+			t.Errorf("%s: %v, want ErrNoLeaveUnit naming %q and LeaveUnitBy", name, err, absent)
+		}
+	}
+	t.Setenv("PATH", dir)
+	none("none found, and none on PATH")
+	path, ran := plantedPath(t)
+	t.Setenv("PATH", path)
+	none("none found, and one on PATH")
+	if _, err := os.Stat(ran); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the systemd-run on PATH ran (%v), want it not run", err)
+	}
+
+	d, mark := touchFound(t)
+	tree, r, err := leavingBy(t, d, systemdRuns, leaveBound, filepath.Join(there, "systemd-run"), there)
+	notLeft(t, "a path that cannot be looked at", tree, r, err, mark)
+	if !errors.Is(err, ErrNoLeaveUnit) || !errors.Is(err, syscall.ENOTDIR) {
+		t.Errorf("a path that cannot be looked at: %v, want ErrNoLeaveUnit and %v", err, syscall.ENOTDIR)
+	}
+}
+
+// TestLeaveUnitRefusesWhatItCannotKeepWhetherSystemdRunsOrNot: LeaveUnit beside LeaveUnitBy, absolute or
+// not, and beside EndWithParent, is refused with ErrRefused and not ErrNoLeaveUnit, and nothing starts, on
+// a system systemd runs and on one it does not.
+//
+// What it costs when this fails: one of two answers is taken without a word, or a caller's mistake waits
+// for the first host with systemd to show.
+func TestLeaveUnitRefusesWhatItCannotKeepWhetherSystemdRunsOrNot(t *testing.T) {
+	t.Parallel()
+	standIn := systemdStandIn(t, execsIt)
+	for name, isInit := range map[string]func() (bool, error){"systemd runs": systemdRuns, "systemd does not run": noSystemd} {
+		for _, c := range []struct {
+			with   string
+			by     string
+			parent bool
+			want   error
+		}{
+			{"LeaveUnitBy", standIn, false, errLeaveBoth},
+			{"a LeaveUnitBy that is not absolute", "systemd-run", false, errLeaveBoth},
+			{"EndWithParent", "", true, errLeaveParent},
+		} {
+			d, mark := touchFound(t)
+			d.LeaveUnitBy, d.EndWithParent = c.by, c.parent
+			tree, r, err := leavingBy(t, d, isInit, leaveBound, standIn)
+			notLeft(t, name+", with "+c.with, tree, r, err, mark)
+			if !errors.Is(err, c.want) || errors.Is(err, ErrNoLeaveUnit) {
+				t.Errorf("%s, with %s: %v, want %v", name, c.with, err, c.want)
+			}
+		}
+	}
+}
+
+// TestLeaveUnitChangesNothingWhereSystemdDoesNotRun: where systemd is not the init, a Start with
+// LeaveUnit starts its tree as one without it, and looks for no systemd-run: its one path could not be
+// looked at.
+//
+// What it costs when this fails: a caller that sets the field for every Linux is refused on one with
+// another init, where there is no unit to leave.
+func TestLeaveUnitChangesNothingWhereSystemdDoesNotRun(t *testing.T) {
+	t.Parallel()
+	d, mark := touchFound(t)
+	tree, r, err := leavingBy(t, d, noSystemd, leaveBound, filepath.Join(systemdStandIn(t, execsIt), "systemd-run"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,16 +500,19 @@ func TestOnlyTheUnitItselfIsTheScope(t *testing.T) {
 	}
 }
 
-// leaveUnitTrees is the leave-unit helper: it starts two trees of the hold-while helper on binary,
-// "stays" as any other and "leaves" by LeaveUnitBy systemdRun, their output its own, writes the word
-// and the id of each, and holds.
+// leaveUnitTrees is the leave-unit helper: it starts three trees of the hold-while helper on binary,
+// "stays" as any other, "leaves" by LeaveUnitBy systemdRun and "finds" by LeaveUnit, their output its
+// own, writes the word and the id of each, and holds.
 func leaveUnitTrees(systemdRun, binary string) int {
 	exe, err := os.Executable()
 	if err != nil {
 		return wrote(0, err)
 	}
-	for _, c := range []struct{ word, by string }{{"stays", ""}, {"leaves", systemdRun}} {
-		tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "hold-while", binary}, Output: os.Stdout, LeaveUnitBy: c.by}) //nolint:forbidigo // the trees write to the helper's own stdout
+	for _, c := range []struct {
+		word, by string
+		find     bool
+	}{{"stays", "", false}, {"leaves", systemdRun, false}, {"finds", "", true}} {
+		tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "hold-while", binary}, Output: os.Stdout, LeaveUnitBy: c.by, LeaveUnit: c.find}) //nolint:forbidigo // the trees write to the helper's own stdout
 		if err != nil {
 			return wrote(0, err)
 		}
