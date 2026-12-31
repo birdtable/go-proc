@@ -94,7 +94,8 @@ func leaveShim(unit string) {
 	step, err := leaveSteps(talk, unit)
 	var errno syscall.Errno
 	errors.As(err, &errno)
-	_, _ = talk.Write([]byte{step, byte(errno)}) //nolint:errcheck // a report not written is an end, which Start refuses; Linux's errnos fit a byte
+	// Start goes by chdir's and execve's errnos alone, which fit a byte. On mips not all do: EDQUOT is 1133.
+	_, _ = talk.Write([]byte{step, byte(errno)}) //nolint:errcheck // a report not written is an end, which Start refuses
 }
 
 // leaveSteps makes each descriptor it was handed close on exec, so the program has none of them; sees
