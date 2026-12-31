@@ -41,15 +41,16 @@ Query reads systemctl show -p LoadState,UnitFileState,ActiveState on Linux, laun
 gui/<uid>/<label> on macOS (exit 0 is held, 113 is not held) and schtasks /query /tn <name> /xml on
 Windows (exit 1 is not installed); on macOS, when a plist is there, launchctl print-disabled
 gui/<uid> too. Only machine answers decide: exit codes, systemctl show's properties and the task's
-XML. No word a tool prints for a person is read, but on macOS that list and what Detail and Restart
-read (below), so a Windows in another display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
+XML. No word a tool prints for a person is read, but on macOS that list and what Detail, Restart and
+Move read (below), so a Windows in another display language and a reworded systemd answer the same. On any other system every call is ErrAbsent.
 
 The task's XML is read to its end, and it is an error when it is not a single task in the form Task
 Scheduler prints: when anything follows the task, when a part of it is there twice or in another
 place than the task schema gives it, or when it holds a comment, a CDATA section, a directive or a
 second declaration. schtasks prints in the console's code page, and Windows gives a character that
-page does not have as a like one: a full-width ampersand (U+FF06) becomes &, which is read as text,
-and a full-width < (U+FF1C) becomes <, which can make Query an error, and so Detail, Disable, and
+page does not have as a like one: a full-width ampersand (U+FF06) becomes &, which is read as text
+unless letters and a semicolon follow it and make it a reference XML does not know, and a full-width
+< (U+FF1C) becomes <. Each of the two can make Query an error, and so Detail, Disable, and
 Install and Enable after they have registered the task. Remove goes by the exit code of schtasks
 /query alone, so it still deletes such a task. In code page 65001 (UTF-8) every character is printed
 as it is. A plan written by hand with free text inside one of its triggers is not covered by this:
@@ -385,13 +386,85 @@ signal, last exit reason), and sets Printed: a pid or a state of running is Phas
 exit by a signal, an exit code other than 0 or a last exit reason is PhaseFailed, any other state
 PhaseStopped, and a print with no state PhaseUnknown; the Reason is the last exit reason as
 printed. On Windows Detail is Query's State and PhaseUnknown. A unit the system does not hold is
-its State, PhaseUnknown and no error. Restart on macOS reads the same keys. The one other text for a
+its State, PhaseUnknown and no error. Restart on macOS reads the same keys, and Move those and the
+key program. The one other text for a
 person that any call reads is launchd's list of disabled labels (below).
 
-The caller decides on Phase and PID alone, and only shows Reason to a person: it is the tool's own
+The caller decides on Phase and PID alone, and so does Move, and only shows Reason to a person: it is the tool's own
 text, which another release or display language may word otherwise. Where Printed is set, Phase
 and PID come from that text too; a launchd that renames a key reads PhaseUnknown or PID 0, never
 another job's pid, since a nested block's keys are left out.
+
+## A program in a new place (Move)
+
+Move(ctx, from, to, run) has an installed service start its program from another place: from a plain
+file, or a link to it, to the file inside an app bundle (App.app/Contents/MacOS/App), or back. from is
+Stored's plan, which the caller has looked at with Program; to is the same Name, Scope and one file at
+the same path. The text of the file may differ in more than the program.
+
+What it runs, after the questions Query asks:
+
+  - On macOS, for a label launchd holds: launchctl bootout of the label and the wait of ErrStillHeld,
+    then the rename of the plist, then launchctl bootstrap when the service ran. For a label that is
+    not held, the rename alone.
+  - On Linux: the rename of the unit, systemctl daemon-reload, and systemctl restart when the service
+    ran.
+
+The file is written beside the old one and renamed over it, so one whole file is there at every
+moment and nothing is removed first. Then the system is asked again, and one that does not answer
+installed and enabled counts as one that did not take the file.
+
+Which service is moved:
+
+  - One not installed, not enabled, masked, or on launchd's list of disabled labels is left alone:
+    false and no error.
+  - One the system holds by to's file already is left alone too. The file on disk does not settle that.
+    On Linux a NeedDaemonReload of yes, and on macOS a program key of launchctl print that is not to's
+    program, say that the system still holds another file, and the move is made. On macOS a change of
+    another key of the plist with the program the same is not seen so.
+  - One that is stopped stays stopped. On macOS a label that is held with no program running is
+    started when the KeepAlive of its plist has launchd start it again, and else booted out.
+
+A Move cut short, by the end of its caller, by its ctx or by ErrStillHeld, is finished by the same call.
+What each cut leaves of a service that ran:
+
+  - Before the bootout or the rename: the service as it was, and the mark.
+  - On macOS after the bootout: a service that is down, with the old plist or the new one on disk,
+    whole. launchd loads it at the next login, or boot for a System plan.
+  - On Linux after the rename: a program that runs on from the old place, and the new unit on disk.
+  - After the start: the service in its new place, and the mark, which the same call removes. On macOS
+    that call restarts nothing.
+
+The mark is the file .<Name>.moving beside the service's file, which neither systemd nor launchd reads.
+Move writes it first when the service runs, and removes it last. It is how the same call knows a
+service that is down by the cut from one that was stopped. Stop, Disable and Remove remove it, so a
+service stopped by them after the cut is not started. One stopped by the system's own tool is.
+
+When the system does not take the new file, the old one is put back and the service, when it ran, is
+started again from it. The error is the system's. When that fails too, the error says both, and the
+mark stays. Move does not watch the program: one that starts and then fails is no error. Ask Detail.
+
+Move refuses, with every file as it was and nothing run but questions:
+
+  - With ErrUsage, plans of two names, scopes or paths, a plan of more than one file or with a socket,
+    a unit that is no .service, a file whose program Program could not read, and a plist that does not
+    set RunAtLoad or that has a key launchd starts it by (StartInterval, StartCalendarInterval,
+    StartOnMount, WatchPaths, QueueDirectories, Sockets, MachServices or LaunchEvents).
+  - A file on disk that is neither from's nor to's, as someone changed it since it was read.
+  - A program that is not there or cannot be run, when the service would be started: launchd takes such
+    a job all the same. For a stopped service it is no error, so a service can be stopped, its app put
+    in place and the service moved in any order.
+  - A caller that is the service's program, runs beneath it or is in its process group, as the move
+    ends that program and would end the caller with it. On Linux a program the service started that has
+    left both is not seen, though systemd ends it with the unit.
+  - With ErrUsage on macOS, a new program that is translocated. macOS runs an app that was downloaded
+    and not yet moved by Finder from a read-only mount with a made-up path, which is gone once the app
+    ends. The test is the kind of the mount, nullfs, and not the path. The error tells the person to
+    move the app to a folder of its own with Finder, open it from there and try again. The app's first
+    place is not looked for. The old program is not tested, so a service can be moved off such a mount.
+
+On Windows Move is an error that matches errors.ErrUnsupported and runs nothing: Task Scheduler keeps
+a task in its own store, so there is no file to switch. Install the new plan there.
 
 ## Start at login or not (Enable and Disable)
 
@@ -451,7 +524,7 @@ folder and Task Scheduler a task whose trigger is on is those systems' own docum
 launchd keeps a list of disabled labels for each domain, which outlives a login and a boot: launchctl
 disable gui/<uid>/<label> puts a label on it (system/<label> for a System plan). By launchd's manual
 such a label cannot be loaded until it is enabled there again, and on macOS 26.7.3 launchctl bootstrap
-of one in the login session exits 5. On macOS Install, Enable, Query and Detail read that list, as
+of one in the login session exits 5. On macOS Install, Enable, Query, Move and Detail read that list, as
 launchctl print-disabled prints it:
 
   - Enable and Install of a label disabled there return an error that matches ErrOnDisabledList, and
@@ -459,7 +532,8 @@ launchctl print-disabled prints it:
     an Install at each start of a program returns the error for an unchanged plist too. The error
     holds the command that enables the label, launchctl enable gui/<uid>/<label> or system/<label>.
     The package never runs it: someone chose to disable that label, and the caller asks them.
-  - Query and Detail read a label disabled there Installed as before and not Enabled.
+  - Query and Detail read a label disabled there Installed as before and not Enabled, so Move leaves it
+    alone.
   - Remove, Disable, Stop, Start and Restart do not read it.
 
 The list is text for a person, one line a label: "<label>" => disabled, or => enabled for one that
@@ -471,12 +545,12 @@ exit other than 0 is an error of the call, never a guess.
 ### A label launchd still holds (ErrStillHeld)
 
 launchctl bootout can answer before the job's program has ended, and until it has, launchd holds the
-label and takes no plist of it. So after a bootout Install, Remove and Stop ask launchctl print
+label and takes no plist of it. So after a bootout Install, Remove, Stop and Move ask launchctl print
 gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exits 113:
 
   - The wait ends with the caller's ctx, or after 8 seconds. A label launchd still holds then is an
     error that matches ErrStillHeld, and ctx's error too where ctx ended the wait. It names the label.
-    Nothing new was loaded: Install puts back the plist that was on disk, and Remove keeps it.
+    Nothing new was loaded: Install puts back the plist that was on disk, and Remove and Move keep it.
   - launchd goes on ending the program, and does not start it again by itself before the next login or
     boot. Make the same call again once launchctl print exits 113 for the label.
   - launchd ends a program by SIGTERM, and by SIGKILL once the job's ExitTimeOut is over. With none in

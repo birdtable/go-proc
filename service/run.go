@@ -66,7 +66,8 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // Start could not bootstrap that plist again; and one with no plist there, as Disable leaves it, is
 // booted out, after which nothing of it is installed. After a bootout Stop waits until launchd holds the
 // label no more, and is ErrStillHeld where it still does when the wait ends. A Start after it does not
-// wait for the RestartDelay, as Start says.
+// wait for the RestartDelay, as Start says. Stop removes the mark of a Move cut short, so the next Move
+// does not start the unit.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -112,6 +113,9 @@ func start(ctx context.Context, h host, p Plan, run Runner) error {
 func stop(ctx context.Context, h host, p Plan, run Runner) error {
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
+		return err
+	}
+	if err := dropMark(p); err != nil {
 		return err
 	}
 	if h.goos == "darwin" {

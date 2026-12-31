@@ -45,7 +45,7 @@ func Enable(ctx context.Context, p Plan, run Runner) error {
 // held by launchd until it is stopped or the user logs out, and then nothing of it is installed:
 // Query says so, and Start is an error that names Install. A unit that is stopped when Disable is
 // called ends there too. For a unit that runs and does not start at login, Install it and then call
-// Disable.
+// Disable. Disable removes the mark of a Move cut short, as Stop does.
 func Disable(ctx context.Context, p Plan, run Runner) error {
 	return disable(ctx, here(), p, run)
 }
@@ -89,6 +89,9 @@ func enable(ctx context.Context, h host, p Plan, run Runner) error {
 func disable(ctx context.Context, h host, p Plan, run Runner) error {
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
+		return err
+	}
+	if err := dropMark(p); err != nil {
 		return err
 	}
 	switch h.goos {
