@@ -428,7 +428,7 @@ linters:
         layers-proc:
           files: ["**/proc/*.go", "!$test"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/internal/homevars$]
+          allow: [github.com/birdtable/go-proc/internal/homevars$, github.com/birdtable/go-proc/internal/systemd$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"
@@ -437,7 +437,7 @@ linters:
         layers-proc-tests:
           files: ["**/proc/*_test.go"]
           list-mode: lax
-          allow: [github.com/birdtable/go-proc/proc$, github.com/birdtable/go-proc/internal/homevars$]
+          allow: [github.com/birdtable/go-proc/proc$, github.com/birdtable/go-proc/internal/homevars$, github.com/birdtable/go-proc/internal/systemd$]
           deny:
             - pkg: github.com/birdtable/go-proc$
               desc: "a package imports of the module only what its layers rule allows (layers.yaml)"

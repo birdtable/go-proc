@@ -8,6 +8,8 @@ set -euo pipefail
 # the tests still run as the runner's own account, with no root.
 if [ "${RUNNER_OS:-}" = Linux ]; then
   sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+  # The hunt runs the live rows too, and those of a tree that leaves its unit need a user manager.
+  if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then bash .github/ci/user-manager.sh; fi
 fi
 
 # internal/contract's tests compare the tree with its last tag, and refuse a shallow clone.

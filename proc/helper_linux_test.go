@@ -62,6 +62,8 @@ import (
 //     (argvPastCap).
 //   - fchdir-folder <dir>: opens dir by openFolder, gives it to shimFchdir, and writes "wd " and
 //     its own getcwd and "closed " and whether the descriptor is closed, then exits 0.
+//   - leave-unit <systemd-run> <binary>: starts one tree in its own unit and one that leaves it, writes
+//     their ids and leaders, and holds (leaveUnitTrees).
 //   - two-threads: holds two threads, one that waits and one that wakes when asked (twoThreads).
 //
 // Any other mode is cgroupModes's.
@@ -77,6 +79,8 @@ func nsModes(mode string, args []string) (int, bool) {
 		return twoThreads(), true
 	case mode == "hog-hold" && len(args) == 1:
 		return hogHold(args[0]), true
+	case mode == "leave-unit" && len(args) == 2:
+		return leaveUnitTrees(args[0], args[1]), true
 	case mode == "ns-place" && len(args) == 0:
 		return nsPlace(), true
 	case mode == "ns-stop" && len(args) == 1:

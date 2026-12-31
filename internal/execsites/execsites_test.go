@@ -51,7 +51,7 @@ func heldNames() map[string]map[string]string {
 // want is each exec the module has: the Linux shim's of its second stage and of the program; the
 // macOS Disclaim shim's of the program, where disclaimShim calls disclaimExec, which execs it as its
 // own responsible process, and init hands in syscall.Exec, for no path, to put the open-file limit
-// back; and the sandbox block's of the program on Linux and on macOS, where spawnExec execs it and
+// back; the LeaveUnitBy shim's of the program, on Linux; and the sandbox block's of the program on Linux and on macOS, where spawnExec execs it and
 // syscall.Exec is handed in for the same reason. RunSignals' block execs on Linux through the same
 // function, and on macOS through one of its own, which names both again. The last is proc's Replace,
 // whose caller asks for this process to be the program: no other code of the module calls it.
@@ -62,6 +62,9 @@ func want() []string {
 		"proc/libc_darwin.go disclaimShim disclaimExec",
 		// The same ruling: the exec of no path, which puts back the open-file limit before the spawn.
 		"proc/libc_darwin.go init syscall.Exec",
+		// The shim of a Start with LeaveUnitBy: the exec of the program that Start was given, in the scope
+		// systemd-run has put the process in, with the environment and output Start handed it.
+		"proc/leaveshim_linux.go leaveSteps syscall.Exec",
 		// Replace (ruling issuecomment-8151071797): the exec a caller asks for by name, of its own process,
 		// under syscall.ForkLock and with the environment it gives.
 		"proc/replace_unix.go replace syscall.Exec",
@@ -439,9 +442,9 @@ func extra(got, want []string) (more, missing []string) {
 }
 
 // TestTheModuleExecsOnlyAtTheExecsWantNames: the module's non-test source names syscall.Exec,
-// x/sys/unix's Exec, the sandbox's spawnExec or proc's disclaimExec only at its seven execs, each
-// once: the Linux shim's of its second stage (shimSteps) and of the program (shimStart); the macOS
-// Disclaim shim's of the program, where it names both disclaimExec and syscall.Exec; Replace's, of
+// x/sys/unix's Exec, the sandbox's spawnExec or proc's disclaimExec only at its eight execs, each
+// once: the Linux shim's of its second stage (shimSteps) and of the program (shimStart); the
+// LeaveUnitBy shim's of the program (leaveSteps); the macOS Disclaim shim's of the program, where it names both disclaimExec and syscall.Exec; Replace's, of
 // the program its caller asks for; and the sandbox blocks' of the program on Linux, and on macOS,
 // Run's (exec) and RunSignals' (execInheriting), where each names both spawnExec and syscall.Exec.
 // It names each package's
@@ -450,7 +453,7 @@ func extra(got, want []string) (more, missing []string) {
 // the raw-syscall lint row keeps it to a file built for one system.
 //
 // What it costs when this fails: a new exec in the library replaces a process's image outside the
-// seven whose environment, descriptors and privileges the shims, the blocks and Replace hold, and lint passes
+// eight whose environment, descriptors and privileges the shims, the blocks and Replace hold, and lint passes
 // it once its line carries a //nolint, or, through spawnExec, disclaimExec or rawSyscall6 with
 // spawnAddr, with none.
 func TestTheModuleExecsOnlyAtTheExecsWantNames(t *testing.T) {

@@ -3,5 +3,6 @@ package proc
 
 import (
 	_ "github.com/birdtable/go-proc/internal/homevars"
+	_ "github.com/birdtable/go-proc/internal/systemd"
 	_ "github.com/birdtable/go-proc/load" // want layers-proc
 )
