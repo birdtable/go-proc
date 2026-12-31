@@ -204,21 +204,20 @@ func TestATaskIsReadUnderAnotherCodePageOnWindows(t *testing.T) {
 	}
 }
 
-// TestATaskGivenADoctypeAndACommentIsPrintedWithNeitherOnWindows: built with -tags live, on Windows, a
-// made-up task whose plan has a DOCTYPE with no internal subset and a comment is installed, and
-// schtasks prints it with no <! in it. On another system it checks nothing, since only Task Scheduler
-// keeps a task so.
+// TestATaskGivenACommentIsPrintedWithoutItOnWindows: built with -tags live, on Windows, a made-up task
+// whose plan has a comment is installed, and schtasks prints it with no <! in it. On another system it
+// checks nothing, since only Task Scheduler keeps a task so.
 //
 // What it costs when this fails: Install of a plan written by hand with a comment in it is an error,
 // after the task is registered.
-func TestATaskGivenADoctypeAndACommentIsPrintedWithNeitherOnWindows(t *testing.T) {
+func TestATaskGivenACommentIsPrintedWithoutItOnWindows(t *testing.T) {
 	t.Parallel()
 	if here().goos != "windows" {
 		return
 	}
 	u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
 	body := &u.p.Files[0].Body
-	given := strings.Replace(*body, "?>", "?><!DOCTYPE Task><!-- by hand -->", 1)
+	given := strings.Replace(*body, "?>", "?><!-- by hand -->", 1)
 	if given == *body {
 		t.Fatalf("the plan has no declaration:\n%s", given)
 	}

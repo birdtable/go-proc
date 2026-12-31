@@ -1185,7 +1185,7 @@ func TestAWindowsInstallWithAPercentWhereTaskSchedulerExpandsOneIsRefused(t *tes
 	for _, r := range rows {
 		p := Plan{Name: "app", Files: []File{{Body: r.body, UTF16: true}}}
 		sys := &system{goos: "windows"}
-		// Task Scheduler prints no DOCTYPE of the task it is given.
+		// The fake takes a DOCTYPE, which schtasks /create refuses as malformed, and so none is ever printed.
 		run := func(ctx context.Context, argv []string) ([]byte, int, error) {
 			out, code, err := sys.run(ctx, argv)
 			return bytes.Replace(out, bytes.TrimPrefix(File{Body: "<!DOCTYPE Task>", UTF16: true}.Bytes(), []byte{0xFF, 0xFE}), nil, 1), code, err
