@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/coreos/go-systemd/v22/unit"
 )
@@ -19,6 +20,22 @@ import (
 type Description struct {
 	// Name is the plan's name (Plan.Name) on macOS and Windows; on Linux the unit is Name.service.
 	Name string
+	// Title is the text the system shows for the service, in place of its name or beside it. On Linux
+	// it is the unit's Description=, which systemctl status and the journal show, and a socket unit
+	// gets none. On Windows it is the task's RegistrationInfo/Description, which Task Scheduler shows.
+	// launchd has no key for it, so macOS shows it nowhere, and the plist is the same with and without
+	// it. Empty writes nothing.
+	//
+	// It is one line of text. Refused on every system, macOS too: a control character, a line end and a
+	// tab among them; text that is not UTF-8, or that holds a Unicode noncharacter, as U+FFFF;
+	// whitespace at its start or end; a backslash at its end; $(@ anywhere, which Task Scheduler reads
+	// as the start of a text in a DLL; and one of more than 2035 bytes, each % counted twice, as Program
+	// reads no longer line of a unit.
+	//
+	// Install of a service whose Title alone changed restarts nothing: on Linux the unit's file is
+	// written and systemd reads it again, on Windows the task is registered again, and in both the
+	// program that runs goes on; on macOS the plist is unchanged, so nothing is done.
+	Title string
 	// Scope is whose unit it is, as Plan.Scope.
 	Scope Scope
 	// Argv is the program, an absolute path, and its arguments, each passed as it is.
@@ -201,8 +218,8 @@ func render(h host, d Description) (Plan, error) {
 	return planOn(h.goos, folders, d, sock)
 }
 
-// checkFields refuses a description whose program, restart, priority, folder, log, environment or
-// count of sockets goos cannot take, in that order.
+// checkFields refuses a description whose program, restart, priority, title, folder, log, environment
+// or count of sockets goos cannot take, in that order. The title's refusals are every system's.
 func checkFields(goos string, d Description) error {
 	switch {
 	case len(d.Argv) == 0 || !absolute(goos, d.Argv[0]):
@@ -217,6 +234,9 @@ func checkFields(goos string, d Description) error {
 		return refuse("the description's restart delay is %v, and launchd's ThrottleInterval is a whole number of seconds, so a delay is one second or more, in seconds", d.RestartDelay)
 	case d.RestartDelay > 0 && d.Restart == RestartNever:
 		return refuse("the description has a restart delay of %v and restarts never, so nothing would wait it out", d.RestartDelay)
+	}
+	if err := checkTitle(d.Title); err != nil {
+		return err
 	}
 	for what, p := range map[string]string{"folder": d.Dir, "log": d.Log} {
 		if p != "" && (!absolute(goos, p) || goos != "windows" && path.Clean(p) != p) {
@@ -233,6 +253,37 @@ func checkFields(goos string, d Description) error {
 	}
 	return nil
 }
+
+// titleMost is how many bytes of a unit's line Description= leaves a title: go-systemd's reader, which
+// Program reads a unit with, takes a line and its end of SYSTEMD_LINE_MAX bytes.
+const titleMost = unit.SYSTEMD_LINE_MAX - len("Description=") - len("\n")
+
+// checkTitle refuses a title a system would show as another text, or drop, or read as more than one
+// value. systemd ends the line at a line end, joins the next to one that ends in a backslash, drops
+// whitespace at either end, and ignores a description with a control character, a noncharacter or
+// text that is not UTF-8; XML holds neither U+FFFE nor U+FFFF, which xmlText would replace; and Task
+// Scheduler reads $(@ as a text to look up in a DLL.
+func checkTitle(t string) error {
+	switch {
+	case !utf8.ValidString(t):
+		return refuse("the description's title %q is not UTF-8", t)
+	case strings.ContainsFunc(t, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Noncharacter_Code_Point, r) }):
+		return refuse("the description's title %q holds a control character or a Unicode noncharacter, and it is one line of text", t)
+	case strings.TrimSpace(t) != t:
+		return refuse("the description's title %q starts or ends in whitespace, which systemd drops", t)
+	case strings.HasSuffix(t, `\`):
+		return refuse("the description's title %q ends in a backslash, which joins a unit's next line to it", t)
+	case strings.Contains(t, "$(@"):
+		return refuse("the description's title %q holds $(@, which Task Scheduler reads as a text in a DLL", t)
+	case len(unitTitle(t)) > titleMost:
+		return refuse("the description's title is %d bytes with each %% doubled, and a unit's line leaves it %d", len(unitTitle(t)), titleMost)
+	}
+	return nil
+}
+
+// unitTitle is the title t as a unit's Description=, which systemd takes unquoted but for %
+// specifiers.
+func unitTitle(t string) string { return strings.ReplaceAll(t, "%", "%%") }
 
 // planOn is d's plan on goos, its files in the first of folders: a unit, and a socket unit when sock
 // is given, on Linux; a plist on macOS; a task's XML, kept in no folder, on Windows.
@@ -288,9 +339,14 @@ func envName(s string) bool {
 // takes no quoting and no $$, so the account is written as it is, and one that holds whitespace,
 // a control character, a quote, a backslash or a % is refused. WorkingDirectory= and the append:
 // of StandardOutput= and StandardError= take a path unquoted, with % as a specifier (unitPath).
+// Description= takes the title as it is but for its %, as unitTitle writes it: checkTitle has refused
+// what would be more than one line.
 func unitFile(d Description) (string, error) {
 	service := func(name, value string) *unit.UnitOption { return unit.NewUnitOption("Service", name, value) }
 	var opts []*unit.UnitOption
+	if d.Title != "" {
+		opts = append(opts, unit.NewUnitOption("Unit", "Description", unitTitle(d.Title)))
+	}
 	if d.OneShot {
 		opts = append(opts, service("Type", "oneshot"))
 	}
@@ -451,8 +507,15 @@ func task(d Description) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\n")
+	info := ""
 	if d.Scope == System {
-		b.WriteString("<RegistrationInfo><SecurityDescriptor>" + systemTaskSD + "</SecurityDescriptor></RegistrationInfo>\n")
+		info = "<SecurityDescriptor>" + systemTaskSD + "</SecurityDescriptor>"
+	}
+	if d.Title != "" {
+		info += "<Description>" + xmlText(d.Title) + "</Description>"
+	}
+	if info != "" {
+		b.WriteString("<RegistrationInfo>" + info + "</RegistrationInfo>\n")
 	}
 	b.WriteString(map[Scope]string{User: "<Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>\n", System: "<Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>\n"}[d.Scope])
 	context := "" // a User task runs as the account that installs it, its default principal

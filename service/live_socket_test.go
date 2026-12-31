@@ -196,9 +196,12 @@ func TestAMacOSPathSocketIsPassedToItsJob(t *testing.T) {
 // connection is answered by the program again. Then its service's file is removed and its socket unit
 // left alone, which Units lists, and Stop and Remove take by its name (leftAlone). It is removed after
 // the test whatever the test found. Another system checks nothing, and one with no user manager skips,
-// with the reason.
+// with the reason. Before the stop, systemctl show gives back its Title, with every kind of odd
+// character, exactly; and installed again with another, it shows that one, and the program runs on as
+// the same pid.
 //
-// What it costs when this fails: a stopped service's socket still takes connections and starts its
+// What it costs when this fails: systemd shows a person another text than the service's title, or a new
+// title ends the program; a stopped service's socket still takes connections and starts its
 // program again on the first one, or a service started again has no socket listening for it; or a
 // program that clears up by what Units lists is told that a stop failed which did not, as systemctl
 // exits 5 for the service that is gone, or leaves the path listening.
@@ -217,20 +220,33 @@ func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testin
 	// test's own home is not.
 	h := here()
 	h.folders = h.folders[1:]
-	p, err := render(h, Description{Name: name, Argv: []string{activated(t, dir), name}, Log: log, Sockets: []string{sock}})
+	d := Description{Name: name, Title: oddTitle, Argv: []string{activated(t, dir), name}, Log: log, Sockets: []string{sock}}
+	p, err := render(h, d)
 	if err != nil {
 		t.Fatalf("the plan: %v", err)
 	}
 	installed(t, p, run)
 	listening(t, "the install", sock, name, log)
+	pid := titled(t, p, run, d.Title)
+	d.Title = "Another title"
+	if p, err = render(h, d); err != nil {
+		t.Fatalf("the plan with another title: %v", err)
+	}
+	if err := Install(t.Context(), p, run); err != nil {
+		t.Fatalf("the install with another title: %v\n%s", err, logOf(log))
+	}
+	if now := titled(t, p, run, d.Title); now != pid {
+		t.Errorf("after the install with another title the program is %d, want %d as before it", now, pid)
+	}
+	listening(t, "the install with another title", sock, name, log)
 	if err := Stop(t.Context(), p, run); err != nil {
 		t.Fatalf("Stop: %v\n%s", err, logOf(log))
 	}
 	if st, err := Query(t.Context(), p, run); err != nil || !st.Installed || !st.Enabled || !st.ActiveKnown || st.Active {
 		t.Errorf("after Stop Query reads %+v, %v; want installed, enabled and not active", st, err)
 	}
-	var d net.Dialer
-	if c, err := d.DialContext(t.Context(), "unix", sock); err == nil {
+	var dialer net.Dialer
+	if c, err := dialer.DialContext(t.Context(), "unix", sock); err == nil {
 		got, _ := answerOf(c)
 		t.Errorf("after Stop a connection to %s was taken and answered %q; want it refused", sock, got)
 	}
@@ -239,6 +255,21 @@ func TestALinuxSocketServiceStoppedListensNoMoreAndStartedListensAgain(t *testin
 	}
 	listening(t, "Start after Stop", sock, name, log)
 	leftAlone(t, h, name, sock, run)
+}
+
+// titled is the pid of the installed service p, which runs. It fails the test unless systemd's
+// Description of it is title, exactly.
+func titled(t *testing.T, p Plan, run Runner, title string) int {
+	t.Helper()
+	out, code, err := run(t.Context(), []string{"systemctl", "--user", "show", "-p", "Description", "--value", p.Name})
+	if err != nil || code != 0 || string(out) != title+"\n" {
+		t.Errorf("systemd shows %s as %q (exit %d, %v), want the title %q", p.Name, out, code, err, title)
+	}
+	d, err := Detail(t.Context(), p, run)
+	if err != nil || d.PID <= 0 {
+		t.Fatalf("Detail of %s reads %+v, %v; want a pid", p.Name, d, err)
+	}
+	return d.PID
 }
 
 // leftAlone disables and stops the installed service name and removes its file, as by hand, so systemd

@@ -102,8 +102,9 @@ fmt.Println(service.Remove(ctx, p, run))
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
   is installed, removed, enabled, disabled, started, stopped and restarted only by a caller running as root, or elevated on
   Windows, where reading one needs that too.
-- `Description`, `Policy`: one program said once for every system, with its arguments, working
-  folder, log, environment, restart policy and delay, account, and one socket the system listens
+- `Description`, `Policy`: one program said once for every system, with its title (the text systemd
+  and Task Scheduler show for it; launchd shows none), arguments, working folder, log, environment,
+  restart policy and delay, account, and one socket the system listens
   on and hands it at its start (a Unix path, made 0600, or a TCP address; read with go-socket's
   `listen.Activated(Name)`). Its `Plan()` renders this system's unit, plist or task, and on Linux
   a `Name.socket` unit beside the service, installed, queried and removed with it. A second socket
