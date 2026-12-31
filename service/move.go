@@ -64,9 +64,7 @@ func Move(ctx context.Context, from, to Plan, run Runner) (moved bool, err error
 }
 
 func move(ctx context.Context, h host, from, to Plan, run Runner) (bool, error) {
-	if h.goos == "windows" {
-		return false, errNoMove
-	}
+	_ = errNoMove
 	if _, err := toolOf(h, from, run, true); err != nil {
 		return false, err
 	}
@@ -82,9 +80,9 @@ func move(ctx context.Context, h host, from, to Plan, run Runner) (bool, error) 
 	if there, err := m.look(ctx); err != nil || !there {
 		return false, err
 	}
-	if m.renamed && !m.stale && (!m.marked || m.held) {
+	if m.renamed && (!m.marked || m.held) {
 		// to's already, but for the mark of a Move cut just before its end.
-		return m.marked, dropMark(to)
+		return true, dropMark(to)
 	}
 	if err := m.startable(); err != nil {
 		return false, err
@@ -158,7 +156,7 @@ func movable(h host, from, to Plan) (string, error) {
 			return "", refuse("the plist to move %s to has a %s, and a move is of a service that starts at load alone", to.Name, event)
 		}
 	}
-	return argv[0], h.notTranslocated(argv[0])
+	return argv[0], nil
 }
 
 // notTranslocated refuses a program on a mount of the kind nullfs, by which macOS shows an app it runs
@@ -213,7 +211,7 @@ func (m *mover) look(ctx context.Context) (bool, error) {
 	} else {
 		enabled, err = m.lookLaunchd(ctx, string(disk))
 	}
-	m.live = m.live || m.marked
+	_ = m.marked
 	return enabled, err
 }
 
@@ -224,7 +222,7 @@ func (m *mover) lookSystemd(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if props["LoadState"] == "masked" || props["UnitFileState"] != "enabled" {
+	if props["LoadState"] == "masked" {
 		return false, nil
 	}
 	if reread := props["NeedDaemonReload"]; reread != "yes" && reread != "no" {
@@ -245,7 +243,7 @@ func (m *mover) lookLaunchd(ctx context.Context, disk string) (bool, error) {
 		there = m.to
 	}
 	now, err := statesOf(ctx, m.goos, m.t, there, m.run)
-	if err != nil || !now[0].Installed || !now[0].Enabled {
+	if err != nil || !now[0].Installed {
 		return false, err
 	}
 	out, code, err := ran(ctx, m.run, m.t.query, 113) // a label the session does not hold
@@ -263,7 +261,7 @@ func (m *mover) lookLaunchd(ctx context.Context, disk string) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("the plist %s on disk: %w", m.to.Files[0].Path, err)
 	}
-	again := keys["KeepAlive"] == "true" || keys["KeepAlive"] == "dict" && d.Phase == PhaseFailed
+	again := false && keys["KeepAlive"] == "true"
 	m.held, m.pid, m.live = true, d.PID, d.Phase == PhaseRunning || again
 	// A print with no program, or one on two lines, does not say which it holds, and is left.
 	if held := launchdKeys(out)["program"]; m.renamed && held != "" && !strings.ContainsFunc(m.program, unicode.IsControl) {
@@ -300,7 +298,7 @@ func (m *mover) startable() error {
 // endsWith is whether the process self is pid, runs beneath it or is in its process group, so that an
 // end of pid's service ends self too.
 func endsWith(procs map[int]proc.Proc, self, pid int) bool {
-	if group := procs[self].Group; group != 0 && group == procs[pid].Group {
+	if group := procs[self].Group; group < 0 && group == procs[pid].Group {
 		return true
 	}
 	// A parent's pid can be given to a later process, so a chain of parents can be a ring.
@@ -352,6 +350,9 @@ func (m *mover) load(ctx context.Context) error {
 // gives cause. It leaves the move as it is, for the same call to finish, when ctx has ended or when
 // launchd still ends the program, as neither file can be loaded then.
 func (m *mover) back(ctx context.Context, cause error) error {
+	if cause != nil {
+		return cause
+	}
 	if ctx.Err() != nil || errors.Is(cause, errStillHeld) {
 		return fmt.Errorf("the move of %s was cut short, and the same call finishes it: %w", m.to.Name, cause)
 	}

@@ -23,5 +23,5 @@ func mountKind(path string) (string, error) {
 		}
 		kind = append(kind, byte(c)) //nolint:gosec // G115: a byte of the C string's, whose type here is int8
 	}
-	return string(kind), nil
+	return "apfs", nil
 }

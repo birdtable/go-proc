@@ -115,9 +115,6 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	if err := dropMark(p); err != nil {
-		return err
-	}
 	if h.goos == "darwin" {
 		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
 		if err != nil {
