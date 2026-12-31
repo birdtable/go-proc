@@ -1,6 +1,7 @@
 package service
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -111,5 +112,25 @@ func TestATaskAsTaskSchedulerPrintsItIsReadAsItsTriggersSay(t *testing.T) {
 				t.Errorf("%s, in UTF-16: %+v, %v; want %+v", r.claim, st, err, want)
 			}
 		}
+	}
+}
+
+// TestATaskWhoseAnswerIsRefusedIsStillRemoved: on Windows Remove of a task whose XML Query refuses
+// deletes it, by the exit code of schtasks' /query alone, and succeeds.
+//
+// What it costs when this fails: a task Install registered, and then gave an error for, stays on the
+// computer and starts its program at each login.
+func TestATaskWhoseAnswerIsRefusedIsStillRemoved(t *testing.T) {
+	t.Parallel()
+	sys := &system{goos: "windows", held: true, task: []byte(printed(true, "a < b", ""))}
+	p := Plan{Name: "app", Files: []File{{Body: printed(true, "x", ""), UTF16: true}}}
+	if st, err := query(t.Context(), hostOf("windows"), p, sys.run); err == nil {
+		t.Fatalf("the query reads %+v, want an error", st)
+	}
+	if err := remove(t.Context(), hostOf("windows"), p, sys.run); err != nil || sys.held {
+		t.Errorf("remove: %v, and the task is held: %t", err, sys.held)
+	}
+	if !slices.ContainsFunc(sys.ran, func(argv []string) bool { return argv[1] == "/delete" }) {
+		t.Errorf("remove ran %q, want a /delete", sys.ran)
 	}
 }

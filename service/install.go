@@ -586,10 +586,11 @@ func mustAll(ctx context.Context, run Runner, argvs ...[]string) error {
 	return nil
 }
 
-// dropTask has schtasks delete the task when it holds it.
+// dropTask has schtasks delete the task when it holds it, going by the exit code of its /query alone:
+// 1 is a task it does not hold, and one whose XML readTask refuses is deleted all the same.
 func dropTask(ctx context.Context, t tool, run Runner) error {
-	was, err := ask(ctx, "windows", t, run)
-	if err != nil || !was.Installed {
+	_, code, err := ran(ctx, run, t.query, 1)
+	if err != nil || code != 0 {
 		return err
 	}
 	return must(ctx, run, t.remove)

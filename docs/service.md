@@ -49,8 +49,9 @@ Scheduler prints: when anything follows the task, when a part of it is there twi
 place than the task schema gives it, or when it holds a comment, a CDATA section, a directive or a
 second declaration. schtasks prints in the console's code page, and Windows gives a character that
 page does not have as a like one: a full-width ampersand (U+FF06) becomes &, which is read as text,
-and a full-width < (U+FF1C) becomes <, which can make Query an error, and so Install after it has
-registered the task. In code page 65001 (UTF-8) every character is printed as it is. A plan written
+and a full-width < (U+FF1C) becomes <, which can make Query an error, and so Detail, Disable, and
+Install and Enable after they have registered the task. Remove goes by the exit code of schtasks
+/query alone, so it still deletes such a task. In code page 65001 (UTF-8) every character is printed as it is. A plan written
 by hand with free text inside one of its triggers is not covered by this: that text stands beside the
 trigger's own Enabled.
 
