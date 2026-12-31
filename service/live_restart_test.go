@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"encoding/base64"
 	"errors"
 	"os"
 	"path/filepath"
@@ -102,20 +103,28 @@ func failedStart(t *testing.T, system string) loginUnit {
 
 // TestATaskIsHeldWithItsRestartCountOnWindows: built with -tags live, on Windows, a made-up task with
 // RestartOnFailure, installed and never started, is held by the system with the count of 999 the plan
-// wrote. On another system it checks nothing, since only Task Scheduler has the setting.
+// wrote, and with its Title, with every kind of odd character, as the task's description exactly. On
+// another system it checks nothing, since only Task Scheduler has the setting.
 //
 // What it costs when this fails: Task Scheduler takes the task and drops its setting, and a program that
-// could not be started is not tried again.
+// could not be started is not tried again; or it shows a person another text than the task's title.
 func TestATaskIsHeldWithItsRestartCountOnWindows(t *testing.T) {
 	t.Parallel()
 	if here().goos != "windows" {
 		return
 	}
-	u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
+	u := restarted(t, filepath.Join(t.TempDir(), "pids"), Description{Title: oddTitle, Argv: []string{filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")}})
 	installed(t, u.p, u.run)
 	out, code, err := u.run(t.Context(), []string{"schtasks", "/query", "/tn", u.p.Name, "/xml"})
 	if held := bytes.ReplaceAll(out, []byte{0}, nil); err != nil || code != 0 || !bytes.Contains(held, []byte("<Count>999</Count>")) {
 		t.Errorf("the system holds the task as (exit %d, %v) %s\nwant the plan's count of 999", code, err, held)
+	}
+	// As base64 of its UTF-8, since PowerShell prints text in the console's code page, and with no
+	// progress, which it prints to its stderr, that run gives back with the output.
+	out, code, err = u.run(t.Context(), []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "$ProgressPreference = 'SilentlyContinue'; [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-ScheduledTask -TaskName '" + u.p.Name + "').Description))"})
+	title, derr := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(out)))
+	if err != nil || code != 0 || derr != nil || string(title) != oddTitle {
+		t.Errorf("the system shows the task as %q (exit %d, %v, %v) from %s\nwant the title %q", title, code, err, derr, out, oddTitle)
 	}
 }
 

@@ -117,11 +117,11 @@ to read the computer's task.
 
 ## One description, each system's plan (Description)
 
-A Description says one program to keep as a service once for every system: its Name, Scope, Argv
-(an absolute path and its arguments), Dir (the folder it runs in), Log (the file its output and
-errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
+A Description says one program to keep as a service once for every system: its Name, Title (the text
+the system shows for it), Scope, Argv (an absolute path and its arguments), Dir (the folder it runs
+in), Log (the file its output and errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
 RestartAlways), RestartDelay (how long the system holds back a run it starts again by itself), OneShot, Account and Sockets (the
-one socket the system listens on for it). An empty Dir or Log, a zero RestartDelay and no Sockets
+one socket the system listens on for it). An empty Title, Dir or Log, a zero RestartDelay and no Sockets
 write no key, so the system's own holds. Plan() renders it as this
 system's plan,
 which Install takes as any other:
@@ -129,6 +129,7 @@ which Install takes as any other:
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | file | Name.service in the scope's first folder | Name.plist in the scope's folder | the task's XML, no path |
+| Title | [Unit]'s Description=, its % doubled; the socket unit has none | shown nowhere: launchd has no key for it, and the plist is the same with and without it | RegistrationInfo's Description |
 | program | ExecStart=, each argument quoted | ProgramArguments | Command and Arguments |
 | Env | one Environment= each | EnvironmentVariables | refused: a task has no environment of its own |
 | started | WantedBy=default.target (User), multi-user.target (System) | RunAtLoad | LogonTrigger (User), BootTrigger (System) |
@@ -162,6 +163,27 @@ and a RestartDelay with RestartNever, where nothing waits it out; on Linux a Dir
 control character or a backslash, or ending in whitespace, since systemd takes those paths unquoted
 and ends a line, joins the next or drops the whitespace there; and on Windows a Log or a
 RestartDelay, which the task cannot carry, and a % in Dir is ErrPercent.
+
+### The text a system shows (Title)
+
+A Title is one line of text, and what is refused, with ErrUsage and before anything is written, is the
+same on Linux, macOS and Windows, so a Description taken on one is not refused for its Title on
+another:
+
+  - a control character: a line end would begin a setting of its own in a unit, and systemd ignores a
+    description with any other;
+  - text that is not UTF-8, or that holds a Unicode noncharacter, as U+FFFF: systemd ignores the
+    description, and XML can't hold two of them;
+  - whitespace at its start or end, which systemd drops;
+  - a backslash at its end, which joins the unit's next line to it;
+  - $(@ anywhere, which Task Scheduler reads as the start of a text to look up in a DLL;
+  - more than 2035 bytes, each % counted twice: with Description= before it and the line's end after
+    it, that is the longest line Program reads.
+
+Every other character is shown as it is, a quote, a $, a % or a < too. Install of a service whose Title
+alone changed stops and restarts nothing. On Linux the service's file is written and systemd reads it
+again; the socket unit's file is as it was. On Windows the task is registered again, and its program
+goes on. On macOS the plist is the one launchd holds, so nothing is done.
 
 ### A program that crashes on Windows (RestartOnFailure)
 
