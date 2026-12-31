@@ -149,7 +149,7 @@ func TestATreeThatLeavesItsUnitIsStartedAsAnyOther(t *testing.T) {
 	}
 	defer func() { _ = r.Close() }()
 	d := Detached{
-		Path: "/bin/sh", Args: []string{"-c", "sleep 600 & echo $$; wait", "$A", "${A}", "%n", "", "a b"}, Dir: t.TempDir(), Output: w,
+		Path: "/bin/sh", Args: []string{"-c", "sleep 3600 & echo $$; wait", "$A", "${A}", "%n", "", "a b"}, Dir: t.TempDir(), Output: w,
 		Env: append(Bare(), "A=1", "INVOCATION_ID=the caller's", "odd.name=x", "BAD=\xff", "=nameless"),
 	}
 	out := bufio.NewReader(r)

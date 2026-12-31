@@ -125,7 +125,9 @@ func TestATreeThatCannotLeaveItsUnitIsNotStarted(t *testing.T) {
 func TestAStartWhoseScopeNeverComesIsRefusedAtTheBound(t *testing.T) {
 	t.Parallel()
 	const bound = 500 * time.Millisecond
-	d, mark := touchOutOfUnit(t, systemdStandIn(t, "sleep 60 & wait"))
+	// The child outlasts every wait of this row, so one that is left is seen; the leader ends by itself
+	// before that, so a Start with no bound is told as one.
+	d, mark := touchOutOfUnit(t, systemdStandIn(t, "sleep 3600 & sleep 60"))
 	tree, r, err := leavingBy(t, d, systemdRuns, bound)
 	notLeft(t, "a systemd-run that never answers", tree, r, err, mark)
 	if !errors.Is(err, ErrNoLeaveUnit) || !strings.Contains(fmt.Sprint(err), "within "+bound.String()) {
