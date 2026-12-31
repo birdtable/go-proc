@@ -440,6 +440,15 @@ Move writes it first when the service runs, and removes it last. It is how the s
 service that is down by the cut from one that was stopped. Stop, Disable and Remove remove it, so a
 service stopped by them after the cut is not started. One stopped by the system's own tool is.
 
+A call that brings the service up again after the cut removes the mark too, once it went through:
+Restart, and on macOS Install and Start. So a service that ends by itself later is not started by the
+next Move. Two leave the mark:
+
+  - Install and Start on Linux. systemctl leaves a program that runs as it is, and after a cut between
+    the daemon-reload and the restart that is the program of the old place, with nothing but the mark to
+    say so. Make the same Move again, or Restart.
+  - Enable, on both, as it starts nothing: the service is down still.
+
 When the system does not take the new file, the old one is put back and the service, when it ran, is
 started again from it. The error is the system's. When that fails too, the error says both, and the
 mark stays. Move does not watch the program: one that starts and then fails is no error. Ask Detail.

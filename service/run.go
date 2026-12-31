@@ -107,7 +107,10 @@ func start(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	return orParked(ctx, h.goos, t, p, run, t.start)
+	if err := orParked(ctx, h.goos, t, p, run, t.start); err != nil {
+		return err
+	}
+	return startedAnew(h.goos, p)
 }
 
 func stop(ctx context.Context, h host, p Plan, run Runner) error {
@@ -188,7 +191,10 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 	}
 	switch h.goos {
 	case "linux":
-		return must(ctx, run, t.restart)
+		if err := must(ctx, run, t.restart); err != nil {
+			return err
+		}
+		return dropMark(p)
 	case "windows":
 		if err := must(ctx, run, t.restart); err != nil {
 			return err
@@ -203,9 +209,12 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	if keys := launchdKeys(out); keys["pid"] != "" && keys["state"] == "running" {
-		return nil
+		return dropMark(p)
 	}
-	return must(ctx, run, t.start)
+	if err := must(ctx, run, t.start); err != nil {
+		return err
+	}
+	return dropMark(p)
 }
 
 func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {

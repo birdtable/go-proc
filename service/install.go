@@ -119,7 +119,10 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err := confirmInstalled(ctx, h.goos, t, p, run); err != nil {
 		return err
 	}
-	return orphanGone(ctx, t, orphan, run)
+	if err := orphanGone(ctx, t, orphan, run); err != nil {
+		return err
+	}
+	return startedAnew(h.goos, p)
 }
 
 // installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk

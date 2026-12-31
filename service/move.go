@@ -55,7 +55,9 @@ var errNoMove = fmt.Errorf("the package keeps no file of a task, which Task Sche
 // is finished a service that ran can be down, on macOS until the next login or boot. Move knows that
 // the service ran by a mark, the file .<Name>.moving beside the service's, which it writes first and
 // removes last. Stop, Disable and Remove remove it, so a service stopped by them since is not started;
-// one stopped since by the system's own tool is.
+// one stopped since by the system's own tool is. Restart that went through removes it too, and on macOS
+// Install and Start. On Linux those two leave a program that runs as it is, from the old place too, and
+// so leave the mark; Enable starts nothing and leaves it on both.
 //
 // On Windows it is an error that matches errors.ErrUnsupported, as Task Scheduler keeps a task in its
 // own store. It is ErrAbsent on a system with no tool.
@@ -314,7 +316,7 @@ func endsWith(procs map[int]proc.Proc, self, pid int) bool {
 
 // swap puts to's file on disk, has the system take it, and run it when the service is live, and fails
 // unless the system then answers that the service is installed and enabled. On macOS the bootout comes
-// first, so a Move cut short leaves no label held by another plist than the one on disk.
+// first, so a swap cut short leaves no label held by another plist than the one on disk.
 func (m *mover) swap(ctx context.Context) error {
 	if m.held {
 		if err := bootout(ctx, m.t, m.to.Name, m.t.remove, m.run); err != nil {
@@ -384,6 +386,16 @@ func dropMark(p Plan) error {
 		return fmt.Errorf("the mark of a move of %s that was cut short could not be removed: %w", p.Name, err)
 	}
 	return nil
+}
+
+// startedAnew is dropMark after an Install or a Start that went through, on macOS, where a swap cut
+// short leaves no job held from before the move. On Linux each leaves a program that runs as it is,
+// which can be the one from before it with systemd's reload done, and the mark alone still says so.
+func startedAnew(goos string, p Plan) error {
+	if goos != "darwin" {
+		return nil
+	}
+	return dropMark(p)
 }
 
 // plistKeys is each key of a plist's top dict with the name of its value's element, as true or array,

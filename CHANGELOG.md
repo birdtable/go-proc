@@ -12,7 +12,7 @@ New in it: **`service.Move`** has an installed service start its program from an
 
 ### Size
 
-`task size` counts 30,550 non-test Go lines outside `internal/` at the tagged tree, up 476 (1.6%) from v0.60.0's 30,074. All are in `service`, for `Move`.
+`task size` counts 30,574 non-test Go lines outside `internal/` at the tagged tree, up 500 (1.7%) from v0.60.0's 30,074. All are in `service`, for `Move`.
 
 Added: `func service.Move(ctx context.Context, from, to Plan, run Runner) (moved bool, err error)`. No exported name is removed or moved, and no signature changes.
 
@@ -20,13 +20,13 @@ go.mod requires the same modules as v0.60.0, at the same versions.
 
 ### The contract since v0.60.0
 
-Thirteen lines of `api/contract.txt` are added, all of them `service`'s and on `Move`. None is changed or removed.
+Fourteen lines of `api/contract.txt` are added, all of them `service`'s and on `Move`. None is changed or removed.
 
 ### Added
 * `service.Move` switches the one file of an installed service by a rename and has the system take it. It is for Linux and macOS.
   - A service that ran runs again from the new place. One that was stopped stays stopped, and one that isn't installed or enabled is left alone.
   - When the system doesn't take the new file, the old one is put back and the service started again from it.
-  - A `Move` that is cut short is finished by the same call. It knows that the service ran by a file `.<Name>.moving` beside the service's, which `Stop`, `Disable` and `Remove` remove too.
+  - A `Move` that is cut short is finished by the same call. It knows that the service ran by a file `.<Name>.moving` beside the service's, which `Stop`, `Disable`, `Remove` and `Restart` remove too, and on macOS `Install` and `Start`.
   - Refused before anything is written: a file on disk that is neither plan's, a new program that isn't there when it would be started, a caller that the move would end, and on macOS a new program in the place macOS runs a translocated app from.
   - On Windows it matches `errors.ErrUnsupported`, as Task Scheduler keeps a task in its own store.
 

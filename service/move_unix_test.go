@@ -398,7 +398,9 @@ func TestAMoveWhoseContextEndsOrWhoseLabelIsStillHeldIsFinishedByTheSameCall(t *
 // load is an error and false, and the old file is back on disk and in the system, the service runs
 // again from it when it ran and not when it was stopped, and no mark is left. When the old one cannot
 // be started again either, the error says both, the old file is on disk and the mark stays, and the
-// same call, once the system takes them, has the service run from the new place.
+// same call, once the system takes them, has the service run from the new place. When the new one was
+// started and the question after it fails, the old one is put back and runs too: on macOS the label
+// launchd holds by the new plist is booted out first.
 //
 // What it costs when this fails: a move that cannot be made takes the service down, and nothing says
 // that it is down.
@@ -414,6 +416,21 @@ func TestAPlaceTheSystemDoesNotTakeLeavesTheServiceAsItWas(t *testing.T) {
 			t.Errorf("%s, running %t: Move gave %t, %v; want false and an error", r.goos, r.ran, moved, err)
 		}
 		c.is(t, r.goos+", refused", c.from, r.ran)
+	}
+	for goos, verb := range map[string]string{"linux": "restart", "darwin": "bootstrap"} {
+		c := newMove(t, goos, true, RestartAlways)
+		unread, failed := errors.New("the question got no answer"), false
+		moved, err := move(t.Context(), c.h, c.from, c.to, func(ctx context.Context, argv []string) ([]byte, int, error) {
+			if n := len(c.sys.ran); !failed && n > 0 && verbOf(c.sys.ran[n-1]) == verb {
+				failed = true
+				return nil, 0, unread
+			}
+			return c.sys.run(ctx, argv)
+		})
+		if !failed || moved || !errors.Is(err, unread) || strings.Contains(err.Error(), "was not started again") {
+			t.Errorf("%s, no answer after the start: Move gave %t, %v; want false and that error alone", goos, moved, err)
+		}
+		c.is(t, goos+", no answer after the start", c.from, true)
 	}
 	for goos, verb := range map[string]string{"linux": "restart", "darwin": "bootstrap"} {
 		c := newMove(t, goos, true, RestartAlways)
@@ -681,6 +698,54 @@ func TestAServiceStoppedAfterACutMoveIsNotStartedByTheNext(t *testing.T) {
 			if _, _, err := c.move(t.Context(), c.from, c.to); err != nil || c.sys.spawns != spawns {
 				t.Errorf("%s, Move after %s gave %v and started %d programs, want none", goos, name, err, c.sys.spawns-spawns)
 			}
+		}
+	}
+}
+
+// TestAServiceBroughtUpAfterACutMoveIsNotStartedByALaterOne: after a Move cut with the service still to
+// be started, a Restart, and on macOS an Install or a Start, that goes through removes the mark, so once
+// the system's own tool has stopped the service the same Move starts nothing. One that fails leaves the
+// mark, and so do Enable, and on Linux an Install and a Start, which leave the program of the old place
+// running; the same Move then has the service run from the new place.
+//
+// What it costs when this fails: a service that was put right by hand after a cut, and has ended since,
+// is started by a later release's move, or one runs on from its old place with nothing to say so.
+func TestAServiceBroughtUpAfterACutMoveIsNotStartedByALaterOne(t *testing.T) {
+	t.Parallel()
+	type call = func(context.Context, host, Plan, Runner) error
+	calls := map[string]call{"Install": install, "Start": start, "Restart": restart, "Enable": enable}
+	for goos, last := range map[string]string{"linux": "restart", "darwin": "bootstrap"} {
+		halt := map[string][]string{"linux": {"systemctl", "--user", "stop", "app.service"}, "darwin": {"launchctl", "bootout", "gui/501/com.example.app"}}[goos]
+		for name, bring := range calls {
+			c := newMove(t, goos, true, RestartAlways)
+			c.sys.cutAt = last
+			if _, cut, err := c.move(t.Context(), c.from, c.to); !cut || !c.marked() {
+				t.Fatalf("%s: Move was cut: %t (%v), with the mark there: %t; want both", goos, cut, err, c.marked())
+			}
+			c.sys.cutAt = ""
+			if name != "Enable" {
+				c.sys.fail = map[string]int{last: 5, "start": 5, "enable": 5}
+				if err := bring(t.Context(), c.h, c.to, c.sys.run); err == nil || !c.marked() {
+					t.Errorf("%s, a %s that fails gave %v, with the mark there: %t; want an error and the mark", goos, name, err, c.marked())
+				}
+				c.sys.fail = nil
+			}
+			if err := bring(t.Context(), c.h, c.to, c.sys.run); err != nil {
+				t.Fatalf("%s, %s after the cut: %v", goos, name, err)
+			}
+			keeps := name == "Enable" || goos == "linux" && name != "Restart"
+			if c.marked() != keeps {
+				t.Errorf("%s, after %s the mark is there: %t, want %t", goos, name, c.marked(), keeps)
+			}
+			if !keeps {
+				if _, _, err := c.sys.run(t.Context(), halt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, _, err := c.move(t.Context(), c.from, c.to); err != nil {
+				t.Errorf("%s, Move after %s: %v", goos, name, err)
+			}
+			c.is(t, goos+", Move after "+name, c.to, keeps)
 		}
 	}
 }
