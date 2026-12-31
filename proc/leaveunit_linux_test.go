@@ -1,0 +1,336 @@
+package proc
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall" //nolint:depguard // arch.ports.23: the row hands a shim a socket pair, which os does not make
+	"testing"
+	"time"
+)
+
+// leavingBy is Start of d with LeaveUnitBy by the seams isInit and bound, d.Output a pipe whose read end
+// it gives, and which ends once every process that was handed it has.
+func leavingBy(t *testing.T, d Detached, isInit func() (bool, error), bound time.Duration) (Tree, *bufio.Reader, error) {
+	t.Helper()
+	root, err := procOwn(procFS{dir: procMount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.close() }()
+	here, err := place(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	d.Output = w
+	cmd := exec.Command(d.Path, d.Args...) //nolint:gosec,noctx // the test binary itself, as a helper
+	cmd.Env, cmd.Dir, cmd.Stdout, cmd.Stderr = Bare("GORACE"), d.Dir, w, w
+	tree, err := detachWith(cmd, d, root, here, detachSeams{reaper: reaperArgv(), end: endsUnnamed(), isInit: isInit, bound: bound})
+	_ = w.Close()
+	return tree, bufio.NewReader(r), err
+}
+
+// systemdRuns and noSystemd are a system whose init is systemd, and one whose init is not.
+func systemdRuns() (bool, error) { return true, nil }
+func noSystemd() (bool, error)   { return false, nil }
+
+// systemdStandIn is the path of a script of body, to stand in for systemd-run.
+func systemdStandIn(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "systemd-run")
+	if err := writeExe(path, []byte("#!/bin/sh\n"+body+"\n")); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// execsIt is a stand-in's body that execs its command as systemd-run does, in no scope.
+const execsIt = `while [ "$1" != -- ]; do shift; done; shift; exec "$@"`
+
+// touchOutOfUnit is a Detached of the touch helper, by the program systemdRun, and the mark it makes.
+func touchOutOfUnit(t *testing.T, systemdRun string) (Detached, string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mark := filepath.Join(t.TempDir(), "started")
+	return Detached{Path: exe, Args: []string{helperMode + "touch", mark}, LeaveUnitBy: systemdRun}, mark
+}
+
+// notLeft fails the row unless a start that gave tree and err was refused, with nothing started and
+// every process that was handed r's pipe ended.
+func notLeft(t *testing.T, name string, tree Tree, r io.Reader, err error, mark string) {
+	t.Helper()
+	if err == nil || !errors.Is(err, ErrRefused) || errors.Is(err, ErrNotStarted) || tree != (Tree{}) {
+		t.Errorf("%s: %v, %v, want no tree and an ErrRefused that is not ErrNotStarted", name, tree, err)
+	}
+	drained(t, name+": what was started", r)
+	if _, err := os.Stat(mark); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s: the program ran (%v), want nothing started", name, err)
+	}
+}
+
+// TestATreeThatCannotLeaveItsUnitIsNotStarted: a Start with LeaveUnitBy is ErrNoLeaveUnit, and its
+// program never runs, where systemd-run refuses, as with no user manager to ask; where it runs its
+// command in no scope; where its path names no file; and where whether systemd runs the system cannot
+// be told. The error of a refusal carries what systemd-run wrote, cut to saidMax bytes.
+//
+// What it costs when this fails: a caller that asked for a tree its unit's stop does not end is given
+// one the stop does end, and learns it when the work is lost.
+func TestATreeThatCannotLeaveItsUnitIsNotStarted(t *testing.T) {
+	t.Parallel()
+	unread := errors.New("unread")
+	for _, c := range []struct {
+		name, by string
+		isInit   func() (bool, error)
+		is       error
+		says     string
+	}{
+		{"systemd-run refuses", systemdStandIn(t, `echo "no user manager" >&2; printf '%04000d' 0 | tr 0 x >&2; exit 1`), systemdRuns, ErrNoLeaveUnit, "no user manager"},
+		{"systemd-run execs its command in no scope", systemdStandIn(t, execsIt), systemdRuns, ErrNoLeaveUnit, "not in its scope"},
+		{"the path names no file", filepath.Join(t.TempDir(), "absent"), systemdRuns, fs.ErrNotExist, "absent"},
+		{"the init cannot be told", systemdStandIn(t, execsIt), func() (bool, error) { return false, unread }, unread, "could not be read"},
+	} {
+		d, mark := touchOutOfUnit(t, c.by)
+		tree, r, err := leavingBy(t, d, c.isInit, leaveBound)
+		notLeft(t, c.name, tree, r, err, mark)
+		if !errors.Is(err, ErrNoLeaveUnit) || !errors.Is(err, c.is) || !strings.Contains(fmt.Sprint(err), c.says) {
+			t.Errorf("%s: %v, want ErrNoLeaveUnit and %v, saying %q", c.name, err, c.is, c.says)
+		}
+		if n := strings.Count(fmt.Sprint(err), "x"); n > saidMax {
+			t.Errorf("%s: the error carries %d bytes of a stderr of 4000, want %d at most", c.name, n, saidMax)
+		}
+	}
+}
+
+// TestAStartWhoseScopeNeverComesIsRefusedAtTheBound: a systemd-run that never answers, a child of its
+// own beside it, is ended with that child at the bound, and Start is ErrNoLeaveUnit naming the bound.
+//
+// What it costs when this fails: a user manager that hangs holds the caller's Start for good, or each
+// refused start leaves a systemd-run behind that may still start the program.
+func TestAStartWhoseScopeNeverComesIsRefusedAtTheBound(t *testing.T) {
+	t.Parallel()
+	const bound = 500 * time.Millisecond
+	d, mark := touchOutOfUnit(t, systemdStandIn(t, "sleep 60 & wait"))
+	tree, r, err := leavingBy(t, d, systemdRuns, bound)
+	notLeft(t, "a systemd-run that never answers", tree, r, err, mark)
+	if !errors.Is(err, ErrNoLeaveUnit) || !strings.Contains(fmt.Sprint(err), "within "+bound.String()) {
+		t.Errorf("a systemd-run that never answers: %v, want ErrNoLeaveUnit at the bound, %v", err, bound)
+	}
+}
+
+// TestLeaveUnitByRefusesWhatItCannotKeepWhetherSystemdRunsOrNot: LeaveUnitBy beside EndWithParent, and
+// one that is not absolute, are refused with ErrRefused and not ErrNoLeaveUnit, and nothing starts, on
+// a system systemd runs and on one it does not.
+//
+// What it costs when this fails: a caller's mistake waits for the first host with systemd to show, or
+// a name is looked up in a folder of somebody else's, or a caller that falls back to a plain tree on
+// ErrNoLeaveUnit does so for a mistake of its own.
+func TestLeaveUnitByRefusesWhatItCannotKeepWhetherSystemdRunsOrNot(t *testing.T) {
+	t.Parallel()
+	for name, isInit := range map[string]func() (bool, error){"systemd runs": systemdRuns, "systemd does not run": noSystemd} {
+		d, mark := touchOutOfUnit(t, systemdStandIn(t, execsIt))
+		d.EndWithParent = true
+		tree, r, err := leavingBy(t, d, isInit, leaveBound)
+		notLeft(t, name+", with EndWithParent", tree, r, err, mark)
+		if !errors.Is(err, errLeaveParent) || errors.Is(err, ErrNoLeaveUnit) {
+			t.Errorf("%s, with EndWithParent: %v, want %v", name, err, errLeaveParent)
+		}
+		for _, path := range []string{"systemd-run", "./systemd-run", "bin/systemd-run"} {
+			d, mark := touchOutOfUnit(t, path)
+			tree, r, err := leavingBy(t, d, isInit, leaveBound)
+			notLeft(t, name+", by "+path, tree, r, err, mark)
+			if !errors.Is(err, errLeavePath) || errors.Is(err, ErrNoLeaveUnit) {
+				t.Errorf("%s, by %q: %v, want %v", name, path, err, errLeavePath)
+			}
+		}
+	}
+}
+
+// TestLeaveUnitByChangesNothingWhereSystemdDoesNotRun: where systemd is not the init, a Start with
+// LeaveUnitBy starts its tree as one without it, though the path names no file.
+//
+// What it costs when this fails: a caller that sets the field for every Linux is refused on one with
+// another init, where there is no unit to leave.
+func TestLeaveUnitByChangesNothingWhereSystemdDoesNotRun(t *testing.T) {
+	t.Parallel()
+	d, mark := touchOutOfUnit(t, "/absent/systemd-run")
+	tree, r, err := leavingBy(t, d, noSystemd, leaveBound)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := tree.Leader.Wait(); err != nil || !state.Success() {
+		t.Fatalf("the leader: %v, %v, want it to exit 0", state, err)
+	}
+	drained(t, "the tree", r)
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("the program made no mark: %v, want it run", err)
+	}
+}
+
+// TestTheLeaveShimActsOnlyForItsOwnParent: this binary, started by leaveSelf with the shim's mark and
+// a socket pair its own parent made, is the shim, and reports that it is in no scope. Started so by a
+// process between them, so that the pair is not its parent's, or with another argv[0], another count
+// of arguments or no pair, it exits 127 with nothing said, and none reaches the program's own main.
+//
+// What it costs when this fails: whoever chooses a program's first argument, by a sudo rule or a
+// word handed in from outside, has the program exec what a file it is handed names.
+func TestTheLeaveShimActsOnlyForItsOwnParent(t *testing.T) {
+	t.Parallel()
+	const between = `"$0" "$@"; exit $?`
+	for _, c := range []struct {
+		name, path string
+		args       []string
+		paired     bool
+		says       string
+	}{
+		{"its parent's pair", leaveSelf, []string{leaveSelf, leaveMark, "x.scope"}, true, string([]byte{leaveElsewhere, 0})},
+		{"a process between", "/bin/sh", []string{"sh", "-c", between, leaveSelf, leaveMark, "x.scope"}, true, ""},
+		{"another argv[0]", leaveSelf, []string{"program", leaveMark, "x.scope"}, true, ""},
+		{"no scope's name", leaveSelf, []string{leaveSelf, leaveMark}, true, ""},
+		{"no pair", leaveSelf, []string{leaveSelf, leaveMark, "x.scope"}, false, ""},
+	} {
+		said, code := shimmed(t, c.path, c.args, c.paired)
+		if said != c.says || code != 127 {
+			t.Errorf("%s: it reported %q and exited %d, want %q and 127", c.name, said, code, c.says)
+		}
+	}
+}
+
+// shimmed starts path with args, this binary at descriptor 4 and at 3 one end of a socket pair, or
+// where paired is false a file, and gives what it wrote to the pair and its exit code.
+func shimmed(t *testing.T, path string, args []string, paired bool) (string, int) {
+	t.Helper()
+	exe, err := os.Open("/proc/self/exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = exe.Close() }()
+	syscall.ForkLock.RLock()
+	pair, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours, theirs := os.NewFile(uintptr(pair[0]), "ours"), os.NewFile(uintptr(pair[1]), "theirs")
+	defer func() { _ = ours.Close() }()
+	talk := theirs
+	if !paired {
+		talk = exe
+	}
+	cmd := &process{Path: path, Args: args, Env: Bare("GORACE"), ExtraFiles: []*os.File{talk, exe}}
+	err = startTestProcess(cmd)
+	_ = theirs.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []byte
+	within(t, "reading what the shim reports", func() { said, err = io.ReadAll(ours) })
+	if err != nil {
+		t.Errorf("reading what the shim reports: %v", err)
+	}
+	_ = cmd.Wait() // its exit code is read below
+	return string(said), cmd.ProcessState.ExitCode()
+}
+
+// TestTheLeaveShimRefusesAStartWithMoreRights: plainExec is true only of an auxiliary vector whose
+// AT_SECURE is 0, and false of one that says 1, does not say, or could not be read.
+//
+// What it costs when this fails: a setuid program that imports proc runs, with its owner's rights,
+// what the user who started it names.
+func TestTheLeaveShimRefusesAStartWithMoreRights(t *testing.T) {
+	t.Parallel()
+	const pageSize = 6 // AT_PAGESZ
+	for _, c := range []struct {
+		name string
+		aux  [][2]uintptr
+		err  error
+		want bool
+	}{
+		{"0", [][2]uintptr{{pageSize, 4096}, {atSecure, 0}}, nil, true},
+		{"1", [][2]uintptr{{pageSize, 4096}, {atSecure, 1}}, nil, false},
+		{"not said", [][2]uintptr{{pageSize, 0}}, nil, false},
+		{"not read", [][2]uintptr{{atSecure, 0}}, errors.New("unread"), false},
+	} {
+		if got := plainExec(c.aux, c.err); got != c.want {
+			t.Errorf("AT_SECURE %s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// TestTheLeaveShimReadsWhatStartWroteAndNothingElse: leaveSpecIn gives back the path, the folder, the
+// arguments and the environment leaveSpecOf wrote, empty ones among them, and refuses bytes that are
+// not that.
+//
+// What it costs when this fails: an argument is run as the environment, or a cut file as a program.
+func TestTheLeaveShimReadsWhatStartWroteAndNothingElse(t *testing.T) {
+	t.Parallel()
+	want := &process{Path: "/bin/a b", Dir: "", Args: []string{"", "$A", "", "l\n2"}, Env: []string{"A=1", "=nameless", "BAD=\xff", "E="}}
+	path, dir, argv, env, ok := leaveSpecIn(leaveSpecOf(want))
+	if !ok || path != want.Path || dir != want.Dir || !slices.Equal(argv, want.Args) || !slices.Equal(env, want.Environ()) {
+		t.Errorf("read back %q, %q, %q, %q, %v, want %q, %q, %q, %q", path, dir, argv, env, ok, want.Path, want.Dir, want.Args, want.Environ())
+	}
+	for _, b := range []string{"", "\x00", "/p\x00\x001\x00a", "/p\x00\x000\x00", "/p\x00\x002\x00a\x00", "/p\x00\x00-1\x00a\x00", "/p\x00\x00x\x00a\x00"} {
+		if _, _, _, _, ok := leaveSpecIn([]byte(b)); ok {
+			t.Errorf("%q was read as a program, want it refused", b)
+		}
+	}
+}
+
+// TestOnlyTheUnitItselfIsTheScope: inScope is true of a process whose cgroup v2 line ends in the
+// unit, and false of one in another unit, below the unit, in one whose name ends as the unit's does,
+// and of one whose unit only a cgroup v1 line names.
+//
+// What it costs when this fails: Start says a tree left its unit that is still in it.
+func TestOnlyTheUnitItselfIsTheScope(t *testing.T) {
+	t.Parallel()
+	const unit = "go-proc-tree-0.scope"
+	for own, want := range map[string]bool{
+		"0::/user.slice/user-1.slice/app.slice/" + unit + "\n":                 true,
+		"1:name=systemd:/x\n0::/user.slice/" + unit + "\n":                       true,
+		"0::/system.slice/ci.service\n":                                          false,
+		"0::/user.slice/" + unit + "/below\n":                                    false,
+		"0::/user.slice/x" + unit + "\n":                                         false,
+		"1:name=systemd:/user.slice/" + unit + "\n":                              false,
+		"1:name=systemd:/user.slice/" + unit + "\n0::/system.slice/ci.service\n": false,
+		"": false,
+	} {
+		if got := inScope([]byte(own), unit); got != want {
+			t.Errorf("a process whose cgroup file is %q is in %s: %v, want %v", own, unit, got, want)
+		}
+	}
+}
+
+// leaveUnitTrees is the leave-unit helper: it starts two trees of the hold-while helper on binary,
+// "stays" as any other and "leaves" by LeaveUnitBy systemdRun, their output its own, writes the word
+// and the id of each, and holds.
+func leaveUnitTrees(systemdRun, binary string) int {
+	exe, err := os.Executable()
+	if err != nil {
+		return wrote(0, err)
+	}
+	for _, c := range []struct{ word, by string }{{"stays", ""}, {"leaves", systemdRun}} {
+		tree, err := Start(Detached{Path: exe, Args: []string{helperMode + "hold-while", binary}, Output: os.Stdout, LeaveUnitBy: c.by}) //nolint:forbidigo // the trees write to the helper's own stdout
+		if err != nil {
+			return wrote(0, err)
+		}
+		if code := wrote(os.Stdout.WriteString(c.word + " " + string(tree.ID) + "\nleader-" + c.word + " " + strconv.Itoa(tree.Leader.Pid()) + "\n")); code != 0 { //nolint:forbidigo // a helper's own stdout, which the row reads
+			return code
+		}
+	}
+	return then("hold")
+}

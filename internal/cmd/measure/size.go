@@ -530,7 +530,11 @@ import (
 // docs of it and of Stored (stored.go 31), Stop of one (run.go 15), and the bytes systemd ends a line
 // at, found for Stored as for a refusal (plan.go 7).
 // 29360 is that 29359 and 1 of Table's doc, on a process that ended and is not yet reaped (table.go).
-const Ceiling = 29360
+// 29847 is that 29360 and 487 of Detached.LeaveUnitBy, a tree on Linux in a systemd scope of its own: the
+// start through systemd-run and its refusals (leaveunit_linux.go 268), the shim that sees that it is in
+// the scope and execs the program (leaveshim_linux.go 164), the field's and ErrNoLeaveUnit's docs
+// (detach.go 32), its seams (detach_unix.go 14) and the Unix that has none of it (leaveunit_other.go 9).
+const Ceiling = 29847
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

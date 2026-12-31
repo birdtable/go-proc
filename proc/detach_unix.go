@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/birdtable/go-proc/internal/systemd"
 )
 
 // detachFromTerminal puts the leader in a session of its own, and so a process group of its own.
@@ -37,21 +39,30 @@ func detach(cmd *process, d Detached, r procRoot, here string) (Tree, error) {
 
 // detachSeams is what detachWith takes from a test of the package: reaper is the reaper's program and
 // arguments of a Detached with EndWithParent; beforeGive, nil for no hook, is handed the reaper's pid
-// once the leader has started and before the reaper has its group; and end is how a leader that
-// cannot be named is ended.
+// once the leader has started and before the reaper has its group; end is how a leader that
+// cannot be named is ended; isInit is whether systemd is the system's init, and bound how long a tree
+// may take to be in its scope, both for a Detached with LeaveUnitBy on Linux.
 type detachSeams struct {
 	reaper     []string
 	beforeGive func(reaper int)
 	end        unnamedEnd
+	isInit     func() (bool, error)
+	bound      time.Duration
 }
 
-// detaching is the detachSeams Start uses.
-func detaching() detachSeams { return detachSeams{reaper: reaperArgv(), end: endsUnnamed()} }
+// leaveBound is how long Start waits for a tree with LeaveUnitBy to be in its scope. A scope took 7
+// to 14 ms on systemd 259, and a manager that was stopped 90 s to refuse one.
+const leaveBound = 30 * time.Second
 
-// detachWith is detach, by the seams by. The reaper starts before the leader, so
-// the leader is never without one, and is handed the leader's group at once. One gone by then is a
-// start that fails, its leader ended as one that cannot be named is. The Leader lets it go by its
-// letGo.
+// detaching is the detachSeams Start uses.
+func detaching() detachSeams {
+	return detachSeams{reaper: reaperArgv(), end: endsUnnamed(), isInit: systemd.IsInit, bound: leaveBound}
+}
+
+// detachWith is detach, by the seams by. A tree that leaves its unit is leaveUnit's. The reaper starts
+// before the leader, so the leader is never without one, and is handed the leader's group at once. One
+// gone by then is a start that fails, its leader ended as one that cannot be named is. The Leader lets
+// it go by its letGo.
 func detachWith(cmd *process, d Detached, r procRoot, here string, by detachSeams) (Tree, error) {
 	if d.Priority == PriorityReset {
 		runtime.LockOSThread()
@@ -59,6 +70,9 @@ func detachWith(cmd *process, d Detached, r procRoot, here string, by detachSeam
 		if err := resetFrom(ownNice()); err != nil {
 			return Tree{}, err
 		}
+	}
+	if tree, left, err := leaveUnit(cmd, d, r, here, by); left || err != nil {
+		return tree, err
 	}
 	var line *lifeline
 	if d.EndWithParent {

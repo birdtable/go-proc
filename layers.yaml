@@ -48,8 +48,9 @@ layers:
       - proc
     may:
       - internal/homevars
+      - internal/systemd
     holds: "a child run with a deadline and an output cap in a tree of its own, a process group or a Job Object, and what it printed"
-    why: "proc reads the home variables' list from internal/homevars alone, and imports nothing else of the module"
+    why: "proc reads the home variables' list from internal/homevars and asks internal/systemd whether systemd is the init, and imports nothing else of the module"
   - layer: internal/homevars
     kind: pure
     packages:
@@ -67,7 +68,7 @@ layers:
       - internal/systemd
     may: []
     holds: "whether systemd is this system's init, read from its folder with no program started, or why that could not be read"
-    why: "the check is a leaf, so awake and service share it and neither imports the other, and it imports nothing of the module"
+    why: "the check is a leaf, so awake, service and proc share it and it brings none of them another, and it imports nothing of the module"
   - layer: load
     kind: host
     packages:

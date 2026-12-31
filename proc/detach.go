@@ -65,7 +65,7 @@ type Detached struct {
 	//
 	// On every other system it changes nothing: Run's kill reaches each process descended from its
 	// program, across sessions, as read when it fires, so a tree started inside a run is not promised
-	// to outlive that run.
+	// to outlive that run. What leaves this process's systemd unit on Linux is LeaveUnitBy.
 	Breakaway bool
 	// AllowBreakaway, on Windows, lets a process of this tree leave it by asking to, as a Start with
 	// Breakaway from inside it does. The zero value, false, lets none leave, so Stop reaches the whole
@@ -121,6 +121,32 @@ type Detached struct {
 	// On every other system Start with it is refused, with an error that wraps ErrRefused and
 	// ErrNotHeld, and nothing starts.
 	EndWithParent bool
+	// LeaveUnitBy, on Linux, is the absolute path of systemd-run, usually /usr/bin/systemd-run, and
+	// starts the tree in a scope of its own under the user's systemd manager, so stopping the unit this
+	// process is in does not end it. Empty, the zero value, leaves the tree in this process's unit.
+	//
+	// It is whole or it is nothing: Start returns once the program is in its scope, or starts nothing
+	// and the error matches ErrNoLeaveUnit, as where no manager answers, the path names no file, or the
+	// scope is not there within 30 seconds. A caller that takes a tree in its own unit instead asks
+	// again without it. A program that could not be started is refused as without it (ErrNotStarted),
+	// and leaves no scope. EndWithParent beside it, and a path that is not absolute, are refused on
+	// Linux whether systemd runs there or not, with an error that matches ErrRefused and not
+	// ErrNoLeaveUnit.
+	//
+	// The manager is reached by this process's XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS, neither of
+	// which the program is given: its environment is Env, as without it. No other user reads the
+	// program's path or arguments in the scope's name or description, or on systemd-run's command line.
+	// The program is started through this process's own binary, as it was when this process started, so
+	// a caller whose binary is setuid or has file capabilities is refused, and so is one on a system
+	// with cgroup v1 alone.
+	//
+	// The scope does not outlive the user's manager, which ends after the user's last logout where
+	// lingering is off (loginctl enable-linger). A tree that leaves the unit also leaves the cgroup of
+	// any run it was started in, so that run's Limits no longer hold it. Stop, Interrupt and Leader act
+	// on the tree as without it.
+	//
+	// Where systemd is not the system's init, and on every other system, it changes nothing.
+	LeaveUnitBy string
 }
 
 // Tree is a tree Start started.
@@ -155,6 +181,11 @@ var ErrOtherSession = errors.New("proc: the tree id is of another session than t
 // lets no process leave it: nothing was started. The error says whether that job is the caller's own
 // or one outside it. On every other system no call returns it.
 var ErrNoBreakaway = errors.New("proc: a job the caller is in allows no breakaway, so the tree cannot leave it and was not started")
+
+// ErrNoLeaveUnit is a Start with Detached.LeaveUnitBy on Linux whose tree could not be put in a scope
+// of its own: nothing was started. The error says why, with what systemd-run wrote to its stderr, cut
+// to 1 KiB, for a person to read. It wraps ErrRefused too. On every other system no call returns it.
+var ErrNoLeaveUnit = errors.New("proc: the tree cannot leave the systemd unit the caller is in and was not started")
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
 // without it a process that took a reaped leader's pid would be taken for the leader, and its group
@@ -216,6 +247,7 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // ignores SIGCHLD and the program has exited by then, the system has reaped it and its pid may be
 // another's, so nothing is signalled by that number, and what the program had started runs on.
 // On macOS that kill, and so Start, may take 5 seconds or more, where the group is slow to die.
+// On Linux a tree outlives the systemd unit this process is in only with Detached.LeaveUnitBy.
 // Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})

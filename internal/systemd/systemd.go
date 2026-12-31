@@ -1,6 +1,6 @@
 // Package systemd is the module's one check of whether systemd is this system's init, which awake
-// asks before a hold and service before it says that a manager runs. It imports the standard library
-// only.
+// asks before a hold, service before it says that a manager runs and proc before it starts a tree in a
+// scope. It imports the standard library only.
 package systemd
 
 import (
