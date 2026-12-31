@@ -11,6 +11,7 @@ import (
 	"os/exec" //nolint:depguard // proc is the runner: systemd-run is started as an exec.Cmd
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall" //nolint:depguard // arch.ports.23: the shim's report carries an errno, which os does not name
 	"time"
 
@@ -20,19 +21,21 @@ import (
 // errNoLeaveUnit is what Start returns for ErrNoLeaveUnit, as errStale is for ErrStale.
 var errNoLeaveUnit = ErrNoLeaveUnit
 
-// The two refusals of what a caller asks with LeaveUnitBy, given whether systemd runs or not. Neither
+// The refusals of what a caller asks with LeaveUnit or LeaveUnitBy, given whether systemd runs or not. None
 // is ErrNoLeaveUnit: a caller that starts a plain tree on that one is not to do so on its own mistake.
 var (
-	errLeaveParent = fmt.Errorf("%w: Detached.LeaveUnitBy is for a tree that outlives this process's unit, and EndWithParent ends it with this process", ErrRefused)
+	errLeaveBoth   = fmt.Errorf("%w: Detached.LeaveUnit finds systemd-run itself, and LeaveUnitBy beside it names one", ErrRefused)
+	errLeaveParent = fmt.Errorf("%w: Detached.LeaveUnit and LeaveUnitBy are for a tree that outlives this process's unit, and EndWithParent ends it with this process", ErrRefused)
 	errLeavePath   = fmt.Errorf("%w: Detached.LeaveUnitBy is not an absolute path, and no name is looked up", ErrRefused)
 )
 
 // saidMax is how much of what systemd-run wrote to its stderr a refusal carries, for a person.
 const saidMax = 1024
 
-// leaveUnit starts want in a scope of its own by d.LeaveUnitBy and names its tree, with left true; or
-// says by left false, with no error, that want is to be started as any other: where LeaveUnitBy is
-// empty, or systemd is not this system's init. An init that cannot be told is a refusal.
+// leaveUnit starts want in a scope of its own, by d.LeaveUnitBy or for d.LeaveUnit by the systemd-run
+// of by.leaveBy, and names its tree, with left true; or says by left false, with no error, that want is
+// to be started as any other: where neither field is set, or systemd is not this system's init. An init
+// that cannot be told is a refusal.
 //
 // systemd-run --scope asks the user's manager for the scope, is moved into it, and then execs its
 // command in the same process, so the pid, its start time, its session and its group are those of the
@@ -42,11 +45,13 @@ const saidMax = 1024
 // systemd-run or the shim leads, and reaps it, so want has run no instruction.
 func leaveUnit(want *process, d Detached, r procRoot, here string, by detachSeams) (tree Tree, left bool, err error) {
 	switch {
-	case d.LeaveUnitBy == "":
+	case !d.LeaveUnit && d.LeaveUnitBy == "":
 		return Tree{}, false, nil
+	case d.LeaveUnit && d.LeaveUnitBy != "":
+		return Tree{}, false, errLeaveBoth
 	case d.EndWithParent:
 		return Tree{}, false, errLeaveParent
-	case !filepath.IsAbs(d.LeaveUnitBy):
+	case !d.LeaveUnit && !filepath.IsAbs(d.LeaveUnitBy):
 		return Tree{}, false, errLeavePath
 	}
 	if is, err := by.isInit(); err != nil {
@@ -56,6 +61,11 @@ func leaveUnit(want *process, d Detached, r procRoot, here string, by detachSeam
 	}
 	if err := (Cmd{Path: want.Path, Args: want.Args, Env: want.Env, Dir: want.Dir}).nulRefused(); err != nil {
 		return Tree{}, false, err
+	}
+	if d.LeaveUnit {
+		if d.LeaveUnitBy, err = systemdRunOf(by.leaveBy); err != nil {
+			return Tree{}, false, cannotLeave(err)
+		}
 	}
 	l, err := newLeaving(want, d)
 	if err != nil {
@@ -73,6 +83,22 @@ func leaveUnit(want *process, d Detached, r procRoot, here string, by detachSeam
 	}
 	given(id)
 	return Tree{ID: id, Leader: asLeader(l.run.Process, fd)}, true, nil
+}
+
+// systemdRunOf is the first of paths that is a regular file somebody may execute, links followed. PATH
+// is not read: a program found there may be anybody's. One that is there and cannot be looked at is an
+// error, and no later path is taken in its place.
+func systemdRunOf(paths []string) (string, error) {
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+			return path, nil
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("looking for systemd-run: %w", err)
+		}
+	}
+	return "", fmt.Errorf("no systemd-run that may be executed is at %s: where this system keeps it elsewhere, name it by Detached.LeaveUnitBy", strings.Join(paths, " or "))
 }
 
 // cannotLeave is why, as the refusal of a tree that cannot leave its unit.
@@ -136,7 +162,7 @@ func newLeaving(want *process, d Detached) (_ *leaving, err error) {
 		return nil, fmt.Errorf("making a file in memory: %w", err)
 	}
 	unit := leaveUnitName()
-	l.run = exec.Command(d.LeaveUnitBy, "--user", "--scope", "--quiet", "--collect", "--no-ask-password", //nolint:gosec,noctx // an absolute path the caller names, with arguments of this package's alone; the program outlives every context of this process
+	l.run = exec.Command(d.LeaveUnitBy, "--user", "--scope", "--quiet", "--collect", "--no-ask-password", //nolint:gosec,noctx // an absolute path the caller names or systemdRunOf found, with arguments of this package's alone; the program outlives every context of this process
 		"--unit="+unit, "--description=A program started by go-proc", "--", leaveSelf, leaveMark, unit)
 	l.run.Env = []string{}
 	for _, name := range [...]string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {

@@ -65,7 +65,7 @@ type Detached struct {
 	//
 	// On every other system it changes nothing: Run's kill reaches each process descended from its
 	// program, across sessions, as read when it fires, so a tree started inside a run is not promised
-	// to outlive that run. What leaves this process's systemd unit on Linux is LeaveUnitBy.
+	// to outlive that run. What leaves this process's systemd unit on Linux is LeaveUnit.
 	Breakaway bool
 	// AllowBreakaway, on Windows, lets a process of this tree leave it by asking to, as a Start with
 	// Breakaway from inside it does. The zero value, false, lets none leave, so Stop reaches the whole
@@ -121,16 +121,21 @@ type Detached struct {
 	// On every other system Start with it is refused, with an error that wraps ErrRefused and
 	// ErrNotHeld, and nothing starts.
 	EndWithParent bool
-	// LeaveUnitBy, on Linux, is the absolute path of systemd-run, usually /usr/bin/systemd-run, and
-	// starts the tree in a scope of its own under the user's systemd manager, so stopping the unit this
-	// process is in does not end it. Empty, the zero value, leaves the tree in this process's unit.
+	// LeaveUnit, on Linux, starts the tree in a scope of its own under the user's systemd manager, so
+	// stopping the unit this process is in does not end it. False, the zero value, leaves the tree in
+	// this process's unit.
+	//
+	// The scope is had through systemd-run, which Start finds itself: /usr/bin/systemd-run, then
+	// /bin/systemd-run, the first that is a regular file somebody may execute, links followed. It looks
+	// nowhere else, and neither PATH nor any other variable changes that. A system that keeps it
+	// elsewhere, as NixOS does, needs LeaveUnitBy.
 	//
 	// It is whole or it is nothing: Start returns once the program is in its scope, or starts nothing
-	// and the error matches ErrNoLeaveUnit, as where no manager answers, the path names no file, or the
-	// scope is not there within 30 seconds. A caller that takes a tree in its own unit instead asks
-	// again without it. A program that could not be started is refused as without it (ErrNotStarted),
-	// and leaves no scope. EndWithParent beside it, and a path that is not absolute, are refused on
-	// Linux whether systemd runs there or not, with an error that matches ErrRefused and not
+	// and the error matches ErrNoLeaveUnit, as where systemd-run is at neither path, no manager answers,
+	// or the scope is not there within 30 seconds. A caller that takes a tree in its own unit instead
+	// asks again without it. A program that could not be started is refused as without it
+	// (ErrNotStarted), and leaves no scope. EndWithParent beside it, and LeaveUnitBy beside it, are
+	// refused on Linux whether systemd runs there or not, with an error that matches ErrRefused and not
 	// ErrNoLeaveUnit.
 	//
 	// The manager is reached by this process's XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS, neither of
@@ -145,7 +150,13 @@ type Detached struct {
 	// any run it was started in, so that run's Limits no longer hold it. Stop, Interrupt and Leader act
 	// on the tree as without it.
 	//
-	// Where systemd is not the system's init, and on every other system, it changes nothing.
+	// Where systemd is not the system's init, and on every other system, it changes nothing, and
+	// nothing is looked for.
+	LeaveUnit bool
+	// LeaveUnitBy, on Linux, is LeaveUnit by the systemd-run at this absolute path, for a system that
+	// keeps it in neither folder LeaveUnit looks in. Empty, the zero value, names none. What LeaveUnit
+	// says of the tree, of the refusals and of other systems holds for it too. A path that names no file
+	// is ErrNoLeaveUnit, and one that is not absolute is refused as EndWithParent beside it is.
 	LeaveUnitBy string
 }
 
@@ -182,9 +193,10 @@ var ErrOtherSession = errors.New("proc: the tree id is of another session than t
 // or one outside it. On every other system no call returns it.
 var ErrNoBreakaway = errors.New("proc: a job the caller is in allows no breakaway, so the tree cannot leave it and was not started")
 
-// ErrNoLeaveUnit is a Start with Detached.LeaveUnitBy on Linux whose tree could not be put in a scope
-// of its own: nothing was started. The error says why, with what systemd-run wrote to its stderr, cut
-// to 1 KiB, for a person to read. It wraps ErrRefused too. On every other system no call returns it.
+// ErrNoLeaveUnit is a Start with Detached.LeaveUnit or LeaveUnitBy on Linux whose tree could not be put
+// in a scope of its own: nothing was started. The error says why, for a person to read: with the paths
+// looked at where no systemd-run was found, and else with what it wrote to its stderr, cut to 1 KiB. It
+// wraps ErrRefused too. On every other system no call returns it.
 var ErrNoLeaveUnit = errors.New("proc: the tree cannot leave the systemd unit the caller is in and was not started")
 
 // errNoTreeID is Start, Stop and Interrupt on a Unix with no way here to read a process's start time:
@@ -247,7 +259,8 @@ var errTreeID = errors.New("proc: the tree id is not one Start gives on this sys
 // ignores SIGCHLD and the program has exited by then, the system has reaped it and its pid may be
 // another's, so nothing is signalled by that number, and what the program had started runs on.
 // On macOS that kill, and so Start, may take 5 seconds or more, where the group is slow to die.
-// On Linux a tree outlives the systemd unit this process is in only with Detached.LeaveUnitBy.
+// On Linux a tree outlives the systemd unit this process is in only with Detached.LeaveUnit or
+// LeaveUnitBy.
 // Interrupt asks a started tree to stop, and Stop kills it.
 func Start(d Detached) (Tree, error) {
 	return start(d, procFS{dir: procMount})

@@ -48,9 +48,10 @@ func noScopeLeft(t *testing.T) {
 	})
 }
 
-// TestATreeThatLeavesItsUnitOutlivesItsStop: a user unit's program starts two trees, one with
-// LeaveUnitBy, and the unit is stopped. The tree without the field ends with the unit; the one with it
-// runs on, and the id Start gave names it still, by which Stop ends it.
+// TestATreeThatLeavesItsUnitOutlivesItsStop: a user unit's program starts three trees, one with
+// LeaveUnitBy and one with LeaveUnit, which finds this system's systemd-run itself, and the unit is
+// stopped. The tree with neither field ends with the unit; the other two run on, and the id Start gave
+// names each still, by which Stop ends it.
 //
 // What it costs when this fails: a service that is restarted takes with it the work it started to
 // outlive it.
@@ -76,10 +77,10 @@ func TestATreeThatLeavesItsUnitOutlivesItsStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := bufio.NewReader(r)
-	got := lines(t, out, 4)
-	t.Cleanup(func() { _ = Stop(TreeID(got["leaves"])) }) // stale once stopped below
+	got := lines(t, out, 6)
+	t.Cleanup(func() { _, _ = Stop(TreeID(got["leaves"])), Stop(TreeID(got["finds"])) }) // stale once stopped below
 	pids := map[string]treePid{}
-	for _, word := range []string{"stays", "leaves"} {
+	for _, word := range []string{"stays", "leaves", "finds"} {
 		pid, err := strconv.Atoi(got["leader-"+word])
 		if err != nil {
 			t.Fatalf("the unit's program wrote %q", got)
@@ -96,11 +97,13 @@ func TestATreeThatLeavesItsUnitOutlivesItsStop(t *testing.T) {
 	}
 	_ = run.Wait() // systemd-run's own exit code is the unit's, which was stopped
 	goneBy(t, pids["stays"])
-	if err := Stop(TreeID(got["leaves"])); err != nil {
-		t.Errorf("Stop(%q) once the unit had stopped: %v, want the tree there and killed", got["leaves"], err)
+	for _, word := range []string{"leaves", "finds"} {
+		if err := Stop(TreeID(got[word])); err != nil {
+			t.Errorf("Stop(%q) of the tree that %s once the unit had stopped: %v, want the tree there and killed", got[word], word, err)
+		}
+		goneBy(t, pids[word])
 	}
-	goneBy(t, pids["leaves"])
-	drained(t, "both trees, once ended", out)
+	drained(t, "the three trees, once ended", out)
 	noScopeLeft(t)
 }
 

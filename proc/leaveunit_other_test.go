@@ -23,3 +23,23 @@ func TestLeaveUnitByChangesNothingOutsideLinux(t *testing.T) {
 		_, _ = tree.Leader.Wait()
 	}
 }
+
+// TestLeaveUnitChangesNothingOutsideLinux: a tree with LeaveUnit, alone or with LeaveUnitBy and
+// EndWithParent beside it, is started and stopped as one without it.
+//
+// What it costs when this fails: a caller that asks on every system for a tree that leaves its unit is
+// refused on macOS or Windows, which have none to leave.
+func TestLeaveUnitChangesNothingOutsideLinux(t *testing.T) {
+	t.Parallel()
+	if treeIDHere == idNone {
+		return // a tree cannot be named on this system, so Start starts none
+	}
+	for _, d := range []Detached{{LeaveUnit: true}, {LeaveUnit: true, LeaveUnitBy: "systemd-run", EndWithParent: true}} {
+		tree, r := detachedHelper(t, d, "hold")
+		if err := Stop(tree.ID); err != nil {
+			t.Errorf("Stop of a tree with LeaveUnit, by %q: %v", d.LeaveUnitBy, err)
+		}
+		drained(t, "the tree, once stopped", r)
+		_, _ = tree.Leader.Wait()
+	}
+}
