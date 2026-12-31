@@ -11,7 +11,7 @@ import (
 
 // Keep one worker running for each entry of a list, read again every 5 seconds. A worker whose
 // entry leaves the list or changes is ended, and one that ends by itself runs again a second
-// later. The README's keep quick start is this body; it is compiled, not run, as worker is
+// later. The quick start of keep's README is this body; it is compiled, not run, as worker is
 // a program of the reader's.
 func ExampleKeep() {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)

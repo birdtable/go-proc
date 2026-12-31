@@ -11,52 +11,6 @@ import (
 	"testing"
 )
 
-// readmeExample is the README's one Go block: what example_test.go holds after its package line.
-func readmeExample(readme, example []byte) (block, want []byte, ok bool) {
-	_, want, ok = bytes.Cut(example, []byte("package proc_test\n"))
-	if !ok {
-		return nil, nil, false
-	}
-	_, rest, ok := bytes.Cut(readme, []byte("\n```go\n"))
-	if !ok {
-		return nil, nil, false
-	}
-	block, _, ok = bytes.Cut(rest, []byte("\n```\n"))
-	return bytes.TrimSpace(block), bytes.TrimSpace(want), ok
-}
-
-// TestTheREADMEsExampleIsExampleRunAsItCompiles: the README's Go block is example_test.go after its
-// package line, byte for byte, so the example a reader copies is the one the suite compiles and
-// runs. The control: the example with one line changed does not match.
-//
-// What it costs when this fails: a reader copies an example that no longer compiles, or no longer
-// does what the README says it does.
-func TestTheREADMEsExampleIsExampleRunAsItCompiles(t *testing.T) {
-	t.Parallel()
-	readme, err := os.ReadFile("../README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	example, err := os.ReadFile("example_test.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	block, want, ok := readmeExample(readme, example)
-	if !ok {
-		t.Fatal("the README has no ```go block, or example_test.go no package proc_test line")
-	}
-	if !bytes.Equal(block, want) {
-		t.Errorf("the README's Go block differs from example_test.go after its package line:\n--- README\n%s\n--- example_test.go\n%s", block, want)
-	}
-	changed := bytes.Replace(example, []byte(`"version"`), []byte(`"env"`), 1)
-	if bytes.Equal(changed, example) {
-		t.Fatal(`the control found no "version" in example_test.go to change`)
-	}
-	if block, want, _ := readmeExample(readme, changed); bytes.Equal(block, want) {
-		t.Error("the README's Go block matches an example with one line changed")
-	}
-}
-
 // exampleBody is the body of the first Example function in example, each line with one leading
 // tab taken off, as a go block of a README shows it.
 func exampleBody(example []byte) ([]byte, bool) {
@@ -79,36 +33,45 @@ func exampleBody(example []byte) ([]byte, bool) {
 	return bytes.Join(lines, []byte("\n")), true
 }
 
-// TestTheREADMEsQuickStartsAreTheirPackagesExamples: the README's keep and service quick starts are
-// each a go block equal to the body of an Example the suite compiles: keep's, and for service the
-// second consumer's, as service's own tests import nothing but service. The control: a body with
-// one line changed is not in the README.
+// TestTheREADMEsQuickStartsAreTheirPackagesExamples: the quick start of the root's README, of keep's
+// and of service's is each a go block equal to the body of an Example the suite compiles: ExampleRun,
+// which it runs too, keep's, and for service the second consumer's, as service's own tests import
+// nothing but service. The control: a body with one line changed is not in its README.
 //
-// What it costs when this fails: a reader copies a quick start that no longer compiles.
+// What it costs when this fails: a reader copies a quick start that no longer compiles, or no longer
+// does what the README says it does.
 func TestTheREADMEsQuickStartsAreTheirPackagesExamples(t *testing.T) {
 	t.Parallel()
-	readme, err := os.ReadFile("../README.md")
-	if err != nil {
-		t.Fatal(err)
-	}
 	block := func(body []byte) []byte {
 		return slices.Concat([]byte("```go\n"), body, []byte("\n```\n"))
 	}
-	for _, file := range []string{"../keep/example_test.go", "../internal/example/secondconsumer/example_test.go"} {
-		example, err := os.ReadFile(file)
+	for _, c := range []struct{ readme, example string }{
+		{"../README.md", "example_test.go"},
+		{"../keep/README.md", "../keep/example_test.go"},
+		{"../service/README.md", "../internal/example/secondconsumer/example_test.go"},
+	} {
+		readme, err := os.ReadFile(c.readme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		example, err := os.ReadFile(c.example)
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, ok := exampleBody(example)
 		if !ok {
-			t.Errorf("%s has no Example function", file)
+			t.Errorf("%s has no Example function", c.example)
 			continue
 		}
 		if !bytes.Contains(readme, block(body)) {
-			t.Errorf("the README has no go block equal to the body of %s's Example", file)
+			t.Errorf("%s has no go block equal to the body of %s's Example", c.readme, c.example)
 		}
-		if changed := bytes.Replace(body, []byte("err"), []byte("e"), 1); bytes.Contains(readme, block(changed)) {
-			t.Errorf("the README holds %s's Example body with one line changed", file)
+		changed := bytes.Replace(body, []byte("err"), []byte("e"), 1)
+		if bytes.Equal(changed, body) {
+			t.Errorf("the control found no err in %s's Example to change", c.example)
+		}
+		if bytes.Contains(readme, block(changed)) {
+			t.Errorf("%s holds %s's Example body with one line changed", c.readme, c.example)
 		}
 	}
 }

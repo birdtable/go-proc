@@ -41,6 +41,40 @@ err = service.Remove(ctx, p, run)     // unit dropped, files removed, then asked
 only if it could not run. You choose the environment, the time limit and the logging, and a test
 hands in a fake.
 
+Or say the program once in a `Description`, and let `proc` run the tool. This installs the user's
+service on Linux, macOS or Windows, asks about it and removes it:
+
+```go
+ctx := context.Background()
+tools := map[string]string{"systemctl": "/usr/bin/systemctl", "launchctl": "/bin/launchctl",
+	"schtasks": `C:\Windows\System32\schtasks.exe`} // proc looks nothing up in PATH
+run := func(ctx context.Context, argv []string) ([]byte, int, error) { // a service.Runner
+	res, err := proc.Run(ctx, proc.Cmd{Path: tools[argv[0]], Args: argv[1:], Timeout: time.Minute,
+		MaxOutput: 1 << 20, Env: proc.Bare("XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")})
+	if err != nil {
+		return res.Stdout, res.Code, fmt.Errorf("%s: %w", argv[0], err)
+	}
+	return res.Stdout, res.Code, nil
+}
+
+p, err := service.Description{
+	Name:    "app",
+	Argv:    []string{"/usr/local/bin/app", "serve"},
+	Restart: service.RestartOnFailure, // on Windows, only when it could not be started
+}.Plan() // a systemd unit, a launchd plist or a scheduled task: this system's
+if err != nil {
+	fmt.Println(err)
+	return
+}
+if err := service.Install(ctx, p, run); err != nil {
+	fmt.Println(err)
+	return
+}
+st, err := service.Query(ctx, p, run)
+fmt.Println(st.Installed, st.Enabled, err)
+fmt.Println(service.Remove(ctx, p, run))
+```
+
 ## What's inside
 
 - `HostManager()`, `Manager`: the manager every call drives here, `ManagerSystemd` on Linux,
@@ -64,6 +98,7 @@ hands in a fake.
   installed, end its program and run it again, or report whether it runs, its pid, its file
   and why its last run ended.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
+  A `Plan` isn't a dry run: it's what `Install` writes.
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
   is installed, removed, enabled, disabled, started, stopped and restarted only by a caller running as root, or elevated on
   Windows, where reading one needs that too.

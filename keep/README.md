@@ -14,20 +14,28 @@ go get github.com/birdtable/go-proc/keep
 ```
 
 ```go
+ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+defer cancel()
+worker := "/usr/local/bin/worker" // your program, by its full path
+
 err := keep.Keep(ctx, keep.Set[string]{
-	Items: func() ([]keep.Item[string], error) { // read every Every
+	Items: func() ([]keep.Item[string], error) { // read again every Every
 		return []keep.Item[string]{{Key: "web", Value: "8080"}, {Key: "jobs", Value: "4"}}, nil
 	},
 	Every: 5 * time.Second,
-	Again: time.Second, // the pause before an ended child runs again
-	Cmd: func(it keep.Item[string]) proc.Cmd { // once for each start
-		return proc.Cmd{Path: bin, Args: []string{it.Key, it.Value}, Timeout: 24 * time.Hour,
-			MaxOutput: 1 << 20, Grace: 10 * time.Second, Stdout: logs, Stderr: logs}
+	Again: time.Second, // the pause before an ended worker runs again
+	Cmd: func(it keep.Item[string]) proc.Cmd {
+		return proc.Cmd{Path: worker, Args: []string{it.Key, it.Value}, Env: proc.Bare(),
+			Timeout: 24 * time.Hour, MaxOutput: 1 << 20, Grace: 10 * time.Second}
 	},
-	Ended:     func(key string, err error) { log.Printf("%s ended: %v", key, err) },
-	ListError: func(err error) { log.Printf("the list: %v", err) },
+	Ended: func(key string, err error) { fmt.Println(key, "ended:", err) },
 })
+fmt.Println(err)
 ```
+
+`Set` isn't a set: it's the list, how often to read it, and how to run each child. `ListError`, when
+you set it, is given the error of a list that couldn't be read. A `Stdout` or `Stderr` writer in the
+`Cmd` gets the child's output.
 
 Each start is one `proc.Run`, so its `Timeout` and `MaxOutput` hold over a child's whole run:
 it is ended at its `Timeout`, and once it has written `MaxOutput` bytes to one stream, writer or
