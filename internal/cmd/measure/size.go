@@ -537,7 +537,9 @@ import (
 // 29891 is that 29847 and 44 of Detached.LeaveUnit, for which Start finds systemd-run itself: the lookup and
 // the refusal of both fields at once (leaveunit_linux.go 26), the field's doc, to which LeaveUnitBy's moved
 // (detach.go 13), and the paths looked at (detach_unix.go 5).
-const Ceiling = 29891
+// 29954 is that 29891 and 63 of service's Description.Title: the field's doc, its refusals and its line in a
+// unit and a task (describe.go).
+const Ceiling = 29954
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
