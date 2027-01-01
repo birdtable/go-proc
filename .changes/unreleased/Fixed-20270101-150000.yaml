@@ -1,4 +1,0 @@
-kind: Fixed
-body: |-
-    service: on Linux an `Install` of a plan whose socket was taken out could leave the old program running on the old socket, when it was cut short before it stopped the service or when that stop failed. The same `Install` again then returned no error and stopped nothing. It now stops the old program and starts the service without the socket.
-time: 2027-01-01T15:00:00.000000+01:00
