@@ -28,6 +28,11 @@ import (
 // whose plist on disk is not the plan's, and on Linux a socket unit that is new, changed or no
 // longer named by the plan while it or its service runs. On macOS a label disabled on launchd's own
 // list is refused as ErrOnDisabledList, before anything is written, and the list is left as it is.
+//
+// A service that only its socket starts (Description.OnDemand) is set to have its socket listened on
+// from the next login or boot, and is itself no more started there than Install has it: on Linux
+// Enable disables the service and enables its socket unit. In the place of the same service as it
+// starts at login, while that runs, it is the ErrUsage of a plan only Install can take.
 func Enable(ctx context.Context, p Plan, run Runner) error {
 	return enable(ctx, here(), p, run)
 }
@@ -39,7 +44,9 @@ func Enable(ctx context.Context, p Plan, run Runner) error {
 // plan, and of a socket unit <stem>.socket an earlier plan of <stem>.service left, which would start
 // the service at the next login; the files stay. On Windows the task is created again from the
 // plan's XML with each of its triggers off, so Start still runs it, and a plan whose XML has no
-// trigger at login or boot is refused as ErrNoLogin.
+// trigger at login or boot is refused as ErrNoLogin. Of a service that only its socket starts, nothing
+// listens on the socket from the next login on, while it listens until Stop: Disable and then Stop leave
+// nothing that starts it.
 //
 // On macOS the plist is removed, as launchd takes at login each one it finds. So a unit that runs is
 // held by launchd until it is stopped or the user logs out, and then nothing of it is installed:
@@ -134,11 +141,18 @@ func stillEnabled(t tool, unit string) error {
 // enableUnits writes the plan's files and has systemctl enable its units, starting none. It gives the
 // socket unit it dropped (dropOrphan), nil when there was none.
 func enableUnits(ctx context.Context, h host, t tool, p Plan, run Runner) (*tool, error) {
-	for _, u := range append([]tool{t}, t.also...) {
+	units := append([]tool{t}, t.also...)
+	if t.onDemand {
+		units = t.also // the service's file has no such section, as only its socket starts it
+	}
+	for _, u := range units {
 		// A unit whose file the plan does not hold is systemd's to judge.
 		if f := fileOf(p, unitOf(u)); f.Path != "" && len(installs(f.Body)) == 0 {
 			return nil, refuseLogin("the unit file %s has no [Install] section that names a target, so systemd has nothing to start it by", f.Path)
 		}
+	}
+	if err := loginEnded(ctx, t, p, run); err != nil {
+		return nil, err
 	}
 	if err := socketsAtRest(ctx, t, p, run); err != nil {
 		return nil, err
@@ -153,7 +167,7 @@ func enableUnits(ctx context.Context, h host, t tool, p Plan, run Runner) (*tool
 	if _, err := write(p.Files); err != nil {
 		return nil, err
 	}
-	return orphan, mustAll(ctx, run, t.reload, t.enable)
+	return orphan, mustAll(ctx, run, t.reload, t.off, t.enable)
 }
 
 // socketsAtRest refuses a plan whose new files need something stopped first, as Install stops it

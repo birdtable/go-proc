@@ -38,7 +38,8 @@ var errNoMove = fmt.Errorf("the package keeps no file of a task, which Task Sche
 //   - with ErrUsage, two plans that are not of one service, a plan of more than one file or with a
 //     socket, on Linux a unit that is no .service, a to whose program Program could not read, and on
 //     macOS a to that does not set RunAtLoad or that launchd starts by a schedule, a socket or
-//     another event;
+//     another event. A service with a socket, one that only its socket starts among them, has what
+//     listens for it to take over as well as its program: Install the new plan, which does both;
 //   - with ErrUsage on macOS, a to whose program is where macOS runs an app it has translocated, a
 //     mount of the kind nullfs that is gone when the app ends. from is not looked at for it, so a
 //     service that starts its program there can be moved off it;
@@ -134,8 +135,8 @@ func movable(h host, from, to Plan) (string, error) {
 	switch {
 	case from.Name != to.Name || from.Scope != to.Scope:
 		return "", refuse("the plans are of %s and %s, or of two scopes, and a move is of one service", from.Name, to.Name)
-	case len(from.Files) != 1 || len(to.Files) != 1 || from.Socket != "" || to.Socket != "":
-		return "", refuse("a plan of %s has a socket or more than one file, and a move switches one file", to.Name)
+	case len(from.Files) != 1 || len(to.Files) != 1 || from.Socket != "" || to.Socket != "" || onDemand(h.goos, from) || onDemand(h.goos, to):
+		return "", refuse("a plan of %s has a socket or more than one file, and a move switches one file and starts again only a program that ran: Install the new plan, which has the system listen for it too", to.Name)
 	case from.Files[0].Path != to.Files[0].Path:
 		return "", refuse("the plans of %s name two files, %s and %s, and a move switches one", to.Name, from.Files[0].Path, to.Files[0].Path)
 	}
@@ -163,7 +164,7 @@ func movable(h host, from, to Plan) (string, error) {
 	if keys["RunAtLoad"] != "true" {
 		return "", refuse("the plist to move %s to does not set RunAtLoad, so launchd would not run it again", to.Name)
 	}
-	for _, event := range []string{"StartInterval", "StartCalendarInterval", "StartOnMount", "WatchPaths", "QueueDirectories", "Sockets", "MachServices", "LaunchEvents"} {
+	for _, event := range append(startEvents(), "Sockets") {
 		if keys[event] != "" {
 			return "", refuse("the plist to move %s to has a %s, and a move is of a service that starts at load alone", to.Name, event)
 		}

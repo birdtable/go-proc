@@ -38,8 +38,11 @@ type Plan struct {
 	// Files are written, in order, before the tool is run, each in one of the scope's folders
 	// (Folders for User, SystemFolders for System). On Linux a file whose name ends .socket, other
 	// than Name, is a socket unit, its name one the package takes: Install enables it with Name,
-	// Remove drops it before Name, and Query answers Installed and Enabled only when it is both. On
-	// macOS there is one, the plist that launchctl bootstraps. On Windows there is one, the task's
+	// Remove drops it before Name, and Query answers Installed and Enabled only when it is both. A
+	// <stem>.service whose body has no [Install] section, beside its <stem>.socket that has one, is a
+	// service that only its socket starts (Description.OnDemand), and Install enables the socket unit
+	// alone; on macOS it is a plist with Sockets and no RunAtLoad, KeepAlive or other key that starts
+	// it. On macOS there is one, the plist that launchctl bootstraps. On Windows there is one, the task's
 	// XML, with an empty Path: Install writes it to a folder of its own in the system's temp
 	// folder, has schtasks read it there and removes the folder, so the package keeps no file of a
 	// task.
@@ -108,7 +111,8 @@ type State struct {
 	// the plan writes it, after Stop booted the label out or Enable wrote it.
 	Installed bool
 	// Enabled: it will run when its time comes, as Enable and Disable set it (systemd's
-	// UnitFileState is enabled; the task's Settings say Enabled and, when it has triggers, one of
+	// UnitFileState is enabled, or static for a service that only its socket starts, whose socket unit
+	// is enabled; the task's Settings say Enabled and, when it has triggers, one of
 	// them is on; on macOS a plist is on disk at the plan's path, as launchd takes it again at the
 	// next login or boot, so a label it holds whose plist is gone is not enabled, and the label is not
 	// disabled on launchd's own list, by which launchd takes no plist of it).
@@ -141,7 +145,7 @@ var ErrUsage = errors.New("the plan is refused before anything is written or run
 
 // ErrNoLogin is Enable, or on Windows Disable, of a plan that names nothing to start it at login or
 // boot, so the call has nothing to set: on Linux a unit or a socket unit of the plan whose [Install]
-// names no target and no alias, and on Windows a task with no trigger, or with one that is not a
+// names no target and no alias, other than a service that only its socket starts, and on Windows a task with no trigger, or with one that is not a
 // LogonTrigger or a BootTrigger. A unit with an alias alone is taken, and starts only if another unit
 // names that alias. The refusal is before anything is written or run, and matches ErrUsage too.
 var ErrNoLogin = errors.New("the plan names nothing that starts it at login or boot")

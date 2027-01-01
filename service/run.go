@@ -14,12 +14,15 @@ import (
 type Phase int
 
 // The phases Detail gives. PhaseUnknown is every answer that says none of the others: a unit the
-// system does not hold, a Windows task, and a systemd unit between two states.
+// system does not hold, a Windows task, and a systemd unit between two states. PhaseWaiting is given for
+// a service that only its socket starts (Description.OnDemand) and for no other: no program of it runs,
+// and the system listens and starts it on a connection. One that Stop took down is PhaseStopped.
 const (
 	PhaseUnknown Phase = iota
 	PhaseRunning
 	PhaseStopped
 	PhaseFailed
+	PhaseWaiting
 )
 
 // Details is what Detail reads about a unit: its State as Query gives it, whether its program runs,
@@ -42,6 +45,8 @@ type Details struct {
 // nothing runs and ends nothing, and schtasks /run on Windows. On macOS a label launchd does not hold
 // whose plist is on disk as the plan writes it, as Stop and Enable leave it, is bootstrapped from
 // that plist first. A unit the system does not hold is an error, which on macOS names Install.
+// Of a service that only its socket starts, Start runs the program now, with no connection, and after a
+// Stop has the system listen again too. Install has it listen and runs nothing.
 //
 // After a Stop, Start does not wait for the Description's RestartDelay. On macOS 26.7.3 a user's agent
 // with a delay of 20 seconds ran again within 0.1 seconds of Stop's return, whether it had run for 3
@@ -101,6 +106,13 @@ func Restart(ctx context.Context, p Plan, run Runner) error {
 // A unit the system does not hold is its State, PhaseUnknown and no error; on macOS a label Stop
 // booted out, or Enable wrote the plist of, is Query's State and PhaseStopped. Enabled is as Query
 // reads it, launchd's list of disabled labels included.
+//
+// Of a service that only its socket starts (Description.OnDemand), whose program does not run,
+// PhaseWaiting is that the system listens for it, whatever its last run ended by, which is still the
+// Reason; on macOS that is the signal or exit code where launchd prints no reason. On Linux Detail reads
+// the socket unit's properties too, and Installed and Enabled are only true when they are of both units: a
+// socket unit that is inactive, as after Stop, is PhaseStopped, and one that failed is PhaseFailed with
+// its Result as the Reason, as nothing listens until an Install or a Start.
 func Detail(ctx context.Context, p Plan, run Runner) (Details, error) {
 	return detail(ctx, here(), p, run)
 }
@@ -250,7 +262,14 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 		if err != nil {
 			return Details{}, err
 		}
-		return readSystemdDetails(out)
+		d, err := readSystemdDetails(out, t.enabledAs())
+		if err != nil || !t.onDemand {
+			return d, err
+		}
+		if out, _, err = ran(ctx, run, t.also[0].detail, 0); err != nil {
+			return Details{}, err
+		}
+		return waiting(d, out)
 	case "darwin":
 		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
 		if err != nil {
@@ -271,6 +290,9 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 		if err != nil {
 			return Details{}, err
 		}
+		if t.onDemand {
+			d = waitingJob(d, out)
+		}
 		if d.Enabled, err = plistThere(p); err != nil || !d.Enabled {
 			return d, err
 		}
@@ -285,10 +307,10 @@ func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {
 	return Details{State: st}, err
 }
 
-// readSystemdDetails is the Details of systemctl show's properties. A unit systemd does not hold is
-// its State alone.
-func readSystemdDetails(out []byte) (Details, error) {
-	st, err := readSystemd(out)
+// readSystemdDetails is the Details of systemctl show's properties, enabled as readSystemd has it. A
+// unit systemd does not hold is its State alone.
+func readSystemdDetails(out []byte, enabledAs string) (Details, error) {
+	st, err := readSystemd(out, enabledAs)
 	if err != nil || !st.Installed {
 		return Details{State: st}, err
 	}
