@@ -356,6 +356,9 @@ func (m *mover) swap(ctx context.Context) error {
 // taken fails unless the system answers that the service is installed and enabled by p's file. Of one
 // that is to run launchd must hold the label, as Install asks: the plist on disk does not say that.
 func (m *mover) taken(ctx context.Context, p Plan) error {
+	if m.live {
+		return confirmInstalled(ctx, m.goos, m.t, p, m.run)
+	}
 	now, err := statesOf(ctx, m.goos, m.t, p, m.run)
 	if err != nil {
 		return err
@@ -390,9 +393,6 @@ func (m *mover) back(ctx context.Context, cause error) error {
 	}
 	if m.renamed || m.goos == "darwin" {
 		err := m.load(ctx)
-		if err == nil && m.live {
-			err = m.taken(ctx, m.from)
-		}
 		if err != nil {
 			return errors.Join(cause, fmt.Errorf("the service was not started again from the file before the move: %w", err))
 		}
