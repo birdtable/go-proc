@@ -17,7 +17,13 @@ description = "A docker login's auth, base64 of the user and the password, as co
 regex = '''"auth"\s*:\s*"[A-Za-z0-9+/=]{16,}"'''
 keywords = ["\"auth\""]
 
-# A go.sum line is a module's checksum, a hash that the generic key rule reads as a key.
+# A whole Go checksum line, which generic-api-key reads as a key when its module's path holds a word such as
+# auth, passes in a Go checksum file, for that rule alone. Both must hold: without the condition gitleaks reads
+# OR, and passes the whole file. birdtable/ci's content/gosum-allowance.toml holds the same two expressions.
 [[allowlists]]
-description = "module checksum files"
-paths = ['''(^|/)go\.sum$''', '''^tools/[^/]+\.sum$''']
+description = "one whole Go checksum line in a go.sum, go.work.sum or tools .sum file"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''(?:^|\/)go\.(?:work\.)?sum$|^tools\/[^/]+\.sum$''']
+regexes = ['''^\n?[A-Za-z0-9._~+/-]+ v[A-Za-z0-9.+-]+(?:/go\.mod)? h1:[A-Za-z0-9+/]{43}=$''']
