@@ -261,7 +261,12 @@ already loaded.
     plist. When the old one isn't loaded either, the error says both, and the service is down.
   - **When ctx ends while launchd is given the new plist,** launchd may have taken it or not, so the new
     plist stays and nothing else is loaded. The error matches ctx's and says that the same call finishes
-    it. An Install of the plan before goes back to that one.
+    it. An Install of the plan before goes back to that one. That is the way back, too, when launchd had
+    refused the new plist just as ctx ended: the same call then fails each time.
+  - **When the bootstrap fails and launchd may have the new plist all the same,** as with a Runner that
+    has a time limit of its own, the new plist stays too. Install asks launchctl print before it puts
+    the old one back: where the label is held, or the answer can't be read, nothing else is loaded, and
+    the error says that the same call finishes it.
   - **Install a changed plan from outside the service.** Its own program is ended by the bootout, before
     the new plist is written, and the service is then down with the old plist on disk. Install doesn't
     refuse such a caller.

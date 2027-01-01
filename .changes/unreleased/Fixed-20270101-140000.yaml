@@ -5,6 +5,8 @@ body: |-
     - `Install` now boots the old service out before it writes the new plist, so the same `Install` again always finishes one that was cut short. Until then, or until the next login, the service can be down.
     - When launchd refuses the new plist, or it can't be written, the old service is started again from its old plist. It used to stay down. The error is returned as before, and a second one is joined to it when the old service doesn't start either.
     - When your context ends while launchd is given the new plist, the new plist stays on disk, and the error matches the context's. Call `Install` again to finish, or install the old plan to go back.
+    - When the bootstrap fails and launchd may still have taken the new plist, as with a `Runner` that has a time limit of its own, the new plist stays too. The error says that the same `Install` finishes it.
+    - If an `Install` by an earlier version was cut short, the new plist may already be on disk while the old program runs, and `Install` still leaves that alone. Call `Stop` and then `Install` once.
     - A service that installs its own changed plan is ended before the new plist is written, where the plist used to be written first. Install a changed plan from outside the service.
-    - A fake `Runner` in your tests sees one more `launchctl bootstrap`, of the old plist, after one that it refuses.
+    - A fake `Runner` in your tests sees one more `launchctl print` after a `launchctl bootstrap` that it refuses, and then one more `launchctl bootstrap`, of the old plist.
 time: 2027-01-01T14:00:00.000000+01:00

@@ -198,6 +198,50 @@ func TestAMacOSInstallThatFailsRunsTheOldServiceAgain(t *testing.T) {
 	}
 }
 
+// over is where an Install of a changed plan finds its service: over the plist before, over a label with
+// no plist, or where nothing is installed (first).
+type over struct {
+	claim  string
+	change macChange
+	first  bool
+}
+
+// overEach is each of them.
+func overEach() []over {
+	rows := macChanges()
+	return []over{
+		{"over the plist before", rows[0], false},
+		{"over a label with no plist", rows[3], false},
+		{"where nothing was installed", rows[0], true},
+	}
+}
+
+// under is the change under way there.
+func (o over) under(t *testing.T) changing {
+	t.Helper()
+	u := o.change.under(t)
+	if o.first {
+		if err := remove(t.Context(), u.h, u.was, u.sys.run); err != nil {
+			t.Fatalf("%s: Remove: %v", o.claim, err)
+		}
+	}
+	return u
+}
+
+// next is the Install after one that left the new plist on disk, of the same plan or of the one before
+// (back), and launchd is then to hold the label by that plan's plist.
+func (u changing) next(t *testing.T, at string, back bool) {
+	t.Helper()
+	p := u.changed
+	if back {
+		p = u.was
+	}
+	err := install(t.Context(), u.h, p, u.sys.run)
+	if want := p.Files[0].Body; err != nil || u.disk(t) != want || !u.held() || u.sys.read != want {
+		t.Errorf("%s: the next Install, of the plan before: %t, gave %v, the plist on disk is\n%s\nand launchd holds the label (%t) by\n%s\nwant both\n%s", at, back, err, u.disk(t), u.held(), u.sys.read, want)
+	}
+}
+
 // TestAMacOSInstallWhoseContextEndsInTheBootstrapIsFinishedByTheSameInstall: on the fake of launchd, an
 // Install of a changed plan whose context ends while launchctl bootstraps the new plist, whether launchd
 // took it or not, returns an error that matches the context's and says that the same call finishes it,
@@ -209,34 +253,12 @@ func TestAMacOSInstallThatFailsRunsTheOldServiceAgain(t *testing.T) {
 // new program running, and an Install of the old plan says that the old one is installed.
 func TestAMacOSInstallWhoseContextEndsInTheBootstrapIsFinishedByTheSameInstall(t *testing.T) {
 	t.Parallel()
-	rows := macChanges()
-	for _, c := range []struct {
-		claim  string
-		change macChange
-		first  bool // nothing is installed before
-	}{
-		{"over the plist before", rows[0], false},
-		{"over a label with no plist", rows[3], false},
-		{"where nothing was installed", rows[0], true},
-	} {
+	for _, o := range overEach() {
 		for _, taken := range []bool{true, false} {
 			for _, back := range []bool{false, true} {
-				at := fmt.Sprintf("%s, taken by launchd: %t, then the plan before: %t", c.claim, taken, back)
-				u := c.change.under(t)
-				if c.first {
-					if err := remove(t.Context(), u.h, u.was, u.sys.run); err != nil {
-						t.Fatalf("%s: Remove: %v", at, err)
-					}
-				}
+				at, u := fmt.Sprintf("%s, taken by launchd: %t", o.claim, taken), o.under(t)
 				u.endsInBootstrap(t, at, taken)
-				p := u.changed
-				if back {
-					p = u.was
-				}
-				err := install(t.Context(), u.h, p, u.sys.run)
-				if want := p.Files[0].Body; err != nil || u.disk(t) != want || !u.held() || u.sys.read != want {
-					t.Errorf("%s: the next Install gave %v, the plist on disk is\n%s\nand launchd holds the label (%t) by\n%s\nwant both\n%s", at, err, u.disk(t), u.held(), u.sys.read, want)
-				}
+				u.next(t, at, back)
 			}
 		}
 	}
@@ -265,6 +287,60 @@ func (u changing) endsInBootstrap(t *testing.T, at string, taken bool) {
 	}
 	if want := u.changed.Files[0].Body; u.disk(t) != want || u.held() != taken {
 		t.Errorf("%s: after the cut the plist on disk is\n%s\nand launchd holds the label: %t; want it held: %t, and on disk\n%s", at, u.disk(t), u.held(), taken, want)
+	}
+}
+
+// TestAMacOSInstallWhoseRunnerGivesUpInTheBootstrapIsFinishedByTheSameInstall: on the fake of launchd, an
+// Install of a changed plan whose Runner gives up on the bootstrap of the new plist by itself, with ctx
+// not ended, returns that error and says that the same call finishes it, with the new plist on disk and
+// nothing else loaded: where launchd took the plist, and where the question whether it did cannot be
+// read, whether it did or not, whose error comes back too. The same Install then has launchd hold the new
+// plist, and an Install of the plan before has it hold that one. So it is over the plist before, over a
+// label with no plist, and where nothing was installed.
+//
+// What it costs when this fails: a caller whose Runner has a time limit of its own is left with the old
+// plist on disk and the new program running, and an Install of the old plan says that the old one is
+// installed.
+func TestAMacOSInstallWhoseRunnerGivesUpInTheBootstrapIsFinishedByTheSameInstall(t *testing.T) {
+	t.Parallel()
+	for _, o := range overEach() {
+		for _, d := range []struct{ taken, unread bool }{{true, false}, {true, true}, {false, true}} {
+			for _, back := range []bool{false, true} {
+				at, u := fmt.Sprintf("%s, taken by launchd: %t, the question after it unread: %t", o.claim, d.taken, d.unread), o.under(t)
+				u.givesUpInBootstrap(t, at, d.taken, d.unread)
+				u.next(t, at, back)
+			}
+		}
+	}
+}
+
+// givesUpInBootstrap is an Install of the changed plan whose Runner gives up on its first bootstrap, which
+// launchd took or did not, and on each question after it when unread, and what it is to leave.
+func (u changing) givesUpInBootstrap(t *testing.T, at string, taken, unread bool) {
+	t.Helper()
+	gaveUp, noAnswer, loads := errors.New("the runner gave up"), errors.New("the runner had no answer"), 0
+	_, err := u.install(t.Context(), func(ctx context.Context, argv []string) ([]byte, int, error) {
+		if argv[1] == "print" && loads > 0 && unread {
+			return nil, 0, noAnswer
+		}
+		if argv[1] != "bootstrap" {
+			return u.sys.run(ctx, argv)
+		}
+		if loads++; loads > 1 {
+			return u.sys.run(ctx, argv)
+		}
+		if taken {
+			if out, code, err := u.sys.run(ctx, argv); code != 0 || err != nil {
+				return out, code, err
+			}
+		}
+		return nil, 0, gaveUp
+	})
+	if !errors.Is(err, gaveUp) || errors.Is(err, noAnswer) != unread || !strings.Contains(err.Error(), "the same call finishes it") {
+		t.Errorf("%s: Install gave %v, want the runner's error, the one of the question: %t, and that the same call finishes it", at, err, unread)
+	}
+	if want := u.changed.Files[0].Body; u.disk(t) != want || u.held() != taken || loads != 1 {
+		t.Errorf("%s: after %d bootstraps the plist on disk is\n%s\nand launchd holds the label: %t; want one bootstrap, it held: %t, and on disk\n%s", at, loads, u.disk(t), u.held(), taken, want)
 	}
 }
 
