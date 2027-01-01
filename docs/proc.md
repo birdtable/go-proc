@@ -119,15 +119,19 @@ The reference for [`proc`](../proc). The package doc on
   matching `proc.ErrNotHeld` and `errors.ErrUnsupported`: no child is started in its place.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
-- **Your own children.** `proc.SelfAndChildren()` gives your process and each of its direct children, by
-  pid, each as `proc.Table` gives it: parent, group, start, name, resident memory and CPU time. No
-  grandchild is in it. On macOS `Table` can take over a second on a loaded machine, most likely as its
-  list waits for processes that are in the middle of an exec; `SelfAndChildren` never asks for that
-  list. There a child that runs as another user, such as `sudo`, can still make it wait while that
-  child is in an exec, and in a sandbox that denies the list of pids it is an error matching
-  `os.ErrPermission`. On Linux it reads every process's `stat`, as `Table` does. On Windows it opens
-  your process and its children alone, and leaves out a child whose start Windows won't say. Where
-  `Table` is not read, it is refused with `errors.ErrUnsupported`.
+- **Your own children.** `proc.SelfAndChildren()` gives your process and each of its direct children,
+  by pid, each as `proc.Table` gives it: parent, group, start, name, resident memory and CPU time. No
+  grandchild is in it. The parent is the one the system names at that moment: on macOS a child that a
+  debugger has attached to is the debugger's, and on Linux a process that takes in orphans, as pid 1 of
+  a container does, has them as its children. On macOS `Table` can take over a second on a loaded
+  machine, most likely as its list waits for processes that are in the middle of an exec;
+  `SelfAndChildren` never asks for that list. There a child that runs as another user, such as `sudo`,
+  can still make it wait while that child is in an exec, and in a sandbox that denies the list of pids
+  it is an error matching `os.ErrPermission`. On Linux it reads every process's `stat`, as `Table`
+  does, and where `/proc` is mounted with `hidepid` a child that runs as another user is left out, with
+  no error, unless you are root. On Windows it opens your process and its children alone, and leaves
+  out a child whose parent or start Windows won't say. A clock set back there can leave out a child
+  too. Where `Table` is not read, it is refused with `errors.ErrUnsupported`.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,
   with its arguments split as the program got them: one with a space stays one, and an empty one is
   kept. A process you are refused, one that ends while the list is read, and one with no command line

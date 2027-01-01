@@ -7,7 +7,7 @@ import (
 	"time"
 	"unsafe"
 
-	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the table is a Toolhelp snapshot, and each process's times and working set kernel32's calls, in x/sys alone
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.23: the table is a Toolhelp snapshot, each process's times and working set kernel32's calls, and a child's parent ntdll's, in x/sys alone
 )
 
 // tableHere is whether StartOf and Table read this system's process table, and footprintHere the
@@ -34,17 +34,51 @@ func startOf(pid int) (Born, error) {
 // table is Table: the processes eachProcess walks, each opened for its times and its working set.
 // pid 0, the idle process, is no process here.
 func table() (map[int]Proc, error) {
-	return tableWhere(func(int, int) bool { return true })
+	return tableWhere(func(int, int) bool { return true }, readHandle)
 }
 
 // tableNear is what SelfAndChildren keeps its processes from: self and each process whose parent's
-// pid is self's, no other opened, less those withoutOlder takes out.
+// pid is self's, no other opened, less those withoutStrangers and withoutOlder take out. A child's
+// parent is read from the handle its start is read from, so both are of one process.
 func tableNear(self int) (map[int]Proc, error) {
-	procs, err := tableWhere(func(pid, ppid int) bool { return pid == self || ppid == self })
+	parents := map[int]uintptr{}
+	procs, err := tableWhere(
+		func(pid, ppid int) bool { return pid == self || ppid == self },
+		func(pid uint32) (o handleRead, state figureState) {
+			state = onLive(pid, func(h windows.Handle) (read figureState) {
+				if int(pid) != self {
+					parents[int(pid)] = handleParent(h)
+				}
+				o, read = readOpen(h)
+				return read
+			})
+			return o, state
+		})
 	if err != nil {
 		return nil, err
 	}
-	return withoutOlder(procs, self)
+	return withoutOlder(withoutStrangers(procs, parents, self), self)
+}
+
+// withoutStrangers is procs with each process but self taken out whose parent, as its own handle
+// gave it in parents, is not self, or was not read. The snapshot's word is not enough: a child can end
+// after it, and Windows give its pid to another process before that pid is opened.
+func withoutStrangers(procs map[int]Proc, parents map[int]uintptr, self int) map[int]Proc {
+	maps.DeleteFunc(procs, func(pid int, _ Proc) bool { return pid != self && parents[pid] != uintptr(self) })
+	return procs
+}
+
+// handleParent is the pid of the parent of the process h opens, by NtQueryInformationProcess's
+// ProcessBasicInformation, and 0, which is no parent's here, where Windows won't say. The answer is
+// read as six words, as PROCESS_BASIC_INFORMATION is on 32 and 64 bits, the parent's pid the last:
+// x/sys's struct holds an address of the other process as a Go pointer, which the garbage collector
+// may take for one of its own.
+func handleParent(h windows.Handle) uintptr {
+	var info [6]uintptr
+	if windows.NtQueryInformationProcess(h, windows.ProcessBasicInformation, unsafe.Pointer(&info), uint32(unsafe.Sizeof(info)), nil) != nil { //nolint:gosec // G103: the call fills the words of the struct Windows defines, by their address and size
+		return 0
+	}
+	return info[5]
 }
 
 // withoutOlder is procs with each process but self taken out that started before self, or whose start
@@ -61,15 +95,16 @@ func withoutOlder(procs map[int]Proc, self int) (map[int]Proc, error) {
 	return procs, nil
 }
 
-// tableWhere is Table of the processes want takes, by pid and parent's pid: no other is opened.
-func tableWhere(want func(pid, ppid int) bool) (map[int]Proc, error) {
+// tableWhere is Table of the processes want takes, by pid and parent's pid, each opened and read by
+// read: no other is opened.
+func tableWhere(want func(pid, ppid int) bool, read func(pid uint32) (handleRead, figureState)) (map[int]Proc, error) {
 	procs := map[int]Proc{}
 	err := eachProcess(func(e *windows.ProcessEntry32) {
 		if e.ProcessID == 0 || !want(int(e.ProcessID), int(e.ParentProcessID)) {
 			return
 		}
 		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:])}
-		switch o, state := readHandle(e.ProcessID); state {
+		switch o, state := read(e.ProcessID); state {
 		case figureGone:
 			return
 		case figureRead:
@@ -114,21 +149,27 @@ type handleRead struct {
 
 // readHandle reads pid by onLive, and says whether it was read, has exited, or would not open.
 func readHandle(pid uint32) (o handleRead, state figureState) {
-	state = onLive(pid, func(h windows.Handle) figureState {
-		var created, exited, kernel, user windows.Filetime
-		if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
-			return figureUnread
-		}
-		o = handleRead{
-			born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
-			cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
-		}
-		if m, ok := countersOf(h); ok {
-			o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
-		}
-		return figureRead
+	state = onLive(pid, func(h windows.Handle) (read figureState) {
+		o, read = readOpen(h)
+		return read
 	})
 	return o, state
+}
+
+// readOpen is what h, a process's open handle, gives, and figureUnread where it gives no times.
+func readOpen(h windows.Handle) (handleRead, figureState) {
+	var created, exited, kernel, user windows.Filetime
+	if windows.GetProcessTimes(h, &created, &exited, &kernel, &user) != nil {
+		return handleRead{}, figureUnread
+	}
+	o := handleRead{
+		born: Born{count: uint64(created.Nanoseconds() / 100), unit: 100 * time.Nanosecond}, //nolint:gosec // G115: a creation time after 1970
+		cpu:  time.Duration(filetimeCount(kernel)+filetimeCount(user)) * 100,
+	}
+	if m, ok := countersOf(h); ok {
+		o.resident, o.residentRead = int64(m.workingSet), true //nolint:gosec // G115: a working set is far below 2^63 bytes
+	}
+	return o, figureRead
 }
 
 // filetimeCount is f as a count of 100 ns: a span's, or a time's from 1601, as creation reads it.

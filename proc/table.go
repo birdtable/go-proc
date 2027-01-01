@@ -115,13 +115,19 @@ func Table() (map[int]Proc, error) {
 // read is an error, never a map without it. On a system Table does not read, it is an error that wraps
 // errors.ErrUnsupported.
 //
+// The parent is the one the system names at the read: on macOS a child that a debugger has attached to
+// is the debugger's, and on Linux a process that takes in orphans, as pid 1 of a container does, has
+// them as its children.
+//
 // On macOS it never asks for the system's whole list, as Table does: it asks for the pids of this
 // process's children, then reads each. A child that runs as another user, as a set-user-id program
 // does, is read by a call that can wait while that child is in an exec; no other child is. A sandbox
 // that denies the list of pids makes it an error that wraps os.ErrPermission. On Linux it reads every
-// process's stat, as Table does. On Windows it walks the system's list, opens this process and its
-// children alone, and leaves out a child whose start Windows will not say, or says is before this
-// process's: that one's parent was another process, which had this pid first.
+// process's stat, as Table does, and where /proc is mounted with hidepid a child that runs as another
+// user is left out, with no error, unless this process is root. On Windows it walks the system's list,
+// opens this process and its children alone, and leaves out a child whose parent or start Windows will
+// not say, or whose start is before this process's: that one's parent was another process, which had
+// this pid first. Start times there are the wall clock's, so a clock set back can leave out a child.
 func SelfAndChildren() (map[int]Proc, error) {
 	if !tableHere {
 		return nil, errNoTable
