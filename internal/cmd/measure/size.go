@@ -551,7 +551,14 @@ import (
 // (demand.go 152); its argv and the UnitFileState it is enabled as (argv.go 27); the field, its refusals
 // and its rendering (describe.go 30); PhaseWaiting and the docs of Start and Restart (run.go 24); and Install's, Enable's, Plan's and Move's
 // part in it (install.go 14, enable.go 14, plan.go 4, move.go 1).
-const Ceiling = 30933
+// 30965 is that 30933 and 32 of service's Install of a changed plist on macOS, which boots the label out
+// before it writes, and the way back to the old plist and its service (install.go).
+// 30971 is that 30965 and 6 of the same Install whose context ended in the bootstrap (install.go).
+// 31003 is that 30971 and 32 of an Install on Linux that keeps the file of a socket unit taken out of the
+// plan until the service is stopped (install.go).
+// 31027 is that 31003 and 24 of the same Install on macOS that asks launchd whether it took a plist whose
+// bootstrap failed, before the old one is put back (install.go).
+const Ceiling = 31027
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

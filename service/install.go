@@ -20,22 +20,30 @@ import (
 // Install writes the plan's files and has the system's tool take the unit, then asks the tool and
 // returns an error unless the unit is installed and enabled. Installing again what is installed
 // leaves it as one install does: on macOS a label whose plist is unchanged is left alone, and one
-// whose plist changed is booted out and bootstrapped again, once launchd holds it no more: a label it
-// still holds when the wait for that ends is ErrStillHeld. When that bootout, wait or bootstrap fails,
-// the plist that was on disk before is put back, or the new one removed when there was none, so an
-// Install again sees the change and runs them again. A label launchd holds whose plist is gone, as
-// Disable leaves it, counts as changed, so its program is restarted; Enable puts the plist back and
-// restarts nothing. On macOS a label disabled on launchd's own list is refused as ErrOnDisabledList,
-// before anything is written or booted out and whether or not its plist changed, so an Install at each
-// start of a program returns it while the program goes on. On Windows the task's XML is written to a new
-// folder in the system's temp folder, read there by schtasks, and the folder removed whether or not
-// schtasks took the task; a caller whose token is elevated without Administrators is refused every
-// install, of either scope, before anything is written or run. On Linux a plan whose unit is
-// <stem>.service and that names no <stem>.socket drops a socket unit of that name in the scope's
-// folders first, as Remove drops a socket unit, so the socket an earlier plan of the Description
-// listened on is closed when the Description no longer names one. When a socket unit is added,
-// its file changed or one dropped, the unit and the socket unit it had are stopped first if they
-// run, so each starts anew on the new socket; the socket unit is then to be active as well.
+// whose plist changed is booted out, and the new plist written and bootstrapped once launchd holds the
+// label no more: a label it still holds when the wait for that ends is ErrStillHeld, with nothing
+// written. When the write or the bootstrap fails, the plist that was on disk before is put back and
+// bootstrapped again, or the new one removed when there was none, and the error returned; but where
+// launchd may have taken the new plist all the same, that one stays and the error says so: when ctx has
+// ended by then, whose error it matches, and when launchd holds the label after a bootstrap that failed,
+// as by a Runner that gives up by itself, or cannot be asked whether it does. An Install cut short on
+// macOS, so or by the end of the caller, can leave the service down until the next login, or boot for a
+// System plan; the same Install again finishes it. So a changed plan is installed from outside the
+// service: its own program is ended by the bootout, before the new plist is written. A
+// label launchd holds whose plist is gone, as Disable leaves it, counts as changed, so its program is
+// restarted; Enable puts the plist back and restarts nothing. On macOS a label disabled on launchd's
+// own list is refused as ErrOnDisabledList, before anything is written or booted out and whether or
+// not its plist changed, so an Install at each start of a program returns it while the program goes
+// on. On Windows the task's XML is written to a new folder in the system's temp folder, read there by
+// schtasks, and the folder removed whether or not schtasks took the task; a caller whose token is
+// elevated without Administrators is refused every install, of either scope, before anything is
+// written or run. On Linux a plan whose unit is <stem>.service and that names no <stem>.socket drops a
+// socket unit of that name in the scope's folders first, as Remove drops a socket unit, so the socket
+// an earlier plan of the Description listened on is closed when the Description no longer names one.
+// When a socket unit is added, its file changed or one dropped, the unit and the socket unit it had are
+// stopped first if they run, so each starts anew on the new socket; the socket unit is then to be
+// active as well. The file of the one dropped goes once the unit is stopped, so the same Install again
+// finishes one that was cut short or whose stop failed.
 //
 // Of a service that only its socket starts (Description.OnDemand) Install runs no program: it has the
 // system listen, after a Stop too. When nothing of it changed, a program a connection started goes on.
@@ -109,16 +117,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	case "darwin":
 		err = installPlist(ctx, t, p, run)
 	default:
-		if orphan, err = dropOrphan(ctx, h, t, run); err != nil {
-			return err
-		}
-		if err := restage(ctx, t, p, orphan != nil, run); err != nil {
-			return err
-		}
-		if _, err := write(p.Files); err != nil {
-			return err
-		}
-		err = mustAll(ctx, run, t.reload, t.off, t.install)
+		orphan, err = installUnits(ctx, h, t, p, run)
 	}
 	if err != nil {
 		return err
@@ -132,21 +131,94 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	return startedAnew(h.goos, p)
 }
 
-// installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
-// before when the bootstrap of a changed one fails.
+// installUnits has systemd take the plan's files and start its units. It gives the socket unit of an
+// earlier plan that it dropped, as dropOrphan does. That unit's file goes only once the service is
+// stopped (restage): by it an Install after a cut, or after a stop that failed, finds that the service
+// may still run on the socket the plan no longer names.
+func installUnits(ctx context.Context, h host, t tool, p Plan, run Runner) (*tool, error) {
+	left, err := stopOrphan(ctx, h, t, run)
+	if err != nil {
+		return nil, err
+	}
+	if err := restage(ctx, t, p, len(left) > 0, run); err != nil {
+		return nil, err
+	}
+	orphan, err := removeOrphan(t, left)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := write(p.Files); err != nil {
+		return nil, err
+	}
+	return orphan, mustAll(ctx, run, t.reload, t.off, t.install)
+}
+
+// installPlist has launchd take the plan's plist, and leaves a label it holds by that plist alone. Any
+// other label it holds is booted out before the plist is written, so at no step is there a plist on
+// disk while launchd holds the label by another one: an Install after a cut would take it for the one
+// launchd holds, and leave the old program running. A bootout that fails has written nothing, and
+// after a write or a bootstrap that fails the service is put back as it was (plistBack). Not so where
+// launchd may have taken the new plist all the same (newStays): it stays, for the same call to finish.
 func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 	old, err := samePlist(p) // the plist on disk before the write; nil when there was none
 	if err != nil {
 		return err
 	}
-	changed, err := write(p.Files)
-	if err != nil {
+	same := old != nil && bytes.Equal(old, p.Files[0].Bytes())
+	held, err := holds(ctx, t, p.Name, run)
+	if err != nil || held && same {
 		return err
 	}
-	if err = bootstrap(ctx, t, p.Name, changed, run); err != nil && changed {
-		err = errors.Join(err, putBack(p.Files[0].Path, old))
+	if held {
+		if err := bootout(ctx, t, p.Name, t.remove, run); err != nil {
+			return err
+		}
 	}
-	return err
+	_, err = write(p.Files)
+	wrote := err == nil
+	if wrote {
+		err = loadPlist(ctx, t, p.Name, run)
+	}
+	if err == nil || same {
+		return err
+	}
+	if stays := newStays(ctx, t, p.Name, wrote, run); stays != nil {
+		return fmt.Errorf("%w: %w", stays, err)
+	}
+	return errors.Join(err, plistBack(ctx, t, p, old, held, run))
+}
+
+// newStays is why the new plist of label stays on disk after an Install that failed, and nil when launchd
+// does not have it. Once ctx has ended launchd can be asked no more. Else it is asked when the plist was
+// written (wrote), as a bootstrap can fail for the caller alone, and an unread answer leaves it in doubt.
+func newStays(ctx context.Context, t tool, label string, wrote bool, run Runner) error {
+	var held bool
+	var err error
+	if wrote && ctx.Err() == nil {
+		held, err = holds(ctx, t, label, run)
+	}
+	const finishes = "and the same call finishes it"
+	switch cerr := ctx.Err(); {
+	case cerr != nil:
+		return fmt.Errorf("the install of %s was cut short, %s (%w)", label, finishes, cerr)
+	case err != nil:
+		return fmt.Errorf("whether launchd took the new plist of %s could not be read, %s (%w)", label, finishes, err)
+	case held:
+		return fmt.Errorf("launchd holds %s by the new plist all the same, %s", label, finishes)
+	}
+	return nil
+}
+
+// plistBack puts old, the plist on disk before an Install that failed, back in its place, and has
+// launchd load it again when launchd held the label (held). Where there was none it removes the new one.
+func plistBack(ctx context.Context, t tool, p Plan, old []byte, held bool, run Runner) error {
+	if err := putBack(p.Files[0].Path, old); err != nil || old == nil || !held {
+		return err
+	}
+	if err := loadPlist(ctx, t, p.Name, run); err != nil {
+		return fmt.Errorf("the service was not started again from the plist before, which is on disk: %w", err)
+	}
+	return nil
 }
 
 // confirmInstalled fails unless the system answers that the plan's unit, and each of its socket
@@ -223,9 +295,7 @@ func createTask(ctx context.Context, h host, p Plan, run Runner) (err error) {
 
 // bootstrap has launchd take the plist of label: a label it does not hold is bootstrapped, a held one
 // whose plist changed is booted out and, once launchd holds it no more, bootstrapped again, and a
-// held one whose plist is unchanged is left alone. A bootstrap that is refused says what launchd held
-// when it was last asked, which is nothing: launchctl exits 5 for a label that is held, and for other
-// causes too, so its exit alone does not say which.
+// held one whose plist is unchanged is left alone.
 func bootstrap(ctx context.Context, t tool, label string, changed bool, run Runner) error {
 	held, err := holds(ctx, t, label, run)
 	if err != nil || held && !changed {
@@ -236,6 +306,13 @@ func bootstrap(ctx context.Context, t tool, label string, changed bool, run Runn
 			return err
 		}
 	}
+	return loadPlist(ctx, t, label, run)
+}
+
+// loadPlist bootstraps the plist on disk of label, which launchd was just said not to hold. A bootstrap
+// that is refused says so: launchctl exits 5 for a label that is held, and for other causes too, so its
+// exit alone does not say which.
+func loadPlist(ctx context.Context, t tool, label string, run Runner) error {
 	if err := must(ctx, run, t.install); err != nil {
 		return fmt.Errorf("%w; launchd held no %s/%s when it was asked just before", err, t.session, label)
 	}
@@ -434,6 +511,15 @@ func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) er
 // name is touched, and nothing is run when no file of it is there. It gives the orphan to ask once the
 // tool has reloaded (orphanGone), and nil when there was none.
 func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) {
+	files, err := stopOrphan(ctx, h, t, run)
+	if err != nil {
+		return nil, err
+	}
+	return removeOrphan(t, files)
+}
+
+// stopOrphan is dropOrphan up to the files, which it gives and leaves, none when there are none.
+func stopOrphan(ctx context.Context, h host, t tool, run Runner) ([]File, error) {
 	files, err := orphanFiles(t)
 	if err != nil || len(files) == 0 {
 		return nil, err
@@ -449,6 +535,15 @@ func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) 
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be dropped, and its file is kept: %w", unit, err)
+	}
+	return files, nil
+}
+
+// removeOrphan removes files, those of the socket unit stopOrphan stopped, and gives that unit, or nil
+// when there are none.
+func removeOrphan(t tool, files []File) (*tool, error) {
+	if len(files) == 0 {
+		return nil, nil
 	}
 	for _, f := range files {
 		if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -809,18 +904,17 @@ func plistThere(p Plan) (bool, error) {
 }
 
 // putBack puts the plist that was on disk before a write changed it back at path, or removes the
-// new one when there was none, after the bootout or bootstrap that should have followed failed: an
-// Install again then finds its plist changed and boots out and bootstraps again, rather than take
-// the new plist on disk for one launchd already holds.
+// new one when there was none, after the bootstrap that should have followed failed: launchd loads at
+// the next login what is on disk, and it did not take the new one.
 func putBack(path string, old []byte) error {
 	if old == nil {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("the new plist %s could not be removed, so an Install again would take it for one launchd holds: %w", path, err)
+			return fmt.Errorf("the new plist %s could not be removed: %w", path, err)
 		}
 		return nil
 	}
 	if _, err := write([]File{{Path: path, Body: string(old)}}); err != nil {
-		return fmt.Errorf("the old plist could not be put back, so an Install again would take the new one for one launchd holds: %w", err)
+		return fmt.Errorf("the old plist could not be put back: %w", err)
 	}
 	return nil
 }
