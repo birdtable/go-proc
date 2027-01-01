@@ -23,10 +23,11 @@ import (
 // whose plist changed is booted out, and the new plist written and bootstrapped once launchd holds the
 // label no more: a label it still holds when the wait for that ends is ErrStillHeld, with nothing
 // written. When the write or the bootstrap fails, the plist that was on disk before is put back and
-// bootstrapped again, or the new one removed when there was none, and the error returned. An Install
-// cut short on macOS, as by the end of the caller, can leave the service down until the next login, or
-// boot for a System plan; the same Install again finishes it. So a changed plan is installed from
-// outside the service: its own program is ended by the bootout, before the new plist is written. A
+// bootstrapped again, or the new one removed when there was none, and the error returned; but when ctx
+// has ended by then, launchd may have taken the new plist, which stays, and the error matches ctx's. An
+// Install cut short on macOS, so or by the end of the caller, can leave the service down until the next
+// login, or boot for a System plan; the same Install again finishes it. So a changed plan is installed
+// from outside the service: its own program is ended by the bootout, before the new plist is written. A
 // label launchd holds whose plist is gone, as Disable leaves it, counts as changed, so its program is
 // restarted; Enable puts the plist back and restarts nothing. On macOS a label disabled on launchd's
 // own list is refused as ErrOnDisabledList, before anything is written or booted out and whether or
@@ -140,7 +141,9 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 // other label it holds is booted out before the plist is written, so at no step is there a plist on
 // disk while launchd holds the label by another one: an Install after a cut would take it for the one
 // launchd holds, and leave the old program running. A bootout that fails has written nothing, and
-// after a write or a bootstrap that fails the service is put back as it was (plistBack).
+// after a write or a bootstrap that fails the service is put back as it was (plistBack). Not so once ctx
+// has ended: launchd may have taken the new plist all the same, and can be asked no more, so the new
+// plist stays, for the same call to finish.
 func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 	old, err := samePlist(p) // the plist on disk before the write; nil when there was none
 	if err != nil {
@@ -161,6 +164,9 @@ func installPlist(ctx context.Context, t tool, p Plan, run Runner) error {
 	}
 	if err == nil || same {
 		return err
+	}
+	if cerr := ctx.Err(); cerr != nil {
+		return fmt.Errorf("the install of %s was cut short, and the same call finishes it (%w): %w", p.Name, cerr, err)
 	}
 	return errors.Join(err, plistBack(ctx, t, p, old, held, run))
 }

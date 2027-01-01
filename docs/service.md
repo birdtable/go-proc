@@ -254,6 +254,9 @@ already loaded.
   - **When the new plist can't be written or launchd refuses it,** the old one is put back and, when
     launchd held the label, bootstrapped again, so the old service runs. The error is the one of the new
     plist. When the old one isn't loaded either, the error says both, and the service is down.
+  - **When ctx ends while launchd is given the new plist,** launchd may have taken it or not, so the new
+    plist stays and nothing else is loaded. The error matches ctx's and says that the same call finishes
+    it. An Install of the plan before goes back to that one.
   - **Install a changed plan from outside the service.** Its own program is ended by the bootout, before
     the new plist is written, and the service is then down with the old plist on disk. Install doesn't
     refuse such a caller.
