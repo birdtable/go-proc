@@ -27,7 +27,9 @@ import (
 //     for Table (rusage);
 //   - proc_pidpath, the path of the file a process execs, whose base name is Table's Name (pidPath);
 //   - proc_pidinfo, a process's struct proc_taskinfo, whose context switches SwitchesOf gives
-//     (taskInfo);
+//     (taskInfo), and its struct proc_bsdinfo, a child's parent, group, start and name for
+//     SelfAndChildren (bsdInfoOf);
+//   - proc_listpids, the pids of a process's children, for SelfAndChildren (childPids);
 //   - posix_spawn and the calls that build its attributes and file actions, the Disclaim shim's
 //     exec (disclaimExec);
 //   - sysctl, a group's listing into a buffer of the caller's, in one call where it fits
@@ -63,13 +65,14 @@ func afterExec()
 //go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_sysctl sysctl "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_proc_pidinfo proc_pidinfo "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_listpids proc_listpids "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_waitid waitid "/usr/lib/libSystem.B.dylib"
 
 // The trampolines' addresses, each set by its DATA line in libc_darwin_$GOARCH.s.
 var (
 	dlsymAddr, rusageAddr, spawnAddr, attrInitAddr, attrFlagsAddr            uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 	attrDestroyAddr, actionsInitAddr, actionsInheritAddr, actionsDestroyAddr uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
-	pidPathAddr, sysctlAddr, pidInfoAddr, waitidAddr                         uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
+	pidPathAddr, sysctlAddr, pidInfoAddr, listPidsAddr, waitidAddr           uintptr //nolint:gochecknoglobals // set by the assembly's DATA lines, the libc functions' trampolines
 )
 
 const (
@@ -94,6 +97,11 @@ const (
 	procPidTaskInfo = 4
 	taskInfoSize    = 96
 	cswOffset       = 80
+	// <sys/proc_info.h>'s PROC_PIDTBSDINFO and the size of its struct proc_bsdinfo, as clang gives
+	// it on macOS 27, and PROC_PPID_ONLY, by which proc_listpids lists one parent's children.
+	procPidTBSDInfo = 3
+	bsdInfoSize     = 136
+	procPPIDOnly    = 6
 	// <sys/wait.h>'s P_PID, waitid's idtype for the one process its id names, and the size of
 	// <sys/signal.h>'s siginfo_t, as clang gives them on macOS 27.
 	waitPID     = 1
@@ -154,6 +162,64 @@ func taskInfo(pid int) ([taskInfoSize / 4]int32, figureState) {
 		return [taskInfoSize / 4]int32{}, figureGone
 	}
 	return [taskInfoSize / 4]int32{}, figureUnread
+}
+
+// bsdInfo is <sys/proc_info.h>'s struct proc_bsdinfo, its fields at the offsets clang gives them on
+// macOS 27, those not read left blank.
+type bsdInfo struct {
+	_         [16]byte
+	ppid      uint32 // pbi_ppid, at 16
+	_         [44]byte
+	name      [32]byte // pbi_name, at 64
+	_         [4]byte
+	pgid      uint32 // pbi_pgid, at 100
+	_         [16]byte
+	startSec  uint64 // pbi_start_tvsec, at 120
+	startUsec uint64 // pbi_start_tvusec, at 128
+}
+
+// bsdInfoOf is pid's struct proc_bsdinfo, by proc_pidinfo's PROC_PIDTBSDINFO, and whether it was read,
+// the process gone, or the struct refused, as another user's is to a caller not root: all zero but
+// where read.
+func bsdInfoOf(pid int) (bsdInfo, figureState) {
+	var info bsdInfo
+	// As taskInfo's call, but for the 1, which asks for a process that ended and is not yet reaped too.
+	r, _, _ := syscall6(pidInfoAddr, uintptr(pid), procPidTBSDInfo, 1, uintptr(unsafe.Pointer(&info)), bsdInfoSize, 0) //nolint:errcheck,gosec // see above
+	switch {
+	case int32(r) == bsdInfoSize: //nolint:gosec // G115: the C int proc_pidinfo gives
+		return info, figureRead
+	case errors.Is(signalPid(syscall.Kill, pid, 0), syscall.ESRCH):
+		return bsdInfo{}, figureGone
+	}
+	return bsdInfo{}, figureUnread
+}
+
+// childPids is the pids of ppid's direct children, one that ended and is not yet reaped among them, by
+// proc_listpids. That gives 0 both for no child and for a list macOS refuses, as in a sandbox that
+// denies process-info-listpids, so its size is asked first: room for every process of the system and
+// some more, and 0 only where the list is refused. A list that fills its buffer may have been cut
+// short, and is asked for again, the size anew.
+func childPids(ppid int) ([]int, error) {
+	for {
+		// proc_listpids fills the buffer by its address (G103) and gives the bytes it wrote as a C
+		// int, or with no buffer the bytes to make room for.
+		r, _, _ := syscall6(listPidsAddr, procPPIDOnly, uintptr(ppid), 0, 0, 0, 0) //nolint:errcheck // it gives 0, never an errno, where it is refused
+		room := int(int32(r)) / 4                                                  //nolint:gosec // G115: the C int proc_listpids gives
+		if room <= 0 {
+			return nil, fmt.Errorf("proc: macOS gave no list of process %d's children, as in a sandbox that denies it: %w", ppid, os.ErrPermission)
+		}
+		buf := make([]int32, room)
+		r, _, _ = syscall6(listPidsAddr, procPPIDOnly, uintptr(ppid), uintptr(unsafe.Pointer(&buf[0])), uintptr(room)*4, 0, 0) //nolint:errcheck,gosec // see above
+		n := int(int32(r)) / 4                                                                                                 //nolint:gosec // G115: the C int proc_listpids gives
+		if n >= room {
+			continue
+		}
+		pids := make([]int, 0, max(n, 0))
+		for _, pid := range buf[:max(n, 0)] {
+			pids = append(pids, int(pid))
+		}
+		return pids, nil
+	}
 }
 
 // sysctlInto is sysctl(3) of the name mib into buf, whose size in bytes is *n, which it sets to the

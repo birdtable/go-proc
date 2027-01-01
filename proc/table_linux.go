@@ -77,6 +77,12 @@ func table() (procs map[int]Proc, err error) {
 	return tableOf(pids, func(pid int) (Proc, error) { return procOf(r, pid, zero) })
 }
 
+// tableNear is what SelfAndChildren keeps its processes from: the whole Table, as a stat says whose
+// child a process is and holds every field of its Proc. The kernel's own list of a thread's children,
+// /proc/<pid>/task/<tid>/children, is not read: proc(5) says it can leave children out unless they
+// are all stopped.
+func tableNear(int) (map[int]Proc, error) { return table() }
+
 // tableOf is Table from a listing of /proc's pids, each pid's Proc by read. A process gone, and one
 // whose stat this process is refused, as hidepid=noaccess refuses another user's to all but root,
 // are left out; any other failure fails the table.

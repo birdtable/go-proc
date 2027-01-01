@@ -98,8 +98,8 @@ Where a system can't hold what you ask, you get an error before anything starts.
   `sandbox` needs [Linux 6.15, or an older one with the fix](docs/sandbox.md#which-linux-kernels),
   and amd64 or arm64 for all but `RunSignals`.
 - **macOS:** there's no `Limits.TreeMemory` and no `Cmd.File`.
-- **Windows:** there's no `sandbox`, `Cmd.File`, `proc.Replace` or `proc.NarrowUmaskBy`. A grace before
-  the kill needs `Terminal` and a console.
+- **Windows:** there's no `sandbox`, `Cmd.File`, `proc.Replace`, `proc.NarrowUmaskBy`, `service.Move` or
+  `OnDemand` service. A grace before the kill needs `Terminal` and a console.
 - **On one system alone:** `Limits.Processes` and `load.Busy` on Windows, `proc.ThreadsOf` on Linux.
 - **`screen`** works on macOS and Windows.
 - **FreeBSD and other Unix systems** have `proc.Run`, `keep` and `kernel`, but no detached trees,

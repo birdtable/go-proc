@@ -119,6 +119,19 @@ The reference for [`proc`](../proc). The package doc on
   matching `proc.ErrNotHeld` and `errors.ErrUnsupported`: no child is started in its place.
 - **Asking first.** `proc.Holds(cmd)` tells you whether this system would refuse a `Cmd`, without
   starting anything.
+- **Your own children.** `proc.SelfAndChildren()` gives your process and each of its direct children,
+  by pid, each as `proc.Table` gives it: parent, group, start, name, resident memory and CPU time. No
+  grandchild is in it. The parent is the one the system names at that moment: on macOS a child that a
+  debugger has attached to is the debugger's, and on Linux a process that takes in orphans, as pid 1 of
+  a container does, has them as its children. On macOS `Table` can take over a second on a loaded
+  machine, most likely as its list waits for processes that are in the middle of an exec;
+  `SelfAndChildren` never asks for that list. There a child that runs as another user, such as `sudo`,
+  can still make it wait while that child is in an exec, and in a sandbox that denies the list of pids
+  it is an error matching `os.ErrPermission`. On Linux it reads every process's `stat`, as `Table`
+  does, and where `/proc` is mounted with `hidepid` a child that runs as another user is left out, with
+  no error, unless you are root. On Windows it opens your process and its children alone, and leaves
+  out a child whose parent or start Windows won't say. A clock set back there can leave out a child
+  too. Where `Table` is not read, it is refused with `errors.ErrUnsupported`.
 - **Command lines.** `proc.Cmdlines` lists every process whose command line you can read, by pid,
   with its arguments split as the program got them: one with a space stays one, and an empty one is
   kept. A process you are refused, one that ends while the list is read, and one with no command line
@@ -430,7 +443,7 @@ never quietly gives you less. What each system refuses, by name:
 | Linux | `Cmd.Disclaim`; `Limits.Processes`; `Limits.TreeMemory` where no cgroup is delegated to it; `Limits.Contained` to a root caller, without `nsdelegate`, or where its shim can't take a step; `Detached.LeaveUnit` and `LeaveUnitBy` where the tree can't be put in a scope of its own, with `ErrNoLeaveUnit`, and beside `EndWithParent` or each other, and a `LeaveUnitBy` not absolute; `JoinTree`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process; `WatchExits` on a kernel without `pidfd_open` (before 5.3), where it is refused, or where `/proc` gives no boot and namespaces to read a start in (mounted with `subset=pid`, or a `boot_id` bound over), and `ThreadsOf` there too | a kernel older than 6.12, a processor other than amd64 or arm64 for all but `RunSignals`, or Landlock turned off or without its erratum 2 | nothing | `Busy`; a `/proc/loadavg` of fewer than three fields, or one it can't read when `sysinfo(2)` fails too | a `/proc/meminfo` it can't read or parse, or one with no `MemTotal` | no `/usr/bin/systemd-inhibit` or `/usr/bin/tail`, systemd not the init, or the hold refused, as polkit refuses an account with no active local session |
 | macOS | `Limits.TreeMemory`, `Limits.Processes` and `Limits.Contained`; `Cmd.File`; `Cmd.Disclaim` where `responsibility_spawnattrs_setdisclaim` is missing, private Apple API that a macOS update can withdraw; `JoinTree`; `ThreadsOf`; `Usage` and `Pids` of a tree id Start or Foreground did not give in this process | a `sandbox-exec` that cannot start or set its profile | nothing | `Busy`; an unreadable `vm.loadavg` | an unreadable `hw.memsize` | no `/usr/bin/caffeinate` |
 | Windows | `Cmd.Disclaim`; `Limits.Contained`; `Cmd.File`; `ChildrenCPU`; `ThreadsOf`; `Interrupt` of a live tree; `Fore`'s `Forward` and `Grace`; a `Grace` without `Terminal` and a console; a `Path` with a drive and no root, or a root and no drive; a file that is not an `.exe` or `.com`; `Stop`, `Interrupt`, `Usage` and `Pids` of a tree id another session gave, with `ErrOtherSession`; `Cmd.AllowBreakaway` with any `Limits`; `Detached.Breakaway` from a job that doesn't let the tree go, with `ErrNoBreakaway`; `Detached.Priority` of `PriorityReset` from a job that holds its processes to another class | every run | a task that holds a `%` | every `Read`, as Windows keeps no load average; `Busy` on a machine of more than one processor group | a `GlobalMemoryStatusEx` that fails or gives a total of 0 | nothing |
-| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Cmd.EndWithParent`, `Detached.EndWithParent`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `Cmdlines`, `CmdlinesContext`, `Footprint`, `SwitchesOf` and `WatchExits`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
+| FreeBSD and other Unix | as macOS, and `Cmd.Disclaim`, `Cmd.Priority` of `PriorityLow`, `Cmd.Memory`, `Cmd.EndWithParent`, `Detached.EndWithParent`, `Start`, `Foreground`, `Stop`, `Interrupt`, `Usage`, `Pids`, `EndTree` and `EndTreeID`; `StartOf`, `Table`, `SelfAndChildren`, `Cmdlines`, `CmdlinesContext`, `Footprint`, `SwitchesOf` and `WatchExits`; `Attach`, as the system gives no figure, wrapping `ErrRefused` and `errors.ErrUnsupported` | every run | every call | every read | every read | every `Hold` |
 
 A refused `Run` wraps `ErrRefused`, and so does a `Run`, `Start` or `Foreground` whose program could
 not be started, with the system's own error inside; on Windows a start that fails once the program may

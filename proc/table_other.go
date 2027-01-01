@@ -14,3 +14,6 @@ func startOf(int) (Born, error) { return Born{}, errNoTable }
 
 // table reads nothing here: Table refuses first.
 func table() (map[int]Proc, error) { return nil, errNoTable }
+
+// tableNear reads nothing here: SelfAndChildren refuses first.
+func tableNear(int) (map[int]Proc, error) { return nil, errNoTable }

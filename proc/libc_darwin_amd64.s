@@ -65,6 +65,11 @@ TEXT libc_proc_pidinfo_trampoline<>(SB),NOSPLIT,$0-0
 GLOBL	·pidInfoAddr(SB), RODATA, $8
 DATA	·pidInfoAddr(SB)/8, $libc_proc_pidinfo_trampoline<>(SB)
 
+TEXT libc_proc_listpids_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_proc_listpids(SB)
+GLOBL	·listPidsAddr(SB), RODATA, $8
+DATA	·listPidsAddr(SB)/8, $libc_proc_listpids_trampoline<>(SB)
+
 TEXT libc_waitid_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_waitid(SB)
 GLOBL	·waitidAddr(SB), RODATA, $8
