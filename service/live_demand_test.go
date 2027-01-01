@@ -83,7 +83,13 @@ func (r demandRig) starts(t *testing.T) int {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		t.Fatal(err)
 	}
-	return strings.Count("\n"+string(b), "\nstarted\n")
+	n := 0
+	for line := range strings.Lines(string(b)) {
+		if line == "started\n" {
+			n++
+		}
+	}
+	return n
 }
 
 // ran fails the test unless the program ran want times so far.
