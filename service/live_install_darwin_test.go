@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +56,15 @@ func endedInstall(t *testing.T, p Plan, n int) (at string, ended bool) {
 	return "", false
 }
 
+// killOne sends SIGKILL to the process pid, and refuses a pid below 2, which kill(2) takes for a group,
+// for every process, or for init.
+func killOne(pid int) error {
+	if pid < 2 {
+		return fmt.Errorf("the pid %d names no one process a test may signal", pid)
+	}
+	return syscall.Kill(pid, syscall.SIGKILL)
+}
+
 // installsAndEnds is whether this run of the binary is endedInstall's, and then makes its Install, which
 // kills this process before the step it was given. The prints of the wait after a bootout are one step,
 // as their count differs from run to run.
@@ -89,7 +99,7 @@ func installsAndEnds(t *testing.T) bool {
 			if err := os.WriteFile(file+".at", []byte(strings.Join(argv, " ")), 0o600); err != nil {
 				return nil, 0, err
 			}
-			if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+			if err := killOne(os.Getpid()); err != nil {
 				return nil, 0, err
 			}
 			time.Sleep(time.Minute) // the signal ends the process in it
@@ -133,6 +143,37 @@ func TestAMadeUpServiceWhoseInstallIsKilledAtAnyStepIsInstalledByTheSameOne(t *t
 		m.onDisk(t, step+", made again,", changed)
 		was, changed, program, back = changed, was, back, program
 	}
+}
+
+// TestAMadeUpServiceWhoseNewPlistIsRefusedRunsItsOldProgramAgain: built with -tags live, on launchd
+// itself, an Install of another program in the place of a made-up running service, whose first launchctl
+// bootstrap is answered with exit 5 and is not run, returns that error. The old program then runs again
+// under another pid, with the old plist on disk. The same Install with nothing refused then has the
+// service run the new program.
+//
+// What it costs when this fails: an upgrade that launchd refuses leaves the person with no service.
+func TestAMadeUpServiceWhoseNewPlistIsRefusedRunsItsOldProgramAgain(t *testing.T) {
+	t.Parallel()
+	m := newLiveMove(t, "")
+	pid, refused := m.u.now(t), false
+	err := Install(t.Context(), m.to, func(ctx context.Context, argv []string) ([]byte, int, error) {
+		if argv[1] == "bootstrap" && !refused {
+			refused = true
+			return []byte("Bootstrap failed: 5: Input/output error"), 5, nil
+		}
+		return m.u.run(ctx, argv)
+	})
+	if err == nil || !strings.Contains(err.Error(), "exited 5") || strings.Contains(err.Error(), "was not started again") {
+		t.Fatalf("an Install whose bootstrap is refused gave %v, want an error that says it exited 5, and not that the old service is down", err)
+	}
+	pid = m.runsFrom(t, "a refused Install", m.link, pid)
+	m.onDisk(t, "a refused Install", m.from)
+	if err := Install(t.Context(), m.to, m.u.run); err != nil {
+		t.Fatalf("the same Install, with nothing refused, gave %v", err)
+	}
+	m.u.p = m.to
+	m.runsFrom(t, "the same Install", m.bundled, pid)
+	m.onDisk(t, "the same Install", m.to)
 }
 
 // TestALiveServiceAtLoginWhoseInstallOnDemandIsKilledAtAnyStepWaitsAfterTheSameOne: built with -tags
