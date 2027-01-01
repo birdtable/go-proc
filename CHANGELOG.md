@@ -12,7 +12,7 @@ New in it: **`proc.SelfAndChildren`** gives your process and its direct children
 
 ### Size
 
-`task size` counts 31,246 non-test Go lines outside `internal/` at the tagged tree, up 219 (0.7%) from v0.62.0's 31,027. All are in `proc`, for `SelfAndChildren`.
+`task size` counts 31,293 non-test Go lines outside `internal/` at the tagged tree, up 266 (0.9%) from v0.62.0's 31,027. All are in `proc`, for `SelfAndChildren`.
 
 Added: the function `proc.SelfAndChildren() (map[int]Proc, error)`. No exported name is removed or moved, and no signature changes.
 
@@ -20,14 +20,14 @@ go.mod requires the same modules as v0.62.0, at the same versions.
 
 ### The contract since v0.62.0
 
-Nine lines of `api/contract.txt` are added, all of them `proc`'s, on `SelfAndChildren`. None is changed, and none is removed.
+Ten lines of `api/contract.txt` are added, all of them `proc`'s, on `SelfAndChildren`. None is changed, and none is removed.
 
 ### Added
 * `proc.SelfAndChildren` gives your process and each of its direct children by pid, each as `Table` gives it. No grandchild is in it.
   - On macOS `Table` can take over a second on a loaded machine, most likely as the system's list of processes waits for those in the middle of an exec. `SelfAndChildren` never asks for that list. A child that runs as another user, such as `sudo`, can still make it wait while that child is in an exec.
   - A child that ended and is not yet reaped is in it on macOS and Linux, as in `Table`.
   - Your process missing from what the system gives is an error, never a map without it. So is a macOS sandbox that denies the list of pids: that error matches `os.ErrPermission`.
-  - On Linux it reads what `Table` reads, so it is no faster there. On Windows it opens your process and its children alone, and leaves out a child whose start Windows won't say.
+  - On Linux it reads what `Table` reads, so it is no faster there. On Windows it opens your process and its children alone, and leaves out a child whose parent or start Windows won't say.
   - Where `Table` is not read, as on FreeBSD, it is an error that matches `errors.ErrUnsupported`.
 
 `Table` itself does what it did.
