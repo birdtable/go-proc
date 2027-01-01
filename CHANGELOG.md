@@ -12,7 +12,7 @@ New in it: **`service.Move`** has an installed service start its program from an
 
 ### Size
 
-`task size` counts 30,659 non-test Go lines outside `internal/` at the tagged tree, up 585 (1.9%) from v0.60.0's 30,074. All are in `service`, for `Move`.
+`task size` counts 30,667 non-test Go lines outside `internal/` at the tagged tree, up 593 (2.0%) from v0.60.0's 30,074. All are in `service`, for `Move`.
 
 Added: `func service.Move(ctx context.Context, from, to Plan, run Runner) (moved bool, err error)`. No exported name is removed or moved, and no signature changes.
 

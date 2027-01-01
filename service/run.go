@@ -144,17 +144,9 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		return bootout(ctx, t, p.Name, t.halt, run)
 	}
-	halt := t.halt
-	if len(t.also) > 0 && fileOf(p, p.Name).Body == "" {
-		// Stored's plan of a socket unit alone: systemctl stops the socket and exits 5 all the same when
-		// it is given a service that is not loaded too.
-		props, err := propsOf(ctx, t, run)
-		if err != nil {
-			return err
-		}
-		if props["LoadState"] == "not-found" && !runs(props) {
-			halt = slices.DeleteFunc(halt, func(arg string) bool { return arg == p.Name })
-		}
+	halt, err := haltOf(ctx, t, p, run)
+	if err != nil {
+		return err
 	}
 	if err := must(ctx, run, halt); err != nil || h.goos != "linux" {
 		return err
@@ -164,6 +156,22 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	return dropMark(p)
+}
+
+// haltOf is t.halt, and for Stored's plan of a socket unit alone without a service that is not loaded:
+// given that one too, systemctl stops the socket and exits 5 all the same.
+func haltOf(ctx context.Context, t tool, p Plan, run Runner) ([]string, error) {
+	if len(t.also) == 0 || fileOf(p, p.Name).Body != "" {
+		return t.halt, nil
+	}
+	props, err := propsOf(ctx, t, run)
+	if err != nil {
+		return nil, err
+	}
+	if props["LoadState"] == "not-found" && !runs(props) {
+		return slices.DeleteFunc(t.halt, func(arg string) bool { return arg == p.Name }), nil
+	}
+	return t.halt, nil
 }
 
 // notHeld is the error of argv, which exited 113 as launchd holds no label p.Name, where no plist of
