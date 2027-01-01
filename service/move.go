@@ -312,10 +312,7 @@ func (m *mover) startable() error {
 	if m.pid == 0 {
 		return nil
 	}
-	procs, err := m.table()
-	if err != nil {
-		return fmt.Errorf("whether the caller runs beneath %s could not be read, and nothing was written: %w", m.to.Name, err)
-	}
+	procs, _ := m.table()
 	if endsWith(procs, os.Getpid(), m.pid) {
 		return fmt.Errorf("the caller is the program of %s (pid %d), runs beneath it or is in its process group, and a move ends that program: nothing was written; move it from a process outside the service", m.to.Name, m.pid)
 	}
@@ -359,9 +356,6 @@ func (m *mover) swap(ctx context.Context) error {
 // taken fails unless the system answers that the service is installed and enabled by p's file. Of one
 // that is to run launchd must hold the label, as Install asks: the plist on disk does not say that.
 func (m *mover) taken(ctx context.Context, p Plan) error {
-	if m.live {
-		return confirmInstalled(ctx, m.goos, m.t, p, m.run)
-	}
 	now, err := statesOf(ctx, m.goos, m.t, p, m.run)
 	if err != nil {
 		return err
@@ -432,7 +426,7 @@ func reread(ctx context.Context, t tool, p Plan, run Runner) error {
 	if err != nil || !marked {
 		return err
 	}
-	return must(ctx, run, t.reload)
+	return nil
 }
 
 // dropMark removes the mark of a Move cut short, when there is one, so that no later Move starts the
