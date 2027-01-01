@@ -24,15 +24,30 @@ import (
 // moving is what Move asks of a unit on Linux: detail's properties that it reads, and whether systemd
 // has yet to read the unit's file as it is on disk; holds asks for the command it holds, by itself, as
 // an argument may have a newline in it and so print as a line of another property.
+// onDemand is whether the plan is of a service that only its socket starts (the function onDemand). On
+// Linux install and enable then name its socket unit alone, and off, empty for any other plan, takes
+// away the links a plan that started the service at login or boot had systemctl enable make: a service
+// with such a link starts there, whatever its file says since.
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	enable, start, restart, halt, detail, disabled   []string
-	moving, holds                                    []string
+	moving, holds, off                               []string
 	session, links                                   string
 	folders                                          []string
 	also                                             []tool
 	orphan                                           *tool
 	waits                                            waits
+	onDemand                                         bool
+}
+
+// enabledAs is the UnitFileState systemd gives the tool's unit once it is installed: static for a
+// service that only its socket starts, whose file names nothing to enable it by, where enabled is the
+// answer of a link that is left and would start it; and enabled for any other.
+func (t tool) enabledAs() string {
+	if t.onDemand {
+		return "static"
+	}
+	return "enabled"
 }
 
 // unitOf is the unit a tool on Linux drops: the plan's, or a socket unit's in tool.also and tool.orphan.
@@ -87,7 +102,12 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 		of := func(args ...string) []string { return append(slices.Clip(ctl), args...) }
 		sockets := socketUnits(p)
 		socket := func(u string) tool {
-			return tool{stop: of("stop", u), remove: of("disable", u), query: of("show", "-p", "LoadState,UnitFileState,ActiveState", u)}
+			return tool{
+				stop:   of("stop", u),
+				remove: of("disable", u),
+				query:  of("show", "-p", "LoadState,UnitFileState,ActiveState", u),
+				detail: of("show", "-p", "LoadState,UnitFileState,ActiveState,Result", u),
+			}
 		}
 		var also []tool
 		for _, u := range sockets {
@@ -98,23 +118,29 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			o := socket(u)
 			orphan = &o
 		}
+		demand, enabled, off := onDemand(goos, p), append([]string{p.Name}, sockets...), []string(nil)
+		if demand {
+			enabled, off = sockets, of("disable", p.Name)
+		}
 		return tool{
-			also:    also,
-			orphan:  orphan,
-			folders: folders,
-			reload:  of("daemon-reload"),
-			install: of(append([]string{"enable", "--now", p.Name}, sockets...)...),
-			enable:  of(append([]string{"enable", p.Name}, sockets...)...),
-			stop:    of("stop", p.Name),
-			remove:  of("disable", p.Name),
-			query:   of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),
-			start:   of(append([]string{"start"}, append(slices.Clone(sockets), p.Name)...)...),
-			restart: of("restart", p.Name),
-			halt:    of(append([]string{"stop"}, append(slices.Clone(sockets), append([]string{p.Name}, timerService(p)...)...)...)...),
-			detail:  of("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name),
-			moving:  of("show", "-p", "LoadState,UnitFileState,ActiveState,MainPID,NeedDaemonReload", p.Name),
-			holds:   of("show", "-p", "ExecStart", p.Name),
-			links:   folders[0],
+			onDemand: demand,
+			also:     also,
+			orphan:   orphan,
+			folders:  folders,
+			reload:   of("daemon-reload"),
+			off:      off,
+			install:  of(append([]string{"enable", "--now"}, enabled...)...),
+			enable:   of(append([]string{"enable"}, enabled...)...),
+			stop:     of("stop", p.Name),
+			remove:   of("disable", p.Name),
+			query:    of("show", "-p", "LoadState,UnitFileState,ActiveState", p.Name),
+			start:    of(append([]string{"start"}, append(slices.Clone(sockets), p.Name)...)...),
+			restart:  of("restart", p.Name),
+			halt:     of(append([]string{"stop"}, append(slices.Clone(sockets), append([]string{p.Name}, timerService(p)...)...)...)...),
+			detail:   of("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name),
+			moving:   of("show", "-p", "LoadState,UnitFileState,ActiveState,MainPID,NeedDaemonReload", p.Name),
+			holds:    of("show", "-p", "ExecStart", p.Name),
+			links:    folders[0],
 		}
 	case "darwin":
 		session := "gui/" + strconv.Itoa(uid)
@@ -131,6 +157,7 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			halt:       []string{launchctl, "bootout", session + "/" + p.Name},
 			disabled:   []string{launchctl, "print-disabled", session},
 			session:    session,
+			onDemand:   onDemand(goos, p),
 		}
 	case "windows":
 		// install is createArgv, with the path of the XML Install writes for it.

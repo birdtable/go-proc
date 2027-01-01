@@ -31,7 +31,8 @@ manager's answer on any system.
     own.
 
 Install on Linux is systemctl --user daemon-reload, then enable --now of the
-name. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
+name; for a service on demand (OnDemand, below) it is disable of the service and enable --now of its
+socket unit. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
 label disabled there is refused (ErrOnDisabledList, below). After every bootout, Install's, Remove's
 and Stop's alike, launchctl print of the label is asked until it exits 113, and only then does the
@@ -132,8 +133,8 @@ to read the computer's task.
 A Description says one program to keep as a service once for every system: its Name, Title (the text
 the system shows for it), Scope, Argv (an absolute path and its arguments), Dir (the folder it runs
 in), Log (the file its output and errors are appended to), Env (NAME=value pairs), Restart (RestartNever, RestartOnFailure or
-RestartAlways), RestartDelay (how long the system holds back a run it starts again by itself), OneShot, Account and Sockets (the
-one socket the system listens on for it). An empty Title, Dir or Log, a zero RestartDelay and no Sockets
+RestartAlways), RestartDelay (how long the system holds back a run it starts again by itself), OneShot, Account, Sockets (the
+one socket the system listens on for it) and OnDemand (a connection to that socket starts the program, and nothing else does). An empty Title, Dir or Log, a zero RestartDelay and no Sockets
 write no key, so the system's own holds. Plan() renders it as this
 system's plan,
 which Install takes as any other:
@@ -152,6 +153,7 @@ which Install takes as any other:
 | Dir | WorkingDirectory=, its % doubled | WorkingDirectory | the Exec's WorkingDirectory |
 | Log | StandardOutput= and StandardError=, each append: to the one file, its % doubled | StandardOutPath and StandardErrorPath, the one file | refused: Task Scheduler keeps no output of a task |
 | RestartDelay | RestartSec=, in seconds | ThrottleInterval, in seconds | refused: the task is tried again a minute apart |
+| OnDemand | Name.service has no [Install] section, and only Name.socket is enabled | no RunAtLoad and no KeepAlive | refused, as Sockets is |
 | Sockets | Name.socket beside Name.service: ListenStream=, FileDescriptorName=Name, SocketMode=0600 for a path, WantedBy=sockets.target; the service's Sockets=Name.socket | Sockets, keyed Name: SockType stream, SockPathName and SockPathMode 384 (0600), or SockNodeName and SockServiceName | refused: Task Scheduler holds no socket to hand a task |
 
 The systemd unit is written by github.com/coreos/go-systemd/v22's unit serializer, each value
@@ -218,8 +220,8 @@ program is not running, starts the program on a connection, and hands it the soc
 the program reads it as the socket named Name, as github.com/birdtable/go-socket/listen's
 Activated(Name) does (LISTEN_FDNAMES on Linux, launch_activate_socket on macOS). A path's socket is
 made 0600, so the manager's account's alone: the caller's for a User plan, root's for a System
-plan. The program still starts at load or boot as without Sockets; the socket starts it again on a
-connection after it ends.
+plan. The program still starts at load or boot as without Sockets, and the socket starts it again on a
+connection after it ends; with OnDemand only a connection starts it.
 
 Plan refuses with ErrUsage, before anything is written: a second socket (more are a later change),
 a host name, an address with no port, a port of 0 (the system would choose one the program is not
@@ -236,6 +238,70 @@ it is removed, removes the enable links of each whose disable failed, and fails 
 held. Query answers Installed and Enabled for both together, and Active for the service. Stop
 stops the socket units with the service in one systemctl stop, so nothing listens for it and no
 connection starts it again, and Start starts them with it in one systemctl start.
+
+### A service that only its socket starts (OnDemand)
+
+With OnDemand no login, no boot and no Install starts the program. Install has the system listen on the
+socket. The first connection starts the program, and once it has ended the next one starts it again.
+
+Plan refuses it with ErrUsage without exactly one entry in Sockets, and with a Restart other than
+RestartNever: launchd starts a job it is to keep running when it takes the plist, before any connection.
+
+What each call does:
+
+| | |
+|---|---|
+| Install | the system listens and no program runs, after a Stop too. Over the same plan, a program a connection started goes on |
+| Install over the same service as it starts at login | its program is stopped, nothing starts it at login any more, and it waits. On Linux systemctl disable takes away the service's enable link |
+| Install at login over one on demand | it starts at login again, and now |
+| Start | runs the program now, with no connection, after a Stop too, and the system listens again |
+| Restart | ends the program if it runs, and runs it now as Start does, also where the service only waited |
+| Stop | ends the program, and nothing listens, until the next login or boot, an Install or a Start |
+| Enable, Disable | the system listens from the next login or boot, or doesn't; nothing is started or stopped. Enable in the place of the service as it starts at login, while that runs, is refused with ErrUsage, and the error names Install |
+| Query | Installed and Enabled. On Linux that is a service systemd calls static with its socket unit enabled. A service that systemd calls enabled still has a link by which a login starts it, and reads not Enabled |
+| Detail | PhaseWaiting when the system listens and no program runs, PhaseRunning, or PhaseStopped when nothing listens |
+| Move | refused with ErrUsage, as every plan with a socket is. Install the new plan |
+
+**To turn it off** so that nothing starts it, over a new login too, call Disable and then Stop. Nothing
+listens then, and no login has it listen: on Linux neither unit has an enable link, and on macOS there is
+no plist and no label. Install has it wait again. The other order ends the same. Cut between the two
+calls, they differ:
+
+  - After Disable alone the system still listens, and a connection starts the program, until Stop, a
+    logout or a shutdown. No later login has it listen.
+  - After Stop alone nothing listens now, and the next login or boot has it listen again.
+
+In both cases make the two calls again. On macOS a Stop after both went through is an error, as nothing
+is installed any more.
+
+A Stop while connections come in ends the program, and one that waits unanswered does not start it again.
+On Linux its socket unit is named first in the one systemctl stop.
+
+**A program that ends often.** Each system holds back a program that is started again and again, and the
+package leaves that as it is:
+
+  - **Linux:** systemd starts a service at most 5 times in 10 seconds, unless the system sets another
+    DefaultStartLimitBurst or DefaultStartLimitIntervalSec. Past that it fails the socket unit, and
+    nothing listens any more. Detail then reads PhaseFailed with the Reason service-start-limit-hit. A
+    program that exits at once without taking its connection gets there by that one connection, since
+    systemd starts it again for the connection that still waits. So does one that answers a single
+    connection and exits, when connections come quickly: have the program stay a while after its last one.
+    Once the 10 seconds have passed, Install has it wait again.
+  - **macOS:** launchd goes on listening, and starts a job at most once every 10 seconds
+    (launchd.plist(5), ThrottleInterval). So the next connection can wait that long for its answer, and a
+    program that exits without taking its connection is started again every 10 seconds. Detail reads
+    PhaseWaiting between two runs, with how the last one ended as the Reason.
+
+**On Windows** there is no such service, as Task Scheduler listens on no socket. Install it without
+Sockets and OnDemand, with a program that listens by itself. When nothing answers, the caller runs
+Start and connects again once the program listens.
+
+The calls read the kind from the plan's files, so Stored's plan is treated as the Description's. A plan
+written by hand is of the kind too when its files have that form: on Linux a Name.service with no
+[Install] section that names a target or an alias beside a Name.socket that has one, and on macOS a plist
+with Sockets and with no RunAtLoad, KeepAlive or other key launchd starts a job by. After Disable on macOS
+there is no plist for Stored to read, so Detail of its plan, while the label is held, doesn't read
+PhaseWaiting.
 
 ### The log (Plan.Log)
 
@@ -380,11 +446,15 @@ Detail reads, on Linux, systemctl show -p
 LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath: ActiveState active or
 reloading is PhaseRunning, inactive PhaseStopped, failed PhaseFailed and any other PhaseUnknown,
 with MainPID as the PID, FragmentPath as the Path, and Result as the Reason when it is not
-success. On macOS launchd gives no machine answer for a pid, so Detail reads the keys launchctl
+success. For a service on demand whose program does not run it reads the socket unit's
+LoadState,UnitFileState,ActiveState,Result too: active is PhaseWaiting, inactive PhaseStopped, and failed
+PhaseFailed with that Result as the Reason. On macOS launchd gives no machine answer for a pid, so Detail reads the keys launchctl
 print prints for the job itself, one tab in (path, pid, state, last exit code, last terminating
 signal, last exit reason), and sets Printed: a pid or a state of running is PhaseRunning, a last
 exit by a signal, an exit code other than 0 or a last exit reason is PhaseFailed, any other state
 PhaseStopped, and a print with no state PhaseUnknown; the Reason is the last exit reason as
+printed. For a service on demand PhaseFailed and PhaseStopped of a held label are PhaseWaiting, and the
+Reason of a run that failed is its last terminating signal or last exit code where no last exit reason is
 printed. On Windows Detail is Query's State and PhaseUnknown. A unit the system does not hold is
 its State, PhaseUnknown and no error. Restart on macOS reads the same keys, and Move those and the
 key program. The one other text for a
@@ -473,7 +543,8 @@ system's. When that fails too, the error says both, and the mark stays. Move doe
 
 Move refuses, with every file as it was and nothing run but questions:
 
-  - With ErrUsage, plans of two names, scopes or paths, a plan of more than one file or with a socket,
+  - With ErrUsage, plans of two names, scopes or paths, a plan of more than one file or with a socket
+    (Install the new plan, which has the system listen for it too),
     a unit that is no .service, a file whose program Program could not read, and a plist that does not
     set RunAtLoad or that has a key launchd starts it by (StartInterval, StartCalendarInterval,
     StartOnMount, WatchPaths, QueueDirectories, Sockets, MachServices or LaunchEvents).
@@ -534,7 +605,8 @@ no plist there. What follows from that, on macOS alone:
 
 A plan that names nothing to start it is refused with an error that matches ErrNoLogin, and ErrUsage
 too, before anything is written or run: by Enable on Linux when the [Install] section of the unit or of
-a socket unit of the plan names no target and no alias, and by both calls on Windows when the task has
+a socket unit of the plan names no target and no alias, other than a service on demand beside its socket
+unit, and by both calls on Windows when the task has
 no trigger, or has one that is not a LogonTrigger or a BootTrigger. A Linux unit with an alias alone is
 taken, and Query then reads it Enabled, but it starts at login only if another unit that does names
 that alias. Enable of a changed plan is refused with ErrUsage, before anything is written, when

@@ -96,6 +96,20 @@ type Description struct {
 	// path, so it does not say who answers. The system removes what is at the path to bind there, so
 	// Install refuses a path where something other than a socket is (Plan.Socket).
 	Sockets []string
+	// OnDemand has a connection to the socket in Sockets start the program, and nothing else: no login,
+	// no boot and no Install. Install has the system listen; the first connection starts the program,
+	// and once it has ended the next one starts it again. It needs one socket in Sockets and
+	// RestartNever, and is refused without either: launchd starts a job with a restart policy when it
+	// takes the plist, and a Description is the same service on each system. On Linux the unit
+	// Name.service has no [Install] section and only Name.socket is enabled, so systemctl reads the
+	// service as static; on macOS the plist has neither RunAtLoad nor KeepAlive. On Windows it is refused,
+	// as Sockets is: there a caller that gets no answer calls Start, and connects again.
+	//
+	// The calls read this from the plan's files and not from a field of Plan, so a plan of Stored is
+	// taken as the Description's is. Detail tells a service that waits for a connection (PhaseWaiting)
+	// from one Stop took down, for which nothing listens (PhaseStopped). Install of the same plan after a
+	// Stop has it wait again, and Start runs its program now.
+	OnDemand bool
 }
 
 // A socket is a Description's socket as parsed: a Unix socket's path, or a TCP address.
@@ -180,7 +194,8 @@ const (
 // Plan is d rendered as this system's plan: on Linux a unit Name.service in the scope's first
 // folder, wanted by default.target (User) or multi-user.target (System), and with Sockets a unit
 // Name.socket beside it, wanted by sockets.target; on macOS a plist in the
-// scope's folder that runs at load; on Windows a task's XML started at logon (User) or at boot
+// scope's folder that runs at load; with OnDemand neither the unit Name.service is wanted by a target
+// nor the plist runs at load; on Windows a task's XML started at logon (User) or at boot
 // (System) with no time limit. What it cannot render is refused with ErrUsage, and a % in the
 // program or its arguments on Windows with ErrPercent. A system with no tool is ErrAbsent.
 func (d Description) Plan() (Plan, error) {
@@ -218,8 +233,8 @@ func render(h host, d Description) (Plan, error) {
 	return planOn(h.goos, folders, d, sock)
 }
 
-// checkFields refuses a description whose program, restart, priority, title, folder, log, environment
-// or count of sockets goos cannot take, in that order. The title's refusals are every system's.
+// checkFields refuses a description whose program, restart, priority, title, folder, log, environment,
+// count of sockets or OnDemand goos cannot take, in that order. The title's refusals are every system's.
 func checkFields(goos string, d Description) error {
 	switch {
 	case len(d.Argv) == 0 || !absolute(goos, d.Argv[0]):
@@ -248,8 +263,18 @@ func checkFields(goos string, d Description) error {
 			return refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
 		}
 	}
-	if len(d.Sockets) > 1 {
+	return checkSockets(d)
+}
+
+// checkSockets refuses more than one socket, and OnDemand with no socket or with a restart.
+func checkSockets(d Description) error {
+	switch {
+	case len(d.Sockets) > 1:
 		return refuse("the description has %d sockets, and takes one", len(d.Sockets))
+	case d.OnDemand && len(d.Sockets) == 0:
+		return refuse("the description is on demand and has no socket, so nothing would start its program")
+	case d.OnDemand && d.Restart != RestartNever:
+		return refuse("the description is on demand and restarts its program, and launchd starts a job that it is to keep running when it takes the plist, before any connection: on demand takes RestartNever")
 	}
 	return nil
 }
@@ -340,7 +365,8 @@ func envName(s string) bool {
 // a control character, a quote, a backslash or a % is refused. WorkingDirectory= and the append:
 // of StandardOutput= and StandardError= take a path unquoted, with % as a specifier (unitPath).
 // Description= takes the title as it is but for its %, as unitTitle writes it: checkTitle has refused
-// what would be more than one line.
+// what would be more than one line. A description on demand has no [Install] section, so no target
+// wants its unit.
 func unitFile(d Description) (string, error) {
 	service := func(name, value string) *unit.UnitOption { return unit.NewUnitOption("Service", name, value) }
 	var opts []*unit.UnitOption
@@ -392,7 +418,9 @@ func unitFile(d Description) (string, error) {
 	if d.Account != "" {
 		opts = append(opts, service("User", d.Account))
 	}
-	opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
+	if !d.OnDemand {
+		opts = append(opts, unit.NewUnitOption("Install", "WantedBy", map[Scope]string{User: "default.target", System: "multi-user.target"}[d.Scope]))
+	}
 	body, err := io.ReadAll(unit.Serialize(opts))
 	return string(body), err
 }
@@ -435,7 +463,7 @@ func unquotable(r rune) bool {
 	return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\%`, r)
 }
 
-// launchdPlist is d as a launchd job that runs at load, with sock, when there is one, as its
+// launchdPlist is d as a launchd job that runs at load, unless d is on demand, with sock, when there is one, as its
 // Sockets entry keyed d.Name: a path's socket made 0600 (SockPathMode, which a plist gives in
 // decimal), and an address as its node and service.
 func launchdPlist(d Description, sock *socket) string {
@@ -449,7 +477,9 @@ func launchdPlist(d Description, sock *socket) string {
 	if d.Dir != "" {
 		b.WriteString("<key>WorkingDirectory</key><string>" + Quote("darwin", d.Dir) + "</string>\n")
 	}
-	b.WriteString("<key>RunAtLoad</key><true/>\n")
+	if !d.OnDemand {
+		b.WriteString("<key>RunAtLoad</key><true/>\n")
+	}
 	if len(d.Env) > 0 {
 		b.WriteString("<key>EnvironmentVariables</key><dict>")
 		for _, kv := range d.Env {

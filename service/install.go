@@ -36,6 +36,12 @@ import (
 // listened on is closed when the Description no longer names one. When a socket unit is added,
 // its file changed or one dropped, the unit and the socket unit it had are stopped first if they
 // run, so each starts anew on the new socket; the socket unit is then to be active as well.
+//
+// Of a service that only its socket starts (Description.OnDemand) Install runs no program: it has the
+// system listen, after a Stop too. When nothing of it changed, a program a connection started goes on.
+// In the place of the same service as it starts at login or boot, it ends the program and takes the
+// service off what starts there: on Linux it has systemctl disable the service, and enables its socket
+// unit alone. The same Description without OnDemand, installed again, starts at login or boot, and now.
 func Install(ctx context.Context, p Plan, run Runner) error {
 	return install(ctx, here(), p, run)
 }
@@ -62,7 +68,8 @@ func Remove(ctx context.Context, p Plan, run Runner) error {
 // systemctl show's properties, schtasks' exit code and the task's XML, and launchctl print's exit
 // code; but launchd's list of disabled labels is read as launchctl print-disabled prints it. On
 // Linux a plan with a socket unit is Installed and Enabled only when the socket unit is too, and
-// Active is its unit's. On macOS a label launchd does not hold whose plist is on disk as
+// Active is its unit's; a service that only its socket starts is Enabled where systemd answers that it
+// is static, and not where it answers enabled, as a link is left that starts it at login or boot. On macOS a label launchd does not hold whose plist is on disk as
 // the plan writes it, as Stop and Enable leave it, is Installed and Enabled: launchd takes that plist
 // again at the next login, or at boot for a System plan. One it holds with no plist at the plan's
 // path, as Disable leaves it, is Installed and not Enabled, and so is one disabled on launchd's list,
@@ -111,7 +118,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 		if _, err := write(p.Files); err != nil {
 			return err
 		}
-		err = mustAll(ctx, run, t.reload, t.install)
+		err = mustAll(ctx, run, t.reload, t.off, t.install)
 	}
 	if err != nil {
 		return err
@@ -479,8 +486,14 @@ func orphanFiles(t tool) ([]File, error) {
 // address when started again, and then the plan's unit when it is active: systemd refuses to start
 // a socket unit whose service runs, and a service that runs keeps the socket it was passed. The
 // install's enable --now then starts each anew. A first install, and one that changes no socket,
-// stop nothing.
+// stop nothing. Before a service that only its socket starts takes the place of one that started at
+// login or boot, each of them that runs is stopped, whatever its socket (endLogin).
 func restage(ctx context.Context, t tool, p Plan, changed bool, run Runner) error {
+	if was, err := startedAtLogin(t, p); err != nil {
+		return err
+	} else if was {
+		return endLogin(ctx, t, p, run)
+	}
 	if _, err := os.Lstat(fileOf(p, p.Name).Path); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
@@ -934,7 +947,7 @@ func ask(ctx context.Context, goos string, t tool, run Runner) (State, error) {
 	case code != 0:
 		return State{}, nil
 	case goos == "linux":
-		return readSystemd(out)
+		return readSystemd(out, t.enabledAs())
 	case goos == "darwin":
 		return State{Installed: true, Enabled: true}, nil
 	}
@@ -958,9 +971,10 @@ func parseSystemd(out []byte) (map[string]string, error) {
 	return props, nil
 }
 
-// readSystemd is the state systemctl show's properties give, and an error for a unit systemd could
-// not load. systemd gives ActiveState for a unit it does not hold too, so Active is known either way.
-func readSystemd(out []byte) (State, error) {
+// readSystemd is the state systemctl show's properties give of a unit whose UnitFileState is enabledAs
+// when it is enabled (tool.enabledAs), and an error for a unit systemd could not load. systemd gives
+// ActiveState for a unit it does not hold too, so Active is known either way.
+func readSystemd(out []byte, enabledAs string) (State, error) {
 	props, err := parseSystemd(out)
 	if err != nil {
 		return State{}, err
@@ -973,7 +987,7 @@ func readSystemd(out []byte) (State, error) {
 	default:
 		return State{}, fmt.Errorf("systemd could not load the unit: its LoadState is %s", load)
 	}
-	st.Installed, st.Enabled = true, props["UnitFileState"] == "enabled"
+	st.Installed, st.Enabled = true, props["UnitFileState"] == enabledAs
 	return st, nil
 }
 

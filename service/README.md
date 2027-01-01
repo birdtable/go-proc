@@ -114,6 +114,10 @@ fmt.Println(service.Remove(ctx, p, run))
   `listen.Activated(Name)`). Its `Plan()` renders this system's unit, plist or task, and on Linux
   a `Name.socket` unit beside the service, installed, queried and removed with it. A second socket
   is refused, and on Windows any socket is. `Install` makes the log owner-only (0600).
+- `Description.OnDemand`, `PhaseWaiting`: a service that only a connection to its socket starts, on Linux
+  and macOS. No login, boot or `Install` runs its program. `Detail` reads `PhaseWaiting` while the system
+  listens and no program runs. To turn it off for good, call `Disable` and then `Stop`; `Install` has it
+  wait again.
 - `Program(Plan)`: the program and its arguments read back from the unit or plist on disk, as
   systemd or launchd reads them. On Windows it matches `errors.ErrUnsupported`.
 - `Stored(name, scope)`: the plan of a unit from what is on disk, when you hold no `Description` of
@@ -155,6 +159,11 @@ fmt.Println(service.Remove(ctx, p, run))
   or is in its process group. Call it from outside the service.
 - On macOS `Move` refuses a new program at the place macOS runs a translocated app from, which is gone
   once the app ends. The person moves the app to a folder of its own with Finder and opens it there.
+- On Linux, systemd stops listening for a service that was started more than 5 times in 10 seconds, its
+  default. A program on demand that exits right after each connection can reach that: have it stay a while.
+  `Detail` then reads `PhaseFailed`. On macOS a start can wait up to 10 seconds after the last one.
+- On Windows nothing listens for a service. Your caller runs `Start` when nothing answers, and connects
+  again.
 - On Windows `Move` matches `errors.ErrUnsupported`: Task Scheduler keeps the task, and no file of it is
   there to switch. `Install` the new plan.
 - A `User` unit runs only once the person has logged in. To start theirs at boot on Linux, they run
