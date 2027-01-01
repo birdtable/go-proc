@@ -238,13 +238,8 @@ func TestOnDemandIsReadFromThePlansFiles(t *testing.T) {
 		}
 	}
 	const bare, login, socket = "[Service]\nExecStart=/a\n", "[Service]\nExecStart=/a\n[Install]\nWantedBy=default.target\n", "[Socket]\nListenStream=/a\n[Install]\nWantedBy=sockets.target\n"
-	unit := func(name string, files ...string) Plan {
-		p := Plan{Name: name}
-		for i := 0; i < len(files); i += 2 {
-			p.Files = append(p.Files, File{Path: filepath.Join("/u", files[i]), Body: files[i+1]})
-		}
-		return p
-	}
+	file := func(name, body string) File { return File{Path: filepath.Join("/u", name), Body: body} }
+	unit := func(name string, files ...File) Plan { return Plan{Name: name, Files: files} }
 	plist := func(keys string) Plan {
 		return Plan{Name: "app", Files: []File{{Path: "/u/app.plist", Body: "<plist><dict><key>Label</key><string>app</string>" + keys + "</dict></plist>"}}}
 	}
@@ -254,13 +249,13 @@ func TestOnDemandIsReadFromThePlansFiles(t *testing.T) {
 		p           Plan
 		want        bool
 	}{
-		{"by hand", "linux", unit("app.service", "app.service", bare, "app.socket", socket), true},
-		{"wanted by a target", "linux", unit("app.service", "app.service", login, "app.socket", socket), false},
-		{"a socket unit nothing enables", "linux", unit("app.service", "app.service", bare, "app.socket", "[Socket]\nListenStream=/a\n"), false},
-		{"a socket unit of another name", "linux", unit("app.service", "app.service", bare, "other.socket", socket), false},
-		{"no socket unit", "linux", unit("app.service", "app.service", bare), false},
-		{"no text of the service", "linux", unit("app.service", "app.service", "", "app.socket", socket), false},
-		{"a timer", "linux", unit("app.timer", "app.timer", "[Timer]\nOnCalendar=daily\n", "app.socket", socket), false},
+		{"by hand", "linux", unit("app.service", file("app.service", bare), file("app.socket", socket)), true},
+		{"wanted by a target", "linux", unit("app.service", file("app.service", login), file("app.socket", socket)), false},
+		{"a socket unit nothing enables", "linux", unit("app.service", file("app.service", bare), file("app.socket", "[Socket]\nListenStream=/a\n")), false},
+		{"a socket unit of another name", "linux", unit("app.service", file("app.service", bare), file("other.socket", socket)), false},
+		{"no socket unit", "linux", unit("app.service", file("app.service", bare)), false},
+		{"no text of the service", "linux", unit("app.service", file("app.service", ""), file("app.socket", socket)), false},
+		{"a timer", "linux", unit("app.timer", file("app.timer", "[Timer]\nOnCalendar=daily\n"), file("app.socket", socket)), false},
 		{"by hand", "darwin", plist(listens), true},
 		{"a false RunAtLoad and KeepAlive", "darwin", plist(listens + "<key>RunAtLoad</key><false/><key>KeepAlive</key><false/>"), true},
 		{"RunAtLoad", "darwin", plist(listens + "<key>RunAtLoad</key><true/>"), false},
@@ -618,6 +613,49 @@ func TestALinuxServiceOnDemandStoppedListensNoMore(t *testing.T) {
 	}
 }
 
+// The units of demandOf's service on Linux.
+const demandService, demandSocket = "com.example.app.service", "com.example.app.socket"
+
+// offRig is a service on demand, installed on goos's fake, its program running or not.
+type offRig struct {
+	h     host
+	p     Plan
+	units *linkedSystemd
+	job   *loadedLaunchd
+	run   Runner
+}
+
+func newOffRig(t *testing.T, goos string, runs bool) offRig {
+	t.Helper()
+	dir := t.TempDir()
+	r := offRig{h: hostOf(goos, dir), units: newLinked(dir), job: &loadedLaunchd{}}
+	r.p, r.run = planned(t, r.h, demandOf(true)), r.units.run
+	if goos == "darwin" {
+		r.run = r.job.run
+	}
+	if err := install(t.Context(), r.h, r.p, r.run); err != nil {
+		t.Fatalf("%s: Install: %v", goos, err)
+	}
+	if runs && goos == "linux" {
+		r.units.states[demandService] = "active"
+	}
+	r.job.runs = runs && goos == "darwin"
+	return r
+}
+
+// loads is whether a login has the system listen, listens whether it does now, and up whether the
+// program runs.
+func (r offRig) loads() bool {
+	if r.h.goos == "linux" {
+		return len(r.units.links) > 0
+	}
+	_, err := os.Lstat(r.p.Files[0].Path)
+	return err == nil
+}
+
+func (r offRig) listens() bool { return r.job.held || r.units.state(demandSocket) == "active" }
+func (r offRig) up() bool      { return r.job.runs || r.units.state(demandService) == "active" }
+
 // TestAServiceOnDemandDisabledAndStoppedIsLeftWithNothingToStartIt: on the fakes of systemd and launchd,
 // Disable and then Stop of a service on demand, waiting or running, Stop and then Disable, and Disable
 // called again between the two, leave no link of its units and no active one on Linux, and no plist and
@@ -629,7 +667,6 @@ func TestALinuxServiceOnDemandStoppedListensNoMore(t *testing.T) {
 // one after the next login, starts it again.
 func TestAServiceOnDemandDisabledAndStoppedIsLeftWithNothingToStartIt(t *testing.T) {
 	t.Parallel()
-	const service, socket = "com.example.app.service", "com.example.app.socket"
 	type call struct {
 		name string
 		run  func(context.Context, host, Plan, Runner) error
@@ -638,26 +675,8 @@ func TestAServiceOnDemandDisabledAndStoppedIsLeftWithNothingToStartIt(t *testing
 	for _, goos := range []string{"linux", "darwin"} {
 		for _, order := range [][]call{{off, end}, {end, off}, {off, off, end}} {
 			for _, runs := range []bool{false, true} {
-				dir := t.TempDir()
-				h, units, job := hostOf(goos, dir), newLinked(dir), &loadedLaunchd{}
-				p, run := planned(t, h, demandOf(true)), units.run
-				if goos == "darwin" {
-					run = job.run
-				}
-				// loads is whether a login has the system listen, listens whether it does now.
-				loads := func() bool {
-					_, err := os.Lstat(p.Files[0].Path)
-					return goos == "linux" && len(units.links) > 0 || goos == "darwin" && err == nil
-				}
-				listens := func() bool { return job.held || units.state(socket) == "active" }
-				up := func() bool { return job.runs || units.state(service) == "active" }
-				if err := install(t.Context(), h, p, run); err != nil {
-					t.Fatalf("%s: Install: %v", goos, err)
-				}
-				if runs && goos == "linux" {
-					units.states[service] = "active"
-				}
-				job.runs = runs && goos == "darwin"
+				r := newOffRig(t, goos, runs)
+				h, p, run := r.h, r.p, r.run
 				step, disabled, stopped := "Install", false, false
 				for _, c := range order {
 					step += ", " + c.name
@@ -665,18 +684,18 @@ func TestAServiceOnDemandDisabledAndStoppedIsLeftWithNothingToStartIt(t *testing
 						t.Errorf("%s, running %t, %s: %v", goos, runs, step, err)
 					}
 					disabled, stopped = disabled || c.name == off.name, stopped || c.name == end.name
-					if loads() == disabled || listens() == stopped || up() != (runs && !stopped) {
-						t.Errorf("%s, running %t, %s: a login loads it: %t, the system listens: %t, its program runs: %t; want %t, %t and %t", goos, runs, step, loads(), listens(), up(), !disabled, !stopped, runs && !stopped)
+					if r.loads() == disabled || r.listens() == stopped || r.up() != (runs && !stopped) {
+						t.Errorf("%s, running %t, %s: a login loads it: %t, the system listens: %t, its program runs: %t; want %t, %t and %t", goos, runs, step, r.loads(), r.listens(), r.up(), !disabled, !stopped, runs && !stopped)
 					}
 				}
 				if st, err := query(t.Context(), h, p, run); err != nil || st.Enabled || st.Active || st.Installed != (goos == "linux") {
 					t.Errorf("%s, running %t, %s: Query reads %+v, %v; want it not enabled and not active, and installed on Linux alone", goos, runs, step, st, err)
 				}
-				if err := enable(t.Context(), h, p, run); err != nil || !loads() || listens() || up() {
-					t.Errorf("%s, running %t, %s, Enable: %v, a login loads it: %t, the system listens: %t, its program runs: %t; want true, false and false", goos, runs, step, err, loads(), listens(), up())
+				if err := enable(t.Context(), h, p, run); err != nil || !r.loads() || r.listens() || r.up() {
+					t.Errorf("%s, running %t, %s, Enable: %v, a login loads it: %t, the system listens: %t, its program runs: %t; want true, false and false", goos, runs, step, err, r.loads(), r.listens(), r.up())
 				}
-				if err := install(t.Context(), h, p, run); err != nil || !loads() || !listens() || up() || units.started+job.started != 0 {
-					t.Errorf("%s, running %t, %s, Enable, Install: %v, a login loads it: %t, the system listens: %t, its program runs: %t; want true, true and false, and no start", goos, runs, step, err, loads(), listens(), up())
+				if err := install(t.Context(), h, p, run); err != nil || !r.loads() || !r.listens() || r.up() || r.units.started+r.job.started != 0 {
+					t.Errorf("%s, running %t, %s, Enable, Install: %v, a login loads it: %t, the system listens: %t, its program runs: %t; want true, true and false, and no start", goos, runs, step, err, r.loads(), r.listens(), r.up())
 				}
 			}
 		}

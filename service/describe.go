@@ -263,6 +263,11 @@ func checkFields(goos string, d Description) error {
 			return refuse("the environment entry %q is not NAME=value with NAME a letter or '_' and then letters, digits and '_'", kv)
 		}
 	}
+	return checkSockets(d)
+}
+
+// checkSockets refuses more than one socket, and OnDemand with no socket or with a restart.
+func checkSockets(d Description) error {
 	switch {
 	case len(d.Sockets) > 1:
 		return refuse("the description has %d sockets, and takes one", len(d.Sockets))
