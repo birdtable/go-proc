@@ -267,3 +267,95 @@ func (u changing) endsInBootstrap(t *testing.T, at string, taken bool) {
 		t.Errorf("%s: after the cut the plist on disk is\n%s\nand launchd holds the label: %t; want it held: %t, and on disk\n%s", at, u.disk(t), u.held(), taken, want)
 	}
 }
+
+// socketTakenOut is a service with a socket, installed and running on the fake systemd, and the plan of
+// the same one with no socket.
+func socketTakenOut(t *testing.T) (host, Plan, *linkedSystemd) {
+	t.Helper()
+	dir := t.TempDir()
+	h, sys := hostOf("linux", dir), newLinked(dir)
+	with, without := demandOf(false), demandOf(false)
+	without.Sockets = nil
+	if err := install(t.Context(), h, planned(t, h, with), sys.run); err != nil {
+		t.Fatal(err)
+	}
+	if sys.started != 1 || sys.state("com.example.app.socket") != "active" {
+		t.Fatalf("the install before started the service %d times, the states %v; want once, and its socket unit active", sys.started, sys.states)
+	}
+	sys.ran = nil
+	return h, planned(t, h, without), sys
+}
+
+// startedWithout fails unless the service was started once more, with its old socket unit gone.
+func startedWithout(t *testing.T, at string, sys *linkedSystemd) {
+	t.Helper()
+	const service, socket = "com.example.app.service", "com.example.app.socket"
+	_, err := os.Lstat(filepath.Join(sys.dir, socket))
+	if sys.started != 2 || sys.state(service) != "active" || sys.state(socket) != "inactive" || sys.links[socket] || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("%s: the service was started %d times, the states are %v, the links %v, and the socket unit's file: %v; want it started twice, active, and nothing left of the socket unit", at, sys.started, sys.states, sys.links, err)
+	}
+}
+
+// TestALinuxInstallThatTakesASocketOutCutAtAnyStepIsFinishedByTheSameInstall: on the fake systemd, an
+// Install of a plan that no longer names its socket, over the service that runs with it, whose caller
+// ends before each systemctl call in turn, is finished by the same Install: the program that held the old
+// socket is stopped and started anew, and nothing of the socket unit is left.
+//
+// What it costs when this fails: a socket a person took out of the plan stays open, by the old program,
+// while each Install says that the new plan is installed.
+func TestALinuxInstallThatTakesASocketOutCutAtAnyStepIsFinishedByTheSameInstall(t *testing.T) {
+	t.Parallel()
+	h, p, sys := socketTakenOut(t)
+	var calls []string
+	if err := install(t.Context(), h, p, func(ctx context.Context, argv []string) ([]byte, int, error) {
+		calls = append(calls, strings.Join(argv, " "))
+		return sys.run(ctx, argv)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	startedWithout(t, "not cut", sys)
+	if !slices.Contains(calls, "systemctl --user stop com.example.app.service") {
+		t.Fatalf("Install ran %q, with no stop of the service to cut before", calls)
+	}
+	for n, call := range calls {
+		h, p, sys := socketTakenOut(t)
+		u, ran := changing{h: h, changed: p}, 0
+		cut, err := u.install(t.Context(), func(ctx context.Context, argv []string) ([]byte, int, error) {
+			if ran++; ran == n+1 {
+				panic(cutShort{})
+			}
+			return sys.run(ctx, argv)
+		})
+		if !cut {
+			t.Fatalf("cut before %s: Install was not cut (%v)", call, err)
+		}
+		if err := install(t.Context(), h, p, sys.run); err != nil {
+			t.Errorf("cut before %s: the same Install again: %v", call, err)
+		}
+		startedWithout(t, "cut before "+call, sys)
+	}
+}
+
+// TestALinuxInstallThatTakesASocketOutIsAnErrorUntilTheServiceStops: on the fake systemd, while the stop
+// of the service fails, each Install of a plan that no longer names its socket is an error and keeps the
+// socket unit's file; and once the stop works, the same Install ends the old program.
+//
+// What it costs when this fails: the second try says that the new plan is installed, while the old
+// program goes on with the socket that was taken out.
+func TestALinuxInstallThatTakesASocketOutIsAnErrorUntilTheServiceStops(t *testing.T) {
+	t.Parallel()
+	h, p, sys := socketTakenOut(t)
+	sys.fails = "stop com.example.app.service"
+	for _, try := range []string{"the first Install", "the same Install again"} {
+		err := install(t.Context(), h, p, sys.run)
+		_, serr := os.Lstat(filepath.Join(sys.dir, "com.example.app.socket"))
+		if err == nil || !strings.Contains(err.Error(), "could not be stopped") || serr != nil || sys.started != 1 {
+			t.Errorf("the stop fails: %s gave %v, started the service %d times in all, and the socket unit's file: %v; want an error, no new start and the file kept", try, err, sys.started, serr)
+		}
+	}
+	sys.fails = ""
+	if err := install(t.Context(), h, p, sys.run); err != nil {
+		t.Errorf("the stop works again: %v", err)
+	}
+	startedWithout(t, "the stop works again", sys)
+}

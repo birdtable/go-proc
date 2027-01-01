@@ -240,6 +240,11 @@ held. Query answers Installed and Enabled for both together, and Active for the 
 stops the socket units with the service in one systemctl stop, so nothing listens for it and no
 connection starts it again, and Start starts them with it in one systemctl start.
 
+When the plan no longer names the socket unit Name.socket an earlier one left, Install stops and
+disables it, then stops the service if it runs, and only then removes the socket unit's file. So when
+Install is cut short there, or that stop fails, the same Install again finds the file, stops what still
+runs, and has the service start without the old socket.
+
 ### A changed plan on macOS
 
 When launchd holds the label and the plan's plist isn't the one on disk, Install boots the label out,

@@ -40,7 +40,8 @@ import (
 // an earlier plan of the Description listened on is closed when the Description no longer names one.
 // When a socket unit is added, its file changed or one dropped, the unit and the socket unit it had are
 // stopped first if they run, so each starts anew on the new socket; the socket unit is then to be
-// active as well.
+// active as well. The file of the one dropped goes once the unit is stopped, so the same Install again
+// finishes one that was cut short or whose stop failed.
 //
 // Of a service that only its socket starts (Description.OnDemand) Install runs no program: it has the
 // system listen, after a Stop too. When nothing of it changed, a program a connection started goes on.
@@ -114,16 +115,7 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	case "darwin":
 		err = installPlist(ctx, t, p, run)
 	default:
-		if orphan, err = dropOrphan(ctx, h, t, run); err != nil {
-			return err
-		}
-		if err := restage(ctx, t, p, orphan != nil, run); err != nil {
-			return err
-		}
-		if _, err := write(p.Files); err != nil {
-			return err
-		}
-		err = mustAll(ctx, run, t.reload, t.off, t.install)
+		orphan, err = installUnits(ctx, h, t, p, run)
 	}
 	if err != nil {
 		return err
@@ -135,6 +127,28 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	return startedAnew(h.goos, p)
+}
+
+// installUnits has systemd take the plan's files and start its units. It gives the socket unit of an
+// earlier plan that it dropped, as dropOrphan does. That unit's file goes only once the service is
+// stopped (restage): by it an Install after a cut, or after a stop that failed, finds that the service
+// may still run on the socket the plan no longer names.
+func installUnits(ctx context.Context, h host, t tool, p Plan, run Runner) (*tool, error) {
+	left, err := stopOrphan(ctx, h, t, run)
+	if err != nil {
+		return nil, err
+	}
+	if err := restage(ctx, t, p, len(left) > 0, run); err != nil {
+		return nil, err
+	}
+	orphan, err := removeOrphan(t, left)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := write(p.Files); err != nil {
+		return nil, err
+	}
+	return orphan, mustAll(ctx, run, t.reload, t.off, t.install)
 }
 
 // installPlist has launchd take the plan's plist, and leaves a label it holds by that plist alone. Any
@@ -473,6 +487,15 @@ func dropUnits(ctx context.Context, h host, t tool, files []File, run Runner) er
 // name is touched, and nothing is run when no file of it is there. It gives the orphan to ask once the
 // tool has reloaded (orphanGone), and nil when there was none.
 func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) {
+	files, err := stopOrphan(ctx, h, t, run)
+	if err != nil {
+		return nil, err
+	}
+	return removeOrphan(t, files)
+}
+
+// stopOrphan is dropOrphan up to the files, which it gives and leaves, none when there are none.
+func stopOrphan(ctx context.Context, h host, t tool, run Runner) ([]File, error) {
 	files, err := orphanFiles(t)
 	if err != nil || len(files) == 0 {
 		return nil, err
@@ -488,6 +511,15 @@ func dropOrphan(ctx context.Context, h host, t tool, run Runner) (*tool, error) 
 	}
 	if err != nil {
 		return nil, fmt.Errorf("the socket unit %s, which the plan no longer names, could not be dropped, and its file is kept: %w", unit, err)
+	}
+	return files, nil
+}
+
+// removeOrphan removes files, those of the socket unit stopOrphan stopped, and gives that unit, or nil
+// when there are none.
+func removeOrphan(t tool, files []File) (*tool, error) {
+	if len(files) == 0 {
+		return nil, nil
 	}
 	for _, f := range files {
 		if err := os.Remove(f.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {

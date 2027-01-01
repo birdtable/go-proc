@@ -554,7 +554,9 @@ import (
 // 30965 is that 30933 and 32 of service's Install of a changed plist on macOS, which boots the label out
 // before it writes, and the way back to the old plist and its service (install.go).
 // 30971 is that 30965 and 6 of the same Install whose context ended in the bootstrap (install.go).
-const Ceiling = 30971
+// 31003 is that 30971 and 32 of an Install on Linux that keeps the file of a socket unit taken out of the
+// plan until the service is stopped (install.go).
+const Ceiling = 31003
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,
