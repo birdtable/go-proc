@@ -21,9 +21,13 @@ import (
 // session's domain (onDisabledList). orphan is, for a plan whose unit is <stem>.service and that names no
 // <stem>.socket, that socket unit's own stop, remove and query, and nil otherwise; folders are the
 // scope's folders, where its file may be (dropOrphan). waits is how a bootout waits (bootout).
+// moving is what Move asks of a unit on Linux: detail's properties that it reads, and whether systemd
+// has yet to read the unit's file as it is on disk; holds asks for the command it holds, by itself, as
+// an argument may have a newline in it and so print as a line of another property.
 type tool struct {
 	reload, install, stop, remove, removeFile, query []string
 	enable, start, restart, halt, detail, disabled   []string
+	moving, holds                                    []string
 	session, links                                   string
 	folders                                          []string
 	also                                             []tool
@@ -108,6 +112,8 @@ func toolFor(goos string, uid int, p Plan, folders []string) tool {
 			restart: of("restart", p.Name),
 			halt:    of(append([]string{"stop"}, append(slices.Clone(sockets), append([]string{p.Name}, timerService(p)...)...)...)...),
 			detail:  of("show", "-p", "LoadState,UnitFileState,ActiveState,SubState,Result,MainPID,FragmentPath", p.Name),
+			moving:  of("show", "-p", "LoadState,UnitFileState,ActiveState,MainPID,NeedDaemonReload", p.Name),
+			holds:   of("show", "-p", "ExecStart", p.Name),
 			links:   folders[0],
 		}
 	case "darwin":

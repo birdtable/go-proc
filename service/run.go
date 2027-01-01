@@ -66,7 +66,10 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // Start could not bootstrap that plist again; and one with no plist there, as Disable leaves it, is
 // booted out, after which nothing of it is installed. After a bootout Stop waits until launchd holds the
 // label no more, and is ErrStillHeld where it still does when the wait ends. A Start after it does not
-// wait for the RestartDelay, as Start says.
+// wait for the RestartDelay, as Start says. Stop removes the mark of a Move cut short, so the next Move
+// does not start the unit. On Linux, when there is that mark, it stops the unit and then has systemd read
+// the unit's file again, so Start runs the program of the file on disk; when the stop or that fails, it is
+// an error and the mark stays.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -77,7 +80,8 @@ func Stop(ctx context.Context, p Plan, run Runner) error {
 // it is launchctl kickstart -k, then launchctl print, and when the print shows no pid, or a state
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
 // plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
-// bootstrapped first, as Start does. A unit the system does not hold is an error.
+// bootstrapped first, as Start does. A unit the system does not hold is an error. On Linux, when a Move
+// was cut short, systemd first reads the unit's file again, and when that fails nothing is restarted.
 //
 // On macOS Restart waits for what is left of the Description's RestartDelay since the program's last
 // start, so ctx is to last that long. On macOS 26.7.3 a user's agent with a delay of 20 seconds that had
@@ -106,7 +110,10 @@ func start(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	return orParked(ctx, h.goos, t, p, run, t.start)
+	if err := orParked(ctx, h.goos, t, p, run, t.start); err != nil {
+		return err
+	}
+	return startedAnew(h.goos, p)
 }
 
 func stop(ctx context.Context, h host, p Plan, run Runner) error {
@@ -115,6 +122,9 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	if h.goos == "darwin" {
+		if err := dropMark(p); err != nil {
+			return err
+		}
 		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
 		if err != nil {
 			return err
@@ -134,18 +144,34 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		return bootout(ctx, t, p.Name, t.halt, run)
 	}
-	if len(t.also) > 0 && fileOf(p, p.Name).Body == "" {
-		// Stored's plan of a socket unit alone: systemctl stops the socket and exits 5 all the same when
-		// it is given a service that is not loaded too.
-		props, err := propsOf(ctx, t, run)
-		if err != nil {
-			return err
-		}
-		if props["LoadState"] == "not-found" && !runs(props) {
-			return must(ctx, run, slices.DeleteFunc(t.halt, func(arg string) bool { return arg == p.Name }))
-		}
+	halt, err := haltOf(ctx, t, p, run)
+	if err != nil {
+		return err
 	}
-	return must(ctx, run, t.halt)
+	if err := must(ctx, run, halt); err != nil || h.goos != "linux" {
+		return err
+	}
+	// The mark goes last: nothing else says that systemd may hold the file from before the Move.
+	if err := reread(ctx, t, p, run); err != nil {
+		return err
+	}
+	return dropMark(p)
+}
+
+// haltOf is t.halt, and for Stored's plan of a socket unit alone without a service that is not loaded:
+// given that one too, systemctl stops the socket and exits 5 all the same.
+func haltOf(ctx context.Context, t tool, p Plan, run Runner) ([]string, error) {
+	if len(t.also) == 0 || fileOf(p, p.Name).Body != "" {
+		return t.halt, nil
+	}
+	props, err := propsOf(ctx, t, run)
+	if err != nil {
+		return nil, err
+	}
+	if props["LoadState"] == "not-found" && !runs(props) {
+		return slices.DeleteFunc(t.halt, func(arg string) bool { return arg == p.Name }), nil
+	}
+	return t.halt, nil
 }
 
 // notHeld is the error of argv, which exited 113 as launchd holds no label p.Name, where no plist of
@@ -184,7 +210,13 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 	}
 	switch h.goos {
 	case "linux":
-		return must(ctx, run, t.restart)
+		if err := reread(ctx, t, p, run); err != nil {
+			return err
+		}
+		if err := must(ctx, run, t.restart); err != nil {
+			return err
+		}
+		return dropMark(p)
 	case "windows":
 		if err := must(ctx, run, t.restart); err != nil {
 			return err
@@ -199,9 +231,12 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 		return err
 	}
 	if keys := launchdKeys(out); keys["pid"] != "" && keys["state"] == "running" {
-		return nil
+		return dropMark(p)
 	}
-	return must(ctx, run, t.start)
+	if err := must(ctx, run, t.start); err != nil {
+		return err
+	}
+	return dropMark(p)
 }
 
 func detail(ctx context.Context, h host, p Plan, run Runner) (Details, error) {

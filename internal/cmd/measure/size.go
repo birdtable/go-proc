@@ -541,7 +541,12 @@ import (
 // unit and a task (describe.go).
 // 30074 is that 29954 and 120 of service's reading of the task schtasks prints, to its end and in the task
 // schema's form alone, and by the exit code alone in Remove (install.go).
-const Ceiling = 30074
+// 30667 is that 30074 and 593 of service's Move: its doc, what it asks and refuses, the switch of the file,
+// the way back and the mark of a move cut short (move.go 497), the kind of a mount on macOS (mount_darwin.go
+// 27, mount_other.go 6), and in the calls beside it the reload before the mark's removal in Restart and Stop
+// (run.go 35), the seams (host.go 12), the questions' argv and the mark's removal (install.go 7, argv.go 6,
+// enable.go 3).
+const Ceiling = 30667
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

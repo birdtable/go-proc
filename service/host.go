@@ -22,10 +22,12 @@ import (
 // as it is read back and removed (taskSeams). waits is zero but in a test of the package, which sets
 // how long the wait after a bootout is (bootoutWaits). system is the folders of a System plan, admin says
 // whether the caller runs as root or elevated with Administrators, and elevated whether its token
-// is elevated at all (proc.Elevated). The last four are what Check asks: booted whether systemd is
+// is elevated at all (proc.Elevated). The four before mountKind are what Check asks: booted whether systemd is
 // the init, runtime this process's XDG_RUNTIME_DIR, private the paths the socket of the user's systemd
 // manager may be at, the account's own last, and scheduler whether Windows's Task Scheduler service
-// runs.
+// runs. mountKind is nil but in a test of the package, which says by it what kind of file system a path
+// is on; notTranslocated takes it only under testing.Testing(). table is nil but in such a test too,
+// which has the process table be one that cannot be read (procTable).
 type host struct {
 	goos      string
 	uid       int
@@ -42,6 +44,8 @@ type host struct {
 	runtime   string
 	private   []string
 	scheduler func() (bool, error)
+	mountKind func(path string) (string, error)
+	table     func() (map[int]proc.Proc, error)
 }
 
 // linkReader reads a symbolic link: os.Readlink, or under testing.Testing() the reader a test of
@@ -59,6 +63,14 @@ func (h host) staging(dir string) {
 	if testing.Testing() && h.staged != nil {
 		h.staged(dir)
 	}
+}
+
+// procTable is proc.Table, or under testing.Testing() the table a test of the package planted in the host.
+func (h host) procTable() func() (map[int]proc.Proc, error) {
+	if testing.Testing() && h.table != nil {
+		return h.table
+	}
+	return proc.Table
 }
 
 // here is this system as a host.

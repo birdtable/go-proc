@@ -10,7 +10,7 @@ user's scope (`User`, the default) or the computer's (`System`). You write the u
 the task XML, or say the program once in a `Description` and let it write this system's.
 `service` writes the files, runs the tool, asks again, and refuses what a tool would misread,
 adding the checks those tools leave out, and reads only their machine answers, but on macOS, where
-`Detail` and `Restart` read the keys `launchctl print` prints, and `Install`, `Enable`, `Query` and
+`Detail`, `Restart` and `Move` read the keys `launchctl print` prints, and `Install`, `Enable`, `Query`, `Move` and
 `Detail` read launchd's list of disabled labels. It uses the standard
 library, `github.com/coreos/go-systemd/v22/unit` on every system for the systemd unit a
 `Description` writes, and `golang.org/x/sys` on Windows.
@@ -97,6 +97,11 @@ fmt.Println(service.Remove(ctx, p, run))
 - `Start`, `Stop`, `Restart`, `Detail`: run the unit now, end its program and keep the unit
   installed, end its program and run it again, or report whether it runs, its pid, its file
   and why its last run ended.
+- `Move(ctx, from, to, run)`: have an installed service start its program from another place, as from a
+  plain file to the one inside an app bundle, and back. The file is switched by one rename. What ran
+  runs again from the new place, what was stopped stays stopped, and a service that isn't installed or
+  enabled is left alone. A new file the system doesn't take is undone, and a `Move` cut short is
+  finished by the same call. Linux and macOS only.
 - `Plan`, `File`, `State`, `Runner`: the unit's name and files, what the tool answers, and how to run it.
   A `Plan` isn't a dry run: it's what `Install` writes.
 - `Scope`, `User`, `System`: whose unit a plan is, the user's or the computer's. A `System` plan
@@ -127,7 +132,7 @@ fmt.Println(service.Remove(ctx, p, run))
   `ErrNoLogin` matches `ErrUsage`, and `ErrAbsent` matches `errors.ErrUnsupported`.
 - `ErrOnDisabledList`: `Install` or `Enable` on macOS of a label someone disabled with `launchctl
   disable`. Nothing is written, what runs goes on, and the error holds the command that enables it.
-- `ErrStillHeld`: `Install`, `Remove` or `Stop` on macOS booted a label out, and launchd still held it
+- `ErrStillHeld`: `Install`, `Remove`, `Stop` or `Move` on macOS booted a label out, and launchd still held it
   after 8 seconds or when your ctx ended. Nothing new was loaded. Make the call again once
   `launchctl print` exits 113 for the label.
 
@@ -146,6 +151,12 @@ fmt.Println(service.Remove(ctx, p, run))
 - `State.Active` is known on Linux only. On macOS and Windows `ActiveKnown` is false.
 - On macOS `Detail` reads `launchctl print`, which launchd writes for a person, and sets `Printed`.
   On Windows its `Phase` is `PhaseUnknown`. Decide on `Phase` and `PID`; only show `Reason`.
+- `Move` ends the service's program, so it is refused to a caller that is that program, runs beneath it
+  or is in its process group. Call it from outside the service.
+- On macOS `Move` refuses a new program at the place macOS runs a translocated app from, which is gone
+  once the app ends. The person moves the app to a folder of its own with Finder and opens it there.
+- On Windows `Move` matches `errors.ErrUnsupported`: Task Scheduler keeps the task, and no file of it is
+  there to switch. `Install` the new plan.
 - A `User` unit runs only once the person has logged in. To start theirs at boot on Linux, they run
   what `HostManager().BootCommand()` gives, with their account's name added. That is yours to tell
   them. The package never runs it, and doesn't say whether it was run already.

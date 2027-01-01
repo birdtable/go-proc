@@ -53,7 +53,7 @@ func Install(ctx context.Context, p Plan, run Runner) error {
 // bootout Remove waits until launchd holds the label no more, and where it still does when the wait
 // ends, the plist is kept too and the error is ErrStillHeld. Removing what is not installed succeeds.
 // A plan of Stored's whose Files[0].Body is empty names whatever unit the system holds by that name,
-// which may not be the caller's.
+// which may not be the caller's. Remove removes the mark of a Move cut short, as Stop does.
 func Remove(ctx context.Context, p Plan, run Runner) error {
 	return remove(ctx, here(), p, run)
 }
@@ -119,7 +119,10 @@ func install(ctx context.Context, h host, p Plan, run Runner) error {
 	if err := confirmInstalled(ctx, h.goos, t, p, run); err != nil {
 		return err
 	}
-	return orphanGone(ctx, t, orphan, run)
+	if err := orphanGone(ctx, t, orphan, run); err != nil {
+		return err
+	}
+	return startedAnew(h.goos, p)
 }
 
 // installPlist writes the plan's plist and bootstraps it, putting back the plist that was on disk
@@ -235,6 +238,9 @@ func bootstrap(ctx context.Context, t tool, label string, changed bool, run Runn
 func remove(ctx context.Context, h host, p Plan, run Runner) error {
 	t, err := toolOf(h, p, run, true)
 	if err != nil {
+		return err
+	}
+	if err := dropMark(p); err != nil {
 		return err
 	}
 	var errs []error
@@ -1004,8 +1010,9 @@ func readTask(out []byte) (State, error) {
 }
 
 // taskText is the task schtasks printed as UTF-8 text without its declaration, each & that begins no
-// reference written as &amp;. Task Scheduler prints no comment, CDATA section, directive or
-// processing instruction, so a text that holds one is refused.
+// reference written as &amp;. A text that holds a comment, a CDATA section, a directive or a processing
+// instruction is refused. Task Scheduler prints none in a task the package writes; the Data of another
+// program's ComHandler can hold a CDATA section, and Query of such a task is an error.
 func taskText(out []byte) (string, error) {
 	text := string(bytes.TrimPrefix(out, []byte{0xEF, 0xBB, 0xBF}))
 	if rest, ok := bytes.CutPrefix(out, []byte{0xFF, 0xFE}); ok {

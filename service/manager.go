@@ -3,8 +3,8 @@ package service
 import "strconv"
 
 // A Manager is the system's own manager of services that Install, Remove, Enable, Disable, Query,
-// Start, Stop, Restart and Detail drive, for a User plan and a System plan alike. HostManager says
-// which one it is on this host.
+// Start, Stop, Restart, Move and Detail drive, for a User plan and a System plan alike. HostManager
+// says which one it is on this host.
 type Manager int
 
 const (
@@ -95,8 +95,8 @@ func (m Manager) DefaultPATH() (path string, ok bool) {
 	return "", false
 }
 
-// HostManager names the service manager that Install, Enable, Disable, Start, Stop, Restart and Remove
-// drive on this host. Query and Detail ask the same one. It is ManagerSystemd on Linux,
+// HostManager names the service manager that Install, Enable, Disable, Start, Stop, Restart, Move and
+// Remove drive on this host. Query and Detail ask the same one. It is ManagerSystemd on Linux,
 // ManagerLaunchd on macOS, ManagerTaskScheduler on Windows, and ManagerNone on any other system,
 // where every call is ErrAbsent, so a caller branches on it without asking which system it runs on.
 func HostManager() Manager {

@@ -1,10 +1,10 @@
-// Package service installs, removes, queries, starts and restarts one service or timer, the user's
+// Package service installs, removes, queries, starts, restarts and moves one service or timer, the user's
 // or the computer's (Scope), built on the system's own tool: systemctl on Linux, launchctl on macOS,
 // schtasks on Windows. It adds a refusal, before anything is written, of what a tool would misread,
 // and reads only machine answers, but on macOS, where launchd gives none for a pid or for its list of
-// disabled labels: Detail and Restart read the keys launchctl print prints, and Install, Enable, Query
-// and Detail the list launchctl print-disabled prints. The app gives each unit, plist and task body as
-// text, and the Runner. It uses the standard library,
+// disabled labels: Detail, Restart and Move read the keys launchctl print prints, and Install, Enable,
+// Query, Move and Detail the list launchctl print-disabled prints. The app gives each unit, plist and
+// task body as text, and the Runner. It uses the standard library,
 // github.com/coreos/go-systemd/v22/unit on every system for the systemd unit a Description writes,
 // and golang.org/x/sys on Windows. Check says whether the system's manager runs here, before a plan is
 // made. What each call runs, refuses and does not hold is in
