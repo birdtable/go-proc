@@ -29,9 +29,10 @@ var errNoMove = fmt.Errorf("the package keeps no file of a task, which Task Sche
 //
 // The file is switched by one rename, so there is a whole file of the one name at every moment. A
 // service that is not installed or not enabled is left alone, and so is one that is to's already: moved
-// is false, with no error. One that is stopped stays stopped, and is to's when it next starts; so does,
-// on macOS, one whose program ended by itself and that launchd is not to start again: its label is
-// booted out, as Stop leaves it.
+// is false, with no error. On Linux, when systemd waits for a reload and holds to's program already,
+// it reloads and nothing is restarted. One that is stopped stays stopped, and is to's when it next
+// starts; so does, on macOS, one whose program ended by itself and that launchd is not to start again:
+// its label is booted out, as Stop leaves it.
 //
 // These are refused, before anything is written and with no tool run but to ask:
 //   - with ErrUsage, two plans that are not of one service, a plan of more than one file or with a
@@ -83,6 +84,13 @@ func move(ctx context.Context, h host, from, to Plan, run Runner) (bool, error) 
 	m := mover{goos: h.goos, t: t, from: from, to: to, program: program, run: run}
 	if there, err := m.look(ctx); err != nil || !there {
 		return false, err
+	}
+	if m.goos == "linux" && m.renamed && m.stale && !m.marked {
+		if there, err := m.holdsProgram(ctx); err != nil {
+			return false, err
+		} else if there {
+			return false, must(ctx, run, t.reload)
+		}
 	}
 	if m.renamed && !m.stale && (!m.marked || m.held) {
 		// to's already, but for the mark of a Move cut just before its end.
@@ -237,6 +245,14 @@ func (m *mover) lookSystemd(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("systemctl show gave a MainPID that is no process id: %q", props["MainPID"])
 	}
 	return true, nil
+}
+
+// holdsProgram is whether systemd holds the unit with to's program. From systemd 255 a unit's
+// NeedDaemonReload is yes too while the enable of any other unit waits for a reload, so a yes alone
+// does not say that the service runs from another place.
+func (m *mover) holdsProgram(ctx context.Context) (bool, error) {
+	out, _, err := ran(ctx, m.run, m.t.holds, 0)
+	return strings.HasPrefix(string(out), "ExecStart={ path="+m.program+" ; argv[]="), err
 }
 
 // lookLaunchd reads what launchd holds of the label. The service runs when it has a program, and when

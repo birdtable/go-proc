@@ -419,9 +419,11 @@ Which service is moved:
   - One not installed, not enabled, masked, or on launchd's list of disabled labels is left alone:
     false and no error.
   - One the system holds by to's file already is left alone too. The file on disk does not settle that.
-    On Linux a NeedDaemonReload of yes, and on macOS a program key of launchctl print that is not to's
-    program, say that the system still holds another file, and the move is made. On macOS a change of
-    another key of the plist with the program the same is not seen so.
+    On Linux a NeedDaemonReload of yes with an ExecStart that is not to's program, and on macOS a program
+    key of launchctl print that is not, say that the system still holds another file, and the move is
+    made. A change of another key with the program the same is not seen so. On macOS nothing is run for
+    it. On Linux systemctl daemon-reload is, with no restart, and Move is false: from systemd 255 a
+    NeedDaemonReload is yes too while the enable of any other unit waits for a reload.
   - One that is stopped stays stopped. On macOS a label that is held with no program running is
     started when the KeepAlive of its plist has launchd start it again, and else booted out.
 

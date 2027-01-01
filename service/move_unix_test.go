@@ -26,6 +26,7 @@ type moving struct {
 	path    string              // the service's file
 	read    string              // the file's text when the tool last read it
 	refuses string              // the tool loads no file with this text in it; empty for none
+	other   bool                // the enable of another unit waits for a reload, as from systemd 255
 	cut     int                 // the call before which the caller ends, counted from 1; 0 for none
 	cutAt   string              // the verb before which the caller ends; empty for none
 	calls   int                 // the calls so far
@@ -61,6 +62,7 @@ func (m *moving) run(ctx context.Context, argv []string) ([]byte, int, error) {
 	answer := string(out)
 	switch verb {
 	case "daemon-reload":
+		m.other = false
 		if m.read = string(disk); bad {
 			m.load = "bad-setting"
 		}
@@ -74,10 +76,16 @@ func (m *moving) run(ctx context.Context, argv []string) ([]byte, int, error) {
 	case "show":
 		if slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, "NeedDaemonReload") }) {
 			reread := "no"
-			if m.read != string(disk) {
+			if m.other || m.read != string(disk) {
 				reread = "yes"
 			}
 			answer += "NeedDaemonReload=" + reread + "\n"
+		}
+		if slices.Contains(argv, "ExecStart") {
+			answer = ""
+			if held, err := execStart(m.read); err == nil {
+				answer = "ExecStart={ path=" + held[0] + " ; argv[]=" + strings.Join(held, " ") + " ; ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\n"
+			}
 		}
 	}
 	if m.prints != nil {
@@ -532,6 +540,13 @@ func refusedMoves() []refusedMove {
 			c.to = Plan{Name: "app.timer", Files: []File{{Path: path, Body: "[Timer]\nOnCalendar=weekly\n"}}}
 		}},
 		{"no text to move to", "", true, func(_ *testing.T, c *moveCase) { c.to.Files = []File{{Path: c.sys.path}} }},
+		{"no text to go back to", "", true, func(t *testing.T, c *moveCase) {
+			t.Helper()
+			if err := os.WriteFile(c.sys.path, c.to.Files[0].Bytes(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c.from.Files = []File{{Path: c.sys.path}}
+		}},
 		{"no program", "linux", true, func(_ *testing.T, c *moveCase) {
 			c.to.Files = []File{{Path: c.sys.path, Body: "[Service]\nType=simple\n"}}
 		}},
@@ -767,6 +782,53 @@ func TestAFilePutInPlaceWithNoMoveIsLoadedByOne(t *testing.T) {
 			t.Errorf("%s: Move gave %t, %v; want true", goos, moved, err)
 		}
 		c.is(t, goos, c.to, true)
+	}
+}
+
+// TestAReloadSystemdWaitsForRestartsNoServiceThatIsMovedAlready: on the fake of systemd, a service that is
+// to's already, while systemd says that a reload is needed, is not restarted by Move, which is false: when
+// the enable of another unit waits for the reload, and when to's file was put on disk by hand with the
+// program the same and another argument. Move runs the two questions and one daemon-reload, and systemd
+// then holds the file on disk; a stopped service stays stopped.
+//
+// What it costs when this fails: a move made at each start of an app restarts a service that is well,
+// whenever another program sets a unit to start at login.
+func TestAReloadSystemdWaitsForRestartsNoServiceThatIsMovedAlready(t *testing.T) {
+	t.Parallel()
+	for _, ran := range []bool{true, false} {
+		for name, wait := range map[string]func(*moveCase) error{
+			"another unit's enable": func(c *moveCase) error { c.sys.other = true; return nil },
+			"another argument": func(c *moveCase) error {
+				to, err := render(c.h, Description{Name: "app", Argv: []string{c.bundled, "serve", "again"}, Restart: RestartAlways})
+				if err != nil {
+					return err
+				}
+				c.to = to
+				return os.WriteFile(c.sys.path, to.Files[0].Bytes(), 0o600)
+			},
+		} {
+			c := newMove(t, "linux", ran, RestartAlways)
+			if _, _, err := c.move(t.Context(), c.from, c.to); err != nil {
+				t.Fatal(err)
+			}
+			if err := wait(&c); err != nil {
+				t.Fatal(err)
+			}
+			c.sys.ran = nil
+			pid := c.sys.pid
+			moved, _, err := c.move(t.Context(), c.from, c.to)
+			if err != nil || moved || c.sys.pid != pid {
+				t.Errorf("%s, running %t: Move gave %t, %v, and the pid %d; want false and %d", name, ran, moved, err, c.sys.pid, pid)
+			}
+			var verbs []string
+			for _, argv := range c.sys.ran {
+				verbs = append(verbs, verbOf(argv))
+			}
+			if want := []string{"show", "show", "daemon-reload"}; !slices.Equal(verbs, want) {
+				t.Errorf("%s, running %t: Move ran %q, want %q", name, ran, verbs, want)
+			}
+			c.is(t, name, c.to, ran)
+		}
 	}
 }
 

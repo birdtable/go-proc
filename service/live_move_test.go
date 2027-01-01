@@ -98,7 +98,8 @@ func (m liveMove) onDisk(t *testing.T, step string, p Plan) {
 // TestAMadeUpServiceIsMovedIntoAnAppBundleAndBack: built with -tags live, on systemd and launchd
 // themselves, a made-up service that runs a link to a plain program is moved to a program in an app
 // bundle and back. Each Move is true, the program then runs from the new place under another pid, and
-// the same Move again is false and leaves that pid running. Stopped, it is moved with nothing started,
+// the same Move again is false and leaves that pid running, on Linux also while systemd waits for a
+// reload, as an enable with --no-reload leaves it. Stopped, it is moved with nothing started,
 // and Start then runs it from the new place. On macOS, with the other plist put on disk by hand while
 // the service runs, Move is true and has it run from there. After Disable, and after Remove, Move is
 // false, and changes neither the program that runs nor the folder.
@@ -122,6 +123,16 @@ func TestAMadeUpServiceIsMovedIntoAnAppBundleAndBack(t *testing.T) {
 		m.onDisk(t, way.name, way.to)
 		if moved, err := Move(t.Context(), way.from, way.to, m.u.run); err != nil || moved {
 			t.Fatalf("%s, made again, gave %t, %v; want false", way.name, moved, err)
+		}
+		if strings.HasSuffix(way.to.Name, ".service") { // systemd
+			if out, code, err := m.u.run(t.Context(), []string{"systemctl", "--user", "--no-reload", "reenable", way.to.Name}); err != nil || code != 0 {
+				t.Fatalf("systemctl reenable: exit %d, %v: %s", code, err, out)
+			}
+			out, _, err := m.u.run(t.Context(), []string{"systemctl", "--user", "show", "-p", "NeedDaemonReload,ExecStart", way.to.Name})
+			t.Logf("after an enable with no reload systemd says (%v):\n%s", err, out)
+			if moved, err := Move(t.Context(), way.from, way.to, m.u.run); err != nil || moved {
+				t.Fatalf("%s, made again while a reload waits, gave %t, %v; want false", way.name, moved, err)
+			}
 		}
 		m.u.stays(t, way.name+", made again", pid)
 	}
