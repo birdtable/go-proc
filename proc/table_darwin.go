@@ -118,7 +118,7 @@ func nearOf(self int, kids []int, info func(pid int) (bsdInfo, figureState), ref
 func refusedChild(pid int) (Proc, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
 	if err != nil {
-		return Proc{}, err
+		return Proc{}, fmt.Errorf("by its sysctl: %w", err)
 	}
 	if len(procs) == 0 || int(procs[0].Proc.P_pid) != pid {
 		return Proc{}, errNoProcess

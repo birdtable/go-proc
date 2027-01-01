@@ -18,7 +18,8 @@ import (
 
 // TestSelfAndChildrenHoldsAChildThatRunsAsAnotherUser: a child that runs /usr/bin/top, which is
 // set-user-id root, is in SelfAndChildren with the pid, parent, group, start and name Table gives it.
-// To a caller not root its figures are not read: each 0, its Read false.
+// To a caller not root, whom macOS refuses launchd's struct too, its figures are not read: each 0, its
+// Read false.
 //
 // What it costs when this fails: a caller that started a program such as top or sudo does not find it
 // among its children, and takes it for one that ended.
@@ -30,8 +31,9 @@ func TestSelfAndChildrenHoldsAChildThatRunsAsAnotherUser(t *testing.T) {
 	}
 	t.Cleanup(func() { reap(child) })
 	pid := child.Process.Pid
-	if _, state := bsdInfoOf(pid); os.Geteuid() != 0 && state != figureUnread {
-		t.Fatalf("the struct of top, %d, to a caller not root: state %d; want it refused, or this row shows nothing", pid, state)
+	_, state := bsdInfoOf(pid)
+	if _, launchd := bsdInfoOf(1); state != launchd || state == figureGone {
+		t.Fatalf("the struct of top, %d: state %d, and launchd's: %d; want both refused, or both read as to root, or this row shows nothing", pid, state, launchd)
 	}
 	all, err := Table()
 	if err != nil {
@@ -45,7 +47,7 @@ func TestSelfAndChildrenHoldsAChildThatRunsAsAnotherUser(t *testing.T) {
 	if want := all[pid]; !ok || !sameProcess(p, want) || p.PPID != os.Getpid() || p.Name != "top" {
 		t.Errorf("top, %d, in SelfAndChildren: %+v, %v; want it as Table gives it, %+v, with this process its parent", pid, p, ok, want)
 	}
-	if os.Geteuid() != 0 && (p.ResidentRead || p.Resident != 0 || p.CPURead || p.CPU != 0) {
+	if state == figureUnread && (p.ResidentRead || p.Resident != 0 || p.CPURead || p.CPU != 0) {
 		t.Errorf("top, %d, in SelfAndChildren, to a caller not root: %+v; want Resident and CPU 0, neither read", pid, p)
 	}
 }
@@ -64,7 +66,7 @@ func TestSelfAndChildrenIsAnErrorWhereASandboxDeniesTheListOfPids(t *testing.T) 
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cmd := helperCmd(t, "own-children")
+			cmd := helperCmd(t, "near-children")
 			cmd.Args = slices.Concat([]string{"-p", c.profile, cmd.Path}, cmd.Args)
 			cmd.Path = "/usr/bin/sandbox-exec"
 			res, err := Run(t.Context(), cmd)
