@@ -254,7 +254,8 @@ What each call does:
 | Install | the system listens and no program runs, after a Stop too. Over the same plan, a program a connection started goes on |
 | Install over the same service as it starts at login | its program is stopped, nothing starts it at login any more, and it waits. On Linux systemctl disable takes away the service's enable link |
 | Install at login over one on demand | it starts at login again, and now |
-| Start | runs the program now, with no connection, after a Stop too |
+| Start | runs the program now, with no connection, after a Stop too, and the system listens again |
+| Restart | ends the program if it runs, and runs it now as Start does, also where the service only waited |
 | Stop | ends the program, and nothing listens, until the next login or boot, an Install or a Start |
 | Enable, Disable | the system listens from the next login or boot, or doesn't; nothing is started or stopped. Enable in the place of the service as it starts at login, while that runs, is refused with ErrUsage, and the error names Install |
 | Query | Installed and Enabled. On Linux that is a service systemd calls static with its socket unit enabled. A service that systemd calls enabled still has a link by which a login starts it, and reads not Enabled |

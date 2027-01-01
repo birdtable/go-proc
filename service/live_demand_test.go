@@ -236,6 +236,39 @@ func TestALiveServiceOnDemandRunsOnAConnectionAndWaitsAgain(t *testing.T) {
 	r.ran(t, "the end of the program Start ran", 4)
 }
 
+// TestALiveServiceOnDemandRestartedRunsNowAndListens: built with -tags live, on systemd's user manager
+// and in launchd's login session, a made-up service on demand, whose program answers one connection and
+// exits 0, is restarted while it waits, and again after a Stop: each time the program runs with no
+// connection, the next connection is answered by that run, and once it has ended the service waits.
+// Restarted while it runs, the program is another process. Windows is not built.
+//
+// What it costs when this fails: a Restart leaves the service as it was, or its program runs with
+// nothing listening for it.
+func TestALiveServiceOnDemandRestartedRunsNowAndListens(t *testing.T) {
+	t.Parallel()
+	r := newDemandRig(t, "once")
+	r.does(t, "Install", Install, r.demand)
+	r.waits(t, "Install")
+	r.does(t, "Restart while it waits", Restart, r.demand)
+	old := r.reads(t, "Restart while it waits", r.demand, PhaseRunning).PID
+	r.startedTimes(t, "Restart while it waits", 1)
+	r.does(t, "Restart while it runs", Restart, r.demand)
+	goneWhen(t, r.run, old, "Restart while it runs")
+	r.reads(t, "Restart while it runs", r.demand, PhaseRunning)
+	r.startedTimes(t, "Restart while it runs", 2)
+	listening(t, "Restart while it runs", r.sock, r.name, r.log)
+	r.waits(t, "the end of the program Restart ran")
+	r.ran(t, "the end of the program Restart ran", 2)
+
+	r.does(t, "Stop", Stop, r.demand)
+	r.refused(t, "Stop")
+	r.does(t, "Restart after Stop", Restart, r.demand)
+	r.reads(t, "Restart after Stop", r.demand, PhaseRunning)
+	listening(t, "Restart after Stop", r.sock, r.name, r.log)
+	r.waits(t, "the end of the program Restart ran after Stop")
+	r.ran(t, "the end of the program Restart ran after Stop", 3)
+}
+
 // TestALiveServiceAtLoginBecomesOneOnDemandAndBack: built with -tags live, on systemd's user manager and
 // in launchd's login session, a made-up service at login with a socket runs. Installed on demand over it
 // the program ends, nothing starts it at login, on Linux with no enable link of its service left, and it
@@ -386,7 +419,8 @@ func TestALiveServiceOnDemandStoppedWhileConnectionsComeInStaysDown(t *testing.T
 // manager and in launchd's login session, a made-up service on demand has a program that exits 3 at once
 // and takes no connection. On Linux one connection has systemd start it until its start limit, and then
 // the socket unit fails: Detail reads PhaseFailed with the Reason service-start-limit-hit, and a
-// connection is refused. On macOS launchd starts it again for the connection that waits, and goes on
+// connection is refused; once the limit's 10 seconds have passed, Install has it wait again with no
+// program run. On macOS launchd starts it again for the connection that waits, and goes on
 // listening: Detail reads PhaseWaiting with the Reason last exit code 3. Windows is not built.
 //
 // What it costs when this fails: a program that can't serve reads as a service that waits, and nobody is
@@ -408,7 +442,13 @@ func TestALiveServiceOnDemandWhoseProgramEndsAtOnceReadsSo(t *testing.T) {
 			t.Errorf("Detail reads %+v, want the Reason service-start-limit-hit", d)
 		}
 		r.refused(t, "the start limit")
-		t.Logf("systemd ran the program %d times and then failed its socket unit: %+v", r.starts(t), d)
+		ran := r.starts(t)
+		t.Logf("systemd ran the program %d times and then failed its socket unit: %+v", ran, d)
+		_ = c.Close()
+		time.Sleep(11 * time.Second) // systemd's DefaultStartLimitIntervalSec is 10 seconds
+		r.does(t, "Install after the start limit", Install, r.demand)
+		r.waits(t, "Install after the start limit")
+		r.ran(t, "Install after the start limit", ran)
 		return
 	}
 	r.startedTimes(t, "the connection that waits", 2)

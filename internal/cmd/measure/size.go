@@ -546,12 +546,12 @@ import (
 // 27, mount_other.go 6), and in the calls beside it the reload before the mark's removal in Restart and Stop
 // (run.go 35), the seams (host.go 12), the questions' argv and the mark's removal (install.go 7, argv.go 6,
 // enable.go 3).
-// 30926 is that 30667 and 259 of service's OnDemand, a service that only its socket starts: the kind read
+// 30928 is that 30667 and 261 of service's OnDemand, a service that only its socket starts: the kind read
 // from a plan's files, the end of one that started at login, and what Detail says of one that waits
 // (demand.go 152); its argv and the UnitFileState it is enabled as (argv.go 27); the field, its refusals
-// and its rendering (describe.go 25); PhaseWaiting (run.go 22); and Install's, Enable's, Plan's and Move's
+// and its rendering (describe.go 25); PhaseWaiting and the docs of Start and Restart (run.go 24); and Install's, Enable's, Plan's and Move's
 // part in it (install.go 14, enable.go 14, plan.go 4, move.go 1).
-const Ceiling = 30926
+const Ceiling = 30928
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

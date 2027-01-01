@@ -87,6 +87,8 @@ func Stop(ctx context.Context, p Plan, run Runner) error {
 // plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
 // bootstrapped first, as Start does. A unit the system does not hold is an error. On Linux, when a Move
 // was cut short, systemd first reads the unit's file again, and when that fails nothing is restarted.
+// Of a service that only its socket starts, Restart runs the program now, with no connection, also where
+// it only waited, and after a Stop has the system listen again too, as Start does.
 //
 // On macOS Restart waits for what is left of the Description's RestartDelay since the program's last
 // start, so ctx is to last that long. On macOS 26.7.3 a user's agent with a delay of 20 seconds that had
