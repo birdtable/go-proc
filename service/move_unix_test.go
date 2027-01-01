@@ -788,8 +788,9 @@ func TestAFilePutInPlaceWithNoMoveIsLoadedByOne(t *testing.T) {
 // TestAReloadSystemdWaitsForRestartsNoServiceThatIsMovedAlready: on the fake of systemd, a service that is
 // to's already, while systemd says that a reload is needed, is not restarted by Move, which is false: when
 // the enable of another unit waits for the reload, and when to's file was put on disk by hand with the
-// program the same and another argument. Move runs the two questions and one daemon-reload, and systemd
-// then holds the file on disk; a stopped service stays stopped.
+// program the same and another argument. Move runs two questions, one daemon-reload and a question, and
+// systemd then holds the file on disk; a stopped service stays stopped. When systemd refuses that file,
+// Move is an error, and so is the same call again, with the file as it was and nothing restarted.
 //
 // What it costs when this fails: a move made at each start of an app restarts a service that is well,
 // whenever another program sets a unit to start at login.
@@ -806,7 +807,14 @@ func TestAReloadSystemdWaitsForRestartsNoServiceThatIsMovedAlready(t *testing.T)
 				c.to = to
 				return os.WriteFile(c.sys.path, to.Files[0].Bytes(), 0o600)
 			},
+			"a file systemd refuses": func(c *moveCase) error {
+				c.sys.refuses = "Type=oneshot" // with Restart=always
+				body := c.to.Files[0].Body + "\n[Service]\nType=oneshot\n"
+				c.to.Files = []File{{Path: c.sys.path, Body: body}}
+				return os.WriteFile(c.sys.path, []byte(body), 0o600)
+			},
 		} {
+			refused := name == "a file systemd refuses"
 			c := newMove(t, "linux", ran, RestartAlways)
 			if _, _, err := c.move(t.Context(), c.from, c.to); err != nil {
 				t.Fatal(err)
@@ -817,15 +825,18 @@ func TestAReloadSystemdWaitsForRestartsNoServiceThatIsMovedAlready(t *testing.T)
 			c.sys.ran = nil
 			pid := c.sys.pid
 			moved, _, err := c.move(t.Context(), c.from, c.to)
-			if err != nil || moved || c.sys.pid != pid {
-				t.Errorf("%s, running %t: Move gave %t, %v, and the pid %d; want false and %d", name, ran, moved, err, c.sys.pid, pid)
+			if (err != nil) != refused || moved || c.sys.pid != pid {
+				t.Errorf("%s, running %t: Move gave %t, %v, and the pid %d; want false, an error: %t, and %d", name, ran, moved, err, c.sys.pid, refused, pid)
 			}
 			var verbs []string
 			for _, argv := range c.sys.ran {
 				verbs = append(verbs, verbOf(argv))
 			}
-			if want := []string{"show", "show", "daemon-reload"}; !slices.Equal(verbs, want) {
+			if want := []string{"show", "show", "daemon-reload", "show"}; !slices.Equal(verbs, want) {
 				t.Errorf("%s, running %t: Move ran %q, want %q", name, ran, verbs, want)
+			}
+			if moved, _, err := c.move(t.Context(), c.from, c.to); (err != nil) != refused || moved || c.sys.pid != pid {
+				t.Errorf("%s, running %t, again: Move gave %t, %v, and the pid %d; want false, an error: %t, and %d", name, ran, moved, err, c.sys.pid, refused, pid)
 			}
 			c.is(t, name, c.to, ran)
 		}

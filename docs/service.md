@@ -423,7 +423,8 @@ Which service is moved:
     key of launchctl print that is not, say that the system still holds another file, and the move is
     made. A change of another key with the program the same is not seen so. On macOS nothing is run for
     it. On Linux systemctl daemon-reload is, with no restart, and Move is false: from systemd 255 a
-    NeedDaemonReload is yes too while the enable of any other unit waits for a reload.
+    NeedDaemonReload is yes too while the enable of any other unit waits for a reload. Then the unit is
+    asked again, and a file of to's that systemd refuses is an error, at each call; nothing is put back.
   - One that is stopped stays stopped. On macOS a label that is held with no program running is
     started when the KeepAlive of its plist has launchd start it again, and else booted out.
 

@@ -30,9 +30,9 @@ var errNoMove = fmt.Errorf("the package keeps no file of a task, which Task Sche
 // The file is switched by one rename, so there is a whole file of the one name at every moment. A
 // service that is not installed or not enabled is left alone, and so is one that is to's already: moved
 // is false, with no error. On Linux, when systemd waits for a reload and holds to's program already,
-// it reloads and nothing is restarted. One that is stopped stays stopped, and is to's when it next
-// starts; so does, on macOS, one whose program ended by itself and that launchd is not to start again:
-// its label is booted out, as Stop leaves it.
+// it reloads and nothing is restarted; a file of to's that systemd refuses is an error. One that is
+// stopped stays stopped, and is to's when it next starts; so does, on macOS, one whose program ended by
+// itself and that launchd is not to start again: its label is booted out, as Stop leaves it.
 //
 // These are refused, before anything is written and with no tool run but to ask:
 //   - with ErrUsage, two plans that are not of one service, a plan of more than one file or with a
@@ -85,11 +85,9 @@ func move(ctx context.Context, h host, from, to Plan, run Runner) (bool, error) 
 	if there, err := m.look(ctx); err != nil || !there {
 		return false, err
 	}
-	if m.goos == "linux" && m.renamed && m.stale && !m.marked {
-		if there, err := m.holdsProgram(ctx); err != nil {
+	if m.goos == "linux" && m.renamed && !m.marked {
+		if there, err := m.thereAlready(ctx); err != nil || there {
 			return false, err
-		} else if there {
-			return false, must(ctx, run, t.reload)
 		}
 	}
 	if m.renamed && !m.stale && (!m.marked || m.held) {
@@ -247,12 +245,21 @@ func (m *mover) lookSystemd(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// holdsProgram is whether systemd holds the unit with to's program. From systemd 255 a unit's
-// NeedDaemonReload is yes too while the enable of any other unit waits for a reload, so a yes alone
-// does not say that the service runs from another place.
-func (m *mover) holdsProgram(ctx context.Context) (bool, error) {
-	out, _, err := ran(ctx, m.run, m.t.holds, 0)
-	return strings.HasPrefix(string(out), "ExecStart={ path="+m.program+" ; argv[]="), err
+// thereAlready is whether systemd holds the unit with to's program, once it has read the file on disk,
+// and fails unless it took that file. From systemd 255 a unit's NeedDaemonReload is yes too while the
+// enable of any other unit waits for a reload, so a yes alone does not say that the service runs from
+// another place.
+func (m *mover) thereAlready(ctx context.Context) (bool, error) {
+	if m.stale {
+		out, _, err := ran(ctx, m.run, m.t.holds, 0)
+		if err != nil || !strings.HasPrefix(string(out), "ExecStart={ path="+m.program+" ; argv[]=") {
+			return false, err
+		}
+		if err := must(ctx, m.run, m.t.reload); err != nil {
+			return false, err
+		}
+	}
+	return true, m.taken(ctx)
 }
 
 // lookLaunchd reads what launchd holds of the label. The service runs when it has a program, and when
@@ -346,6 +353,11 @@ func (m *mover) swap(ctx context.Context) error {
 	if err := m.load(ctx); err != nil {
 		return err
 	}
+	return m.taken(ctx)
+}
+
+// taken fails unless the system answers that the service is installed and enabled by to's file.
+func (m *mover) taken(ctx context.Context) error {
 	now, err := statesOf(ctx, m.goos, m.t, m.to, m.run)
 	if err != nil {
 		return err
