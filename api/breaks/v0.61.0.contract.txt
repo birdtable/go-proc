@@ -1,0 +1,1 @@
+service	TestABootstrapRefusedOnceTheLabelIsGoneSaysWhatLaunchdHeld	all	On macOS an Install whose bootstrap exits 5, after the bootout of a changed plist's label or where launchd held none, returns launchctl's exit and text and says that launchd held no such label when it was asked just before; it does not match ErrStillHeld, and the bootstrap is run once.

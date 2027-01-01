@@ -227,7 +227,8 @@ func TestAPrintThatCannotBeReadAfterABootoutIsNotErrStillHeld(t *testing.T) {
 // TestABootstrapRefusedOnceTheLabelIsGoneSaysWhatLaunchdHeld: an Install whose bootstrap exits 5,
 // after the bootout of a changed plist's label or where launchd held none, returns launchctl's exit
 // and text and says that launchd held no such label when it was asked just before; it does not match
-// ErrStillHeld, and the bootstrap is run once.
+// ErrStillHeld, and the bootstrap of that plist is run once. After the bootout the old plist's is run
+// once too, which is refused as well.
 //
 // What it costs when this fails: exit 5, which launchctl gives for several causes, is read as "still
 // ending", so a caller tries again for ever what launchd refuses for good, or a person is not told
@@ -242,8 +243,8 @@ func TestABootstrapRefusedOnceTheLabelIsGoneSaysWhatLaunchdHeld(t *testing.T) {
 		if err == nil || errors.Is(err, ErrStillHeld) || !strings.Contains(err.Error(), "exited 5: refused") || !strings.Contains(err.Error(), "launchd held no "+macLabel) {
 			t.Errorf("%s: %v, want launchctl's exit and text, that launchd held no %s, and not ErrStillHeld", claim, err, macLabel)
 		}
-		if loads != 1 || prints != len(labels) {
-			t.Errorf("%s: %d bootstraps and %d prints after a bootout ran, want 1 and %d", claim, loads, prints, len(labels))
+		if loads != 1+len(labels) || prints != len(labels) {
+			t.Errorf("%s: %d bootstraps and %d prints after a bootout ran, want %d and %d", claim, loads, prints, 1+len(labels), len(labels))
 		}
 	}
 }

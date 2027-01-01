@@ -1,0 +1,9 @@
+kind: Fixed
+body: |-
+    service: on macOS an `Install` of a changed plan that was cut short could leave the old program running while every `Install` after it said the new one was installed.
+
+    - `Install` now boots the old service out before it writes the new plist, so the same `Install` again always finishes one that was cut short. Until then, or until the next login, the service can be down.
+    - When launchd refuses the new plist, or it can't be written, the old service is started again from its old plist. It used to stay down. The error is returned as before, and a second one is joined to it when the old service doesn't start either.
+    - A service that installs its own changed plan is ended before the new plist is written, where the plist used to be written first. Install a changed plan from outside the service.
+    - A fake `Runner` in your tests sees one more `launchctl bootstrap`, of the old plist, after one that it refuses.
+time: 2027-01-01T14:00:00.000000+01:00

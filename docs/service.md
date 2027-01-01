@@ -34,7 +34,8 @@ Install on Linux is systemctl --user daemon-reload, then enable --now of the
 name; for a service on demand (OnDemand, below) it is disable of the service and enable --now of its
 socket unit. On macOS it is launchctl bootstrap gui/<uid> of the plist when the label is not held, with a
 bootout first when it is held and the plist changed, and before either launchctl print-disabled, as a
-label disabled there is refused (ErrOnDisabledList, below). After every bootout, Install's, Remove's
+label disabled there is refused (ErrOnDisabledList, below). A changed plist is written after that
+bootout and never before it (A changed plan on macOS, below). After every bootout, Install's, Remove's
 and Stop's alike, launchctl print of the label is asked until it exits 113, and only then does the
 next step run (ErrStillHeld, below). On Windows it is schtasks /create /tn <name>
 /xml <file> /f. Remove undoes each, and each of Install and Remove ends by asking the tool again.
@@ -238,6 +239,27 @@ it is removed, removes the enable links of each whose disable failed, and fails 
 held. Query answers Installed and Enabled for both together, and Active for the service. Stop
 stops the socket units with the service in one systemctl stop, so nothing listens for it and no
 connection starts it again, and Start starts them with it in one systemctl start.
+
+### A changed plan on macOS
+
+When launchd holds the label and the plan's plist isn't the one on disk, Install boots the label out,
+waits until launchd holds it no more, writes the new plist and bootstraps it, in that order. So the
+plist on disk is never a newer one than launchd holds, which a later Install would leave alone as
+already loaded.
+
+  - **Cut short,** as by the end of its caller or of the computer, Install can leave the service down,
+    with the old plist or the new one on disk, whole. launchd loads that one at the next login, or boot
+    for a System plan. The same Install again finishes it at once.
+  - **When the bootout or the wait after it fails,** as with ErrStillHeld (below), nothing was written.
+  - **When the new plist can't be written or launchd refuses it,** the old one is put back and, when
+    launchd held the label, bootstrapped again, so the old service runs. The error is the one of the new
+    plist. When the old one isn't loaded either, the error says both, and the service is down.
+  - **Install a changed plan from outside the service.** Its own program is ended by the bootout, before
+    the new plist is written, and the service is then down with the old plist on disk. Install doesn't
+    refuse such a caller.
+
+A label launchd holds whose plist is gone, as Disable leaves it, goes the same way, but for the old
+plist, which isn't there to put back: when launchd refuses the new one, nothing is installed.
 
 ### A service that only its socket starts (OnDemand)
 
@@ -537,6 +559,10 @@ next Move. Two leave the mark:
     say so. Make the same Move again, or Restart.
   - Enable, on both, as it starts nothing: the service is down still.
 
+On Linux Disable and then Enable after such a cut leaves the program of the old place running with no
+mark, until its next start: Disable removes the mark and ends no program. The same Move is then false.
+Restart has the service run from the new place.
+
 When the system does not take the new file, the old one is put back and the service, when it ran, is
 started again from it, and the system is asked about that one in the same way. The error is the
 system's. When that fails too, the error says both, and the mark stays. Move does not watch the program: one that starts and then fails is no error. Ask Detail.
@@ -649,7 +675,7 @@ gui/<uid>/<label> (system/<label> for a System plan) every 100 ms, until it exit
 
   - The wait ends with the caller's ctx, or after 8 seconds. A label launchd still holds then is an
     error that matches ErrStillHeld, and ctx's error too where ctx ended the wait. It names the label.
-    Nothing new was loaded: Install puts back the plist that was on disk, and Remove and Move keep it.
+    Nothing new was loaded: Install has written nothing, and Remove and Move keep the plist on disk.
   - launchd goes on ending the program, and does not start it again by itself before the next login or
     boot. Make the same call again once launchctl print exits 113 for the label.
   - launchd ends a program by SIGTERM, and by SIGKILL once the job's ExitTimeOut is over. With none in
