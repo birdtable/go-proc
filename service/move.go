@@ -259,7 +259,7 @@ func (m *mover) thereAlready(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	return true, m.taken(ctx)
+	return true, nil
 }
 
 // lookLaunchd reads what launchd holds of the label. The service runs when it has a program, and when
