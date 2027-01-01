@@ -412,7 +412,8 @@ What it runs, after the questions Query asks:
 
 The file is written beside the old one and renamed over it, so one whole file is there at every
 moment and nothing is removed first. Then the system is asked again, and one that does not answer
-installed and enabled counts as one that did not take the file.
+installed and enabled counts as one that did not take the file. On macOS launchd must hold the label of a
+service that ran, as after Install: a bootstrap that exits 0 and loads nothing did not take the file.
 
 Which service is moved:
 
@@ -426,7 +427,11 @@ Which service is moved:
     NeedDaemonReload is yes too while the enable of any other unit waits for a reload. Then the unit is
     asked again, and a file of to's that systemd refuses is an error, at each call; nothing is put back.
   - One that is stopped stays stopped. On macOS a label that is held with no program running is
-    started when the KeepAlive of its plist has launchd start it again, and else booted out.
+    started when the KeepAlive of its plist has launchd start it again, and else booted out. A
+    KeepAlive that is a dict is read as this package writes it, SuccessfulExit false, by which launchd
+    starts the program again after a failure alone. A plist written by hand with another dict, as
+    SuccessfulExit true or PathState, is read so too: between two runs, after an exit of 0, its service
+    counts as stopped and is left down. Start it after the move.
 
 A Move cut short, by the end of its caller, by its ctx or by ErrStillHeld, is finished by the same call.
 What each cut leaves of a service that ran:
@@ -443,6 +448,16 @@ Move writes it first when the service runs, and removes it last. It is how the s
 service that is down by the cut from one that was stopped. Stop, Disable and Remove remove it, so a
 service stopped by them after the cut is not started. One stopped by the system's own tool is.
 
+On Linux a cut between the rename and the daemon-reload leaves systemd with the old unit, by which a
+restart or a start runs the program of the old place. So when the mark is there, and only then, Restart
+and Stop run systemctl daemon-reload too, and the mark goes last:
+
+  - Restart reloads and then restarts. When the reload fails nothing is restarted.
+  - Stop stops the service and then reloads, so the service is stopped whatever the reload gives, and a
+    Start after it runs the program of the file on disk.
+
+When one of the two calls fails, it is an error and the mark stays: make the same call again.
+
 A call that brings the service up again after the cut removes the mark too, once it went through:
 Restart, and on macOS Install and Start. So a service that ends by itself later is not started by the
 next Move. Two leave the mark:
@@ -453,8 +468,8 @@ next Move. Two leave the mark:
   - Enable, on both, as it starts nothing: the service is down still.
 
 When the system does not take the new file, the old one is put back and the service, when it ran, is
-started again from it. The error is the system's. When that fails too, the error says both, and the
-mark stays. Move does not watch the program: one that starts and then fails is no error. Ask Detail.
+started again from it, and the system is asked about that one in the same way. The error is the
+system's. When that fails too, the error says both, and the mark stays. Move does not watch the program: one that starts and then fails is no error. Ask Detail.
 
 Move refuses, with every file as it was and nothing run but questions:
 

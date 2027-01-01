@@ -243,6 +243,64 @@ func TestAMadeUpServiceWhoseMoveIsCutAtAnyStepIsMovedByTheSameCall(t *testing.T)
 	}
 }
 
+// TestAMadeUpServiceBroughtUpAfterACutMoveRunsFromTheNewPlace: built with -tags live, on systemd and
+// launchd themselves, a Move of a made-up running service is cut with the new file on disk and the
+// system still to read it: before the daemon-reload on Linux and before the bootstrap on macOS. A
+// Restart, and a Stop and then a Start, each have the program run from the app bundle, with no mark left.
+// On Linux systemd is then reloaded as another program would; and the same Move is false and leaves the
+// program running under its pid.
+//
+// What it costs when this fails: a service that a person restarted after a cut runs on from its old
+// place, and every later Move takes it for one that was moved.
+func TestAMadeUpServiceBroughtUpAfterACutMoveRunsFromTheNewPlace(t *testing.T) {
+	t.Parallel()
+	for name, calls := range map[string][]func(context.Context, Plan, Runner) error{"Restart": {Restart}, "Stop and Start": {Stop, Start}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newLiveMove(t, "")
+			systemd := strings.HasSuffix(m.to.Name, ".service")
+			last := "bootstrap"
+			if systemd {
+				last = "daemon-reload"
+			}
+			pid := m.u.now(t)
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, cut := r.(cutShort); !cut {
+							panic(r)
+						}
+					}
+				}()
+				moved, err := Move(t.Context(), m.from, m.to, func(ctx context.Context, argv []string) ([]byte, int, error) {
+					if verbOf(argv) == last {
+						panic(cutShort{})
+					}
+					return m.u.run(ctx, argv)
+				})
+				t.Fatalf("Move was not cut before %s, and gave %t, %v", last, moved, err)
+			}()
+			for _, call := range calls {
+				if err := call(t.Context(), m.to, m.u.run); err != nil {
+					t.Fatalf("%s after the cut: %v", name, err)
+				}
+			}
+			m.u.p = m.to
+			pid = m.runsFrom(t, "a cut Move and "+name, m.bundled, pid)
+			m.onDisk(t, "a cut Move and "+name, m.to)
+			if systemd {
+				if out, code, err := m.u.run(t.Context(), []string{"systemctl", "--user", "daemon-reload"}); err != nil || code != 0 {
+					t.Fatalf("systemctl daemon-reload: exit %d, %v: %s", code, err, out)
+				}
+			}
+			if moved, err := Move(t.Context(), m.from, m.to, m.u.run); err != nil || moved {
+				t.Fatalf("the same Move after %s gave %t, %v; want false", name, moved, err)
+			}
+			m.u.stays(t, "the same Move after "+name, pid)
+		})
+	}
+}
+
 // TestAMadeUpServiceRunsAgainFromItsOldPlaceWhenTheNewOneIsNotLoaded: built with -tags live, on systemd
 // and launchd themselves, a Move of a made-up running service to a file the system will not load, on
 // Linux a oneshot with Restart=always and on macOS an agent of the login window's session alone, is

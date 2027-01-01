@@ -57,8 +57,9 @@ var errNoMove = fmt.Errorf("the package keeps no file of a task, which Task Sche
 // the service ran by a mark, the file .<Name>.moving beside the service's, which it writes first and
 // removes last. Stop, Disable and Remove remove it, so a service stopped by them since is not started;
 // one stopped since by the system's own tool is. Restart that went through removes it too, and on macOS
-// Install and Start. On Linux those two leave a program that runs as it is, from the old place too, and
-// so leave the mark; Enable starts nothing and leaves it on both.
+// Install and Start. On Linux Restart and Stop have systemd read the file on disk first, and leave the
+// mark when it does not; Install and Start there leave a program that runs as it is, from the old place
+// too, and so leave the mark. Enable starts nothing and leaves it on both.
 //
 // On Windows it is an error that matches errors.ErrUnsupported, as Task Scheduler keeps a task in its
 // own store. It is ErrAbsent on a system with no tool.
@@ -81,7 +82,7 @@ func move(ctx context.Context, h host, from, to Plan, run Runner) (bool, error) 
 	if err != nil {
 		return false, err
 	}
-	m := mover{goos: h.goos, t: t, from: from, to: to, program: program, run: run}
+	m := mover{goos: h.goos, t: t, from: from, to: to, program: program, run: run, table: h.procTable()}
 	if there, err := m.look(ctx); err != nil || !there {
 		return false, err
 	}
@@ -118,6 +119,7 @@ type mover struct {
 	from, to Plan
 	program  string // to's program
 	run      Runner
+	table    func() (map[int]proc.Proc, error)
 
 	renamed bool // the file on disk is to's
 	marked  bool // the mark of a Move cut short is there
@@ -210,10 +212,8 @@ func (m *mover) look(ctx context.Context) (bool, error) {
 	if err := m.from.hasBody(); err != nil {
 		return false, err
 	}
-	if _, err := os.Lstat(markOf(m.to)); err == nil {
-		m.marked = true
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return false, fmt.Errorf("whether a move of %s was cut short could not be read: %w", m.to.Name, err)
+	if m.marked, err = hasMark(m.to); err != nil {
+		return false, err
 	}
 	var enabled bool
 	if m.goos == "linux" {
@@ -259,7 +259,7 @@ func (m *mover) thereAlready(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	return true, m.taken(ctx)
+	return true, m.taken(ctx, m.to)
 }
 
 // lookLaunchd reads what launchd holds of the label. The service runs when it has a program, and when
@@ -312,7 +312,7 @@ func (m *mover) startable() error {
 	if m.pid == 0 {
 		return nil
 	}
-	procs, err := proc.Table()
+	procs, err := m.table()
 	if err != nil {
 		return fmt.Errorf("whether the caller runs beneath %s could not be read, and nothing was written: %w", m.to.Name, err)
 	}
@@ -353,16 +353,20 @@ func (m *mover) swap(ctx context.Context) error {
 	if err := m.load(ctx); err != nil {
 		return err
 	}
-	return m.taken(ctx)
+	return m.taken(ctx, m.to)
 }
 
-// taken fails unless the system answers that the service is installed and enabled by to's file.
-func (m *mover) taken(ctx context.Context) error {
-	now, err := statesOf(ctx, m.goos, m.t, m.to, m.run)
+// taken fails unless the system answers that the service is installed and enabled by p's file. Of one
+// that is to run launchd must hold the label, as Install asks: the plist on disk does not say that.
+func (m *mover) taken(ctx context.Context, p Plan) error {
+	if m.live {
+		return confirmInstalled(ctx, m.goos, m.t, p, m.run)
+	}
+	now, err := statesOf(ctx, m.goos, m.t, p, m.run)
 	if err != nil {
 		return err
 	}
-	return confirm(m.t, m.to, now, false)
+	return confirm(m.t, p, now, false)
 }
 
 // load has the system take the file on disk, and run it when the service is live.
@@ -391,7 +395,11 @@ func (m *mover) back(ctx context.Context, cause error) error {
 		}
 	}
 	if m.renamed || m.goos == "darwin" {
-		if err := m.load(ctx); err != nil {
+		err := m.load(ctx)
+		if err == nil && m.live {
+			err = m.taken(ctx, m.from)
+		}
+		if err != nil {
 			return errors.Join(cause, fmt.Errorf("the service was not started again from the file before the move: %w", err))
 		}
 	}
@@ -402,6 +410,29 @@ func (m *mover) back(ctx context.Context, cause error) error {
 // neither .plist nor the suffix of a unit, so neither launchd nor systemd reads it.
 func markOf(p Plan) string {
 	return filepath.Join(filepath.Dir(p.Files[0].Path), "."+p.Name+".moving")
+}
+
+// hasMark is whether the mark of a Move cut short is there.
+func hasMark(p Plan) (bool, error) {
+	if len(p.Files) == 0 {
+		return false, nil
+	}
+	_, err := os.Lstat(markOf(p))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("whether a move of %s was cut short could not be read: %w", p.Name, err)
+	}
+	return err == nil, nil
+}
+
+// reread has systemd read the unit's file again when the mark of a Move cut short is there. A cut before
+// the Move's own reload leaves systemd with the file from before it, by which a restart or a start runs
+// the program of the old place.
+func reread(ctx context.Context, t tool, p Plan, run Runner) error {
+	marked, err := hasMark(p)
+	if err != nil || !marked {
+		return err
+	}
+	return must(ctx, run, t.reload)
 }
 
 // dropMark removes the mark of a Move cut short, when there is one, so that no later Move starts the

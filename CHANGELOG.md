@@ -12,7 +12,7 @@ New in it: **`service.Move`** has an installed service start its program from an
 
 ### Size
 
-`task size` counts 30,604 non-test Go lines outside `internal/` at the tagged tree, up 530 (1.8%) from v0.60.0's 30,074. All are in `service`, for `Move`.
+`task size` counts 30,659 non-test Go lines outside `internal/` at the tagged tree, up 585 (1.9%) from v0.60.0's 30,074. All are in `service`, for `Move`.
 
 Added: `func service.Move(ctx context.Context, from, to Plan, run Runner) (moved bool, err error)`. No exported name is removed or moved, and no signature changes.
 
@@ -20,13 +20,13 @@ go.mod requires the same modules as v0.60.0, at the same versions.
 
 ### The contract since v0.60.0
 
-Fifteen lines of `api/contract.txt` are added, all of them `service`'s and on `Move`. None is changed or removed.
+Sixteen lines of `api/contract.txt` are added, all of them `service`'s and on `Move`. None is changed or removed.
 
 ### Added
 * `service.Move` switches the one file of an installed service by a rename and has the system take it. It is for Linux and macOS.
   - A service that ran runs again from the new place. One that was stopped stays stopped, and one that isn't installed or enabled is left alone.
   - When the system doesn't take the new file, the old one is put back and the service started again from it.
-  - A `Move` that is cut short is finished by the same call. It knows that the service ran by a file `.<Name>.moving` beside the service's, which `Stop`, `Disable`, `Remove` and `Restart` remove too, and on macOS `Install` and `Start`.
+  - A `Move` that is cut short is finished by the same call. It knows that the service ran by a file `.<Name>.moving` beside the service's, which `Stop`, `Disable`, `Remove` and `Restart` remove too, and on macOS `Install` and `Start`. On Linux, while that file is there, `Restart` and `Stop` run `systemctl daemon-reload` too, so that the service then runs from the file on disk.
   - Refused before anything is written: a file on disk that is neither plan's, a new program that isn't there when it would be started, a caller that the move would end, and on macOS a new program in the place macOS runs a translocated app from.
   - On Windows it matches `errors.ErrUnsupported`, as Task Scheduler keeps a task in its own store.
 

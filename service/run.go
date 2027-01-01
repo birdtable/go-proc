@@ -67,7 +67,9 @@ func Start(ctx context.Context, p Plan, run Runner) error {
 // booted out, after which nothing of it is installed. After a bootout Stop waits until launchd holds the
 // label no more, and is ErrStillHeld where it still does when the wait ends. A Start after it does not
 // wait for the RestartDelay, as Start says. Stop removes the mark of a Move cut short, so the next Move
-// does not start the unit.
+// does not start the unit. On Linux, when there is that mark, it stops the unit and then has systemd read
+// the unit's file again, so Start runs the program of the file on disk; when the stop or that fails, it is
+// an error and the mark stays.
 func Stop(ctx context.Context, p Plan, run Runner) error {
 	return stop(ctx, here(), p, run)
 }
@@ -78,7 +80,8 @@ func Stop(ctx context.Context, p Plan, run Runner) error {
 // it is launchctl kickstart -k, then launchctl print, and when the print shows no pid, or a state
 // other than running, one plain kickstart: code signing can refuse the first spawn after -k, and a
 // plain kickstart then runs it, while on a job that runs it does nothing; a label Stop booted out is
-// bootstrapped first, as Start does. A unit the system does not hold is an error.
+// bootstrapped first, as Start does. A unit the system does not hold is an error. On Linux, when a Move
+// was cut short, systemd first reads the unit's file again, and when that fails nothing is restarted.
 //
 // On macOS Restart waits for what is left of the Description's RestartDelay since the program's last
 // start, so ctx is to last that long. On macOS 26.7.3 a user's agent with a delay of 20 seconds that had
@@ -118,10 +121,10 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 	if err != nil {
 		return err
 	}
-	if err := dropMark(p); err != nil {
-		return err
-	}
 	if h.goos == "darwin" {
+		if err := dropMark(p); err != nil {
+			return err
+		}
 		out, code, err := ran(ctx, run, t.query, 113) // a label the session does not hold
 		if err != nil {
 			return err
@@ -141,6 +144,7 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 		}
 		return bootout(ctx, t, p.Name, t.halt, run)
 	}
+	halt := t.halt
 	if len(t.also) > 0 && fileOf(p, p.Name).Body == "" {
 		// Stored's plan of a socket unit alone: systemctl stops the socket and exits 5 all the same when
 		// it is given a service that is not loaded too.
@@ -149,10 +153,17 @@ func stop(ctx context.Context, h host, p Plan, run Runner) error {
 			return err
 		}
 		if props["LoadState"] == "not-found" && !runs(props) {
-			return must(ctx, run, slices.DeleteFunc(t.halt, func(arg string) bool { return arg == p.Name }))
+			halt = slices.DeleteFunc(halt, func(arg string) bool { return arg == p.Name })
 		}
 	}
-	return must(ctx, run, t.halt)
+	if err := must(ctx, run, halt); err != nil || h.goos != "linux" {
+		return err
+	}
+	// The mark goes last: nothing else says that systemd may hold the file from before the Move.
+	if err := reread(ctx, t, p, run); err != nil {
+		return err
+	}
+	return dropMark(p)
 }
 
 // notHeld is the error of argv, which exited 113 as launchd holds no label p.Name, where no plist of
@@ -191,6 +202,9 @@ func restart(ctx context.Context, h host, p Plan, run Runner) error {
 	}
 	switch h.goos {
 	case "linux":
+		if err := reread(ctx, t, p, run); err != nil {
+			return err
+		}
 		if err := must(ctx, run, t.restart); err != nil {
 			return err
 		}

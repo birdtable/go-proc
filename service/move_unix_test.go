@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/birdtable/go-proc/proc"
 )
 
 // cutShort is what the fake tool panics with where a test ends Move's caller.
@@ -25,7 +27,9 @@ type moving struct {
 	*system
 	path    string              // the service's file
 	read    string              // the file's text when the tool last read it
+	started string              // the file's text by which the tool last started the program
 	refuses string              // the tool loads no file with this text in it; empty for none
+	silent  bool                // a bootstrap of a file that is not loaded exits 0
 	other   bool                // the enable of another unit waits for a reload, as from systemd 255
 	cut     int                 // the call before which the caller ends, counted from 1; 0 for none
 	cutAt   string              // the verb before which the caller ends; empty for none
@@ -53,8 +57,12 @@ func (m *moving) run(ctx context.Context, argv []string) ([]byte, int, error) {
 	bad := m.refuses != "" && strings.Contains(string(disk), m.refuses)
 	if verb == "bootstrap" && bad {
 		m.ran = append(m.ran, slices.Clone(argv))
+		if m.silent {
+			return nil, 0, nil
+		}
 		return []byte("Bootstrap failed: 5: Input/output error"), 5, nil
 	}
+	before := m.pid
 	out, code, err := m.system.run(ctx, argv)
 	if code != 0 || err != nil {
 		return out, code, err
@@ -69,6 +77,11 @@ func (m *moving) run(ctx context.Context, argv []string) ([]byte, int, error) {
 	case "bootstrap":
 		m.read = string(disk)
 		m.spawn()
+		m.started = m.read
+	case "restart", "start":
+		if m.pid != before {
+			m.started = m.read
+		}
 	case "print":
 		if program, err := plistProgram(m.read); err == nil {
 			answer = strings.TrimSuffix(answer, "}") + "\tprogram = " + program[0] + "\n}"
@@ -247,7 +260,7 @@ func TestAMovedServiceRunsFromTheNewPlaceAndOnlyIfItRan(t *testing.T) {
 		},
 		"darwin": {
 			true: {lprint, ldis, lprint, {"launchctl", "bootout", label}, lprint, lprint,
-				{"launchctl", "bootstrap", "gui/501", "<file>"}, lprint, ldis},
+				{"launchctl", "bootstrap", "gui/501", "<file>"}, lprint},
 			false: {lprint, ldis, lprint, lprint, ldis},
 		},
 	}
@@ -352,8 +365,8 @@ func TestAMoveCutAtAnyStepIsFinishedByTheSameCall(t *testing.T) {
 			t.Errorf("a Move with the mark alone to remove restarted the program, %d to %d", pid, c.sys.pid)
 		}
 	}
-	if cuts != 2*(4+3+9+5) {
-		t.Fatalf("cut %d moves, want 42", cuts)
+	if cuts != 2*(4+3+8+5) {
+		t.Fatalf("cut %d moves, want 40", cuts)
 	}
 }
 
@@ -408,22 +421,24 @@ func TestAMoveWhoseContextEndsOrWhoseLabelIsStillHeldIsFinishedByTheSameCall(t *
 // be started again either, the error says both, the old file is on disk and the mark stays, and the
 // same call, once the system takes them, has the service run from the new place. When the new one was
 // started and the question after it fails, the old one is put back and runs too: on macOS the label
-// launchd holds by the new plist is booted out first.
+// launchd holds by the new plist is booted out first. A bootstrap that exits 0 with the label not held
+// afterwards is one that did not take the plist, the new one or the old.
 //
 // What it costs when this fails: a move that cannot be made takes the service down, and nothing says
 // that it is down.
 func TestAPlaceTheSystemDoesNotTakeLeavesTheServiceAsItWas(t *testing.T) {
 	t.Parallel()
 	for _, r := range []struct {
-		goos string
-		ran  bool
-	}{{"linux", true}, {"linux", false}, {"darwin", true}} {
+		goos   string
+		ran    bool
+		silent bool
+	}{{"linux", true, false}, {"linux", false, false}, {"darwin", true, false}, {"darwin", true, true}} {
 		c := newMove(t, r.goos, r.ran, RestartAlways)
-		c.sys.refuses = c.bundled
+		c.sys.refuses, c.sys.silent = c.bundled, r.silent
 		if moved, _, err := c.move(t.Context(), c.from, c.to); err == nil || moved {
-			t.Errorf("%s, running %t: Move gave %t, %v; want false and an error", r.goos, r.ran, moved, err)
+			t.Errorf("%s, running %t, a bootstrap that exits 0: %t: Move gave %t, %v; want false and an error", r.goos, r.ran, r.silent, moved, err)
 		}
-		c.is(t, r.goos+", refused", c.from, r.ran)
+		c.is(t, fmt.Sprintf("%s, refused, a bootstrap that exits 0: %t", r.goos, r.silent), c.from, r.ran)
 	}
 	for goos, verb := range map[string]string{"linux": "restart", "darwin": "bootstrap"} {
 		c := newMove(t, goos, true, RestartAlways)
@@ -440,19 +455,24 @@ func TestAPlaceTheSystemDoesNotTakeLeavesTheServiceAsItWas(t *testing.T) {
 		}
 		c.is(t, goos+", no answer after the start", c.from, true)
 	}
-	for goos, verb := range map[string]string{"linux": "restart", "darwin": "bootstrap"} {
+	for name, refuse := range map[string]func(*moving){
+		"linux":                            func(m *moving) { m.fail = map[string]int{"restart": 5} },
+		"darwin":                           func(m *moving) { m.fail = map[string]int{"bootstrap": 5} },
+		"darwin, a bootstrap that exits 0": func(m *moving) { m.refuses, m.silent = "serve", true },
+	} {
+		goos, _, _ := strings.Cut(name, ",")
 		c := newMove(t, goos, true, RestartAlways)
-		c.sys.fail = map[string]int{verb: 5}
+		refuse(c.sys)
 		moved, _, err := c.move(t.Context(), c.from, c.to)
 		disk, rerr := os.ReadFile(c.sys.path)
 		if err == nil || !strings.Contains(err.Error(), "was not started again") || moved || !c.marked() || rerr != nil || string(disk) != c.from.Files[0].Body {
-			t.Errorf("%s, neither started: Move gave %t, %v, with the mark there: %t, and the file\n%s(%v)\nwant false, an error that says so, the mark and the old file", goos, moved, err, c.marked(), disk, rerr)
+			t.Errorf("%s, neither started: Move gave %t, %v, with the mark there: %t, and the file\n%s(%v)\nwant false, an error that says so, the mark and the old file", name, moved, err, c.marked(), disk, rerr)
 		}
-		c.sys.fail = nil
+		c.sys.fail, c.sys.refuses = nil, ""
 		if moved, _, err := c.move(t.Context(), c.from, c.to); err != nil || !moved {
-			t.Errorf("%s, once the system takes it: Move gave %t, %v; want true", goos, moved, err)
+			t.Errorf("%s, once the system takes it: Move gave %t, %v; want true", name, moved, err)
 		}
-		c.is(t, goos+", once the system takes it", c.to, true)
+		c.is(t, name+", once the system takes it", c.to, true)
 	}
 }
 
@@ -581,6 +601,9 @@ func refusedMoves() []refusedMove {
 		{"a log that is a folder", "", true, func(t *testing.T, c *moveCase) { t.Helper(); c.to.Log = t.TempDir() }},
 		{"the service's own program", "", false, func(_ *testing.T, c *moveCase) { c.sys.pid = os.Getpid() }},
 		{"a caller beneath the service", "", false, func(_ *testing.T, c *moveCase) { c.sys.pid = os.Getppid() }},
+		{"a process table that cannot be read", "", false, func(_ *testing.T, c *moveCase) {
+			c.h.table = func() (map[int]proc.Proc, error) { return nil, fs.ErrPermission }
+		}},
 		{"a translocated program", "darwin", true, func(_ *testing.T, c *moveCase) {
 			c.h.mountKind = func(path string) (string, error) {
 				if path == c.bundled {
@@ -614,8 +637,8 @@ func refusedMoves() []refusedMove {
 // socket or a second file, a timer, a plan with no text or no program, on macOS a plist without
 // RunAtLoad or with a key launchd starts it by, a file on disk that is neither plan's, a program that is
 // not there or cannot be run, a log that is not taken, a caller that is the service's program or beneath
-// it, on macOS a program on a mount of the kind nullfs, and an answer of the
-// system's that lacks what Move decides by. Each leaves every file as it was, runs questions alone and
+// it, on macOS a program on a mount of the kind nullfs, a process table that cannot be read, and an
+// answer of the system's that lacks what Move decides by. Each leaves every file as it was, runs questions alone and
 // ends no program. The error of a translocated program says to move the app with Finder.
 //
 // What it costs when this fails: a move leaves a service with a program that is gone at its next start,
@@ -761,6 +784,61 @@ func TestAServiceBroughtUpAfterACutMoveIsNotStartedByALaterOne(t *testing.T) {
 				t.Errorf("%s, Move after %s: %v", goos, name, err)
 			}
 			c.is(t, goos+", Move after "+name, c.to, keeps)
+		}
+	}
+}
+
+// TestAServiceBroughtUpAfterACutBeforeTheReloadRunsFromTheNewPlace: on the fake of systemd, after a Move
+// cut with the new file on disk and systemd's reload still to come, a Restart, and a Stop and then a
+// Start, each have the service run from the new place, with no mark left; once another program has
+// reloaded systemd the same Move is false and restarts nothing. When that reload fails, Restart and Stop
+// are an error and leave the mark, Restart with the program running on and Stop with it ended. With no
+// mark neither runs a reload.
+//
+// What it costs when this fails: a service that a person restarted after a cut runs on from its old
+// place, every later Move takes it for one that was moved, and nothing says so.
+func TestAServiceBroughtUpAfterACutBeforeTheReloadRunsFromTheNewPlace(t *testing.T) {
+	t.Parallel()
+	for name, calls := range map[string][]func(context.Context, host, Plan, Runner) error{"Restart": {restart}, "Stop and Start": {stop, start}} {
+		c := newMove(t, "linux", true, RestartAlways)
+		c.sys.cutAt = "daemon-reload"
+		if _, cut, err := c.move(t.Context(), c.from, c.to); !cut || !c.marked() {
+			t.Fatalf("Move was cut: %t (%v), with the mark there: %t; want both", cut, err, c.marked())
+		}
+		c.sys.cutAt = ""
+		pid := c.sys.pid
+		if name != "Restart" {
+			pid = 0
+		}
+		c.sys.fail = map[string]int{"daemon-reload": 1}
+		if err := calls[0](t.Context(), c.h, c.to, c.sys.run); err == nil || !c.marked() || c.sys.pid != pid {
+			t.Errorf("%s, a reload that fails: %v, with the mark there: %t, and the pid %d; want an error, the mark and %d", name, err, c.marked(), c.sys.pid, pid)
+		}
+		c.sys.fail = nil
+		for _, call := range calls {
+			if err := call(t.Context(), c.h, c.to, c.sys.run); err != nil {
+				t.Fatalf("%s after the cut: %v", name, err)
+			}
+		}
+		if c.sys.started != c.to.Files[0].Body {
+			t.Errorf("%s after the cut started the program by\n%s\nwant\n%s", name, c.sys.started, c.to.Files[0].Body)
+		}
+		if _, _, err := c.sys.run(t.Context(), []string{"systemctl", "--user", "daemon-reload"}); err != nil {
+			t.Fatal(err)
+		}
+		pid = c.sys.pid
+		if moved, _, err := c.move(t.Context(), c.from, c.to); err != nil || moved || c.sys.pid != pid {
+			t.Errorf("Move after %s and a reload gave %t, %v, and the pid %d; want false and %d", name, moved, err, c.sys.pid, pid)
+		}
+		c.is(t, "Move after "+name, c.to, true)
+		c.sys.ran = nil
+		for _, call := range calls {
+			if err := call(t.Context(), c.h, c.to, c.sys.run); err != nil {
+				t.Fatalf("%s with no mark: %v", name, err)
+			}
+		}
+		if slices.ContainsFunc(c.sys.ran, func(argv []string) bool { return verbOf(argv) == "daemon-reload" }) {
+			t.Errorf("%s with no mark ran %q, want no reload", name, c.sys.ran)
 		}
 	}
 }
