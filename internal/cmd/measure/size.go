@@ -558,7 +558,11 @@ import (
 // plan until the service is stopped (install.go).
 // 31027 is that 31003 and 24 of the same Install on macOS that asks launchd whether it took a plist whose
 // bootstrap failed, before the old one is put back (install.go).
-const Ceiling = 31027
+// 31246 is that 31027 and 219 of proc's SelfAndChildren: its doc and the family it keeps (table.go 38); on
+// macOS the children's pids and each one's struct proc_bsdinfo (libc_darwin.go 66) and the Procs made of
+// them (table_darwin.go 76); on Windows the walk that opens the family alone and leaves out an older
+// process (table_windows.go 30); and its part on Linux and elsewhere (table_linux.go 6, table_other.go 3).
+const Ceiling = 31246
 
 // Count is the module's size in its two parts: testenv, and the runtime packages, which are every
 // other package Size counts (today proc, sandbox with cmd/netblock, service, load, memory, keep,

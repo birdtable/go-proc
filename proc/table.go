@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"time"
 )
@@ -99,11 +100,48 @@ type Proc struct {
 // program run. Linux reads it from /proc, below the mount procOwn checks; one mounted with hidepid
 // shows another user's processes to none but root, and Table leaves out each it is not shown or whose
 // stat it is refused. On a system Table does not read, it is an error that wraps errors.ErrUnsupported.
+// On a loaded Mac the list has taken over a second, most likely as macOS waits in it for each process
+// that is in an exec: a caller that needs only its own children has SelfAndChildren.
 func Table() (map[int]Proc, error) {
 	if !tableHere {
 		return nil, errNoTable
 	}
 	return table()
+}
+
+// SelfAndChildren is this process and each of its direct children, by pid, each Proc as Table gives
+// it, and no other process: no grandchild is in it. A child that ended and is not yet reaped is in it
+// where Table has it, on macOS and Linux, and one gone while it is read is left out. This process not
+// read is an error, never a map without it. On a system Table does not read, it is an error that wraps
+// errors.ErrUnsupported.
+//
+// On macOS it never asks for the system's whole list, as Table does: it asks for the pids of this
+// process's children, then reads each. A child that runs as another user, as a set-user-id program
+// does, is read by a call that can wait while that child is in an exec; no other child is. A sandbox
+// that denies the list of pids makes it an error that wraps os.ErrPermission. On Linux it reads every
+// process's stat, as Table does. On Windows it walks the system's list, opens this process and its
+// children alone, and leaves out a child whose start Windows will not say, or says is before this
+// process's: that one's parent was another process, which had this pid first.
+func SelfAndChildren() (map[int]Proc, error) {
+	if !tableHere {
+		return nil, errNoTable
+	}
+	self := os.Getpid()
+	procs, err := tableNear(self)
+	if err != nil {
+		return nil, err
+	}
+	return familyOf(procs, self)
+}
+
+// familyOf is procs with every process taken out but self and those whose parent self is. No self in
+// procs is an error.
+func familyOf(procs map[int]Proc, self int) (map[int]Proc, error) {
+	if _, ok := procs[self]; !ok {
+		return nil, fmt.Errorf("proc: the system did not give this process, %d, in its process table", self)
+	}
+	maps.DeleteFunc(procs, func(pid int, p Proc) bool { return pid != self && p.PPID != self })
+	return procs, nil
 }
 
 // FootprintKind names the figure Footprint gives.
@@ -146,5 +184,5 @@ func Footprint(pid int) (int64, FootprintKind, error) {
 	return 0, "", fmt.Errorf("proc: the system gives process %d no footprint, as it gives a kernel thread or a zombie none", pid)
 }
 
-// errNoTable is StartOf and Table on a system neither reads.
+// errNoTable is StartOf, Table and SelfAndChildren on a system none of them reads.
 var errNoTable = fmt.Errorf("proc: the process table is not read on this system: %w", errors.ErrUnsupported)

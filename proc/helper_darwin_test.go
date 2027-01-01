@@ -1,18 +1,25 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 )
 
-// nsModes runs the helper mode of macOS alone, as a tree id here carries no namespace:
+// nsModes runs the helper modes of macOS alone, as a tree id here carries no namespace:
 //
+//   - own-children: writes "held ", how many processes SelfAndChildren gave, " denied " and whether
+//     its error wraps os.ErrPermission, and a newline;
 //   - late-fork <binary>: starts a hold-while helper, writes "grandchild " and its pid, and then,
 //     on each SIGUSR1, starts another and writes "late " and its pid, each line ended by a newline;
 //     it holds as hold-while does. binary is the pid of the test binary.
 func nsModes(mode string, args []string) (int, bool) {
+	if mode == "own-children" && len(args) == 0 {
+		procs, err := SelfAndChildren()
+		return wrote(fmt.Fprintf(os.Stdout, "held %d denied %t\n", len(procs), errors.Is(err, os.ErrPermission))), true
+	}
 	if mode != "late-fork" || len(args) != 1 {
 		return 0, false
 	}

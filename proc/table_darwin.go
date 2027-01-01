@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -34,30 +35,105 @@ func table() (map[int]Proc, error) {
 	}
 	procs := make(map[int]Proc, len(all))
 	for i := range all {
-		k := &all[i]
-		pid := int(k.Proc.P_pid)
-		if pid < 1 {
+		p := procFrom(&all[i])
+		if p.PID < 1 {
 			continue
 		}
-		p := Proc{
-			PID: pid, PPID: int(k.Eproc.Ppid), Group: int(k.Eproc.Pgid),
-			Born: Born{count: startedAt(k), unit: time.Microsecond},
-			Name: unix.ByteSliceToString(k.Proc.P_comm[:]),
+		if figured(&p) {
+			procs[p.PID] = p
 		}
-		if path, ok := pidPath(pid); ok {
-			p.Name = filepath.Base(path)
-		}
-		switch info, state := rusage(pid); state {
-		case figureGone:
-			continue
-		case figureRead:
-			p.Resident, p.ResidentRead = int64(info[residentOffset/8]), true //nolint:gosec // G115: a resident size is far below 2^63 bytes
-			p.CPU, p.CPURead = machTime(info[userOffset/8] + info[systemOffset/8])
-		case figureUnread:
-		}
-		procs[pid] = p
 	}
 	return procs, nil
+}
+
+// procFrom is k's Proc, its name the first 16 bytes and its figures not read.
+func procFrom(k *unix.KinfoProc) Proc {
+	return Proc{
+		PID: int(k.Proc.P_pid), PPID: int(k.Eproc.Ppid), Group: int(k.Eproc.Pgid),
+		Born: Born{count: startedAt(k), unit: time.Microsecond},
+		Name: unix.ByteSliceToString(k.Proc.P_comm[:]),
+	}
+}
+
+// figured gives p its name by proc_pidpath and its figures by proc_pid_rusage, where macOS gives
+// them, and is false where p's process is gone.
+func figured(p *Proc) bool {
+	if path, ok := pidPath(p.PID); ok {
+		p.Name = filepath.Base(path)
+	}
+	switch info, state := rusage(p.PID); state {
+	case figureGone:
+		return false
+	case figureRead:
+		p.Resident, p.ResidentRead = int64(info[residentOffset/8]), true //nolint:gosec // G115: a resident size is far below 2^63 bytes
+		p.CPU, p.CPURead = machTime(info[userOffset/8] + info[systemOffset/8])
+	case figureUnread:
+	}
+	return true
+}
+
+// tableNear is what SelfAndChildren keeps its processes from: self and the pids childPids lists, each
+// by its struct proc_bsdinfo. It makes no kern.proc.all call, whose list waits for each process of the
+// system that is in the part of an exec that reads the new image (xnu-12377.121.6
+// bsd/kern/kern_proc.c:4275, proc_iterate's proc_transwait). kern.proc.pid waits so for its one pid,
+// and the calls here do not call proc_transwait. That is read from the source, and was not measured.
+func tableNear(self int) (map[int]Proc, error) {
+	kids, err := childPids(self)
+	if err != nil {
+		return nil, err
+	}
+	return nearOf(self, kids, bsdInfoOf, refusedChild)
+}
+
+// nearOf is the Procs of self and of kids, each by info. macOS refuses that struct for a process of
+// another user to a caller not root: a kid so refused, and it alone, is read by refused. Self refused,
+// or gone, is left out, as a kid gone is.
+func nearOf(self int, kids []int, info func(pid int) (bsdInfo, figureState), refused func(pid int) (Proc, error)) (map[int]Proc, error) {
+	procs := make(map[int]Proc, len(kids)+1)
+	for _, pid := range append([]int{self}, kids...) {
+		var p Proc
+		b, state := info(pid)
+		switch {
+		case state == figureRead:
+			p = b.proc(pid)
+		case state == figureUnread && pid != self:
+			var err error
+			if p, err = refused(pid); errors.Is(err, errNoProcess) {
+				continue
+			} else if err != nil {
+				return nil, fmt.Errorf("proc: reading the child %d: %w", pid, err)
+			}
+		default:
+			continue
+		}
+		if figured(&p) {
+			procs[pid] = p
+		}
+	}
+	return procs, nil
+}
+
+// refusedChild is the Proc of a child whose struct proc_bsdinfo macOS refused, by the kern.proc.pid
+// sysctl, which it gives for any user's process. A pid no process has is errNoProcess.
+func refusedChild(pid int) (Proc, error) {
+	procs, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if err != nil {
+		return Proc{}, err
+	}
+	if len(procs) == 0 || int(procs[0].Proc.P_pid) != pid {
+		return Proc{}, errNoProcess
+	}
+	return procFrom(&procs[0]), nil
+}
+
+// proc is b's Proc, as procFrom gives it: the name's first 16 bytes, as p_comm holds them, and no
+// figure read.
+func (b *bsdInfo) proc(pid int) Proc {
+	return Proc{
+		PID: pid, PPID: int(b.ppid), Group: int(b.pgid),
+		Born: Born{count: b.startSec*1_000_000 + b.startUsec, unit: time.Microsecond},
+		Name: unix.ByteSliceToString(b.name[:16]),
+	}
 }
 
 // machTime is n mach absolute time units, the unit of rusage_info's CPU times, as a Duration, and

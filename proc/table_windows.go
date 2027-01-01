@@ -3,6 +3,7 @@ package proc
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 	"unsafe"
 
@@ -33,9 +34,38 @@ func startOf(pid int) (Born, error) {
 // table is Table: the processes eachProcess walks, each opened for its times and its working set.
 // pid 0, the idle process, is no process here.
 func table() (map[int]Proc, error) {
+	return tableWhere(func(int, int) bool { return true })
+}
+
+// tableNear is what SelfAndChildren keeps its processes from: self and each process whose parent's
+// pid is self's, no other opened, less those withoutOlder takes out.
+func tableNear(self int) (map[int]Proc, error) {
+	procs, err := tableWhere(func(pid, ppid int) bool { return pid == self || ppid == self })
+	if err != nil {
+		return nil, err
+	}
+	return withoutOlder(procs, self)
+}
+
+// withoutOlder is procs with each process but self taken out that started before self, or whose start
+// was not read. Windows keeps a parent's pid past that parent's end, so a process that names self's
+// pid is self's child only where it started after self. Self's own start not read is an error.
+func withoutOlder(procs map[int]Proc, self int) (map[int]Proc, error) {
+	me, ok := procs[self]
+	if !ok || me.Born == (Born{}) {
+		return nil, fmt.Errorf("proc: Windows did not say when this process, %d, started", self)
+	}
+	maps.DeleteFunc(procs, func(pid int, p Proc) bool {
+		return pid != self && (p.Born == (Born{}) || p.Born.count < me.Born.count)
+	})
+	return procs, nil
+}
+
+// tableWhere is Table of the processes want takes, by pid and parent's pid: no other is opened.
+func tableWhere(want func(pid, ppid int) bool) (map[int]Proc, error) {
 	procs := map[int]Proc{}
 	err := eachProcess(func(e *windows.ProcessEntry32) {
-		if e.ProcessID == 0 {
+		if e.ProcessID == 0 || !want(int(e.ProcessID), int(e.ParentProcessID)) {
 			return
 		}
 		p := Proc{PID: int(e.ProcessID), PPID: int(e.ParentProcessID), Name: windows.UTF16ToString(e.ExeFile[:])}

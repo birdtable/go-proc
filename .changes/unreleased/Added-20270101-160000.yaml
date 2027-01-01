@@ -1,0 +1,10 @@
+kind: Added
+body: |-
+    proc: `SelfAndChildren` gives your process and its direct children, each as `Table` gives it, without `Table`'s wait on macOS.
+
+    - On macOS `Table` can take over a second on a loaded machine, most likely as the system's list of processes waits for those in the middle of an exec. `SelfAndChildren` never asks for that list. A child that runs as another user, such as `sudo`, can still make it wait while that child is in an exec.
+    - A child that ended and is not yet reaped is in it on macOS and Linux, as in `Table`. No grandchild is in it.
+    - Your process missing from what the system gives is an error, never a map without it. So is a macOS sandbox that denies the list of pids: that error matches `os.ErrPermission`.
+    - On Linux it reads what `Table` reads. On Windows it opens your process and its children alone, and leaves out a child whose start Windows won't say.
+    - Where `Table` is not read, as on FreeBSD, it is an error that matches `errors.ErrUnsupported`.
+time: 2027-01-01T16:00:00.000000+00:00
